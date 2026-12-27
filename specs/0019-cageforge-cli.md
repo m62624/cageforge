@@ -65,6 +65,16 @@ Start with `cageforge-cli explain` to preview the default policy. If
 Use `explain --config sandbox.toml` to see profile descriptions and the default policy.
 Without a default, select a name with `--profile NAME` to inspect its rules.
 Run and check require a selection or a declared `default_profile`.
+An explicit `--config` overrides `CAGEFORGE_CONFIG`. Relative rules and
+permission requests use the selected file's directory. Inline rules use
+the launch directory. The command working directory grants no access.
+
+When a profile selects an owner ceiling, review both the requested and
+effective rules. Each ancestor keeps its own limits. A ceiling can remove
+write access, keep a command offline or filter inherited variables.
+An omitted section adds no limit. An empty path list grants no project files.
+Use `mode = "disabled"` under the ceiling's network table to require offline
+execution. The preview shows proposed changes before approval.
 
 Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules.
@@ -99,7 +109,8 @@ Review the exact command with `check` or `explain`. Neither issues a grant.
 Repeat `--request-read PATH`, `--request-read-write PATH` or
 `--request-net DOMAIN` for extra access. Use `--reason TEXT` for one
 optional line. These options require a compatible profile.
-`--approve` covers only the original preflight. An addition needs a
+A request outside an owner ceiling fails before any prompt.
+`--approve` covers only the original preflight. A change needs a
 matching saved decision or separate terminal confirmation. Otherwise
 refuse the launch. Save a new decision only with persistent approval,
 a verified program and an explicit `--permission-store PATH`.

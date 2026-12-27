@@ -24,9 +24,23 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
             });
         }
     }
+    for (name, ceiling) in &config.ceilings {
+        validate_profile_name(name)
+            .map_err(|_| invalid_value(&format!("ceilings.{name}"), "", "invalid ceiling name"))?;
+        ceiling.validate(name)?;
+    }
     let native_dialect = PathDialect::native();
     for (name, profile) in &config.profiles {
         validate_profile_name(name)?;
+        if let Some(ceiling) = &profile.ceiling
+            && !config.ceilings.contains_key(ceiling)
+        {
+            return Err(invalid_value(
+                name,
+                "ceiling",
+                format!("unknown ceiling {ceiling:?} in this document"),
+            ));
+        }
         validate_description(name, profile.description.as_deref())?;
         validate_policy_duplicates(
             name,
@@ -60,6 +74,13 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
                 dialect,
             )?;
             validate_approval(name, overlay.approval.as_ref())?;
+            if let Some(environment) = overlay
+                .command
+                .as_ref()
+                .and_then(|cmd| cmd.environment.as_ref())
+            {
+                validate_environment(name, environment)?;
+            }
             if let Some(runtime) = &overlay.runtime {
                 validate_absolute_paths(
                     name,
@@ -83,44 +104,52 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
         if let Some(command) = &profile.command
             && let Some(environment) = &command.environment
         {
-            let mut filter_patterns = HashSet::new();
-            for pattern in environment.filters.keys() {
-                if !filter_patterns.insert(environment_filter_key(pattern)) {
-                    return Err(invalid_value(
-                        name,
-                        "command.environment.filters",
-                        format!("duplicate pattern ignoring case {pattern:?}"),
-                    ));
-                }
-            }
-            let mut set_names = HashSet::new();
-            for variable in environment.set.keys() {
-                if !set_names.insert(EnvironmentNameKey::new(OsStr::new(variable))) {
-                    return Err(invalid_value(
-                        name,
-                        "command.environment",
-                        format!("duplicate set variable ignoring case {variable:?}"),
-                    ));
-                }
-            }
-            let mut remove_names = HashSet::new();
-            for variable in &environment.remove {
-                let key = EnvironmentNameKey::new(OsStr::new(variable));
-                if !remove_names.insert(key.clone()) {
-                    return Err(invalid_value(
-                        name,
-                        "command.environment.remove",
-                        format!("duplicate removed variable ignoring case {variable:?}"),
-                    ));
-                }
-                if set_names.contains(&key) {
-                    return Err(invalid_value(
-                        name,
-                        "command.environment",
-                        format!("variable {variable:?} appears in both set and remove"),
-                    ));
-                }
-            }
+            validate_environment(name, environment)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_environment(
+    name: &str,
+    environment: &crate::model::RawEnvironment,
+) -> Result<(), ConfigError> {
+    let mut filter_patterns = HashSet::new();
+    for pattern in environment.filters.keys() {
+        if !filter_patterns.insert(environment_filter_key(pattern)) {
+            return Err(invalid_value(
+                name,
+                "command.environment.filters",
+                format!("duplicate pattern ignoring case {pattern:?}"),
+            ));
+        }
+    }
+    let mut set_names = HashSet::new();
+    for variable in environment.set.keys() {
+        if !set_names.insert(EnvironmentNameKey::new(OsStr::new(variable))) {
+            return Err(invalid_value(
+                name,
+                "command.environment",
+                format!("duplicate set variable ignoring case {variable:?}"),
+            ));
+        }
+    }
+    let mut remove_names = HashSet::new();
+    for variable in &environment.remove {
+        let key = EnvironmentNameKey::new(OsStr::new(variable));
+        if !remove_names.insert(key.clone()) {
+            return Err(invalid_value(
+                name,
+                "command.environment.remove",
+                format!("duplicate removed variable ignoring case {variable:?}"),
+            ));
+        }
+        if set_names.contains(&key) {
+            return Err(invalid_value(
+                name,
+                "command.environment",
+                format!("variable {variable:?} appears in both set and remove"),
+            ));
         }
     }
     Ok(())
@@ -162,7 +191,7 @@ pub(super) fn build_approval(
     .map_err(|error| invalid_value(profile, "approval", error.to_string()))
 }
 
-fn validate_policy_duplicates(
+pub(super) fn validate_policy_duplicates(
     name: &str,
     filesystem: Option<&crate::model::RawFilesystem>,
     network: Option<&crate::model::RawNetwork>,

@@ -15,7 +15,7 @@ use cageforge_policy::{
     NetworkPolicy, PathPattern, PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn build_policy(
     filesystem: Option<&RawFilesystem>,
@@ -23,7 +23,7 @@ pub(crate) fn build_policy(
     local_ipc: Option<&RawLocalIpc>,
     profile: &str,
 ) -> Result<SandboxPolicy, ConfigError> {
-    let filesystem = build_filesystem(filesystem, profile)?;
+    let filesystem = build_filesystem(filesystem, profile, true, None)?;
     let network = build_network(network, local_ipc, profile)?;
     let policy = SandboxPolicy::new(filesystem, network);
     policy.validate().map_err(|source| ConfigError::Policy {
@@ -34,9 +34,19 @@ pub(crate) fn build_policy(
     Ok(policy)
 }
 
+pub(crate) fn build_ceiling_filesystem(
+    raw: &RawFilesystem,
+    profile: &str,
+    base: Option<&Path>,
+) -> Result<FilesystemPolicy, ConfigError> {
+    build_filesystem(Some(raw), profile, false, base)
+}
+
 fn build_filesystem(
     raw: Option<&RawFilesystem>,
     profile: &str,
+    include_runtime: bool,
+    base: Option<&Path>,
 ) -> Result<FilesystemPolicy, ConfigError> {
     let raw = raw.cloned().unwrap_or_default();
     let mode = filesystem_mode(raw.mode);
@@ -45,7 +55,7 @@ fn build_filesystem(
         FilesystemMode::Unrestricted => FilesystemPolicy::unrestricted(),
         FilesystemMode::External => FilesystemPolicy::external(),
     };
-    if mode == FilesystemMode::Restricted {
+    if include_runtime && mode == FilesystemMode::Restricted {
         policy = policy
             .with_rule(FilesystemRule::new(PathSelector::runtime(), Access::Read))
             .map_err(|source| ConfigError::Policy {
@@ -54,7 +64,7 @@ fn build_filesystem(
                 context: None,
             })?;
     }
-    if matches!(raw.temp, Some(crate::model::RawTemp::Private)) {
+    if include_runtime && matches!(raw.temp, Some(crate::model::RawTemp::Private)) {
         if mode != FilesystemMode::Restricted {
             return Err(invalid_value(
                 profile,
@@ -74,7 +84,7 @@ fn build_filesystem(
             })?;
     }
     for raw_rule in &raw.paths {
-        let rule = build_filesystem_rule(raw_rule, profile)?;
+        let rule = build_filesystem_rule(raw_rule, profile, base)?;
         policy = policy
             .with_rule(rule)
             .map_err(|source| ConfigError::Policy {
@@ -127,13 +137,31 @@ fn build_filesystem(
 fn build_filesystem_rule(
     raw: &RawFilesystemRule,
     profile: &str,
+    base: Option<&Path>,
 ) -> Result<FilesystemRule, ConfigError> {
     let access = access_mode(raw.access);
     let target = match (&raw.path, &raw.glob) {
-        (Some(path), None) => FilesystemTarget::Scope(build_selector(path, profile)?),
+        (Some(path), None) => FilesystemTarget::Scope(build_selector(path, profile, base)?),
         (None, Some(glob)) => {
             let pattern = if std::path::Path::new(glob).is_absolute() {
                 PathPattern::absolute(glob)
+            } else if let Some(base) = base {
+                let joined = base.join(glob);
+                let text = joined
+                    .to_str()
+                    .filter(|_| {
+                        !base
+                            .to_string_lossy()
+                            .contains(['*', '?', '[', ']', '{', '}'])
+                    })
+                    .ok_or_else(|| {
+                        invalid_value(
+                            profile,
+                            "filesystem.paths.glob",
+                            "owner glob base is not representable as a literal pattern prefix",
+                        )
+                    })?;
+                PathPattern::absolute(text)
             } else {
                 PathPattern::workspace(glob)
             };
@@ -173,7 +201,7 @@ fn build_filesystem_rule(
     }
     for selector in &raw.read_only_subpaths {
         rule = rule
-            .with_read_only_subpath(build_selector(selector, profile)?)
+            .with_read_only_subpath(build_selector(selector, profile, base)?)
             .map_err(|source| ConfigError::Policy {
                 profile: profile.to_owned(),
                 source,
@@ -183,10 +211,16 @@ fn build_filesystem_rule(
     Ok(rule)
 }
 
-fn build_selector(raw: &str, profile: &str) -> Result<PathSelector, ConfigError> {
+fn build_selector(
+    raw: &str,
+    profile: &str,
+    base: Option<&Path>,
+) -> Result<PathSelector, ConfigError> {
     let path = PathBuf::from(raw);
     let selector = if path.is_absolute() {
         PathSelector::absolute(path)
+    } else if let Some(base) = base {
+        PathSelector::workspace(&path).and_then(|_| PathSelector::absolute(base.join(path)))
     } else {
         PathSelector::workspace(path)
     };
@@ -197,7 +231,7 @@ fn build_selector(raw: &str, profile: &str) -> Result<PathSelector, ConfigError>
     })
 }
 
-fn build_network(
+pub(crate) fn build_network(
     raw: Option<&RawNetwork>,
     local_ipc: Option<&RawLocalIpc>,
     profile: &str,

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import changes
-from targets import PYTHON_VERSIONS
+from targets import PYTHON_VERSIONS, TARGETS
 
 CLASSIFIER = Path(__file__).with_name("changes.py").resolve()
 CLI = "crates/cageforge-cli/"
@@ -69,7 +69,13 @@ def main():
         check_route(repo, [CLI + "Cargo.toml"], {"cli_only", "cli_build", "cli_packages"})
         check_route(repo, [CLI + "Cargo.toml", RELEASE_NOTES, "AGENTS.md"],
                     {"cli_only", "cli_build", "cli_packages", "release_metadata_changed"})
-        check_route(repo, ["AGENTS.md", CLI + "AGENTS.md"], set())
+        instructions = ["AGENTS.md", CLI + "AGENTS.md", "ci/api/AGENTS.md", "ci/dist/AGENTS.md",
+                        "crates/bindings/AGENTS.md", "crates/cageforge-windows/AGENTS.md"]
+        for event in ("pull_request", "push"):
+            check_route(repo, instructions, set(), event=event)
+        check_route(repo, [*instructions, CLI + "src/main.rs"], {"cli_only"})
+        check_route(repo, [*instructions, "crates/cageforge/src/lib.rs"], FULL)
+        check_route(repo, [*instructions, "ci/bindings/binding-process-fixture.rs"], FULL)
         check_route(repo, [RELEASE_NOTES, ".github/workflows/labeler.yml"],
                     {"release_metadata_changed"})
         check_route(repo, [CLI + "README.md"], {"cli_only", "windows_sandbox", "cli_build"},
@@ -80,10 +86,11 @@ def main():
         for path in ("Cargo.lock", "ci/cli/check-cli.sh", "crates/cageforge-policy/src/lib.rs",
                      "crates/cageforge-backend-api/diagnostic-codes.md", "crates/new-backend/src/lib.rs"):
             check_route(repo, [path], FULL)
-        check_route(repo, ["crates/cageforge-policy/README.md"], {"common_components"})
-        check_route(repo, ["README.md", "specs/0001-example.md"], set())
-        check_route(repo, ["INSTALL.md"], set())
-        check_route(repo, ["INSTALL.md", CLI + "src/lib.rs"], {"cli_only"})
+        check_route(repo, ["specs/0001-project-charter-and-licensing.md"], set())
+        for path in ("crates/cageforge-policy/README.md", "README.md", "INSTALL.md",
+                     "specs/0009-config-model.md", "ci/api/capabilities.toml", "ci/bindings/jvm-examples.py"):
+            check_route(repo, [path], FULL)
+        check_route(repo, ["INSTALL.md", CLI + "src/lib.rs"], FULL)
         check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL | {"cli_packages"})
         check_route(repo, [CLI + "wix/main.wxs"], {"cli_only", "cli_packages"})
         check_route(repo, ["ci/dist/check-dist.py"], FULL | {"cli_packages"})
@@ -101,6 +108,13 @@ class Selection(unittest.TestCase):
                 hosts = result[name + "_matrix"]["include"]
                 self.assertEqual({row["target"].lower() for row in hosts}, systems)
                 self.assertEqual(len(hosts), len(systems))
+            for name in ("python", "java"):
+                for row in result[name + "_matrix"]["include"]:
+                    triple, backend = changes.matrices.BINDING_MACHINES[row["runner"]]
+                    system = row["target"].lower()
+                    self.assertEqual(TARGETS[triple][0], system)
+                    self.assertEqual(row["backend"], backend)
+                    self.assertEqual(backend, "acl" if system == "windows" else system)
             self.assertEqual(result["python_version"], PYTHON_VERSIONS["abi3"])
             self.assertCountEqual(
                 [(row["target"].lower(), row["variant"], row["python"])
@@ -139,6 +153,44 @@ class Selection(unittest.TestCase):
         for path in ("crates/cageforge-linux/src/helpers.rs", "ci/dist/targets.py",
                      "crates/cageforge-windows/build.rs"):
             self.assertIn("cli-packages", changes.pull_request({path}).outputs()["required"])
+
+    def test_cross_language_changes_select_every_native_consumer(self):
+        for path in (
+            "ci/api/operations.json", "ci/api/verify.py", "ci/bindings/python-runtime.py",
+            "ci/bindings/jvm-api.txt", "ci/bindings/binding-process-fixture.rs",
+            "crates/cageforge-config/examples/runnable/windows/network.toml",
+            "crates/cageforge-config/schema.json", "crates/cageforge/examples/command.rs",
+            "crates/cageforge/README.md", "crates/cageforge/src/lib.rs",
+            "specs/0018-cageforge-facade.md", "specs/0025-dynamic-permission-escalation.md",
+            "README.md", "ci/README.md",
+        ):
+            with self.subTest(path=path):
+                plan = changes.pull_request({path, "AGENTS.md"})
+                for systems in (plan.native, plan.common, plan.cli, plan.python, plan.java):
+                    self.assertEqual(systems, changes.ALL)
+                self.assertTrue({"java-linux-qemu", "python-linux-qemu", *changes.WINDOWS_PSEC}
+                                <= set(plan.outputs()["required"]))
+
+    def test_consumer_examples_stay_on_their_own_binding(self):
+        for language, file in (("python", "permissions.py"), ("java", "SessionPolicy.java"),
+                               ("java", "SessionPolicy.kt")):
+            for suffix in ("README.md", f"examples/{file}"):
+                path = f"crates/bindings/cageforge-{language}/{suffix}"
+                with self.subTest(path=path):
+                    plan = changes.pull_request({path, "crates/bindings/AGENTS.md"})
+                    self.assertEqual(getattr(plan, language), changes.ALL)
+                    self.assertIn(f"{language}-linux-qemu", plan.outputs()["required"])
+                    self.assertFalse(plan.java if language == "python" else plan.python)
+
+    def test_manual_and_release_validation_override_instruction_filter(self):
+        with patch.object(changes, "changed_paths", return_value={"ci/dist/AGENTS.md"}):
+            env = dict(EVENT_NAME="pull_request", BASE_SHA="1", HEAD_SHA="2")
+            selected = changes.select({**env, "PR_LABELS": '["sandbox-windows"]'})
+            self.assertEqual(selected.native, {"windows"})
+            self.assertFalse(selected.packages)
+            sync = changes.select({**env, "PR_BRANCH": "rc/v0.17.0"})
+            self.assertEqual(sync.native, changes.ALL)
+            self.assertEqual(changes.select({**env, "FORCE_FULL": "true"}).java, changes.ALL)
 
     def test_requested_runs(self):
         for event, flag in [("workflow_dispatch", {"MANUAL_SCOPE": "full"}),

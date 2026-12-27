@@ -45,6 +45,8 @@ struct State {
     spawn_attempts: AtomicUsize,
     spawned: AtomicUsize,
     dropped: AtomicUsize,
+    kill_attempts: AtomicUsize,
+    pause_poll: Option<mpsc::Sender<mpsc::Sender<()>>>,
     fail_spawn: AtomicBool,
     fail_lifecycle: AtomicBool,
 }
@@ -149,6 +151,11 @@ impl SandboxChild for Child {
     }
 
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        if let Some(entered) = &self.state.pause_poll {
+            let (resume, paused) = mpsc::channel();
+            entered.send(resume).unwrap();
+            paused.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
         if self.state.fail_lifecycle.load(Ordering::SeqCst) {
             return Err(FixtureError::Lifecycle);
         }
@@ -161,6 +168,7 @@ impl SandboxChild for Child {
     }
 
     fn kill(&mut self) -> Result<(), Self::Error> {
+        self.state.kill_attempts.fetch_add(1, Ordering::SeqCst);
         if self.state.fail_lifecycle.load(Ordering::SeqCst) {
             return Err(FixtureError::Lifecycle);
         }
@@ -412,6 +420,34 @@ fn dynamic_child_preserves_detachable_streams_status_and_native_drop() {
     assert_eq!(state.dropped.load(Ordering::SeqCst), 0);
     drop(child);
     assert_eq!(state.dropped.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn shared_child_polls_do_not_queue_behind_a_busy_poll_and_kill_is_confirmed_once() {
+    use cageforge_backend_api::{ChildCompletion, SharedChild};
+    let (command, effective, context) = inputs("shared");
+    let request = BackendRequest::new(&command, &effective);
+    let mut backend = backend(request);
+    let (entered, paused) = mpsc::channel();
+    Arc::get_mut(&mut backend.state).unwrap().pause_poll = Some(entered);
+    let child = SharedChild::new(backend.launch(request, &context).unwrap());
+    thread::scope(|scope| {
+        let poll = scope.spawn(|| child.try_wait());
+        let resume = paused.recv_timeout(Duration::from_secs(5)).unwrap();
+        let kills = [(); 2].map(|_| scope.spawn(|| child.kill()));
+        let concurrent = child.try_wait();
+        resume.send(()).unwrap();
+        assert_eq!(concurrent.unwrap(), None);
+        assert!(!matches!(
+            poll.join().unwrap().unwrap(),
+            Some(ChildCompletion::Exited(_))
+        ));
+        for kill in kills {
+            kill.join().unwrap().unwrap();
+        }
+    });
+    assert_eq!(backend.state.kill_attempts.load(Ordering::SeqCst), 1);
+    assert_eq!(child.try_wait().unwrap(), Some(ChildCompletion::Terminated));
 }
 
 #[test]

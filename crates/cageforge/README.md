@@ -73,13 +73,32 @@ An invalid request or a launch failure returns `RunError`.
 | `spawn()` | Manage the pipes and the child. For large results, read both output streams concurrently. |
 
 Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` for output.
-Create the directory first. Use `.net("example.org:443")` to allow one destination.
+Create the directory first. Use `.net("example.org:443", cageforge::DomainAccess::Allow)` to allow one destination.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
-## Approve more access
+### Set options for one command
+
+The next command keeps the session defaults. Read the [complete example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/command_options.rs).
+
+```rust,no_run
+fn run_tool(session: &cageforge::Session, tool: &std::path::Path)
+    -> Result<cageforge::Output, cageforge::RunError>
+{
+    session.command(tool)
+        .env("MODE", "review")
+        .env_remove("DEBUG")
+        .timeout(std::time::Duration::from_secs(30))
+        .output()
+}
+```
+
+## Approve a permission change
 
 Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
 Ask the user before calling `approve`. This example changes one session.
+Use [a ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
+to set a limit that approval cannot exceed. Use `Access::Read` to remove write
+access or `Access::Deny` to block the path for [future commands](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs).
 
 ```rust,no_run
 use cageforge::{Access, GrantAuthority, PermissionScope, RunError, Session};
@@ -88,14 +107,14 @@ fn allow_reports(session: &Session, host: &GrantAuthority, reports: &std::path::
                  confirm: impl FnOnce(&cageforge::SessionRequest) -> bool) -> Result<(), RunError> {
     let request = session.request().path(reports, Access::Read).build()?;
     if confirm(&request) {
-        session.extend(host.approve(&request, PermissionScope::Session)?)?;
+        session.apply(host.approve(&request, PermissionScope::Session)?)?;
     }
     Ok(())
 }
 ```
 
 If a service reports access denied, it keeps its original rights, even if it retries.
-After `extend` succeeds, stop the service when safe and start it again with
+After `apply` succeeds, stop the service when safe and start it again with
 `session.command(...)`. Children of the old process keep the old rights too.
 Cageforge does not repeat failed work. For [one command](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approve-one-command), use `command.request()` and `PermissionScope::Launch`.
 
@@ -283,16 +302,18 @@ and [CLI warning settings](https://github.com/m62624/cageforge/blob/main/specs/0
 
 With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.
 Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+Set `url` to the test service, for example `http://127.0.0.1:8080/probe`.
+Use the same address and port in `network.toml`.
 
 ```rust,no_run
 # #[cfg(all(target_os = "windows", feature = "config"))]
-# fn run() -> Result<(), Box<dyn std::error::Error>> {
+# fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
 let sandbox = cageforge::Cageforge::from_file("network.toml")?.profile("mxc-proxy")?;
 let session = sandbox.start()?;
 let curl = cageforge::windows_runtime_roots()[0].join("curl.exe");
 let result = session
     .command(curl)
-    .args(["-q", "-fsS", "http://127.0.0.1:8080/probe"])
+    .args(["-q", "-fsS", url])
     .output()?;
 session.shutdown()?;
 assert!(result.status.success());

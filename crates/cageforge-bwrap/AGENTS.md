@@ -1,18 +1,18 @@
-# Cageforge Bubblewrap Crate Rules
+# Bundled Bubblewrap
 
-These rules apply to every file under `crates/cageforge-bwrap/` and extend the
-repository-level `AGENTS.md`.
+Read the root instructions and Specifications 0014 and 0015.
 
-`vendor/bubblewrap/` is an immutable third-party zone. Do not refactor,
-reformat, patch, or otherwise modify its C sources or headers as part of a Rust
-change. They are retained solely to compile the original Bubblewrap binary.
-Only surrounding Cageforge build integration may change, subject to the
-repository provenance and licensing rules.
-
-The `build-from-source` feature is the explicit source-builder mode used by
-native CI and release tooling. The `embedded` feature is the dependency-facing
-resource mode: it selects a reviewed `x86_64` or `aarch64` asset with
-`cfg(target_arch)` and must not compile C source or require a target sysroot.
-Every supported architecture must have its generated binary and digest
-manifest before the feature is published. The Linux backend enables this mode
-through its single `bundled-bubblewrap` feature.
+- Preserve the original sources, notices and license in `vendor/bubblewrap/`. Keep the
+  vendor tree immutable during ordinary Rust changes. Review any upstream replacement
+  separately against the official source.
+- Keep the Cageforge build integration separate from the LGPL component. Only this crate
+  may compile the bundled C source. The Linux backend must not build or download that
+  source.
+- The crate's default `build-from-source` mode builds the original executable for native
+  preparation. The dependency-facing `embedded` mode selects a reviewed asset and digest
+  for the target architecture. It must not compile C or require a target sysroot.
+- Keep default features off when Linux consumes the embedded resource. Check the
+  `bundled-bubblewrap` and `embedded-helpers` feature paths. Never fetch or build the
+  resource at runtime.
+- Verify every published target, executable, manifest and license. Test absent, invalid
+  and incompatible resources. A missing resource must never cause an unsandboxed launch.

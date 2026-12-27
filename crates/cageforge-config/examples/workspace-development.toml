@@ -1,4 +1,4 @@
-# Create project and generated under the launch directory before running Cargo.
+# Create project and generated beside this file before running Cargo.
 #
 # The profile can edit the project. It cannot read project/secrets. The policy crate
 # protects .git by default. The extra protected paths make generated metadata

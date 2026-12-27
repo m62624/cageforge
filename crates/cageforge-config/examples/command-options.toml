@@ -1,0 +1,22 @@
+default_profile = "search"
+
+[profiles.search.filesystem]
+paths = [{ path = "app", access = "read" }]
+
+[profiles.search.command]
+program = "/usr/bin/grep"
+args = ["error", "job.log"]
+working_directory = "app"
+environment.set = { LANG = "C" }
+stdio = { stdin = "null", stdout = "pipe", stderr = "pipe" }
+timeout = { mode = "limit", milliseconds = 10000 }
+
+# ACL supports a closed standard input stream.
+[profiles.search.platforms.windows]
+backend = "acl"
+
+[profiles.search.platforms.windows.command]
+program = 'C:\Windows\System32\findstr.exe'
+
+[profiles.search.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

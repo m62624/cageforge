@@ -4,16 +4,18 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pyo3::prelude::{Py, PyAny, PyRef, PyResult, Python, pyclass, pymethods};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 use super::{Cageforge, RuntimeState, SandboxProcess};
 use crate::{
-    access::{LaunchBuilder, SessionBuilder, SessionGrant, runtime_error},
+    access::{SessionBuilder, SessionGrant, runtime_error},
+    command::Command,
     error::launch_error,
+    options::Integer,
 };
-use std::time::Duration;
 
 #[gen_stub_pyclass]
 #[pyclass(module = "cageforge._cageforge")]
@@ -40,47 +42,54 @@ impl Session {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Session {
+    /// Describe the effective session policy without launching a process.
+    fn explain(&self, py: Python<'_>) -> PyResult<String> {
+        self.runtime.explain(py)
+    }
+
     /// Review a policy change for future commands in this session.
     fn request(&self) -> PyResult<SessionBuilder> {
         SessionBuilder::new(&self.runtime)
     }
 
-    /// Review just this invocation. An omitted argv selects the profile command.
+    /// Configure a command. An omitted argv selects the profile command.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<LaunchBuilder> {
-        LaunchBuilder::new(&self.runtime, argv)
+    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+        Command::new(&self.runtime, argv, false)
     }
 
-    /// Give future commands in this session the approved access.
+    /// Apply one approved change to future commands in this session.
     /// A running service and its children keep their original rights. If it
     /// reported access denied, start it again from this session to use the
     /// new access. Cageforge does not restart it or retry failed operations.
-    fn extend(&self, py: Python<'_>, grant: &SessionGrant) -> PyResult<()> {
+    fn apply(&self, py: Python<'_>, grant: &SessionGrant) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
-        py.detach(|| state.extend(&grant.inner))
+        py.detach(|| state.apply(&grant.inner))
             .map_err(runtime_error)
     }
 
+    /// Report idle only when the session owns no live tree or pending cleanup.
     fn is_idle(&self, py: Python<'_>) -> PyResult<bool> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| state.session()?.is_idle())
             .map_err(runtime_error)
     }
 
-    fn wait_idle(&self, py: Python<'_>, timeout_ms: u64) -> PyResult<bool> {
+    /// Wait up to timeout_ms milliseconds without stopping admission. Return False on timeout.
+    fn wait_idle(&self, py: Python<'_>, timeout_ms: Integer) -> PyResult<bool> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| {
             state
                 .session()?
-                .wait_idle(Duration::from_millis(timeout_ms))
+                .wait_idle(Duration::from_millis(timeout_ms.0))
         })
         .map_err(runtime_error)
     }
 
     /// Stop accepting launches and wait for admitted commands. Retry on timeout.
-    fn close(&self, py: Python<'_>, timeout_ms: u64) -> PyResult<()> {
+    fn close(&self, py: Python<'_>, timeout_ms: Integer) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
-        py.detach(|| state.session()?.close(Duration::from_millis(timeout_ms)))
+        py.detach(|| state.session()?.close(Duration::from_millis(timeout_ms.0)))
             .map_err(runtime_error)
     }
 
@@ -92,10 +101,11 @@ impl Session {
         argv: Option<Vec<String>>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
-        self.runtime.launch(py, argv, diagnostic_log)
+        self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Stop all commands in this session. Other sessions remain available.
+    /// Stop all commands in this session. Retry after a cleanup failure.
+    /// Repeated shutdown is safe. Other sessions remain available.
     fn shutdown(&self, py: Python<'_>) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| state.session()?.shutdown())
@@ -145,13 +155,13 @@ impl OneShot {
         argv: Option<Vec<String>>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
-        self.consume()?.launch(py, argv, diagnostic_log)
+        self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Consume this one-shot for one command review.
+    /// Select the only command for this independent run.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<LaunchBuilder> {
-        LaunchBuilder::new(&self.consume()?, argv)
+    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+        Command::new(&self.consume()?, argv, true)
     }
 }
 

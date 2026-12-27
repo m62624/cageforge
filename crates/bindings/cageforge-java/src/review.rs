@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Lossless native review values for the typed Java and Kotlin snapshots.
+//! Keep argv separate from the JSON review and from diagnostics.
+
+use std::ffi::OsStr;
+
+use cageforge::{
+    Access, DomainAccess, PermissionChange, PermissionSet, RunError, SandboxPolicy, TimeoutPolicy,
+    binding::Request,
+};
+
+use super::{
+    access::runtime_error,
+    error::{BindingError, BindingErrorKind},
+};
+
+pub(super) fn native_text(value: &OsStr, name: &str) -> Result<String, BindingError> {
+    value.to_str().map(str::to_owned).ok_or_else(|| {
+        BindingError::new(
+            BindingErrorKind::Configuration,
+            format!("Cannot represent {name} as a JVM string"),
+        )
+    })
+}
+
+fn permissions(set: &PermissionSet) -> Vec<String> {
+    set.filesystem()
+        .iter()
+        .flat_map(|file| [file.operation().as_str().to_owned(), file.path().to_owned()])
+        .chain(
+            set.network()
+                .iter()
+                .flat_map(|rule| ["network".to_owned(), rule.endpoint().to_owned()]),
+        )
+        .collect()
+}
+
+fn network(policy: &SandboxPolicy, route: &str) -> Vec<String> {
+    let net = policy.network();
+    let mut result = vec![
+        format!("{:?}", net.mode()),
+        format!("{:?}", net.domain_mode()),
+        route.to_owned(),
+        format!("{:?}", net.local_network_access()),
+    ];
+    result.extend(
+        net.domains()
+            .iter()
+            .flat_map(|rule| [rule.pattern().to_owned(), domain_access(rule.access())]),
+    );
+    result
+}
+
+fn domain_access(value: DomainAccess) -> String {
+    match value {
+        DomainAccess::Allow => "allow",
+        DomainAccess::Deny => "deny",
+    }
+    .into()
+}
+
+fn path_access(value: Access) -> String {
+    match value {
+        Access::Read => "read",
+        Access::ReadWrite => "read-write",
+        Access::Deny => "deny",
+    }
+    .into()
+}
+
+fn changes(request: &Request) -> Result<Vec<String>, BindingError> {
+    let mut values = Vec::new();
+    for change in request.changes() {
+        values.extend(match change {
+            PermissionChange::Path {
+                path,
+                before,
+                after,
+            } => [
+                "path".to_owned(),
+                native_text(path.as_os_str(), "permission path")?,
+                path_access(*before),
+                path_access(*after),
+            ],
+            PermissionChange::Domain {
+                domain,
+                before,
+                after,
+            } => [
+                "domain".to_owned(),
+                domain.clone(),
+                domain_access(*before),
+                domain_access(*after),
+            ],
+            PermissionChange::Offline => [
+                "offline".to_owned(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+        });
+    }
+    Ok(values)
+}
+
+pub(super) fn fields(request: &Request, index: i32) -> Result<Vec<String>, BindingError> {
+    Ok(match index {
+        5 => request
+            .scopes()
+            .iter()
+            .map(|s| s.as_str().to_owned())
+            .collect(),
+        6 => vec![
+            if request.is_session() {
+                "future-commands"
+            } else {
+                "command"
+            }
+            .into(),
+        ],
+        7 => permissions(request.additional()),
+        8 => permissions(request.revoked()),
+        9 => permissions(&request.current_permissions().map_err(runtime_error)?),
+        10 => network(request.current(), request.current_route().as_str()),
+        11 => permissions(&request.proposed_permissions().map_err(runtime_error)?),
+        12 => network(request.proposed(), request.proposed_route().as_str()),
+        13 => changes(request)?,
+        14 => request
+            .command()
+            .map_err(runtime_error)?
+            .command()
+            .working_directory()
+            .map(|path| native_text(path.as_os_str(), "working directory"))
+            .transpose()?
+            .into_iter()
+            .collect(),
+        15 => {
+            let command = request.command().map_err(runtime_error)?.command();
+            let io = command.stdio();
+            let mut result = vec![
+                format!("{:?}", io.stdin()),
+                format!("{:?}", io.stdout()),
+                format!("{:?}", io.stderr()),
+            ];
+            match command.timeout_policy() {
+                TimeoutPolicy::BackendDefault => result.push("backend-default".into()),
+                TimeoutPolicy::Disabled => result.push("disabled".into()),
+                TimeoutPolicy::Limit(duration) => {
+                    let ms = i64::try_from(duration.as_millis())
+                        .map_err(|_| runtime_error(RunError::InvalidTimeout))?;
+                    result.extend(["limit".into(), ms.to_string()]);
+                }
+            }
+            result
+        }
+        _ => return Err(runtime_error(RunError::ScopeMismatch)),
+    })
+}

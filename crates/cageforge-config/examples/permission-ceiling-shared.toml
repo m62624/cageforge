@@ -1,0 +1,52 @@
+default_profile = "reader"
+
+[ceilings.owner.filesystem]
+system = "standard"
+paths = [
+  { path = "app", access = "read-write" },
+  { path = "app/private", access = "deny" },
+]
+
+[ceilings.review.filesystem]
+system = "standard"
+paths = [{ path = "app", access = "read" }]
+
+[profiles.reader]
+ceiling = "owner"
+description = "Read project files."
+
+[profiles.reader.filesystem]
+paths = [{ path = "app", access = "read" }]
+
+[profiles.writer]
+inherits = ["reader"]
+description = "Write project files outside the private directory."
+
+[profiles.writer.filesystem]
+paths = [{ path = "app", access = "read-write" }]
+
+# Allow offline writes with Unix sockets disabled.
+[profiles.writer.platforms.windows]
+backend = "acl"
+
+[profiles.review]
+inherits = ["writer"]
+ceiling = "review"
+description = "Review the project with a second read-only limit."
+
+[profiles.reader.command]
+program = "/usr/bin/grep"
+args = ["error", "job.log"]
+working_directory = "app"
+
+[profiles.reader.platforms.windows.command]
+program = 'C:\Windows\System32\findstr.exe'
+
+[profiles.reader.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[ceilings.owner.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[ceilings.review.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
@@ -73,6 +74,32 @@ class JavaApiTest {
         RuntimeContext context = new RuntimeContext(runtimeDirectory, minimalDirectory);
         assertEquals(runtimeDirectory, context.getCurrentDirectory());
         assertEquals(minimalDirectory, context.getMinimalPath());
+    }
+
+    @Test
+    void javaCanConfigureCommandsAndReviewTypedChanges() {
+        Function<Session, Command> command = Session::command;
+        BiFunction<OneShot, List<String>, Command> standalone = OneShot::command;
+        Function<Command, Output> capture = Command::output;
+        Function<Command, ProcessResult> wait = Command::status;
+        Function<Command, SandboxProcess> launch = Command::spawn;
+        Function<Command, RequestBuilder<LaunchRequest>> review = c -> c.currentDir(Path.of("app"))
+                .env("VALUE", "").envRemove("LOG").stdin(StdioMode.NULL)
+                .stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
+                .timeout(Duration.ofSeconds(1)).request().net("example.org:443", DomainAccess.DENY);
+        Function<SessionRequest, List<PermissionChange>> changes = SessionRequest::getChanges;
+        Function<SessionRequest, PermissionSet> removed = SessionRequest::getRevoked;
+        Function<LaunchRequest, PolicyReview> current = LaunchRequest::getCurrent;
+        Function<LaunchRequest, PolicyReview> proposed = LaunchRequest::getProposed;
+        Function<LaunchRequest, List<PermissionScope>> scopes = LaunchRequest::getScopes;
+        Function<PolicyCeiling, Cageforge> external =
+                limits -> Cageforge.fromTomlFile(Path.of("config.toml"), "agent", new RuntimeContext(), limits);
+        for (Object item : List.of(command, standalone, capture, wait, launch, review, changes, removed,
+                current, proposed, scopes, external)) assertNotNull(item);
+        assertThrows(CageforgeConfigurationException.class, () ->
+                Cageforge.builder().approval(PermissionMode.ON_DEMAND, Duration.ofNanos(1)));
+        assertThrows(NoSuchMethodException.class, () -> RequestBuilder.class.getMethod("net", String.class));
+        assertThrows(NoSuchMethodException.class, () -> Command.class.getMethod("build"));
     }
 
     @Test

@@ -12,6 +12,14 @@ HOSTS = {
     "windows": ("Windows", "windows-2025"),
 }
 
+# The required native engine comes from the assigned machine. In particular,
+# the server runner tests ACL while an MXC host must report both engines.
+BINDING_MACHINES = {
+    "ubuntu-24.04": ("x86_64-unknown-linux-gnu", "linux"),
+    "macos-latest": ("aarch64-apple-darwin", "macos"),
+    "windows-2025": ("x86_64-pc-windows-msvc", "acl"),
+}
+
 
 def hosts(systems, consumers):
     return [{"target": name, "runner": runner, "share": key in consumers}
@@ -19,7 +27,7 @@ def hosts(systems, consumers):
 
 
 def bindings(systems):
-    return [{"target": name, "runner": runner,
+    return [{"target": name, "runner": runner, "backend": BINDING_MACHINES[runner][1],
              "feature_args": "--features linux-bundled-bubblewrap" if key == "linux" else ""}
             for key, (name, runner) in HOSTS.items() if key in systems]
 

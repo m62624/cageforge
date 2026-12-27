@@ -9,11 +9,16 @@ open class CageforgeException
         message: String,
         cause: Throwable? = null,
     ) : RuntimeException(message, cause) {
+        /** Classified failure, stage, OS facts and nested causes when the native owner supplies them. */
+        var diagnostic: Diagnostic? = null
+            private set
+
         /** Complete versioned JSON report when the native operation supplies one. */
         var diagnosticJson: String? = null
             private set
 
         /** Supplies a packaged report when JNI is not yet available. */
+        @JvmSynthetic
         internal fun attachDiagnosticJson(report: String?): CageforgeException {
             diagnosticJson = report
             return this

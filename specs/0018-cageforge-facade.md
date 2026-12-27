@@ -74,6 +74,24 @@ the original policy and ceiling. Use `plan.request().build()?` for a fresh
 acquire rights from a later session change. Only the trusted host can
 approve a command. Review the final executable and arguments.
 
+## Configure one command
+
+Use the same command builder in a session and in a one-shot launch.
+Use `command(program)` for an explicit executable. Use `template_command()`
+to keep the profile program and arguments. The Python and JVM equivalents
+are `command(argv)` and `command()`.
+A command inherits its template. Override only the fields you need with
+`current_dir`, `env`, `env_remove`, `stdin`, `stdout`, `stderr` and `timeout`.
+The last command override for a variable wins. A new command starts from
+the template again. The owner can prohibit a variable. A file grant cannot
+change the environment. Set a positive limit in whole milliseconds, or use
+`timeout_policy` for the backend default or an explicit disabled timeout.
+
+Use `spawn` to manage individual pipes. For `output` use null input and
+two output pipes. For `status` use inherited or null streams. Reject
+incompatible explicit streams before starting the child. Review the final
+streams before approving a command. An approved `run` requires capture.
+
 ## Session lifetime
 
 Use `is_idle()` for a snapshot or `wait_idle(timeout)` to wait for idle.
@@ -84,8 +102,8 @@ an empty PID list or a missing trace event.
 
 Use `close(timeout)` to stop admission and drain accepted commands.
 A timeout keeps admission closed. Retry close or use `shutdown()` to
-terminate the remaining trees. Keep old resources until pending launches
-and native cleanup finish. Do not hold the registry lock during I/O or waits.
+terminate the remaining trees. Keep old resources until pending launches, policy updates
+and native cleanup finish. Report idle only after these operations finish. Do not hold the registry lock during I/O or waits.
 The session owns private temporary files. Project files and builds remain.
 
 `SandboxBuilder::build_with` accepts native helper settings from a trusted
@@ -145,8 +163,20 @@ and Standard.
 - Only on-demand modes permit [additional access](0025-dynamic-permission-escalation.md).
   Approve a single launch or the future commands of one session.
 
-See the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs). For a
-separate host ceiling use the [composition API](0010-policy-composition.md) directly.
+See the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs). Pass a separate maximum with
+`with_ceiling(&limits)` or `Sandbox::builder().ceiling(&limits)`. A profile
+can only reduce this maximum. For an existing [composition](0010-policy-composition.md),
+use `Sandbox::builder().composition(input, &context)`. Do not redefine
+policy fields on this builder.
+
+File profiles use the parent directory of the selected file. For relative
+rules in a string, supply the host base. Resolve a separate owner document
+against its own base. Select a different child directory without changing
+any of these roots. Keep all host, inherited and profile limits. Check their
+intersection when loading a profile, reviewing a change and admitting a
+command. An absent limit grants nothing. Use the requested environment as
+the input to each check. A filesystem decision cannot enable inheritance
+or restore a removed variable.
 
 ## Execution
 

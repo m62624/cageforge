@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Use real squash and two-parent commits. Only GitHub's API is simulated."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -50,8 +51,9 @@ class Reuse(unittest.TestCase):
                         run_attempt=1, updated_at="2026-01-01T10:00:00Z", pull_requests=[],
                         status="completed", conclusion="success")
         self.step = dict(name=f"Verify selected jobs (7@{self.tested})", conclusion="success")
+        self.evidence = dict(name="Verify API evidence", conclusion="success")
         self.jobs = [dict(name="classify changes", conclusion="success"),
-                     dict(name="CI passed", conclusion="success", steps=[self.step])]
+                     dict(name="CI passed", conclusion="success", steps=[self.step, self.evidence])]
         self.merge = dict(sha=self.tested, parents=[{"sha": self.base}, {"sha": self.head}],
                           tree={"sha": tree})
         self.source = dict(sha=self.head, tree={"sha": tree})
@@ -106,14 +108,65 @@ class Reuse(unittest.TestCase):
         self.env["BASE_SHA"] = prior
         self.full()
 
+    def test_reuse_needs_one_successful_evidence_gate_for_the_same_attempt(self):
+        for outcome in ("skipped", "cancelled", "abandoned", "failure", None):
+            with self.subTest(outcome=outcome), patch.dict(self.evidence, {"conclusion": outcome}):
+                self.full()
+        for steps in ([self.step], [self.step, self.evidence, self.evidence]):
+            with patch.dict(self.jobs[-1], {"steps": steps}):
+                self.full()
+
     def test_ci_changes_always_run_locally_selected_checks(self):
-        for path in ["ci/routing/reuse.py", ".github/workflows/ci.yml"]:
+        for path in ["ci/routing/reuse.py", "ci/api/manifest.json", "ci/bindings/check-jvm-api.py",
+                     ".github/workflows/ci.yml"]:
             with patch.object(changes, "changed_paths", return_value={path}):
                 self.full()
         self.api.assert_not_called()
 
 
 class Gate(unittest.TestCase):
+    @staticmethod
+    def completed(plan):
+        outputs = plan.outputs()
+        needs = {key: {"result": "success"} for key in outputs["required"]}
+        needs["changes"]["outputs"] = {
+            key: value if isinstance(value, str) else json.dumps(value) for key, value in outputs.items()
+        }
+        return needs
+
+    def test_complete_matrices_and_metadata_routes_pass(self):
+        for path in ("README.md", "AGENTS.md", "crates/cageforge-linux/src/lib.rs",
+                     "crates/bindings/cageforge-python/README.md", "crates/cageforge-cli/src/lib.rs"):
+            with self.subTest(path=path):
+                needs = self.completed(changes.pull_request({path}))
+                gate.check_jobs(list(needs), needs)
+
+    def test_matrix_success_cannot_hide_a_missing_interpreter_helper_or_target(self):
+        needs = self.completed(changes.pull_request({"ci/api/manifest.json"}))
+        outputs = needs["changes"]["outputs"]
+        for key in ("java_matrix", "python_matrix", "common_matrix", "cli_matrix"):
+            matrix = json.loads(outputs[key])
+            if key == "common_matrix":
+                matrix["include"][0]["share"] = False
+            else:
+                matrix["include"].pop()
+            with self.subTest(key=key), patch.dict(outputs, {key: json.dumps(matrix)}):
+                with self.assertRaisesRegex(ValueError, "matrix|helper"):
+                    gate.check_jobs(list(needs), needs)
+        for digest in ("", "0" * 64):
+            with patch.dict(outputs, {"matrix_digest": digest}), self.assertRaisesRegex(ValueError, "matrix"):
+                gate.check_jobs(list(needs), needs)
+        for key in ("java_binding", "windows_sandbox", "common_components"):
+            with patch.dict(outputs, {key: "false"}), self.assertRaises(ValueError):
+                gate.check_jobs(list(needs), needs)
+
+    def test_complete_matrix_requires_vm_and_native_prerequisites(self):
+        needs = self.completed(changes.pull_request({"README.md"}))
+        for job in ("python-linux-qemu", "java-linux-qemu", *changes.WINDOWS_PSEC):
+            selected = {k: v for k, v in needs.items() if k != job}
+            with self.subTest(job=job), self.assertRaisesRegex(ValueError, job):
+                gate.check_jobs(list(selected), selected)
+
     def test_psec_jobs_are_required_together_only_for_windows(self):
         plan = changes.select({"EVENT_NAME": "workflow_dispatch", "MANUAL_SANDBOX": "windows"})
         required = plan.outputs()["required"]
@@ -127,7 +180,7 @@ class Gate(unittest.TestCase):
                 with self.subTest(job=job, status=status), self.assertRaisesRegex(ValueError, job):
                     gate.verify(required, {**results, job: status})
 
-        docs = changes.pull_request({"README.md"}).outputs()
+        docs = changes.pull_request({"AGENTS.md"}).outputs()
         gate.verify(docs["required"], {"changes": "success", **dict.fromkeys(changes.WINDOWS_PSEC, "skipped")})
 
     def test_runner_loss_and_skipped_dependents_are_reported_separately(self):
@@ -161,7 +214,8 @@ class Gate(unittest.TestCase):
 
     def test_package_workflow_requires_both_installer_and_consumer_checks(self):
         outputs = {"windows": "success", "consumer": "success"}
-        needs = {"changes": {"result": "success"}, "cli-packages": {"result": "success", "outputs": outputs}}
+        needs = self.completed(changes.pull_request({"crates/cageforge-cli/Cargo.toml"}))
+        needs["cli-packages"]["outputs"] = outputs
         gate.check_jobs(list(needs), needs)
         for suite in outputs:
             with patch.dict(outputs, {suite: "skipped"}), self.assertRaises(ValueError):

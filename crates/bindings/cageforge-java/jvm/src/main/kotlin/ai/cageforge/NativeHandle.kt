@@ -7,11 +7,20 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /** Owns one native handle without holding a JVM lock during native work. */
-internal class NativeHandle(
+internal class NativeHandle private constructor(
     initial: Long,
     private val closeNative: (Long) -> Unit,
     private val closedError: () -> CageforgeException,
 ) : AutoCloseable {
+    internal companion object {
+        @JvmSynthetic
+        operator fun invoke(
+            initial: Long,
+            closeNative: (Long) -> Unit,
+            closedError: () -> CageforgeException,
+        ): NativeHandle = NativeHandle(initial, closeNative, closedError)
+    }
+
     private val lifecycleLock = ReentrantLock()
     private val noActiveOperations: Condition = lifecycleLock.newCondition()
     private var handle = initial
@@ -22,6 +31,7 @@ internal class NativeHandle(
         require(initial != 0L) { "native handle must not be zero" }
     }
 
+    @JvmSynthetic
     fun <T> use(block: (Long) -> T): T {
         val value =
             lifecycleLock.withLock {

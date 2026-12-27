@@ -124,6 +124,10 @@ fn permission_inheritance_example_merges_approval_fields_before_platform_overlay
         .expect("Linux approval profile");
     assert_eq!(linux.approval().mode(), PermissionMode::Preflight);
     assert_eq!(linux.approval().timeout_ms(), 3000);
+    assert_eq!(
+        linux.approval().on_timeout(),
+        cageforge_config::ApprovalTimeoutAction::Deny
+    );
     assert_eq!(linux.approval().persistence(), ApprovalPersistence::Session);
 
     let windows = config
@@ -383,4 +387,45 @@ backend = "auto"
         );
     }
     assert!(Config::from_toml(&source.replace("mxc", "unknown")).is_err());
+}
+
+#[test]
+fn platform_file_command_network_and_local_ipc_are_selected_together() {
+    use cageforge_config::{Access, DomainAccess, NetworkMode};
+
+    let profiles = Config::from_toml(
+        r#"
+        default_profile = "read"
+        [profiles.read]
+        command.program = "portable"
+        local_ipc.unix_sockets = ["/run/cageforge-demo.sock"]
+        [profiles.read.platforms.linux]
+        filesystem.paths = [{path = "logs", access = "read"}]
+        command.program = "native"
+        network.mode = "enabled"
+    "#,
+    )
+    .unwrap();
+    let common = profiles.resolve_default().unwrap();
+    let linux = profiles
+        .resolve_default_for_platform(PlatformId::Linux)
+        .unwrap();
+    assert_eq!(common.command().unwrap().command().program(), "portable");
+    assert_eq!(linux.command().unwrap().command().program(), "native");
+    assert_eq!(common.policy().filesystem().entries().len(), 1);
+    assert_eq!(
+        linux.policy().filesystem().entries()[1].access(),
+        Access::Read
+    );
+    assert_eq!(common.policy().network().mode(), NetworkMode::Disabled);
+    assert_eq!(linux.policy().network().mode(), NetworkMode::Enabled);
+    for policy in [common.policy().network(), linux.policy().network()] {
+        assert_eq!(policy.local_ipc().len(), 1);
+        let rule = &policy.local_ipc()[0];
+        assert_eq!(rule.access(), DomainAccess::Allow);
+        assert_eq!(
+            rule.endpoint().unix_path(),
+            Some(std::path::Path::new("/run/cageforge-demo.sock"))
+        );
+    }
 }

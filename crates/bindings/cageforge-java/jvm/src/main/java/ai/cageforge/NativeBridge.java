@@ -5,12 +5,47 @@ package ai.cageforge;
 final class NativeBridge {
     private NativeBridge() {}
 
+    record Options(String[] argv, String cwd, String[] names, String[] values,
+                   String stdin, String stdout, String stderr, String timeoutMode, long timeoutMillis) {}
+
+    static native long nativeManageHelpers(
+            String operation, String directory, String source, boolean replace, byte[] manifest, String manifestFile);
+
+    static native String[] nativeHelperInfo(long helpers);
+
+    static native byte[] nativeHelperManifest(long helpers);
+
+    static native void nativeVerifyHelpers(long helpers);
+
+    static native String nativeReleaseUrl();
+
+    static native byte[] nativeReleaseManifest();
+
+    static native boolean nativeHasEmbedded();
+
+    static native void nativeValidateHelpers(long helpers);
+
+    static native byte[] nativeVerifiedHelperBytes(long helpers, String name);
+
+    static native void nativeCheckHelperDigest(long helpers, String name, String digest);
+
+    static native void nativeCloseHelpers(long helpers);
+
+    static native long nativeReadCeiling(String source, boolean file, String name, String base);
+
+    static native long nativeBuildCeiling(
+            String[] paths, String[] domains, boolean offline,
+            String system, String[] custom, String temp,
+            boolean pipes, boolean sockets, String base);
+
+    static native String nativeExplain(long runtime);
+
     static native long nativeCreate(
-            String toml,
+            String source, boolean file,
             String profile,
             String currentDirectory,
             String nativeDirectory,
-            String minimalDirectory);
+            String minimalDirectory, long ceiling, long helpers);
 
     static native String nativeTemplateToml(String name);
 
@@ -18,7 +53,8 @@ final class NativeBridge {
 
     static native String nativeConfigToml(
             String[] paths, String[] accesses, String system, String[] systemPaths,
-            String temp, String description, String backend, boolean osPipes, boolean osSockets);
+            String temp, String description, String backend, boolean osPipes, boolean osSockets,
+            String[] domains, boolean offline, String approval, long timeoutMillis, String persistence);
 
     static native String[] nativeProfileNames(String toml);
 
@@ -26,7 +62,7 @@ final class NativeBridge {
             String toml,
             String profile,
             String currentDirectory,
-            String minimalDirectory);
+            String minimalDirectory, long ceiling);
 
     static native long nativePermissionRequest(
             String toml,
@@ -61,11 +97,17 @@ final class NativeBridge {
     static native long nativeApprovePermissionRequest(long request, String scope);
 
     static native long nativeAccessRequest(
-            long runtime, String[] argv, String[] filesystem, String[] network, String reason);
+            long runtime, Options command, String[] filesystem, String[] network, boolean offline, String reason);
+
+    static native void nativeCheckRequest(long request);
 
     static native String[] nativeAccessFields(long request, int field);
 
     static native boolean nativeCanRemember(long request);
+
+    static native long nativeLaunchExpiry(long grant);
+
+    static native boolean nativeGrantValidAt(long grant, long timestamp);
 
     static native String nativeLaunchScope(long grant);
 
@@ -75,11 +117,11 @@ final class NativeBridge {
 
     static native long nativeApproveAccess(long request, String scope);
 
-    static native void nativeExtend(long runtime, long grant);
+    static native void nativeApply(long runtime, long grant);
 
     static native long nativeSpawn(long request, long grant, String log);
 
-    static native Output nativeRun(long request, long grant);
+    static native Output nativeRun(long request, long grant, String log);
 
     static native boolean nativeSessionIdle(long runtime, long timeoutMillis);
 
@@ -119,7 +161,13 @@ final class NativeBridge {
 
     static native void nativeShutdownSession(long runtime);
 
-    static native long nativeLaunch(long runtime, String[] argv, String diagnosticLog);
+    static native void nativeCheckCommand(long runtime, Options command);
+
+    static native long nativeLaunch(long runtime, Options command, String diagnosticLog);
+
+    static native Output nativeOutput(long runtime, Options command, String diagnosticLog);
+
+    static native ProcessResult nativeStatus(long runtime, Options command, String diagnosticLog);
 
     static native void nativeClosedProcessError();
 
@@ -133,9 +181,9 @@ final class NativeBridge {
 
     static native boolean nativeHasStderr(long process);
 
-    static native int nativeTryWait(long process);
+    static native ProcessResult nativeTryWait(long process);
 
-    static native int nativeWait(long process);
+    static native ProcessResult nativeWait(long process);
 
     static native void nativeKill(long process);
 

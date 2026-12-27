@@ -9,18 +9,23 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = std::env::args_os()
         .nth(1)
         .ok_or("supply the path to log.toml")?;
-    let sandbox = Cageforge::from_file(path)?.default_profile()?;
+    let document = Cageforge::from_file(path)?;
+    for (name, description) in document.config().profile_descriptions(None) {
+        println!("{name}  {}", description.unwrap_or_default());
+    }
+    let sandbox = match std::env::args().nth(2) {
+        Some(name) => document.profile(&name)?,
+        None => document.default_profile()?,
+    };
     let plan = sandbox.one_shot().plan(Vec::new())?;
     let program = plan.command().command();
     println!("Search program {:?}", program.program());
-    println!("Network {:?}", plan.policy().network().mode());
+    println!("Network {:?}", plan.network_route());
+    // Inspect the actual limits after owner and profile policies intersect.
+    println!("{}", plan.explain()?);
     for root in plan.context().workspace_roots() {
         println!("Path base {}", root.display());
     }
 
-    let launch = plan.into_authorized()?;
-    for capability in launch.request().required_capabilities().iter() {
-        println!("Requires {capability:?}");
-    }
     Ok(())
 }

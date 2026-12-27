@@ -21,6 +21,9 @@ from uuid import uuid4
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 
+import readme_examples
+from config_evidence import preview, record, save
+
 ROOT = Path(__file__).resolve().parents[2]
 OS = {"linux": "linux", "win32": "windows", "darwin": "macos"}[sys.platform]
 
@@ -127,7 +130,13 @@ def toolchain(root):
 def profile(root, work, address, cert):
     git, cargo, rustc, helpers, reads = toolchain(root)
     template = (ROOT / "crates/cageforge-config/examples/build.toml").read_text(encoding="utf-8")
-    # Substitute only the public origins. The shipped filesystem, network and
+    if work != root / "work":
+        # Windows requires an independent build directory at the volume root.
+        for key in ("path", "working_directory"):
+            original = f'{key} = "work"'
+            assert original in template
+            template = template.replace(original, f"{key} = {json.dumps(str(work))}")
+    # Substitute the public origins. The shipped filesystem, network and
     # platform policies stay in force. Host installation paths are site inputs.
     start = template.index("domains = [")
     end = template.index("]", start)
@@ -209,6 +218,7 @@ def main(cli):
         with host.open(f"https://{bad}/repo.git/HEAD", timeout=5) as response:
             assert response.status == 200
         bad_log.clear()
+        documentation = readme_examples.https(cli, work, good, cert, good_log) if OS == "linux" else []
         # Compare file contents independently of Git attributes and core.autocrlf.
         hash_file = (git, "hash-object", "--no-filters")
         private_hash = run(*hash_file, personal, cwd=work)
@@ -221,6 +231,7 @@ def main(cli):
             return result
 
         url = f"https://{good}/repo.git"
+        review = preview(cli, work, config, [git, "clone", "--template=", url, "checkout"])
         sandbox(git, "clone", "--template=", url, "checkout")
         assert run("git", "--git-dir", work / "checkout/.git", "rev-parse", "HEAD") == head
         assert "/repo.git/info/refs" in good_log
@@ -236,6 +247,9 @@ def main(cli):
         assert observed == expected, f"certificate blob: expected {expected!r}, got {observed!r}"
         denied = sandbox(*hash_file, personal, expected=128)
         assert personal.name in denied.stderr and private_hash not in denied.stdout, denied.stderr
+    results = []
+    record(results, "build.toml", None, review)
+    save(cli, "build", results, documentation)
     print(f"{OS}: HTTPS clone, cold Cargo build, denied origin and denied personal file passed in {monotonic()-start:.1f}s")
 
 

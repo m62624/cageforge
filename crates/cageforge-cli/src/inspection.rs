@@ -3,6 +3,8 @@
 //! Read-only CLI operations. Preparation never spawns the requested program,
 //! opens a permission store or asks for approval.
 
+mod ceilings;
+
 #[cfg(target_os = "linux")]
 mod host {
     use super::{CliError, MessageStyle, native_config, probe_program};
@@ -452,7 +454,7 @@ pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
         builder = builder.windows_backend(mode);
     }
     for domain in &args.net {
-        builder = builder.net(domain);
+        builder = builder.net(domain, cageforge::DomainAccess::Allow);
     }
     for value in &args.env {
         let (k, v) = value.split_once('=').ok_or(CliError::InvalidOptions)?;
@@ -545,7 +547,16 @@ pub(crate) fn explain(
         cageforge::WindowsBackend::select_mode(plan.windows_backend())?,
         plan.windows_backend()
     )?;
+    if plan.ceiling_sources().next().is_some() {
+        writeln!(out, "Requested policy")?;
+    }
     describe(&mut out, plan, policy_only)?;
+    ceilings::describe(&mut out, plan)?;
+    writeln!(out, "Network route {:?}", plan.network_route())?;
+    writeln!(
+        out,
+        "Policy preview only. Native checks and approval still apply."
+    )?;
     if let Some(request) = request {
         describe_request(&mut out, request)?;
     }
@@ -559,6 +570,31 @@ pub(crate) fn describe_request(
     writeln!(out, "Approval required for this command.")?;
     if let Some(reason) = request.reason() {
         writeln!(out, "Reason        {reason}")?;
+    }
+    let before = request.current_route();
+    let after = request.proposed_route();
+    if before != after {
+        writeln!(out, "Route         {before:?} -> {after:?}")?;
+    }
+    for change in request.changes() {
+        use cageforge::PermissionChange;
+        match change {
+            PermissionChange::Path {
+                path,
+                before,
+                after,
+            } => {
+                writeln!(out, "Change        {before:?} -> {after:?} {path:?}")?;
+            }
+            PermissionChange::Domain {
+                domain,
+                before,
+                after,
+            } => {
+                writeln!(out, "Change        {before:?} -> {after:?} {domain:?}")?;
+            }
+            PermissionChange::Offline => {}
+        }
     }
     for cap in request.additional().filesystem() {
         let access = match cap.operation() {
@@ -637,7 +673,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         MessageStyle::Info.paint("Filesystem"),
         fs.mode()
     )?;
-    let mut displayed = Vec::new();
+    let mut displayed = std::collections::HashSet::new();
     for rule in fs.entries() {
         match rule.target() {
             FilesystemTarget::Scope(selector) => {
@@ -647,10 +683,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
                 }
                 for path in paths {
                     let path = cageforge::normalize_lexical_path(&path).into_owned();
-                    if !displayed
-                        .iter()
-                        .any(|other: &std::path::PathBuf| cageforge::paths_equal(other, &path))
-                    {
+                    if displayed.insert(cageforge::NativePathKey::new(&path)) {
                         let access = fs
                             .access_for_path(&path, context)
                             .map_err(io::Error::other)?;
@@ -664,7 +697,6 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
                             other => format!("{other:?}"),
                         };
                         writeln!(out, "  {access} {path:?}")?;
-                        displayed.push(path);
                     }
                 }
             }
@@ -684,10 +716,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     for path in context.executable_roots() {
         writeln!(out, "  Executable root {path:?}")?;
     }
-    writeln!(
-        out,
-        "Policy preview only. Native checks and approval still apply."
-    )
+    Ok(())
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -735,6 +764,12 @@ pub(crate) fn check(
         "{}: native preparation for {scope}. No workload started or permission granted.",
         MessageStyle::Success.paint("OK")
     )?;
+    if policy_only {
+        writeln!(
+            presentation.terminal_stdout(),
+            "Supply -- PROGRAM ARGS to check the final command."
+        )?;
+    }
     Ok(0)
 }
 

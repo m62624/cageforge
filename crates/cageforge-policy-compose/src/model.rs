@@ -17,12 +17,12 @@ use cageforge_policy::{
     PathResolutionContext, SandboxPolicy, UnixSocketMode,
 };
 
-use crate::CompositionError;
 use crate::context::EffectivePathContext;
 use crate::environment::EffectiveEnvironment;
 use crate::filesystem::EffectiveFilesystemPolicy;
 use crate::lowering::EffectiveNetworkLowering;
 use crate::ownership::ExternalOwner;
+use crate::{CompositionError, PolicyCeiling};
 
 /// Inputs to a pure policy composition operation.
 #[derive(Debug, Clone)]
@@ -42,28 +42,18 @@ pub struct EffectiveSandbox {
     environment: EffectiveEnvironment,
     workspace_roots: Option<Vec<PathBuf>>,
     workspace_root_limit: Option<Vec<PathBuf>>,
+    private_temp_allowed: bool,
 }
 
-/// A neutral maximum policy supplied by the component that owns the outer
-/// safety boundary.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PolicyCeiling {
-    policy: SandboxPolicy,
-    environment: EnvironmentSpec,
-    workspace_roots: Option<Vec<PathBuf>>,
-    external_owner: Option<ExternalOwner>,
-}
-
-/// Network decisions constrained by both input policies.
+/// Network decisions constrained by all input policies.
 ///
 /// The component policies remain private. Use the decision methods and
 /// [`EffectiveNetworkRequirements`] for preflight, and [`Self::lowering`] for
-/// native lowering. The lowering view contains both sides as mandatory
+/// native lowering. The lowering view contains all layers as mandatory
 /// constraints rather than selecting one side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveNetworkPolicy {
-    requested: NetworkPolicy,
-    ceiling: NetworkPolicy,
+    pub(crate) layers: std::sync::Arc<[NetworkPolicy]>,
 }
 
 /// The network features a backend must be able to enforce for one effective
@@ -95,6 +85,31 @@ impl<'a> CompositionRequest<'a> {
         }
     }
 
+    /// The original requested policy, before applying any limits.
+    pub fn policy(&self) -> &'a SandboxPolicy {
+        self.requested_policy
+    }
+
+    /// The requested transformation, before owner filters.
+    pub fn environment(&self) -> &'a EnvironmentSpec {
+        self.requested_environment
+    }
+
+    /// Every mandatory owner limit retained with this request.
+    pub fn ceiling(&self) -> &'a PolicyCeiling {
+        self.ceiling
+    }
+
+    /// Requested workspace roots. An empty slice excludes every root.
+    pub fn workspace_roots(&self) -> Option<&[PathBuf]> {
+        self.requested_workspace_roots.as_deref()
+    }
+
+    /// External owner identity, when the caller supplied one.
+    pub fn external_owner(&self) -> Option<&ExternalOwner> {
+        self.external_owner.as_ref()
+    }
+
     /// Limits the request to the supplied, runtime-resolved workspace roots.
     pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
     where
@@ -119,6 +134,7 @@ impl EffectiveSandbox {
         environment: EffectiveEnvironment,
         workspace_roots: Option<Vec<PathBuf>>,
         workspace_root_limit: Option<Vec<PathBuf>>,
+        private_temp_allowed: bool,
     ) -> Self {
         Self {
             filesystem,
@@ -126,6 +142,17 @@ impl EffectiveSandbox {
             environment,
             workspace_roots,
             workspace_root_limit,
+            private_temp_allowed,
+        }
+    }
+
+    /// Apply an updated command environment under the same immutable owner
+    /// limits. The filesystem, network and bound path identity are unchanged.
+    #[must_use]
+    pub fn with_environment(&self, requested: &EnvironmentSpec) -> Self {
+        Self {
+            environment: self.environment.with_request(requested),
+            ..self.clone()
         }
     }
 
@@ -171,6 +198,9 @@ impl EffectiveSandbox {
         &self,
         base: &PathResolutionContext,
     ) -> Result<EffectivePathContext, CompositionError> {
+        if !self.private_temp_allowed && base.temp() == cageforge_policy::Temp::Private {
+            return Err(CompositionError::PrivateTempDenied);
+        }
         let mut context = PathResolutionContext::new().with_temp(base.temp());
         for path in base.root_paths() {
             context = context
@@ -220,65 +250,14 @@ impl EffectiveSandbox {
     }
 }
 
-impl PolicyCeiling {
-    /// Creates a ceiling with no workspace-root limit.
-    pub fn new(policy: SandboxPolicy, environment: EnvironmentSpec) -> Self {
-        Self {
-            policy,
-            environment,
-            workspace_roots: None,
-            external_owner: None,
-        }
-    }
-
-    /// Limits requested workspace roots to supplied runtime-resolved absolute scopes.
-    pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
-    where
-        I: IntoIterator<Item = P>,
-        P: Into<PathBuf>,
-    {
-        self.workspace_roots = Some(normalize_roots(roots)?);
-        Ok(self)
-    }
-
-    /// Removes the workspace-root limit explicitly.
-    pub fn without_workspace_root_limit(mut self) -> Self {
-        self.workspace_roots = None;
-        self
-    }
-
-    /// Associates an external-enforcement owner proof with this ceiling.
-    pub fn with_external_owner(mut self, owner: ExternalOwner) -> Self {
-        self.external_owner = Some(owner);
-        self
-    }
-
-    /// Returns the portable policy ceiling.
-    pub fn policy(&self) -> &SandboxPolicy {
-        &self.policy
-    }
-
-    /// Returns the environment restrictions in the ceiling.
-    pub fn environment(&self) -> &EnvironmentSpec {
-        &self.environment
-    }
-
-    /// Returns the configured workspace-root limit, if any.
-    pub fn workspace_roots(&self) -> Option<&[PathBuf]> {
-        self.workspace_roots.as_deref()
-    }
-
-    pub(crate) fn external_owner(&self) -> Option<&ExternalOwner> {
-        self.external_owner.as_ref()
-    }
-}
-
 impl EffectiveNetworkPolicy {
     /// OS-managed Windows pipes require consent in the request and its ceiling.
     pub fn windows_named_pipe_mode(&self) -> cageforge_policy::WindowsNamedPipeMode {
         use cageforge_policy::WindowsNamedPipeMode;
-        if self.requested.windows_named_pipe_mode() == WindowsNamedPipeMode::OsPolicy
-            && self.ceiling.windows_named_pipe_mode() == WindowsNamedPipeMode::OsPolicy
+        if self
+            .layers
+            .iter()
+            .all(|policy| policy.windows_named_pipe_mode() == WindowsNamedPipeMode::OsPolicy)
         {
             WindowsNamedPipeMode::OsPolicy
         } else {
@@ -286,34 +265,24 @@ impl EffectiveNetworkPolicy {
         }
     }
 
-    pub(crate) fn new(requested: NetworkPolicy, ceiling: NetworkPolicy) -> Self {
-        Self { requested, ceiling }
-    }
-
-    pub(crate) fn requested_policy(&self) -> &NetworkPolicy {
-        &self.requested
-    }
-
-    pub(crate) fn ceiling_policy(&self) -> &NetworkPolicy {
-        &self.ceiling
-    }
-
     /// Returns the aggregate network requirements for backend preflight.
     pub fn requirements(&self) -> EffectiveNetworkRequirements {
-        let mode = effective_network_mode(self.requested.mode(), self.ceiling.mode());
+        let policies = &self.layers;
+        let mode = policies
+            .iter()
+            .map(NetworkPolicy::mode)
+            .reduce(effective_network_mode)
+            .unwrap_or(NetworkMode::Disabled);
         let enabled = mode == NetworkMode::Enabled;
         let domain_rules = enabled
-            && [&self.requested, &self.ceiling].iter().any(|policy| {
+            && policies.iter().any(|policy| {
                 !policy.domains().is_empty() || policy.domain_mode() != DomainMode::Enabled
             });
         let local_address_restrictions = enabled
-            && [&self.requested, &self.ceiling]
+            && policies
                 .iter()
                 .any(|policy| policy.local_network_access() == LocalNetworkAccess::Deny);
-        let policies = [&self.requested, &self.ceiling];
-        let deny_all_sockets = policies
-            .iter()
-            .any(|policy| denies_all_unix_sockets(policy));
+        let deny_all_sockets = policies.iter().any(denies_all_unix_sockets);
         let local_ipc_isolation = enabled && deny_all_sockets;
         let local_ipc_rules = mode != NetworkMode::External
             && !deny_all_sockets
@@ -345,11 +314,11 @@ impl EffectiveNetworkPolicy {
     /// Returns every immutable network constraint needed by a native backend
     /// to lower this effective result.
     ///
-    /// The returned view contains both mandatory layers. A backend must
+    /// The returned view contains all mandatory layers. A backend must
     /// enforce their conjunction; the view is not a permission to select one
     /// layer and discard the other.
     pub fn lowering(&self) -> EffectiveNetworkLowering<'_> {
-        EffectiveNetworkLowering::new(&self.requested, &self.ceiling)
+        EffectiveNetworkLowering::new(&self.layers)
     }
 }
 

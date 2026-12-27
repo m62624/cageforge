@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Offline negative tests for the CLI's per-suite evidence validator."""
+import base64
+import copy
+import hashlib
+import json
+from pathlib import Path
+import runpy
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import config_evidence as evidence
+
+GATE = runpy.run_path(str(Path(__file__).with_name("check-evidence.py")))
+
+
+class EvidenceChecks(unittest.TestCase):
+    def report(self, group="offline"):
+        # Only validator tests use artificial results. They write no artifacts.
+        binary = Path(__file__)
+        inventory = list(evidence.inventory(group))
+        rows = []
+        for item in inventory:
+            backend = {"macos": "seatbelt", "linux": "linux", "windows": "acl"}[evidence.PLATFORM]
+            review = {"backend": backend, "selected": item["profile"], "mode": item["expected_route"],
+                      "check": "passed", "explain": "passed"}
+            if item["profile"] == "mxc-proxy":
+                review["backend"] = "mxc"
+            denial = None
+            if item["operation"].startswith("platform-targets-windows.toml#"):
+                review["check"] = "backend_unsupported_capability"
+                denial = {"code": review["check"], "stage": "prepare"}
+            name, profile = item["operation"].split("#")
+            evidence.record(rows, name, None if profile == "@default" else profile, review, denial)
+        report = {"build": evidence.build(binary), "inventory": inventory,
+                  "documentation": evidence.readme_examples.expected(evidence.PLATFORM, group),
+                  "results": rows, "suite": group}
+        evidence.validate(report, binary, group)
+        return report
+
+    def test_missing_profile_even_if_another_profile_ran_twice(self):
+        report = self.report()
+        results = report["results"]
+        index = next(i for i, row in enumerate(results) if row["operation"].endswith("#review"))
+        results[index] = results[0]
+        with self.assertRaisesRegex(ValueError, "permission-ceiling-shared.toml#review"):
+            evidence.validate(report, Path(__file__), "offline")
+
+    def test_empty_stale_substituted_and_skipped_results(self):
+        for field in ("revision", "binary", "architecture"):
+            report = self.report()
+            report["build"][field] = "wrong"
+            with self.assertRaisesRegex(ValueError, "Wrong build"):
+                evidence.validate(report, Path(__file__), "offline")
+        base = self.report()
+        for change in (lambda r: r["results"].clear(), lambda r: r["inventory"].pop(),
+                       lambda r: r["results"][0].update(outcome="skipped"),
+                       lambda r: r["results"][0].update(mode="Direct"),
+                       lambda r: r["results"][0].update(check="unavailable")):
+            report = copy.deepcopy(base)
+            change(report)
+            with self.assertRaises(ValueError):
+                evidence.validate(report, Path(__file__), "offline")
+
+    @patch.object(evidence, "PLATFORM", "windows")
+    def test_acl_cannot_claim_an_mxc_result(self):
+        report = self.report("network")
+        target = next(row for row in report["results"] if row["selected"] == "mxc-proxy")
+        target["backend"] = "acl"
+        with self.assertRaisesRegex(ValueError, "wrong backend"):
+            evidence.validate(report, Path(__file__), "network")
+
+    def test_cli_readme_orphaned_stale_and_missing_blocks(self):
+        examples = evidence.readme_examples
+        text = examples.README.read_text(encoding="utf-8")
+        for broken in [text + "\n```sh\ncageforge-cli new\n```\n", text.replace("mkdir out", "mkdir else")]:
+            with self.assertRaises(ValueError):
+                examples.discover(broken)
+        with patch.object(evidence, "PLATFORM", "linux"):
+            for field in ["source", "backend", "result"]:
+                report = self.report()
+                report["documentation"][0][field] = "invalid"
+                with self.assertRaisesRegex(ValueError, "CLI README"):
+                    evidence.validate(report, Path(__file__), "offline")
+
+    def test_field_coverage_requires_schema_examples_and_observed_behavior(self):
+        field = "RawGatewayConfig.dns_timeout_ms"
+        manifest = {"gateway_timeout": [field]}
+        checks = {field: {"example": "network-gateway.toml",
+                          "pointer": "/profiles/gateway-base/network/gateway/dns_timeout_ms",
+                          "parser": "rejected", "schema": "rejected"}}
+        structural = "schema_fields_have_a_valid_example_and_reject_a_mistyped_value"
+        passed = {structural, "gateway_timeout"}
+        self.assertEqual(evidence.field_coverage(manifest, checks, passed)[0]["id"], field)
+        for broken, observed in [({**checks, "RawGatewayConfig.new_field": {}}, passed),
+                                 (checks, {structural}), (checks, {"gateway_timeout"}),
+                                 ({field: {**checks[field], "parser": "ignored"}}, passed),
+                                 ({field: {**checks[field], "schema": "ignored"}}, passed),
+                                 ({field: {**checks[field], "pointer": "/wrong"}}, passed)]:
+            with self.assertRaises(ValueError):
+                evidence.field_coverage(manifest, broken, observed)
+
+    def test_os_readers_require_the_matching_shell_fixture(self):
+        with TemporaryDirectory() as directory:
+            crate = Path(directory)
+            for kind in ["linux", "macos"]:
+                text = (evidence.ROOT / f"crates/cageforge-{kind}/README.md").read_text(encoding="utf-8")
+                readme = crate / "README.md"
+                readme.write_text(text, encoding="utf-8")
+                self.assertTrue(list(GATE["RUST"]["rust_blocks"](crate, kind)))
+                for broken in [text.replace("private.txt", "missing.txt"), text + text]:
+                    readme.write_text(broken, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "unclassified sh"):
+                        list(GATE["RUST"]["rust_blocks"](crate, kind))
+
+    @patch.object(evidence, "PLATFORM", "windows")
+    def test_windows_readme_profiles_require_both_backends(self):
+        report = self.report("network")
+        rows = report["documentation"]
+        self.assertEqual({(row["id"], row["backend"]) for row in rows}, {
+            (scenario, backend) for scenario in ("windows-sort", "windows-proxy") for backend in ("acl", "mxc")
+        })
+        rows.pop()
+        with self.assertRaisesRegex(ValueError, "CLI README"):
+            evidence.validate(report, Path(__file__), "network")
+
+    def test_unclassified_or_orphaned_facade_snippets_fail(self):
+        docs = GATE["FACADE"]["facade_docs"]
+        published = (docs.CRATE / "README.md").read_text(encoding="utf-8")
+        for system in ["windows", "linux", "darwin"]:
+            samples = docs.readme(published, system)
+            self.assertIn("run_tool(", samples["command_options"]["code"])
+            self.assertIn("helpers", docs.discover(system))
+            self.assertEqual("proxy" in samples, system == "windows")
+            orphan = published + "\n### Unassigned\n\n```rust,ignore\nfn new_api() {}\n```\n"
+            with self.assertRaisesRegex(ValueError, "Unclassified"):
+                docs.readme(orphan, system)
+            broken = published.replace("```rust,no_run", "```text", 1)
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                docs.readme(broken, system)
+            rows = docs.expected(system, "b" * 64)
+            docs.validate(rows, system)
+            with self.assertRaisesRegex(ValueError, "inconsistent"):
+                docs.validate(rows[:-1], system)
+            rows[0]["source"] = "wrong"
+            with self.assertRaisesRegex(ValueError, "inconsistent"):
+                docs.validate(rows, system)
+
+    def test_native_windows_acceptance_requires_the_real_expected_backend(self):
+        target = GATE["TARGETS"]["windows"]
+        source = GATE["RUST"]
+        examples = {}
+        for kind in ["config", "windows"]:
+            examples.update(source["binaries"](evidence.ROOT / f"crates/cageforge-{kind}", kind))
+        results = []
+        for name, (program, backend, output, _) in source["scenarios"]("windows").items():
+            results.append({"id": name, "example": program, "backend": backend, "language": "rust",
+                            "target": target, "os": "windows", "result": "passed", "binary": "a" * 64,
+                            "source": hashlib.sha256(examples[program].encode()).hexdigest(),
+                            "expected": output, "actual": output})
+        report = {"target": target, "os": "windows", "revision": "test", "results": results}
+        GATE["verify_rust"](report, "windows", "test")
+        with self.assertRaisesRegex(ValueError, "wrong Rust target or revision"):
+            GATE["verify_rust"](report, "windows", "another")
+        mxc = next(row for row in results if row["id"] == "windows_launch_mxc")
+        mxc.update(backend="acl", actual="Acl exit 7", expected="Acl exit 7")
+        with self.assertRaisesRegex(ValueError, "windows_launch_mxc"):
+            GATE["verify_rust"](report, "windows", "test")
+        results.remove(mxc)
+        with self.assertRaisesRegex(ValueError, "windows_launch_mxc"):
+            GATE["verify_rust"](report, "windows", "test")
+
+    def test_vm_transport_rejects_stale_duplicate_missing_or_extra_records(self):
+        names = {"rust-facade.json", "rust-consumers-x86_64-unknown-linux-gnu.json",
+                 "cli-linux-x86_64-offline.json", "cli-linux-x86_64-network.json", "cli-linux-x86_64-build.json"}
+        source = {"revision": "test", "os": "linux"}
+        reports = {name: {"results": [1], "build": source, **source} for name in names}
+
+        def encode(payload):
+            return GATE["PREFIX"] + base64.b64encode(json.dumps(payload).encode()).decode() + "\n"
+
+        with TemporaryDirectory() as tmp:
+            log = Path(tmp) / "guest.log"
+            dest = Path(tmp) / "reports"
+            log.write_text(encode(reports), encoding="utf-8")
+            GATE["extract_guest"](log, dest, "test")
+            self.assertEqual({path.name for path in dest.iterdir()}, names)
+            with self.assertRaisesRegex(ValueError, "wrong source"):
+                GATE["extract_guest"](log, dest, "stale")
+            for payload in ["", encode(reports) * 2, encode({}), encode({**reports, "../unsafe": {}})]:
+                log.write_text(payload, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    GATE["extract_guest"](log, dest, "test")
+            self.assertFalse((Path(tmp) / "unsafe").exists())
+
+    def test_accepted_but_ignored_field_is_visible(self):
+        document = {"profiles": {"app": {"filesystem": {"temp": "private"}, "ceiling": "limit"}}}
+        preview = ('Source        TOML profile "app"\nTemp          Private\nNetwork       Disabled\n'
+                   'Approval      Disabled\nCeiling       "limit"\nNetwork route Offline\n')
+        evidence.verify_preview(preview, document, "app")
+        for field, before, after in [("filesystem.temp", "Private", "Disabled"),
+                                     ("missing owner limit", '"limit"', '"unused"')]:
+            with self.assertRaisesRegex(ValueError, field):
+                evidence.verify_preview(preview.replace(before, after), document, "app")
+
+
+if __name__ == "__main__":
+    unittest.main()

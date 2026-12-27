@@ -114,7 +114,7 @@ def test_preflight_identity_report_is_preserved() -> None:
 def test_template_export(name: str) -> None:
     source = Cageforge.template_toml(name)
     assert Cageforge.profile_description(source)
-    Cageforge.check_toml(source)
+    Cageforge.check_toml(source, context=RuntimeContext())
 
 
 def test_profile_description_selection() -> None:
@@ -165,10 +165,52 @@ def test_literal_paths_temp_and_read_only_system(tmp_path: Path) -> None:
     assert 'backend = "acl"' in source and 'temp = "private"' in source
     assert "tools #1" in source and "tools [2]" in source
     assert "lib, sdk" in source and "src/secrets" in source
-    Cageforge.check_toml(source)
+    Cageforge.check_toml(source, context=RuntimeContext())
     conflict = Cageforge.config_toml(
         system_paths=paths, paths=[(tmp_path,Access.READ_WRITE)]
     )
     with pytest.raises(CageforgeConfigurationError) as caught:
         Cageforge.check_toml(conflict)
     assert caught.value.code == "system_path_write"
+
+
+@pytest.mark.parametrize(
+    ("document", "profiles"),
+    [
+        ("permission-ceiling", ["agent"]),
+        ("permission-ceiling-shared", ["reader", "review", "writer"]),
+        ("network-deny", ["client"]),
+        ("command-options", ["search"]),
+        ("environment-limits", ["app"]),
+    ],
+)
+def test_shared_profiles_as_files_and_strings(
+    tmp_path: Path, document: str, profiles: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fixtures = Path(__file__).resolve().parents[4] / "crates/cageforge-config/examples"
+    project = tmp_path / "project with spaces"
+    project.mkdir()
+    for folder in ("app", "reports", "app/private", "private"):
+        (project / folder).mkdir()
+    profile = project / f"{document}.toml"
+    profile.write_bytes((fixtures / profile.name).read_bytes())
+    text = profile.read_text(encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert Cageforge.profile_names(text) == profiles
+    context = RuntimeContext(project)
+    for name in [None, *profiles]:
+        Cageforge.check_toml(text, name, context)
+        Cageforge.check_toml_file(profile, name)
+        Cageforge.check_toml_file(profile.relative_to(tmp_path), name, context)
+    assert Cageforge.profile_description(text) == Cageforge.profile_description(text, profiles[0])
+    if document == "permission-ceiling-shared":
+        for name, expected in [("reader", "read"), ("review", "read"), ("writer", "write")]:
+            request = Cageforge.permission_request(text, name, context)
+            rights = {(operation, Path(path)) for operation, path in request.filesystem()}
+            assert (expected, project / "app") in rights
+            assert ("deny", project / "app/private") in rights
+            if expected == "read":
+                assert ("write", project / "app") not in rights
+    with pytest.raises(CageforgeConfigurationError) as unknown:
+        Cageforge.check_toml_file(profile, "missing")
+    assert unknown.value.config_path == str(profile)

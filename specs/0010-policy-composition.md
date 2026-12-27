@@ -5,45 +5,69 @@ profile. For example, a workspace requested for writing can remain
 read-only under the host policy. Pass the resulting `EffectiveSandbox`
 to the backend.
 
-- Apply both layers to every decision. A request cannot expand its ceiling.
+- Apply all layers to every decision. A request cannot expand its ceiling.
 - Require matching ownership for external constraints.
 - Expose immutable lowering views. Preserve constraints that cannot be flattened.
 
 | File or module | Responsibility |
 | --- | --- |
+| [`cageforge-policy-compose/ceiling.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/ceiling.rs) | Immutable owner limits and source metadata |
 | [`cageforge-policy-compose/compose.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/compose.rs) | Intersection and validation |
 | [`cageforge-policy-compose/context.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/context.rs) | Runtime roots |
 | [`cageforge-policy-compose/environment.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/environment.rs) | Environment narrowing |
 | [`cageforge-policy-compose/lowering.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/lowering.rs) | Backend views |
 | [`cageforge-policy-compose/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/error.rs) | Composition failures |
 
+## Independent ceilings
+
+Use `PolicyCeiling::builder` for a small owner policy. A path list also
+allows read access to the standard runtime by default. Only the requested
+system set can become visible. Resolve built-in sets with the host's
+trusted runtime paths through `resolve_system`. The owner and the profile
+need independent runtime paths. A custom system list supplies absolute
+read-only paths. Resolve relative owner paths once, before intersection.
+
+Use `PolicyCeiling::from_limits` for independently selected filesystem,
+network and environment constraints. An omitted area leaves the request
+unchanged. An explicit restriction applies even if its permitted list is
+empty. This constructor rejects empty definitions and environment
+assignments.
+
+Use `PolicyCeiling::intersect` to retain another mandatory source, or
+`PolicyCeiling::intersection` for a collection. Selection order and
+identical names across documents never remove a source.
+`PolicyCeiling::sources` reports each declaration's name and base when
+available and the areas it limits. The metadata is descriptive. Decisions
+use the bound policies.
+
 ## Composition contract
 
-`compose(CompositionRequest)` validates both policies and returns an
+`compose(CompositionRequest)` validates all policies and returns an
 `EffectiveSandbox`. The result retains the requested and ceiling policies as
 private components and exposes combined decision and requirement accessors
-plus immutable lowering views. Evaluate both layers independently.
+plus immutable lowering views. Evaluate all layers independently.
 A restricted policy with no entries denies all access. Concatenating its
 rules with another list could grant access by mistake.
 
-- Filesystem decisions are evaluated against both policies. `Deny` is stronger
+- Filesystem decisions are evaluated against all policies. `Deny` is stronger
   than `Read`, and `Read` is stronger than `Write`.
 - Network decisions are evaluated independently. A domain or Unix socket is
-  allowed only when both policies allow it.
+  allowed only when all policies allow it.
 - Resolved domain decisions are evaluated independently with the same complete
-  address set on both sides through the typed
+  address set on all sides through the typed
   `EffectiveNetworkPolicy::authorize_connection` flow. The composer
   performs no DNS lookup; an empty target snapshot represents failed
   resolution and the default local-network denial remains monotonic.
-- `External` ownership is accepted only when both sides use external
-  enforcement and the request and ceiling carry the same opaque
+- For a given boundary, `External` ownership requires the request and
+  every layer to delegate enforcement and carry the same opaque
   `ExternalOwner` token. A local/external mismatch, missing owner proof, or
   unrelated owner is a typed composition error rather than a silent allow or
   deny conversion.
-- Workspace roots are deduplicated and retained only when each requested root
-  is inside one of the optional ceiling roots. A ceiling filters explicit and
-  runtime roots but never creates a root absent from the request or context.
-  Composition accepts only runtime-resolved absolute roots.
+- Workspace limits intersect by retaining the narrower overlapping roots.
+  Disjoint limits leave an empty set. Composition accepts only absolute
+  roots, deduplicates them and rejects any explicit request outside this
+  intersection. Runtime roots are filtered against the same limit. No
+  ceiling creates a root absent from the request or context.
   `EffectiveSandbox::path_context` creates an opaque context whose workspace
   roots cannot be replaced by a broader caller context; symlink behavior
   remains at the backend boundary. The resulting `EffectivePathContext`
@@ -53,32 +77,32 @@ rules with another list could grant access by mistake.
   `PathResolutionContext` cannot be extracted and reused with a different
   policy.
 - Environment composition chooses the least permissive base (`None`,
-  `Core`, or `All`), applies the requested transformation, then applies the
-  ceiling transformation. The caller must pass an `EnvironmentInput` whose
-  selected base is no broader than the effective base; a broader input is a
-  typed error. The ceiling cannot introduce a variable absent from the
-  requested result. The command crate's portable order remains `inherit →
-  exclude → set/remove → include`.
+  `Core` or `All`). A broader `EnvironmentInput` is a typed error. Apply
+  the [requested transformation](0008-command-model.md#environmentspec)
+  once. Each owner evaluates the same resulting snapshot independently.
+  Retain only requested name and value pairs that survive every layer.
+  An owner cannot add a variable, replace a value or restore a removal.
+- `PolicyCeiling::check_environment` checks explicit command assignments
+  without reading the host environment. `EffectiveSandbox::with_environment`
+  replaces only the request's environment. It keeps every owner limit,
+  the filesystem context identity and the network policy.
 - `.git` protection is preserved because every filesystem decision is checked
-  against both complete policies. If either side retains the default protected
+  against all complete policies. If any layer retains the default protected
   path, a write request below it cannot become writable through composition.
-  A dangerous opt-out is effective only if both input policies opt out.
+  A dangerous opt-out is effective only if all input policies opt out.
 
-The effective types retain the two component policies internally, but do not
-expose either side as a public backend choice. They expose decisions that
-already combine both sides, aggregate requirements for capability negotiation,
+The effective types retain all component policies internally, but do not
+expose an individual policy as a backend choice. They expose combined
+decisions, aggregate requirements for capability negotiation,
 and `lowering()` views that retain every rule-bearing layer required by a
-native backend. The backend must process every layer as a conjunction; the
-view is not a permission to choose one side. Composition first normalizes both
-`SandboxPolicy` values, so the retained filesystem entries have deterministic
-duplicate-target semantics.
+native backend. Apply every layer together. Reject any combination the
+backend cannot enforce. Composition first normalizes all `SandboxPolicy`
+values to give duplicate filesystem targets deterministic semantics.
 `EffectiveFilesystemPolicy::glob_scan_max_depth` combines the
-depth requirements conservatively: the larger bounded depth wins, and any
-relevant unbounded deny-glob makes the result unbounded. The backend must
-consume the combined decisions and all reported requirements; it cannot select
-one private component policy. The composer does not concatenate them into an
-unsafe allowlist. Backend capability checks and typed unsupported-capability
-errors belong to `cageforge-backend-api`.
+depth requirements conservatively. The larger bounded depth wins. Any
+relevant unbounded deny glob makes the result unbounded. Backend capability
+checks and typed unsupported-capability errors belong to
+[`cageforge-backend-api`](0011-backend-api-contract.md).
 
 ## Ownership boundary
 
@@ -128,10 +152,10 @@ backend must create the value only after selecting the platform's core
 allowlist. The type does not authorize arbitrary inherited variables by
 itself.
 
-Filesystem native enforcement is specified separately in
-`specs/0012-native-backend-safety-contract.md`.
+See the [native filesystem contract](0012-native-backend-safety-contract.md#filesystem-contract)
+for object identity and enforcement.
 
-The filesystem lowering view may group deny patterns across both layers by
+The filesystem lowering view may group deny patterns across all layers by
 identically spelled static search root. The plan retains each rule's identity
 across all its workspace roots for per-rule limits. Planning performs no
 filesystem I/O. All concrete matches require the effective filesystem decision.

@@ -2,6 +2,7 @@
 """Plan the CI jobs once, from both sides of the Git diff and explicit requests."""
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
+import hashlib
 import json
 import os
 import subprocess
@@ -16,6 +17,14 @@ SHARED = {"cageforge", "cageforge-config", "cageforge-backend-api", "cageforge-c
           "cageforge-network-proxy", "cageforge-path", "cageforge-policy", "cageforge-policy-compose",
           "cageforge-permissions"}
 CATALOG = "ci/artifacts.toml"
+# Published API examples live in the guides, crate READMEs, rustdoc and
+# configuration files. Classify the whole document, including deleted blocks.
+GUIDES = {"README.md", "INSTALL.md", "ci/README.md"}
+PROJECT_NOTES = {
+    "specs/0001-project-charter-and-licensing.md",
+    "specs/0002-source-provenance-and-file-headers.md",
+    "specs/0004-upstream-review-tool.md",
+}
 PACKAGING = (
     ".github/workflows/bin-release.yml", ".github/workflows/cli-packages.yml",
     "ci/dist/*", "crates/cageforge-backend-api/src/helpers*", "crates/cageforge-*/src/helpers.rs",
@@ -71,7 +80,7 @@ class Plan:
                 required.add(name + "-binding")
             if "linux" in systems:
                 required.add(name + "-linux-qemu")
-        return {
+        outputs = {
             "mode": self.mode, "required": sorted(required),
             "common_components": bool(self.common), "cli_only": self.cli_only,
             "cli_build": bool(self.cli), "cli_packages": self.packages,
@@ -84,12 +93,27 @@ class Plan:
             "python_matrix": {"include": matrices.python_bindings(self.python)},
             "cli_matrix": {"include": matrices.builds(self.cli)},
         }
+        # A missing host can disappear from the jobs API without changing its
+        # matrix job's aggregate result or the common helper selection.
+        selected = {key: value for key, value in outputs.items()
+                    if key.endswith("_matrix") or key == "required"}
+        outputs["matrix_digest"] = hashlib.sha256(
+            json.dumps(selected, sort_keys=True).encode()
+        ).hexdigest()
+        return outputs
+
+
+def instructions(path):
+    return path.rsplit("/", 1)[-1] == "AGENTS.md"
 
 
 def pull_request(paths):
     plan = Plan()
     cli = other = False
     for path in paths:
+        if instructions(path):
+            plan.reasons.add("Contributor instructions")
+            continue
         if any(fnmatchcase(path, pattern) for pattern in PACKAGING):
             plan.packages = True
             plan.reasons.add("Distribution inputs")
@@ -97,15 +121,16 @@ def pull_request(paths):
             plan.catalog = True
             plan.reasons.add("Artifact catalog")
             continue
-        if path.split("/")[-1] == "AGENTS.md":
-            plan.reasons.add("Contributor instructions")
-            continue
         if path in (".github/release.yml", ".github/workflows/labeler.yml"):
             plan.metadata = True
             plan.reasons.add("Release notes or label rules")
             continue
-        if path in ("README.md", "INSTALL.md", "ci/README.md") or fnmatchcase(path, "specs/*.md"):
-            plan.reasons.add("Documentation and manual consistency")
+        if path in PROJECT_NOTES:
+            plan.reasons.add("Project documentation")
+            continue
+        if path in GUIDES or path.startswith(("specs/", "ci/api/", "ci/bindings/")):
+            other = True
+            plan.full("shared", "API contracts, examples or cross-language checks")
             continue
         if path.startswith("crates/cageforge-cli/"):
             cli = True
@@ -122,10 +147,7 @@ def pull_request(paths):
             plan.python.add(NATIVE[package])
             plan.reasons.add(package)
         elif package in SHARED and file == "README.md":
-            # Crate READMEs feed rustdoc and doctests. Diagnostic tables and
-            # example files also feed native tests, so they stay on the full path.
-            plan.common.update(ALL)
-            plan.reasons.add("Shared crate rustdoc and doctests")
+            plan.full("shared", "Shared Rust examples and doctests")
         elif path.startswith("crates/bindings/cageforge-java/") or path == ".github/workflows/jvm-release.yml":
             plan.java.update(ALL)
             plan.common.update(ALL)
@@ -208,6 +230,8 @@ def select(env):
                 and reuse.lookup(reuse.published_version, base, head, env.get("GITHUB_SHA", ""), branch)):
             return Plan(mode="release-sync", reasons={"Published release already passed full CI"})
         if main:
+            if paths and not forced and all(map(instructions, paths)):
+                return pull_request(paths)
             if paths == {CATALOG}:
                 return Plan(mode="artifact-catalog", catalog=True, reasons={"Validate artifact catalog"})
             plan.catalog = CATALOG in paths

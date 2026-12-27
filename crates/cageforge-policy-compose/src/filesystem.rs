@@ -14,16 +14,15 @@ use cageforge_policy::{Access, FilesystemMode, FilesystemPolicy, FilesystemTarge
 use crate::context::{ContextIdentity, EffectivePathContext};
 use crate::lowering::EffectiveFilesystemLowering;
 
-/// Filesystem decisions constrained by both input policies.
+/// Filesystem decisions constrained by all input policies.
 ///
 /// The component policies remain private. Use the decision methods and
 /// [`EffectiveFilesystemRequirements`] for preflight, and [`Self::lowering`]
-/// for native lowering. The lowering view contains both sides as mandatory
+/// for native lowering. The lowering view contains all layers as mandatory
 /// constraints rather than selecting one side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveFilesystemPolicy {
-    requested: FilesystemPolicy,
-    ceiling: FilesystemPolicy,
+    pub(crate) layers: std::sync::Arc<[FilesystemPolicy]>,
     context_identity: ContextIdentity,
 }
 
@@ -51,30 +50,22 @@ pub struct EffectiveFilesystemRequirements {
 }
 
 impl EffectiveFilesystemPolicy {
-    pub(crate) fn new(
-        requested: FilesystemPolicy,
-        ceiling: FilesystemPolicy,
-        context_identity: ContextIdentity,
-    ) -> Self {
+    pub(crate) fn new(layers: Vec<FilesystemPolicy>, context_identity: ContextIdentity) -> Self {
         Self {
-            requested,
-            ceiling,
+            layers: layers.into(),
             context_identity,
         }
-    }
-
-    pub(crate) fn requested_policy(&self) -> &FilesystemPolicy {
-        &self.requested
-    }
-
-    pub(crate) fn ceiling_policy(&self) -> &FilesystemPolicy {
-        &self.ceiling
     }
 
     /// Returns the aggregate filesystem requirements for backend preflight.
     pub fn requirements(&self) -> EffectiveFilesystemRequirements {
         let mut requirements = EffectiveFilesystemRequirements {
-            mode: effective_mode(self.requested.mode(), self.ceiling.mode()),
+            mode: self
+                .layers
+                .iter()
+                .map(FilesystemPolicy::mode)
+                .reduce(effective_mode)
+                .unwrap_or(FilesystemMode::Restricted),
             scopes: false,
             absolute_scopes: false,
             workspace_scopes: false,
@@ -89,7 +80,7 @@ impl EffectiveFilesystemPolicy {
             protected_paths: false,
         };
 
-        for policy in [&self.requested, &self.ceiling] {
+        for policy in self.layers.iter() {
             requirements.protected_paths |= !policy.protected_relative_paths().is_empty();
             for rule in policy.entries() {
                 requirements.missing_path_behavior |=
@@ -121,11 +112,11 @@ impl EffectiveFilesystemPolicy {
     /// Returns every immutable filesystem constraint needed by a native
     /// backend to lower this effective result.
     ///
-    /// The returned view contains both mandatory layers. A backend must
+    /// The returned view contains every mandatory layer. A backend must
     /// enforce their conjunction and must not treat either layer as an
     /// alternative policy.
     pub fn lowering(&self) -> EffectiveFilesystemLowering<'_> {
-        EffectiveFilesystemLowering::new(&self.requested, &self.ceiling, self.glob_scan_max_depth())
+        EffectiveFilesystemLowering::new(&self.layers, self.glob_scan_max_depth())
     }
 
     pub(crate) fn context_identity(&self) -> ContextIdentity {
@@ -141,10 +132,12 @@ impl EffectiveFilesystemPolicy {
     /// A bounded depth is widened to the larger bound. If a relevant deny
     /// glob is unbounded on either side, the effective result is unbounded.
     pub fn glob_scan_max_depth(&self) -> Option<NonZeroUsize> {
-        merge_glob_scan_depth(
-            effective_glob_scan_depth(&self.requested),
-            effective_glob_scan_depth(&self.ceiling),
-        )
+        let mut depth = None;
+        for limit in self.layers.iter().filter_map(effective_glob_scan_depth) {
+            let limit = limit?;
+            depth = Some(limit.max(depth.unwrap_or(limit)));
+        }
+        depth
     }
 }
 
@@ -263,16 +256,4 @@ fn effective_glob_scan_depth(policy: &FilesystemPolicy) -> Option<Option<NonZero
                 && entry.access() == Access::Deny
         })
         .then_some(policy.glob_scan_max_depth())
-}
-
-fn merge_glob_scan_depth(
-    left: Option<Option<NonZeroUsize>>,
-    right: Option<Option<NonZeroUsize>>,
-) -> Option<NonZeroUsize> {
-    match (left, right) {
-        (Some(None), _) | (_, Some(None)) => None,
-        (Some(Some(left)), Some(Some(right))) => Some(left.max(right)),
-        (Some(Some(depth)), None) | (None, Some(Some(depth))) => Some(depth),
-        (None, None) => None,
-    }
 }

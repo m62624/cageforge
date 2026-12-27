@@ -31,11 +31,11 @@ They must preserve the target, available scopes, denial and grant lifetime.
 
 | Request | Scope | Result |
 | --- | --- | --- |
-| `session.request()` with additions | Session | Apply a `SessionGrant` with `session.extend(grant)`. |
-| `command.request()` with additions | Launch | Use a `LaunchGrant` with `request.run(grant)` or `request.spawn(grant)`. |
-| Command without additions | Launch | Approve this exact preflight once. |
-| Session command without additions | Session | Remember this exact preflight in this session. Return a launch grant for the first command. |
-| Exact command with or without additions | Persistent | Return a launch grant. The host can [save the decision](0022-permission-store-management.md#using-grants-in-an-application) before launch. |
+| `session.request()` with changes | Session | Apply a `SessionGrant` with `session.apply(grant)`. |
+| `command.request()` with changes | Launch | Use a `LaunchGrant` with `request.run(grant)` or `request.spawn(grant)`. |
+| Command without changes | Launch | Approve this exact preflight once. |
+| Session command without changes | Session | Remember this exact preflight in this session. Return a launch grant for the first command. |
+| Exact command with or without changes | Persistent | Return a launch grant. The host can [save the decision](0022-permission-store-management.md#using-grants-in-an-application) before launch. |
 
 The profile limits the available scopes. Session and persistent preflight
 decisions require a verified executable path. A different argument requires
@@ -69,7 +69,10 @@ Pass its path as an argument to the reader and as a separate read request.
 | JVM | `session.command(argv).request().path(file, Access.READ).build()` | Approve with `PermissionScope.LAUNCH`. Call `request.run(grant)` and close the handles. |
 
 In Python and the JVM, `argv` includes the reader and the file name.
-For later commands, [extend the session](https://docs.rs/cageforge/latest/cageforge/#approve-more-access) instead.
+For `run`, select null standard input and two output pipes before review.
+For interactive input, select a pipe and call `spawn` with a fresh grant.
+Do not change the streams after approval.
+For later commands, [change the session](https://docs.rs/cageforge/latest/cageforge/#approve-a-permission-change) instead.
 The [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals) runs one command per invocation.
 
 ## Capability scope
@@ -89,6 +92,26 @@ or include it in a stored key. `with_expiry` (`withExpiry` on the JVM) limits
 a command decision to a Unix timestamp in seconds. It cannot extend an
 existing deadline or set a time limit on a session change.
 
+## Changing access
+
+Use `path(path, access)` to set Read, ReadWrite or Deny. Use
+`net(destination, access)` for Allow or Deny. A destination without a
+port covers every port. A deny for a single port leaves other ports
+unchanged. A direct network cannot filter domains. Show the change to
+Proxy and check the backend before approval. Never change the engine.
+Use `offline()` to close IP access. A later allow opens only its destination.
+Keep local IPC separate.
+
+Review additions and revocations together. A reduction requires on-demand
+approval too. A session request must change access. A command without
+changes uses preflight. Narrowing can remove additions. It cannot remove
+restrictions. Reject conflicting settings for one target in one request.
+Keep initial denies, owner limits and nested exclusions. Adding a
+readable parent keeps an existing writable child. Reducing a writable
+parent to read-only also removes write access below that parent. A later decision
+can change a dynamic restriction within those limits. Check the complete
+result before issuing a grant. Keep the old version on any failure.
+
 ## Security contract
 
 Bind each grant to its request and current policy. Check the process identity,
@@ -103,7 +126,7 @@ private temporary storage. Keep it under the session's supervision.
 
 **A running service keeps its old rights.** If it reports access denied,
 retrying the same operation in that process still fails. Its future children
-also keep those rights. After `extend` succeeds, stop the service when safe
+also keep those rights. After `apply` succeeds, stop the service when safe
 and start a new command from the session. Cageforge does not restart a service,
 repeat an operation or undo a previous write. Data copied to shared paths
 is visible to other processes that can read those paths.

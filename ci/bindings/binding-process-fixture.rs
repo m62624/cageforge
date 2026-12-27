@@ -2,7 +2,7 @@
 
 //! Child process for binding tests that need a bounded wait or an exact stdin EOF.
 
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -39,6 +39,45 @@ fn main() -> ExitCode {
                 ExitCode::from(7)
             }
         }
-        _ => panic!("expected sleep, stdin-probe or stdin-eof"),
+        Some("argv") => {
+            for arg in args {
+                io::stdout().write_all(arg.as_bytes()).unwrap();
+                io::stdout().write_all(&[0]).unwrap();
+            }
+            ExitCode::SUCCESS
+        }
+        Some("streams") => {
+            let n: usize = args.next().unwrap().parse().unwrap();
+            let worker = std::thread::spawn(move || io::stderr().write_all(&vec![0xfe; n]));
+            io::stdout().write_all(&vec![0xff; n]).unwrap();
+            worker.join().unwrap().unwrap();
+            ExitCode::SUCCESS
+        }
+        Some("env") => match std::env::var(args.next().unwrap()) {
+            Ok(value) => {
+                io::stdout().write_all(value.as_bytes()).unwrap();
+                ExitCode::SUCCESS
+            }
+            Err(_) => ExitCode::from(7),
+        },
+        Some("read") => match std::fs::read(args.next().unwrap()) {
+            Ok(data) => {
+                io::stdout().write_all(&data).unwrap();
+                ExitCode::SUCCESS
+            }
+            Err(_) => ExitCode::from(7),
+        },
+        Some("read-after-stdin") => {
+            io::stdout().write_all(b"R").unwrap();
+            io::stdout().flush().unwrap();
+            io::stdin().read_exact(&mut [0]).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("read")
+                .arg(args.next().unwrap())
+                .status()
+                .unwrap();
+            ExitCode::from(u8::try_from(status.code().unwrap()).unwrap())
+        }
+        _ => panic!("unknown fixture operation"),
     }
 }

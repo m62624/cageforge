@@ -1,0 +1,69 @@
+{
+  "resolves_default_profile_and_command": [
+    "Config.default_profile", "Config.profiles", "RawProfile.command",
+    "RawCommand.args", "RawCommand.environment", "RawCommand.program", "RawCommand.stdio",
+    "RawCommand.timeout", "RawCommand.working_directory", "RawEnvironment.set",
+    "RawStdio.stderr", "RawStdio.stdin", "RawStdio.stdout", "RawTimeout.mode",
+    "RawTimeout.milliseconds"
+  ],
+  "one_document_selects_the_named_platform_overlay": [
+    "RawProfile.platforms", "RawPlatformProfile.description", "RawProfile.description"
+  ],
+  "permission_inheritance_example_merges_approval_fields_before_platform_overlay": [
+    "RawProfile.approval", "RawProfile.inherits", "RawPlatformProfile.approval",
+    "RawApproval.mode", "RawApproval.on_timeout", "RawApproval.persistence", "RawApproval.timeout_ms"
+  ],
+  "windows_backend_selection_is_inherited_and_can_be_reset": ["RawPlatformProfile.backend"],
+  "macos_runtime_roots_are_selected_only_by_the_macos_overlay": [
+    "RawPlatformProfile.runtime", "RawProfile.runtime", "RawRuntime.executable_roots"
+  ],
+  "windows_pipe_mode_is_explicit_and_scoped_to_the_target": [
+    "RawPlatformProfile.local_ipc", "RawLocalIpc.windows_named_pipe_mode"
+  ],
+  "platform_file_command_network_and_local_ipc_are_selected_together": [
+    "RawPlatformProfile.command", "RawPlatformProfile.filesystem", "RawPlatformProfile.network",
+    "RawProfile.local_ipc", "RawLocalIpc.unix_sockets"
+  ],
+  "maps_all_policy_and_command_modes": [
+    "RawProfile.filesystem", "RawProfile.network",
+    "RawFilesystem.mode", "RawFilesystem.paths", "RawFilesystem.glob_scan_max_depth",
+    "RawFilesystemRule.access", "RawFilesystemRule.glob", "RawFilesystemRule.missing_path",
+    "RawFilesystemRule.path", "RawFilesystemRule.read_only_subpaths", "RawNetwork.mode",
+    "RawNetwork.domain_mode", "RawNetwork.domains", "RawNetwork.unix_socket_mode",
+    "RawNetwork.unix_sockets", "RawDomainRule.access", "RawDomainRule.pattern",
+    "RawUnixSocketRule.access", "RawUnixSocketRule.path"
+  ],
+  "local_network_access_is_inherited_and_overridden": ["RawNetwork.local_network_access"],
+  "inherited_system_sets_replace_defaults_and_omitted_access_denies": ["RawFilesystem.system"],
+  "protected_metadata_defaults_and_explicit_opt_out_are_visible": [
+    "RawFilesystem.additional_protected_paths", "RawFilesystem.security",
+    "RawFilesystemSecurity.dangerously_allow_git_write"
+  ],
+  "documented_examples_cover_their_declared_behavior": [
+    "RawFilesystem.temp", "RawNetwork.gateway", "RawGatewayConfig.connect_timeout_ms", "RawGatewayConfig.dns_timeout_ms",
+    "RawGatewayConfig.handshake_timeout_ms", "RawGatewayConfig.http_header_bytes",
+    "RawGatewayConfig.max_concurrent_connections", "RawGatewayConfig.max_requests_per_connection",
+    "RawGatewayConfig.max_resolved_addresses", "RawGatewayConfig.relay_byte_limit",
+    "RawGatewayConfig.relay_idle_timeout_ms", "RawGatewayConfig.response_header_timeout_ms",
+    "RawEnvironment.filters", "RawEnvironment.inherit", "RawEnvironment.remove"
+  ],
+  "examples_apply_only_selected_sources_and_keep_profile_permissions_separate": [
+    "Config.ceilings", "RawProfile.ceiling", "RawCeiling.filesystem", "RawCeiling.network",
+    "CeilingFilesystem.paths", "CeilingNetwork.domain_mode", "CeilingNetwork.domains",
+    "CeilingNetwork.local_network_access", "CeilingNetwork.mode",
+    "CeilingSection.local_ipc", "CeilingIpc.windows_named_pipe_mode"
+  ],
+  "environment_removals_survive_recomposition_without_expanding_the_inherited_base": [
+    "RawCeiling.environment", "CeilingEnvironment.inherit", "CeilingEnvironment.remove"
+  ],
+  "platform_limits_preserve_the_portable_ceiling_and_narrow_linux": [
+    "RawCeiling.local_ipc", "RawCeiling.platforms", "CeilingSection.filesystem",
+    "CeilingSection.environment", "CeilingSection.network", "CeilingEnvironment.filters",
+    "CeilingFilesystem.mode", "CeilingFilesystem.system", "CeilingFilesystem.security",
+    "CeilingIpc.unix_sockets", "CeilingNetwork.unix_socket_mode", "CeilingNetwork.unix_sockets"
+  ],
+  "owner_paths_anchor_globs_protected_names_and_nested_read_only_rules": [
+    "CeilingFilesystem.additional_protected_paths", "CeilingFilesystem.glob_scan_max_depth",
+    "CeilingFilesystem.temp"
+  ]
+}

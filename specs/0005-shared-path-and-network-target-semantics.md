@@ -132,9 +132,10 @@ address snapshot when resolution fails or times out. With the default
 - `LocalNetworkAccess::Allow` is an explicit opt-in after the ordinary domain
   policy has allowed the destination.
 
-The same check is exposed by `cageforge-policy-compose`, which evaluates both
-the requested policy and the ceiling with the same resolved address set. The
-composer does not resolve DNS, select a proxy, or implement firewall rules.
+[Policy composition](0010-policy-composition.md) checks the request and every
+owner limit against the same complete address set. A denial in any layer
+blocks the target. The composer does not resolve DNS, select a proxy or
+implement firewall rules.
 
 This boundary captures the portable safety decision while leaving DNS
 configuration, resolver choice, connection races, socket enforcement, and
@@ -144,8 +145,10 @@ platform capability errors to the native network backend.
 
 `cageforge-config` maps the TOML field
 `[profiles.<name>.network].local_network_access` to this typed policy value.
-The field defaults to `deny`; `allow` must be an explicit profile choice.
-Profile inheritance treats it as a scalar child override.
+The field defaults to `deny`. Profile inheritance treats it as a scalar
+child override. A profile that selects `allow` still needs permission from
+each applicable [owner limit](0009-config-model.md#owner-limits). An owner
+that limits only local IPC leaves the IP policy unchanged.
 
 ## Responsibility boundaries
 

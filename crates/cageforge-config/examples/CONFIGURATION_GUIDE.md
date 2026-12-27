@@ -43,7 +43,7 @@ Restore `error` before you use the library examples.
 | --- | --- |
 | `default_profile` | The CLI uses `errors` unless you select another profile with `--profile`. |
 | `filesystem.system` | Select read-only system tools and libraries. |
-| `filesystem.paths` | The rule for `.` lets the program read the launch directory. |
+| `filesystem.paths` | The rule for `.` lets the program read the directory containing the TOML file. |
 | `network.mode` | The program cannot make IP connections. |
 | `command` | The program gets each item in `args` as a separate argument. `stdin = "null"` prevents it from reading your terminal. |
 | `platforms.windows` | Only Windows uses the changes in this section. The common rules still apply. |
@@ -54,10 +54,54 @@ This also replaces a command in the file. The permissions and time limit still a
 For [multiple profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml), `inherits` selects parent profiles.
 Cageforge applies the selected system's settings after inheritance.
 
+## Owner limits
+
+Save [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml) as
+`policies/permission-ceiling.toml`. Create `app`, `reports` and `private`
+inside `policies`. Put a file named `job.log` in each. Give each file a
+different line containing the word `error`. Run these commands from the
+parent of `policies`.
+
+```sh
+cageforge-cli check --config policies/permission-ceiling.toml
+cageforge-cli explain --config policies/permission-ceiling.toml
+cageforge-cli run --config policies/permission-ceiling.toml
+cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
+```
+
+The command prints only the line from `app/job.log`. The last preview
+shows how reading reports would change the policy. The owner allows that
+request. Approval is still required. A request to write reports or read
+`private` fails before approval. Replacing the program or arguments leaves
+these limits intact.
+
+A profile selects a ceiling with `ceiling = "owner"`. Give that ceiling a
+table for each area you want to limit. An omitted area imposes no limit.
+An empty definition fails validation. Each parent keeps its limits and
+the selected platform can add more. An application can also impose a
+separate trusted limit, even when a user supplies the profile.
+
+| Table under `ceilings.owner` | Settings and defaults |
+| --- | --- |
+| `filesystem` | `mode = "restricted"` closes the list. `paths = []` grants no project files. Add `system = "standard"`, `"minimal"` or an absolute list for read-only runtime paths. The default `temp = "disabled"` blocks private storage. Keep the default protection for `.git`. Use `additional_protected_paths`, `security` and `glob_scan_max_depth` as in a profile. |
+| `network` | Use `mode = "disabled"` to require offline operation. A `domains` list defaults to `domain_mode = "restricted"`. An empty restricted list permits no domains. `local_network_access` defaults to `"deny"` for IP rules. The socket settings are `unix_socket_mode` and `unix_sockets`. |
+| `local_ipc` | Use `unix_sockets` for individual paths or `windows_named_pipe_mode` on Windows. For a Windows proxy, explicitly select compatible Unix socket delegation in both the profile and the ceiling. A domain request cannot supply it. |
+| `environment` | `inherit` is a maximum. Omitting it keeps the requested base. `filters` and `remove` only reduce the result. `set` belongs in the command. |
+| `platforms.linux`, `platforms.macos`, `platforms.windows` | Include applicable limit tables on that platform. An explicit common restriction remains in effect. |
+
+An unknown ceiling name identifies the profile field to fix. Remove
+unsupported settings such as `command`, `approval`, `backend` and
+`network.gateway` from owner tables. Keep the approval decision in the host.
+See [shared limits](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling-shared.toml)
+for a writer that inherits a private folder denial and a reviewer that loses write access.
+
 ## Paths and selectors
 
-Select one file or directory per rule. The CLI resolves relative paths from the launch directory.
-The location of the TOML file and the command's working directory do not change that base.
+Select one file or directory per rule. Resolve each relative rule from the
+directory containing its TOML file. This includes relative globs and command
+working directories. For a shared global configuration, replace grants that
+used to depend on the launch directory with absolute project paths.
+An application that reads TOML text supplies its own trusted base.
 Arguments do not grant access. Cageforge rejects grants to a volume root.
 
 | Rule | Effect |

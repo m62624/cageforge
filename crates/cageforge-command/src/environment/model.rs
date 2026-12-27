@@ -12,7 +12,7 @@ use wildmatch::WildMatch;
 /// value of [`EnvironmentOverride::Remove`] is distinct from setting an empty
 /// string. Variable names are one logical, case-insensitive namespace, so a
 /// later case variant replaces an earlier override.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct EnvironmentSpec {
     pub(super) base: EnvironmentBase,
     pub(super) overrides: BTreeMap<OsString, EnvironmentOverride>,

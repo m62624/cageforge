@@ -6,7 +6,10 @@
 //! is the validated handoff to policy, command, composition, and backend
 //! layers. Runtime path discovery remains outside this module.
 
+mod ceiling;
 mod validation;
+
+pub use ceiling::LoadPolicyCeiling;
 
 use validation::{build_approval, path_dialect, validate_raw_config};
 
@@ -34,6 +37,7 @@ pub struct Config {
 /// A fully resolved profile ready for a backend or harness adapter.
 #[derive(Debug, Clone)]
 pub struct ResolvedProfile {
+    ceilings: Vec<ceiling::OwnerLimits>,
     document_digest: [u8; 32],
     description: Option<Box<str>>,
     executable_roots: Vec<PathBuf>,
@@ -98,17 +102,39 @@ impl Config {
 
     /// Reads and parses a file once, retaining a safe excerpt on source errors.
     pub fn from_file_reported(path: impl AsRef<Path>) -> Result<Self, ReportedConfigError> {
-        let path = path.as_ref().to_path_buf();
+        let original = path.as_ref();
+        let mut path = std::path::absolute(original).map_err(|error| ConfigError::ReadFile {
+            path: original.to_owned(),
+            message: error.to_string(),
+            context: None,
+        })?;
+        // Resolve parent components against the actual directory once.
+        if cageforge_path::contains_parent_traversal(&path)
+            && let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        {
+            path = parent
+                .canonicalize()
+                .map_err(|error| ConfigError::ReadFile {
+                    path: original.to_owned(),
+                    message: error.to_string(),
+                    context: None,
+                })?
+                .join(name);
+        }
         let source = std::fs::read_to_string(&path).map_err(|error| ConfigError::ReadFile {
-            path: path.clone(),
+            path: original.to_owned(),
             message: error.to_string(),
             context: Some(Box::new(ConfigErrorContext {
-                config_path: Some(path.clone()),
+                config_path: Some(original.to_owned()),
                 platform: None,
                 location: None,
             })),
         })?;
-        Self::from_source(source, Some(path))
+        // Preserve the supplied spelling for load diagnostics. A successful
+        // document retains the captured absolute path through later cwd changes.
+        let mut config = Self::from_source(source, Some(original.to_owned()))?;
+        config.source.path = Some(path);
+        Ok(config)
     }
 
     /// Computes a caller-selected fingerprint over the exact bytes used for parsing.
@@ -262,7 +288,13 @@ impl Config {
             .unwrap_or_default();
         let approval = build_approval(merged.approval.as_ref(), name)?;
         let source_context = self.source_context(name, platform, command.as_ref());
+        let ceilings = merged
+            .ceilings
+            .iter()
+            .map(|name| self.owner_limits(name, platform))
+            .collect::<Result<_, _>>()?;
         Ok(ResolvedProfile {
+            ceilings,
             document_digest: self.source.digest,
             description: merged.description.map(String::into_boxed_str),
             executable_roots,
@@ -407,6 +439,7 @@ impl Config {
         command: Option<&CommandRequest>,
     ) -> ProfileSourceContext {
         let fields = [
+            "ceiling",
             "filesystem.paths",
             "filesystem",
             "network",
@@ -518,7 +551,8 @@ impl ResolvedProfile {
 
 impl PartialEq for ResolvedProfile {
     fn eq(&self, other: &Self) -> bool {
-        self.description == other.description
+        self.ceilings == other.ceilings
+            && self.description == other.description
             && self.system == other.system
             && self.windows_backend == other.windows_backend
             && self.temp == other.temp
@@ -591,14 +625,20 @@ impl SourceDocument {
             nested_prefixes.push(prefix);
         }
         let mut headers = Vec::new();
-        if let Some(platform) = platform {
+        if let Some(platform) = platform
+            && !profile.starts_with("ceilings.")
+        {
             let root = format!("profiles.{profile}.platforms.{}", platform.as_str());
             for prefix in &nested_prefixes {
                 headers.push(format!("[{root}.{prefix}]"));
             }
             headers.push(format!("[{root}]"));
         }
-        let root = format!("profiles.{profile}");
+        let root = if profile.starts_with("ceilings.") {
+            profile.to_owned()
+        } else {
+            format!("profiles.{profile}")
+        };
         for prefix in &nested_prefixes {
             headers.push(format!("[{root}.{prefix}]"));
         }

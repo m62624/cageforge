@@ -72,7 +72,12 @@ pub(super) fn check() {
     let host = GrantAuthority::new();
     let mut waiting = parent(&session);
     let pending = read().plan().unwrap();
-    let once = read().request().path(&file, Access::Read).build().unwrap();
+    let once = read()
+        .stdin(cageforge::StdioMode::Null)
+        .request()
+        .path(&file, Access::Read)
+        .build()
+        .unwrap();
     let grant = host.approve(&once, PermissionScope::Launch).unwrap();
     assert_eq!(once.run(grant).unwrap().stdout, b"approved");
     assert!(!read().output().unwrap().status.success());
@@ -83,7 +88,7 @@ pub(super) fn check() {
         .build()
         .unwrap();
     session
-        .extend(host.approve(&request, PermissionScope::Session).unwrap())
+        .apply(host.approve(&request, PermissionScope::Session).unwrap())
         .unwrap();
     assert!(pending.request().path(&file, Access::Read).build().is_err());
     assert_eq!(read().output().unwrap().stdout, b"approved");

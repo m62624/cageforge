@@ -17,7 +17,7 @@ linux-bundled-bubblewrap = ["cageforge/linux-bundled-bubblewrap"]
 crate-type = ["cdylib"]
 
 [dependencies]
-cageforge = { workspace = true, features = ["config"] }
+cageforge = { workspace = true, features = ["config", "download-helpers"] }
 jni = "0.22.5"
 serde_json.workspace = true
 

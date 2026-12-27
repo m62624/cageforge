@@ -8,6 +8,12 @@ usage() {
     exit 64
 }
 
+revision=${GITHUB_SHA:-${CAGEFORGE_REVISION:-}}
+if [[ -z "$revision" ]]; then
+    revision=$(git rev-parse HEAD 2>/dev/null || true)
+fi
+[[ -z "$revision" || "$revision" =~ ^[0-9a-f]{40}$ ]] || usage
+
 image=
 source_archive=
 suite=native
@@ -239,7 +245,8 @@ genisoimage -quiet -output "$seed_iso" -volid CIDATA -joliet -rock "$work_dir/us
 genisoimage -quiet -output "$source_iso" -volid CAGEFORGE_SOURCE -joliet -rock \
     -graft-points "source_archive=$source_archive"
 genisoimage -quiet -output "$suite_iso" -volid CAGEFORGE_VM_SUITE -joliet -rock \
-    -graft-points "suite=$suite_dir" "payloads.env=$payload_env_file"
+    -graft-points "suite=$suite_dir" "payloads.env=$payload_env_file" \
+    "source-root.sh=$script_dir/source-root.sh"
 for index in "${!payload_names[@]}"; do
     payload_name=${payload_names[$index]}
     payload_key=${payload_name//-/_}
@@ -384,6 +391,7 @@ echo "Preparing dependencies for suite '$suite' before network isolation."
 start_guest unrestricted "$bootstrap_log" true
 wait_for_ssh "$bootstrap_log"
 ssh_guest env \
+    CAGEFORGE_REVISION="$revision" \
     CAGEFORGE_VM_SUITE=/mnt/cageforge-vm-suite/suite \
     CAGEFORGE_PAYLOAD_ENV=/mnt/cageforge-vm-suite/payloads.env \
     'bash -s' <<'EOF'
@@ -399,11 +407,7 @@ sudo mount -L CAGEFORGE_SOURCE -o ro "$source_mount"
 rm -rf "$source_dir"
 mkdir -p "$source_dir"
 tar --extract --file="$source_mount/source_archive" --directory="$source_dir" --no-same-owner
-root_dir=$(find "$source_dir" -mindepth 1 -maxdepth 1 -type d -print -quit)
-if [[ -z "$root_dir" && -f "$source_dir/Cargo.toml" ]]; then
-    root_dir="$source_dir"
-fi
-[[ -n "$root_dir" ]]
+root_dir=$(bash "$suite_mount/source-root.sh" "$source_dir")
 export CAGEFORGE_SOURCE_ROOT="$root_dir"
 export PATH=/home/ubuntu/.cargo/bin:$PATH
 bash "$CAGEFORGE_VM_SUITE/prepare.sh"
@@ -418,6 +422,7 @@ start_guest restricted "$test_log" true
 wait_for_ssh "$test_log"
 set +e
 ssh_guest env \
+    CAGEFORGE_REVISION="$revision" \
     CAGEFORGE_VM_SUITE=/mnt/cageforge-vm-suite/suite \
     CAGEFORGE_PAYLOAD_ENV=/mnt/cageforge-vm-suite/payloads.env \
     'bash -s' <<'EOF'

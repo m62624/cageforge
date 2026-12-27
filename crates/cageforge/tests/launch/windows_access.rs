@@ -77,18 +77,27 @@ pub(super) fn check(mode: WindowsBackendMode) {
         let output = probe(scope, count).output().unwrap();
         assert!(output.status.success(), "{output:?}");
     };
-    let mut parent = session
-        .command(&tool)
-        .args(["--tree-reader", "1"])
-        .args(&files)
-        .spawn()
-        .unwrap();
+    let reader = |scope: &Session, count: &str| {
+        let command = scope
+            .command(&tool)
+            .args(["--tree-reader", count])
+            .args(&files);
+        let command = if mode == WindowsBackendMode::Acl {
+            // Bound the pipe handshake even if the workload never acknowledges.
+            command.timeout(Duration::from_secs(120))
+        } else {
+            command
+        };
+        command.spawn().unwrap()
+    };
+    let mut parent = reader(&session, "1");
     // Reopen the same file in this live process before and after publication.
     // Signal 2 separately checks a newly spawned descendant of that process.
     signal(&mut parent, 1);
     signal(&mut parent, 2);
     assert!(!session.is_idle().unwrap());
     let single = probe(&session, "2")
+        .stdin(cageforge::StdioMode::Null)
         .request()
         .path(&dirs[1], Access::Read)
         .build()
@@ -110,14 +119,33 @@ pub(super) fn check(mode: WindowsBackendMode) {
         .unwrap();
     let pending = host.approve(&stale, PermissionScope::Session).unwrap();
     session
-        .extend(host.approve(&request, PermissionScope::Session).unwrap())
+        .apply(host.approve(&request, PermissionScope::Session).unwrap())
         .unwrap();
     assert!(matches!(
-        session.extend(pending),
+        session.apply(pending),
         Err(RunError::StaleRequest)
     ));
     verify(&session, "2");
     verify(&sibling, "1");
+    if mode == WindowsBackendMode::Acl {
+        // Both offline sessions can read project and extra. Only the sibling
+        // revokes extra. Its live reader and later descendants keep both roots.
+        let change_extra = |access| {
+            let request = sibling.request().path(&dirs[1], access).build().unwrap();
+            let grant = host.approve(&request, PermissionScope::Session).unwrap();
+            sibling.apply(grant).unwrap();
+        };
+        change_extra(Access::Read);
+        let mut prior = reader(&sibling, "2");
+        signal(&mut prior, 1);
+        change_extra(Access::Deny);
+        verify(&sibling, "1");
+        verify(&session, "2");
+        signal(&mut prior, 1);
+        signal(&mut prior, 2);
+        signal(&mut prior, 0);
+        assert!(prior.wait().unwrap().success());
+    }
     signal(&mut parent, 1);
     signal(&mut parent, 2);
     assert!(matches!(

@@ -41,6 +41,7 @@ dependencies {
 }
 
 tasks.test {
+    inputs.files(fileTree("../src") { include("*.rs") })
     useJUnitPlatform()
 }
 

@@ -12,22 +12,26 @@ macro_rules! permission_request_string_getter {
             request: jlong,
         ) -> jstring {
             ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
-                let value = request_ref(request)?.$getter();
+                let request = request_ref(request)?;
+                let value = request.$getter();
                 Ok(env.new_string(value)?.into_raw())
             })
         }
     };
 }
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use jni::objects::{JClass, JObjectArray, JString};
 use jni::sys::{jint, jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
 use super::{
-    grant_ref, java_string, java_string_array, optional_path, optional_profile, path,
-    permission_request_from_toml, request_ref,
+    handles::{GRANTS, PREFLIGHT, STORES},
+    java_string, java_string_array, optional_path, optional_profile, permission_request_from_toml,
 };
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
@@ -59,6 +63,7 @@ pub(super) fn permission_set_from_arrays<'local>(
         let operation = match operation.as_str() {
             "read" => cageforge::FilesystemOperation::Read,
             "write" => cageforge::FilesystemOperation::Write,
+            "deny" => cageforge::FilesystemOperation::Deny,
             "map-executable" => cageforge::FilesystemOperation::MapExecutable,
             _ => {
                 return Err(permission_model_binding_error(
@@ -133,10 +138,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequest<'c
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
         let toml = java_string(env, toml, "TOML")?;
         let profile = optional_profile(env, profile)?;
-        let current_directory = path(
-            java_string(env, current_directory, "current directory")?,
-            "current directory",
-        )?;
+        let current_directory = optional_path(env, current_directory, "current directory")?;
         let minimal_directory = optional_path(env, minimal_directory, "minimal directory")?;
         let tool_id = java_string(env, tool_id, "tool id")?;
         let tool_version = if tool_version.is_null() {
@@ -167,11 +169,11 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequest<'c
         let request = permission_request_from_toml(
             &toml,
             profile.as_deref(),
-            &current_directory,
+            current_directory,
             minimal_directory.as_deref(),
             identity,
         )?;
-        Ok(Box::into_raw(Box::new(request)) as jlong)
+        PREFLIGHT.insert(request)
     })
 }
 
@@ -184,7 +186,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestJso
 ) -> jstring {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
         let request = request_ref(request)?;
-        let json = serde_json::to_string(request)
+        let json = serde_json::to_string(request.as_ref())
             .map_err(|error| BindingError::from(error.to_string()))?;
         Ok(env.new_string(json)?.into_raw())
     })
@@ -249,7 +251,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestFil
     request: jlong,
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
-        let values = request_ref(request)?
+        let request = request_ref(request)?;
+        let values = request
             .capabilities()
             .filesystem()
             .iter()
@@ -271,7 +274,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestNet
     request: jlong,
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
-        let values = request_ref(request)?
+        let request = request_ref(request)?;
+        let values = request
             .capabilities()
             .network()
             .iter()
@@ -283,14 +287,14 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestNet
 /// Releases an opaque JVM permission request handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosePermissionRequest(
-    _env: EnvUnowned<'_>,
+    mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     request: jlong,
 ) {
-    if request != 0 {
-        // SAFETY: the handle is owned by PermissionRequest and is closed once.
-        unsafe { drop(Box::from_raw(request as *mut cageforge::PermissionRequest)) };
-    }
+    ffi_call_kind(&mut env, BindingErrorKind::Permission, |_| {
+        PREFLIGHT.remove(request);
+        Ok(())
+    });
 }
 
 /// Issues an opaque session grant from a request presented by the JVM host.
@@ -302,7 +306,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionReq
     scope: JString<'caller>,
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
-        let request = request_ref(request)?.clone();
+        let request = request_ref(request)?;
         let scope_value = java_string(env, scope, "permission scope")?;
         let scope = cageforge::PermissionScope::parse(&scope_value).map_err(|error| {
             BindingError::with_report(
@@ -311,9 +315,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeApprovePermissionReq
             )
         })?;
         let grant = cageforge::GrantAuthority::new()
-            .approve(&request, scope)
+            .approve(request.as_ref(), scope)
             .map_err(super::access::runtime_error)?;
-        Ok(Box::into_raw(Box::new(grant)) as jlong)
+        GRANTS.insert(grant)
     })
 }
 
@@ -354,24 +358,41 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionGrantExpir
     grant: jlong,
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |_env| {
-        Ok(grant_ref(grant)?
+        grant_ref(grant)?
             .expires_at()
-            .map_or(-1, |value| value as jlong))
+            .map(i64::try_from)
+            .transpose()
+            .map(|value| value.unwrap_or(-1))
+            .map_err(|_| super::access::runtime_error(cageforge::RunError::InvalidTimeout))
+    })
+}
+
+/// Checks the stored decision's timestamp through the shared Rust grant.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeGrantValidAt<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    id: jlong,
+    timestamp: jlong,
+) -> jni::sys::jboolean {
+    ffi_call_kind(&mut raw, BindingErrorKind::Permission, |_| {
+        let now = u64::try_from(timestamp)
+            .map_err(|_| super::access::runtime_error(cageforge::RunError::InvalidTimeout))?;
+        Ok(grant_ref(id)?.is_valid_at(now))
     })
 }
 
 /// Releases an opaque JVM permission grant handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosePermissionGrant(
-    _env: EnvUnowned<'_>,
+    mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     grant: jlong,
 ) {
-    if grant != 0 {
-        // SAFETY: the handle is owned by the JVM PermissionGrant object and is
-        // closed at most once by that object.
-        unsafe { drop(Box::from_raw(grant as *mut cageforge::PermissionGrant)) };
-    }
+    ffi_call_kind(&mut env, BindingErrorKind::Permission, |_| {
+        GRANTS.remove(grant);
+        Ok(())
+    });
 }
 
 /// Verifies an absolute local directory using the shared Rust owner policy.
@@ -411,7 +432,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeOpenPermissionStore<
         let value = java_string(env, path_value, "permission store path")?;
         let store = cageforge::HostPermissionStore::open(PathBuf::from(value))
             .map_err(store_binding_error)?;
-        Ok(Box::into_raw(Box::new(store)) as jlong)
+        STORES.insert(store)
     })
 }
 
@@ -426,10 +447,10 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionStoreGet<'
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |_env| {
         let store = store_ref(store)?;
         let request = request_ref(request)?;
-        let Some(grant) = store.get(request).map_err(store_binding_error)? else {
+        let Some(grant) = store.get(&request).map_err(store_binding_error)? else {
             return Ok(0);
         };
-        Ok(Box::into_raw(Box::new(grant)) as jlong)
+        GRANTS.insert(grant)
     })
 }
 
@@ -444,7 +465,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionStorePut<'
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |_env| {
         store_ref(store)?
-            .put(grant_ref(grant)?, request_ref(request)?)
+            .put(grant_ref(grant)?.as_ref(), request_ref(request)?.as_ref())
             .map_err(store_binding_error)?;
         Ok(())
     });
@@ -543,27 +564,39 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionStoreRevok
 /// Releases an opaque JVM permission store handle.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeClosePermissionStore(
-    _env: EnvUnowned<'_>,
+    mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     store: jlong,
 ) {
-    if store != 0 {
-        // SAFETY: the handle is created by nativeOpenPermissionStore and is
-        // closed at most once by PermissionStore.close().
-        unsafe { drop(Box::from_raw(store as *mut cageforge::HostPermissionStore)) };
-    }
+    ffi_call_kind(&mut env, BindingErrorKind::Permission, |_| {
+        STORES.remove(store);
+        Ok(())
+    });
 }
 
+fn request_ref(handle: jlong) -> Result<Arc<cageforge::PermissionRequest>, BindingError> {
+    PREFLIGHT.get(handle).ok_or_else(|| {
+        BindingError::new(
+            BindingErrorKind::Permission,
+            "permission request handle is closed",
+        )
+    })
+}
+fn grant_ref(handle: jlong) -> Result<Arc<cageforge::PermissionGrant>, BindingError> {
+    GRANTS.get(handle).ok_or_else(|| {
+        BindingError::new(
+            BindingErrorKind::Permission,
+            "permission grant handle is closed",
+        )
+    })
+}
 pub(super) fn store_ref(
     handle: jlong,
-) -> Result<&'static cageforge::HostPermissionStore, BindingError> {
-    if handle == 0 {
-        return Err(BindingError::new(
-            BindingErrorKind::Permission,
+) -> Result<Arc<cageforge::HostPermissionStore>, BindingError> {
+    STORES.get(handle).ok_or_else(|| {
+        BindingError::new(
+            BindingErrorKind::PermissionStore,
             "permission store handle is closed",
-        ));
-    }
-    // SAFETY: the handle is created by nativeOpenPermissionStore and
-    // reclaimed exactly once by nativeClosePermissionStore.
-    Ok(unsafe { &*(handle as *const cageforge::HostPermissionStore) })
+        )
+    })
 }

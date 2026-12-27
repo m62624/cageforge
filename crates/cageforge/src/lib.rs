@@ -50,8 +50,8 @@ pub use journal::TraceJournal;
 pub use journal_launch::launch_with_journal;
 pub use launch::{
     ApprovalRequest, AuthorizedLaunch, Cageforge, Child, Command, GrantAuthority, LaunchGrant,
-    LaunchPlan, LaunchRequest, Output, PermissionStore, RequestBuilder, Sandbox, SandboxBuilder,
-    SessionGrant, SessionRequest,
+    LaunchPlan, LaunchRequest, NetworkRoute, Output, PermissionChange, PermissionStore,
+    RequestBuilder, Sandbox, SandboxBuilder, SessionGrant, SessionRequest,
 };
 pub use native::{
     NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
@@ -87,7 +87,9 @@ pub use cageforge_command::{
 pub use cageforge_linux::LinuxBackend as NativeBackend;
 #[cfg(target_os = "macos")]
 pub use cageforge_macos::MacosBackend as NativeBackend;
-pub use cageforge_network_proxy::{GatewayConfig, GatewayConfigError};
+pub use cageforge_network_proxy::{
+    GatewayConfig, GatewayConfigDiagnosticMetadata, GatewayConfigError,
+};
 #[cfg(feature = "network-runtime")]
 pub use cageforge_network_proxy::{
     GatewayError, GatewayIngressKey, NetworkGateway, NetworkResolver, SystemResolver,
@@ -119,12 +121,12 @@ pub use cageforge_policy::{
     UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
-    CompositionBoundary, CompositionDiagnosticMetadata, CompositionError, CompositionRequest,
-    EffectiveEnvironment, EffectiveEnvironmentRequirements, EffectiveFilesystemLayer,
-    EffectiveFilesystemLowering, EffectiveFilesystemPolicy, EffectiveFilesystemRequirements,
-    EffectiveNetworkLayer, EffectiveNetworkLowering, EffectiveNetworkPolicy,
-    EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox, ExternalOwner, GlobScan,
-    PolicyCeiling, compose,
+    CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata, CompositionError,
+    CompositionRequest, EffectiveEnvironment, EffectiveEnvironmentRequirements,
+    EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveFilesystemPolicy,
+    EffectiveFilesystemRequirements, EffectiveNetworkLayer, EffectiveNetworkLowering,
+    EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox,
+    ExternalOwner, GlobScan, PolicyCeiling, PolicyCeilingBuilder, compose,
 };
 #[cfg(target_os = "windows")]
 pub use cageforge_windows::WindowsBackend as NativeBackend;
@@ -139,9 +141,9 @@ pub use windows_setup::BindingWindowsSetupStatus;
 
 #[cfg(feature = "config")]
 pub use cageforge_config::{
-    CONFIG_TEMPLATES, Config, ConfigDiagnostic, ConfigError, ConfigErrorContext,
-    DiagnosticSeverity, MAX_DESCRIPTION_CHARS, ProfileSourceContext, ReportedConfigError,
-    ResolvedProfile, SourceLocation, config_schema_json,
+    CONFIG_TEMPLATES, Config, ConfigDiagnostic, ConfigError, ConfigErrorContext, ConfigSchemaError,
+    DiagnosticSeverity, LoadPolicyCeiling, MAX_DESCRIPTION_CHARS, ProfileSourceContext,
+    ReportedConfigError, ResolvedProfile, SourceLocation, config_schema_json,
 };
 
 #[cfg(target_os = "linux")]

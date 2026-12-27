@@ -218,6 +218,14 @@ impl ConfigError {
                     crate::error::WINDOWS_PIPE_LIST_UNSUPPORTED,
                 )
             }
+            Self::InvalidValue { field, .. } if field == "ceiling" => (
+                DiagnosticStage::ConfigResolve,
+                "Select a nonempty ceiling name defined in this document.",
+            ),
+            Self::InvalidValue { profile, .. } if profile.starts_with("ceilings.") => (
+                DiagnosticStage::ConfigResolve,
+                "An owner limit is empty or incompatible with its policy settings.",
+            ),
             Self::InvalidValue { field, .. } if field == "description" => (
                 DiagnosticStage::ConfigResolve,
                 crate::error::DESCRIPTION_LIMIT,
@@ -312,7 +320,13 @@ impl ConfigError {
             Self::ResolutionInvariant { .. } => ("profile_resolution_invariant", None, None, None),
             Self::ProfileCycle { .. } => ("profile_inheritance_cycle", None, None, None),
             Self::InvalidValue { profile, field, .. } => (
-                "invalid_value",
+                if field == "ceiling" {
+                    "unknown_ceiling"
+                } else if profile.starts_with("ceilings.") {
+                    "invalid_ceiling"
+                } else {
+                    "invalid_value"
+                },
                 Some(profile.clone()),
                 Some(field.clone()),
                 None,

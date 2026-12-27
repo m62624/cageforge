@@ -7,6 +7,9 @@ root_dir=${CAGEFORGE_SOURCE_ROOT:?CAGEFORGE_SOURCE_ROOT is required}
 cd "$root_dir"
 export PATH=/home/ubuntu/.cargo/bin:$PATH
 export RUST_BACKTRACE=1
+# All feature sets and downstream example binaries share the guest disk.
+# Keep debug assertions. This VM never reuses incremental build products.
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
 
 # Report resource evidence before the guest is shut down. A killed test
 # process alone does not establish why the kernel or supervisor killed it.
@@ -67,3 +70,7 @@ cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubbl
 cargo test -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --locked --test cli service_startup_trace_preserves_config_read_outcomes -- --exact --color never --format pretty |
     awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
 cargo doc -p cageforge-cli --no-default-features --features linux-bundled-bubblewrap --no-deps --locked
+
+# The profile launch hook produced the standalone Rust and facade reports.
+# The bundled CLI integration tests produced and checked the TOML reports.
+python3 ci/cli/check-evidence.py --os linux --emit-guest target/api-coverage

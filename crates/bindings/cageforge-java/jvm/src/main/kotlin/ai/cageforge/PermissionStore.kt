@@ -44,17 +44,7 @@ class PermissionStore private constructor(
                 }
             }
         if (grant == 0L) return null
-        return try {
-            PermissionGrant(
-                handle = grant,
-                requestDigest = NativeBridge.nativePermissionGrantRequestDigest(grant),
-                scope = NativeBridge.nativePermissionGrantScope(grant),
-                expiresAt = NativeBridge.nativePermissionGrantExpiresAt(grant).takeUnless { it < 0 },
-            )
-        } catch (error: Throwable) {
-            NativeBridge.nativeClosePermissionGrant(grant)
-            throw error
-        }
+        return PermissionGrant.fromHandle(grant)
     }
 
     /** Persists a grant after native validation against the exact request. */

@@ -35,16 +35,22 @@ Before handing a path to an operating-system API, the backend must:
 5. return a typed unsupported-capability error when the selected backend cannot
    prove these properties for a requested rule.
 
-The portable layer deliberately does not canonicalize paths or inspect the
-filesystem. A backend may reject a path conservatively, but it must never
-convert a lexical `Allow` into an unrestricted direct host operation.
+The portable layer does not canonicalize paths or inspect the filesystem.
+Resolve native objects under the complete [effective policy](0010-policy-composition.md).
+A backend may reject a path conservatively. A lexical permission alone
+cannot authorize an unrestricted direct host operation.
 
 ## Network contract
 
-A domain decision is declarative policy inspection. It is not permission to
-open a socket. The backend must resolve the host once, construct one
-`ResolvedNetworkTarget` containing every result, and use only an address from
-that snapshot. Immediately before connecting it must check the exact
+Select the IP route from the combined network requirements. Disabled
+networking requires offline enforcement. Enabled networking requires a
+proxy when resolved targets must be checked. Direct access requires that
+no layer demand those checks. Local IPC has separate rules. Failure to
+establish the required route must fail the launch.
+
+For a restricted destination, the backend must resolve the host once,
+construct one `ResolvedNetworkTarget` containing every result, and use
+only an address from that snapshot. Immediately before connecting it must check the exact
 `SocketAddr` with `authorize_connection` and connect only through the returned
 `AuthorizedSocketAddr`. A second DNS lookup, an unverified address, or a
 changed target is denied. Hostname-only decision methods are inspection APIs,

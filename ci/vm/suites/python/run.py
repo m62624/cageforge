@@ -6,6 +6,8 @@ from contextlib import ExitStack
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -20,6 +22,7 @@ from cageforge import (
     PermissionApprover,
     PermissionScope,
     RuntimeContext,
+    StdioMode,
     Temp,
 )
 
@@ -213,7 +216,11 @@ with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
         raise AssertionError("reviewed a missing program")
     with session.launch(argv) as before:
         assert before.wait().exit_code != 0
-    once = session.command(argv).request().path(additional, Access.READ).build()
+    once = (
+        session.command(argv)
+        .stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
+        .request().path(additional, Access.READ).build()
+    )
     assert json.loads(once.review_json())["target"] == "command"
     single = host.approve(once, PermissionScope.LAUNCH)
     assert once.run(single).stdout == b"approved"
@@ -226,7 +233,7 @@ with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
     with session.launch(argv) as after:
         assert after.wait().exit_code != 0
     request = session.request().path(additional, Access.READ).build()
-    session.extend(host.approve(request, PermissionScope.SESSION))
+    session.apply(host.approve(request, PermissionScope.SESSION))
     with session.launch(argv) as allowed:
         assert allowed.wait().exit_code == 0
         assert allowed.read_stdout(64) == b"approved"
@@ -235,4 +242,32 @@ with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
     with sibling.launch(argv) as denied:
         assert denied.wait().exit_code != 0
 print("python-session-approval=ok")
+# Run a clean consumer of the installed package. Keep its approval example
+# identical to the one users execute with the shared configuration.
+subprocess.run(
+    [
+        sys.executable, "-I", str(source / "ci/bindings/python-examples.py"),
+        "--native", str(Path(__file__).resolve().parent),
+    ],
+    cwd=smoke_directory, check=True, timeout=900,
+)
+
+with Cageforge.from_toml(config, context=RuntimeContext(smoke_directory)) as sandbox:
+    with sandbox.start() as session:
+        # Check an empty value and a removal, then confirm that neither leaks.
+        probe = ["/bin/sh", "-c", 'printf "%s" "${CF_TEST_VAR-missing}"']
+        assert session.command(probe).env("CF_TEST_VAR", "").output().stdout == b""
+        assert session.command(probe).env("CF_TEST_VAR", "value").env_remove("CF_TEST_VAR").output().stdout == b"missing"
+        assert session.command(probe).env_remove("CF_TEST_VAR").env("CF_TEST_VAR", "last").output().stdout == b"last"
+        assert session.command(probe).output().stdout == b"missing"
+        with session.command(["/bin/cat"]).stdin(StdioMode.PIPE).spawn() as child:
+            assert child.wait_timeout(10) is None
+            assert not session.is_idle()
+            assert child.write_stdin(b"a\x00b") == 3
+            child.close_stdin()
+            assert child.read_stdout(8) == b"a\x00b"
+            assert child.wait().exit_code == 0
+        assert session.command(["/bin/false"]).status().exit_code == 1
+        assert session.wait_idle(30_000)
+print("python-command-options=ok")
 print("python-consumer-smoke=ok")

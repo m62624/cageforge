@@ -2,17 +2,21 @@
 
 //! Process operations and stream ownership while the interpreter is detached.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use cageforge::ProcessAccessError;
+use cageforge::{ChildCompletion, ProcessAccessError};
 use pyo3::prelude::{Py, PyAny, PyRef, PyResult, Python, pymethods};
 use pyo3::types::PyBytes;
 use pyo3_stub_gen::derive::gen_stub_pymethods;
 
 use super::{
-    ChildState, LaunchWarning, OperationGuard, ProcessCallError, ProcessResult, SandboxProcess,
+    ChildState, LaunchWarning, OperationGuard, ProcessCallError, ProcessPhase, ProcessResult,
+    SandboxProcess,
 };
-use crate::error::process_call_error;
+use crate::{command::launch_warnings, error::process_call_error, options::Integer};
 
 #[derive(Clone, Copy)]
 enum StreamKind {
@@ -27,15 +31,7 @@ impl SandboxProcess {
     /// Advisories for this launch in reporting order.
     #[getter]
     fn warnings(&self) -> Vec<LaunchWarning> {
-        self.state
-            .child
-            .warnings()
-            .iter()
-            .map(|warning| LaunchWarning {
-                code: warning.code.to_owned(),
-                message: warning.message.to_owned(),
-            })
-            .collect()
+        launch_warnings(self.state.child.warnings())
     }
 
     /// Returns the native process identifier.
@@ -98,25 +94,33 @@ impl SandboxProcess {
         .map_err(process_call_error)
     }
 
-    /// Returns the result without waiting, or `None` while running.
+    /// Return None while the process is still running.
     fn try_wait(&self, py: Python<'_>) -> PyResult<Option<ProcessResult>> {
+        self.wait_timeout(py, Integer(0))
+    }
+
+    /// Wait up to timeout_ms milliseconds. None leaves the child running.
+    fn wait_timeout(&self, py: Python<'_>, timeout_ms: Integer) -> PyResult<Option<ProcessResult>> {
         let state = Arc::clone(&self.state);
+        let timeout = Duration::from_millis(timeout_ms.0);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            state
-                .child
-                .try_wait()
-                .map(|result| {
-                    result.map(|status| ProcessResult {
-                        exit_code: status.code(),
-                    })
-                })
-                .map_err(ProcessCallError::Native)
+            let start = Instant::now();
+            loop {
+                if let Some(status) = state.child.try_wait().map_err(ProcessCallError::Native)? {
+                    return Ok(Some(completed(&state, status)));
+                }
+                let remaining = timeout.saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    return Ok(None);
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(5)));
+            }
         })
         .map_err(process_call_error)
     }
 
-    /// Waits until the process exits or its configured timeout fires.
+    /// Wait until the process exits or its configured timeout fires.
     fn wait(&self, py: Python<'_>) -> PyResult<ProcessResult> {
         let state = Arc::clone(&self.state);
         py.detach(move || {
@@ -124,12 +128,15 @@ impl SandboxProcess {
             state
                 .child
                 .wait()
-                .map(|status| ProcessResult {
-                    exit_code: status.code(),
-                })
+                .map(|status| completed(&state, status))
                 .map_err(ProcessCallError::Native)
         })
         .map_err(process_call_error)
+    }
+
+    /// Wait until the child finishes.
+    fn wait_for(&self, py: Python<'_>) -> PyResult<ProcessResult> {
+        self.wait(py)
     }
 
     /// Terminates and confirms the complete sandbox boundary.
@@ -142,7 +149,8 @@ impl SandboxProcess {
         .map_err(process_call_error)
     }
 
-    /// Terminates the process if needed and releases its native streams.
+    /// Terminate the tree and release its native streams. Repeated close is safe.
+    /// A cleanup error retains ownership. Retry close to confirm termination.
     fn close(&self, py: Python<'_>) -> PyResult<()> {
         let state = Arc::clone(&self.state);
         py.detach(move || {
@@ -150,15 +158,15 @@ impl SandboxProcess {
                 let mut lifecycle = state.lifecycle.lock().map_err(|_| {
                     ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
                 })?;
-                while lifecycle.closing && !lifecycle.closed {
+                while lifecycle.phase == ProcessPhase::Closing {
                     lifecycle = state.no_active_operations.wait(lifecycle).map_err(|_| {
                         ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable)
                     })?;
                 }
-                if lifecycle.closed {
+                if lifecycle.phase == ProcessPhase::Closed {
                     return Ok(());
                 }
-                lifecycle.closing = true;
+                lifecycle.phase = ProcessPhase::Closing;
             }
             let termination = state.child.kill().map_err(ProcessCallError::Native);
             let completion = (|| {
@@ -166,6 +174,13 @@ impl SandboxProcess {
                     .lifecycle
                     .lock()
                     .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
+                if termination.is_err() {
+                    // A failed kill does not confirm termination. Keep ownership
+                    // and let the caller retry cleanup without waiting on live pipes.
+                    lifecycle.phase = ProcessPhase::RetryClose;
+                    state.no_active_operations.notify_all();
+                    return Ok(());
+                }
                 while lifecycle.active_operations != 0 {
                     lifecycle = state
                         .no_active_operations
@@ -180,19 +195,13 @@ impl SandboxProcess {
                     .lifecycle
                     .lock()
                     .map_err(|_| ProcessAccessError::ProcessStateUnavailable)?;
-                lifecycle.closed = true;
-                lifecycle.closing = false;
+                lifecycle.phase = ProcessPhase::Closed;
                 state.no_active_operations.notify_all();
                 Ok(())
             })();
             combine_close_results(termination, completion)
         })
         .map_err(process_call_error)
-    }
-
-    /// Compatibility alias for `wait()`.
-    fn wait_for(&self, py: Python<'_>) -> PyResult<ProcessResult> {
-        self.wait(py)
     }
 
     fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -208,6 +217,14 @@ impl SandboxProcess {
         Python::attach(|py| self.close(py))?;
         Ok(false)
     }
+}
+
+fn completed(state: &ChildState, outcome: ChildCompletion) -> ProcessResult {
+    let status = match outcome {
+        ChildCompletion::Exited(status) => Some(status),
+        ChildCompletion::Terminated => None,
+    };
+    ProcessResult::completed(status, state.child.warnings())
 }
 
 fn stream_present(py: Python<'_>, state: &Arc<ChildState>, stream: StreamKind) -> PyResult<bool> {
@@ -229,7 +246,7 @@ fn begin_operation(state: &Arc<ChildState>) -> Result<OperationGuard, ProcessCal
         .lifecycle
         .lock()
         .map_err(|_| ProcessCallError::Process(ProcessAccessError::ProcessStateUnavailable))?;
-    if lifecycle.closing || lifecycle.closed {
+    if lifecycle.phase != ProcessPhase::Open {
         return Err(ProcessCallError::Process(ProcessAccessError::ProcessClosed));
     }
     lifecycle.active_operations += 1;
@@ -261,13 +278,13 @@ fn read_stream(
     stream: StreamKind,
     size: usize,
 ) -> PyResult<Py<PyBytes>> {
-    if size == 0 {
-        return Ok(PyBytes::new(py, &[]).unbind());
-    }
     let state = Arc::clone(state);
     let bytes = py
         .detach(move || {
             let _operation = begin_operation(&state)?;
+            if size == 0 {
+                return Ok(Vec::new());
+            }
             let mut bytes = Vec::new();
             bytes
                 .try_reserve_exact(size)
@@ -298,7 +315,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    struct TestChild(Option<TestPipe>, Option<TestPipe>, Option<TestPipe>);
+    struct TestChild(Option<TestPipe>, Option<TestPipe>, Option<TestPipe>, bool);
 
     struct TestPipe {
         closed: mpsc::Sender<()>,
@@ -345,6 +362,11 @@ mod tests {
         }
 
         fn kill(&mut self) -> Result<(), Self::Error> {
+            if std::mem::take(&mut self.3) {
+                return Err(cageforge::SandboxExecutionError::Kill {
+                    source: Box::new(io::Error::other("injected cleanup failure")),
+                });
+            }
             Ok(())
         }
     }
@@ -445,6 +467,7 @@ mod tests {
             Some(TestPipe::new(&tx)),
             Some(TestPipe::new(&tx)),
             Some(TestPipe::new(&tx)),
+            false,
         );
         let process = SandboxProcess {
             state: Arc::new(ChildState::new(Box::new(child))),
@@ -458,6 +481,27 @@ mod tests {
     }
 
     #[test]
+    fn failed_termination_retains_ownership_and_only_admits_another_close() {
+        Python::initialize();
+        let (tx, closed) = mpsc::channel();
+        let child = TestChild(Some(TestPipe::new(&tx)), None, None, true);
+        let process = SandboxProcess {
+            state: Arc::new(ChildState::new(Box::new(child))),
+        };
+        Python::attach(|py| {
+            assert!(process.try_wait(py).unwrap().is_none());
+            assert!(process.wait_timeout(py, Integer(1)).unwrap().is_none());
+            assert!(process.close(py).is_err());
+            assert!(closed.try_recv().is_err());
+            assert!(process.id(py).is_err());
+            assert!(process.read_stdout(py, 0).is_err());
+            process.close(py).unwrap();
+            process.close(py).unwrap();
+        });
+        assert_eq!(closed.try_iter().count(), 1);
+    }
+
+    #[test]
     fn close_stdin_during_a_write_cannot_restore_the_pipe() {
         Python::initialize();
         let (tx, closed) = mpsc::channel();
@@ -467,7 +511,7 @@ mod tests {
             closed: tx,
             writing: Some((started, waiting)),
         };
-        let child = TestChild(Some(pipe), None, None);
+        let child = TestChild(Some(pipe), None, None, false);
         let process = Arc::new(SandboxProcess {
             state: Arc::new(ChildState::new(Box::new(child))),
         });

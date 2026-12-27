@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -48,6 +49,32 @@ internal object NativeLoader {
 
     /** Returns the resource target selected from the current JVM platform. */
     fun targetId(): String = "${target().os}-${target().arch}"
+
+    /** Check packaged and any previously extracted bytes without repairing the cache. */
+    fun verifyPackaged() {
+        val target = target()
+        val directory = cacheDirectory(target)
+        var bubblewrap: String? = null
+        (target.resources + target.library).forEach { resource ->
+            val name = resource.substringAfterLast('/')
+            val bytes = resourceBytes(resource)
+            when (name) {
+                "bwrap" -> bubblewrap = digest(bytes.inputStream())
+                "bwrap.sha256" ->
+                    if (bytes.decodeToString() != bubblewrap) {
+                        throw CageforgeInitializationException("Packaged Bubblewrap checksum mismatch")
+                    }
+            }
+            val destination = directory.resolve(name)
+            if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) verifyCached(destination, bytes)
+        }
+    }
+
+    private fun resourceBytes(resource: String): ByteArray {
+        val stream = NativeLoader::class.java.classLoader.getResourceAsStream(resource)
+        return stream?.use { it.readBytes() }?.takeIf { it.isNotEmpty() }
+            ?: throw unavailableResource(resource.substringAfterLast('/'))
+    }
 
     private fun loadInitial(target: Target): Path {
         val directory = cacheDirectory(target)
@@ -145,21 +172,16 @@ internal object NativeLoader {
     ): Path {
         val name = resource.substringAfterLast('/')
         val destination = directory.resolve(name)
-        val stream =
-            NativeLoader::class.java.classLoader.getResourceAsStream(resource)
-                ?: throw unavailableResource(name)
-        stream.use { input ->
-            val bytes = input.readBytes()
-            if (Files.exists(destination)) {
-                verifyCached(destination, bytes)
-            } else {
-                val temporary = Files.createTempFile(directory, ".cageforge-", ".tmp")
-                try {
-                    Files.write(temporary, bytes)
-                    installCached(destination, temporary, bytes)
-                } finally {
-                    Files.deleteIfExists(temporary)
-                }
+        val bytes = resourceBytes(resource)
+        if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
+            verifyCached(destination, bytes)
+        } else {
+            val temporary = Files.createTempFile(directory, ".cageforge-", ".tmp")
+            try {
+                Files.write(temporary, bytes)
+                installCached(destination, temporary, bytes)
+            } finally {
+                Files.deleteIfExists(temporary)
             }
         }
         if (!name.endsWith(".dll") && !name.endsWith(".json") && !name.endsWith(".sha256")) {
@@ -190,7 +212,7 @@ internal object NativeLoader {
         destination: Path,
         expected: ByteArray,
     ) {
-        if (!sameDigest(destination, expected)) {
+        if (!Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS) || !sameDigest(destination, expected)) {
             throw CageforgeException("Cageforge native resource cache mismatch: $destination")
         }
     }
@@ -199,7 +221,7 @@ internal object NativeLoader {
         path: Path,
         expected: ByteArray,
     ): Boolean {
-        return digest(Files.newInputStream(path)) == digest(expected.inputStream())
+        return digest(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) == digest(expected.inputStream())
     }
 
     private fun digest(input: InputStream): String =

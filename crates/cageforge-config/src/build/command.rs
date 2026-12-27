@@ -65,7 +65,10 @@ pub(crate) fn build_command(
     Ok(Some(request))
 }
 
-fn build_environment(raw: &RawEnvironment, profile: &str) -> Result<EnvironmentSpec, ConfigError> {
+pub(crate) fn build_environment(
+    raw: &RawEnvironment,
+    profile: &str,
+) -> Result<EnvironmentSpec, ConfigError> {
     let mut environment = match raw.inherit.unwrap_or(RawEnvironmentBase::Core) {
         RawEnvironmentBase::All => EnvironmentSpec::inherit_all(),
         RawEnvironmentBase::Core => EnvironmentSpec::inherit_core(),
@@ -141,15 +144,19 @@ fn build_timeout(raw: &RawTimeout, profile: &str) -> Result<TimeoutPolicy, Confi
             reject_timeout_milliseconds(raw, profile)?;
             Ok(TimeoutPolicy::Disabled)
         }
-        RawTimeoutMode::Limit => Ok(TimeoutPolicy::Limit(Duration::from_millis(
-            raw.milliseconds.ok_or_else(|| {
-                invalid_value(
-                    profile,
-                    "command.timeout.milliseconds",
-                    "value is required for limit",
-                )
-            })?,
-        ))),
+        RawTimeoutMode::Limit => match raw.milliseconds {
+            None => Err(invalid_value(
+                profile,
+                "command.timeout.milliseconds",
+                "value is required for limit",
+            )),
+            Some(0) => Err(invalid_value(
+                profile,
+                "command.timeout.milliseconds",
+                "must be greater than zero",
+            )),
+            Some(ms) => Ok(TimeoutPolicy::Limit(Duration::from_millis(ms))),
+        },
     }
 }
 

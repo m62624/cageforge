@@ -144,6 +144,18 @@ path rule. This can expose files from other applications.
 See the [Windows profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml)
 and the [offline Temp profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/private-temp.toml).
 
+## Direct Rust use
+
+Use `cageforge_windows` as the only direct dependency for a Windows backend.
+The crate exports the command and policy types, composition, runtime
+context and execution traits. Prepare a `BackendRequest` with the
+effective sandbox. Pass the prepared request to the same backend instance.
+Wait for the child and check the exit code separately from launch errors.
+See [the native example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_launch.rs).
+Use the [status example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs)
+to inspect setup before any installation. Engine selection and installation
+are separate operations. Only the installer may change the installed components.
+
 ## First run
 
 The direct network template delegates named pipes and Unix sockets to Windows.
@@ -422,7 +434,8 @@ after the Job Object is empty and the runner has exited. If the recovery owner
 cannot be created or is interrupted, it deliberately retains those owners
 rather than dropping enforcement while the boundary may still be live. Once
 termination is confirmed, the same ordered release is used for both success
-and failure completion.
+and failure completion. Keep the same recovery owner if launch fails after
+the runner starts but before the caller receives a child handle.
 
 ## Filesystem transaction
 
@@ -517,7 +530,8 @@ For missing paths, persist the creation intent and exact protected descriptor
 before creating each component. Verify marker contents and pin marker and
 directory identities through the child lifetime. Record removal separately.
 On uninstall, work deepest first. Recheck identity, marker and directory
-emptiness before deleting by handle. Preserve changed or nonempty objects.
+emptiness before deleting by handle. Check the owner, saved descriptor and
+marker nonce on the pinned handles. Remove the marker before the directory. Preserve changed or nonempty objects.
 If a directory is missing, require NTFS proof that both the original
 directory and its marker are gone. Retire only the settled record at
 checkpoint. Do not delete anything at the path. A missing marker in a
@@ -601,7 +615,8 @@ out cannot publish a replacement or launch its command through another route.
 
 The process-wide ingress is shared only while at least one routed child retains
 its route. When the last route is released, the owning ingress sends an explicit
-shutdown signal and performs a bounded join. It aborts any unfinished admission
+shutdown signal and performs a bounded join. Transfer the join handle
+under the ownership lock. Release the lock before waiting or doing I/O. It aborts any unfinished admission
 tasks and releases the fixed listener before another setup may reuse
 its port. If the join deadline expires, a recovery owner retains the ingress
 thread, Winsock session, and retiring port until the thread exits. A replacement
@@ -928,8 +943,12 @@ the exact capability set before resume. Keep both existing ACL accounts.
 For fixed NTFS read trees, start recursive change notification and record
 the USN journal position before scanning each tree. Keep at most 32 roots
 and 4 MiB of directory indexes in session memory. Do not cache file contents.
-If the plan has writes, overlaps, globs, exceptions, unresolved paths or too
-many roots, use full policy verification. Eviction releases only cached
+An Offline session can reuse a read directory beside a separate denied
+directory. Keep the full package SID and verify the entire denied tree on
+each launch. The frozen deny rules still apply. Direct and Proxy use the
+composite file capability for such plans. Use full verification for writes,
+overlaps, globs, exceptions within a read tree, unresolved paths or too
+many roots. Eviction releases only cached
 evidence. A fresh token still requires current root and database checks. Require one link per file.
 Track the verified directory IDs on that volume. Check both the object and
 parent IDs in each event. Skip reuse for an incomplete scan, a reparse point,

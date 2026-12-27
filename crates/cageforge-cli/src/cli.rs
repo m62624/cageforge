@@ -306,7 +306,7 @@ pub enum SetupCommand {
 /// Arguments for one sandbox instance.
 #[derive(Debug, clap::Args)]
 pub struct RunArgs {
-    /// Load a trusted TOML file. All permissions come from this file.
+    /// Load trusted TOML. Relative rules start in the file’s directory.
     #[arg(
         long,
         env = "CAGEFORGE_CONFIG",

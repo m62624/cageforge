@@ -23,12 +23,18 @@ pub(crate) struct RawConfig {
     pub(crate) default_profile: Option<String>,
     #[serde(default)]
     pub(crate) profiles: BTreeMap<String, RawProfile>,
+    /// Owner limits selected by a profile or independently by the host.
+    #[serde(default)]
+    pub(crate) ceilings: BTreeMap<String, RawCeiling>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawProfile {
+    /// Additional owner limit from this document. Inherited limits remain mandatory.
+    #[schemars(length(min = 1))]
+    pub(crate) ceiling: Option<String>,
     /// One line of text. Use up to 160 Unicode characters.
     #[serde(default)]
     #[schemars(length(max = 160))]
@@ -64,6 +70,74 @@ pub(crate) struct RawPlatformProfile {
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub(crate) struct RawCeiling {
+    pub(crate) filesystem: Option<CeilingFilesystem>,
+    pub(crate) network: Option<CeilingNetwork>,
+    pub(crate) local_ipc: Option<CeilingIpc>,
+    pub(crate) environment: Option<CeilingEnvironment>,
+    #[serde(default)]
+    pub(crate) platforms: BTreeMap<PlatformId, CeilingSection>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub(crate) struct CeilingSection {
+    pub(crate) filesystem: Option<CeilingFilesystem>,
+    pub(crate) network: Option<CeilingNetwork>,
+    pub(crate) local_ipc: Option<CeilingIpc>,
+    pub(crate) environment: Option<CeilingEnvironment>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub(crate) struct CeilingFilesystem {
+    #[schemars(extend("enum" = ["restricted"]))]
+    pub(crate) mode: Option<RawFilesystemMode>,
+    #[schemars(range(min = 1))]
+    pub(crate) glob_scan_max_depth: Option<usize>,
+    pub(crate) additional_protected_paths: Option<Vec<String>>,
+    pub(crate) security: Option<RawFilesystemSecurity>,
+    /// A closed list. An empty list grants no project paths.
+    pub(crate) paths: Option<Vec<RawFilesystemRule>>,
+    pub(crate) system: Option<RawSystemPaths>,
+    pub(crate) temp: Option<RawTemp>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub(crate) struct CeilingNetwork {
+    #[schemars(extend("enum" = ["enabled", "disabled"]))]
+    pub(crate) mode: Option<RawNetworkMode>,
+    pub(crate) domain_mode: Option<RawDomainMode>,
+    pub(crate) unix_socket_mode: Option<RawUnixSocketMode>,
+    pub(crate) local_network_access: Option<RawLocalNetworkAccess>,
+    pub(crate) domains: Option<Vec<RawDomainRule>>,
+    pub(crate) unix_sockets: Option<Vec<RawUnixSocketRule>>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub(crate) struct CeilingIpc {
+    pub(crate) windows_named_pipe_mode: Option<RawWindowsNamedPipeMode>,
+    pub(crate) unix_sockets: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub(crate) struct CeilingEnvironment {
+    pub(crate) inherit: Option<RawEnvironmentBase>,
+    pub(crate) filters: Option<BTreeMap<String, RawEnvironmentFilterAction>>,
+    pub(crate) remove: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawNetwork {
     pub(crate) mode: Option<RawNetworkMode>,
@@ -77,7 +151,7 @@ pub(crate) struct RawNetwork {
     pub(crate) unix_sockets: Vec<RawUnixSocketRule>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawFilesystem {
@@ -130,7 +204,7 @@ pub(crate) struct RawCommand {
     pub(crate) timeout: Option<RawTimeout>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawFilesystemRule {
@@ -206,10 +280,11 @@ pub(crate) struct RawStdio {
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawTimeout {
     pub(crate) mode: Option<RawTimeoutMode>,
+    #[schemars(range(min = 1))]
     pub(crate) milliseconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(untagged)]
 pub(crate) enum RawSystemPaths {
     Builtin(RawSystemSet),
@@ -332,14 +407,14 @@ pub(crate) enum RawWindowsBackend {
     Acl,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RawSystemSet {
     Minimal,
     Standard,
 }
 
-#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RawTemp {
     Disabled,
@@ -356,7 +431,7 @@ pub(crate) struct RawApproval {
     pub(crate) persistence: Option<ApprovalPersistence>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawFilesystemSecurity {

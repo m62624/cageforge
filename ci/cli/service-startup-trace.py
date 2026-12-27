@@ -386,7 +386,9 @@ def check_stream_presentation(workspace, service, profile):
 
 
 def check_linux_network(workspace, service, offline_profile):
-    profile = ROOT / "crates/cageforge-config/examples/direct-network.toml"
+    # The profile grants access to its own directory, which must contain the service.
+    profile = workspace / "direct-network.toml"
+    profile.write_bytes((ROOT / "crates/cageforge-config/examples/direct-network.toml").read_bytes())
     with socket.socket() as live, socket.socket() as refused, socket.socket(type=socket.SOCK_DGRAM) as udp:
         endpoints = []
         for sock in (live, refused, udp):

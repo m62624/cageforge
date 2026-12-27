@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cageforge::DiagnosticReport;
 use jni::errors::ErrorPolicy;
 use jni::objects::{JClass, JObject, JThrowable, JValue};
 use jni::{Env, EnvUnowned};
@@ -9,7 +10,7 @@ pub(crate) struct BindingError {
     pub(crate) kind: BindingErrorKind,
     message: String,
     diagnostic: Option<Box<BindingDiagnostic>>,
-    plain_report_json: Option<String>,
+    plain_report: Option<Box<DiagnosticReport>>,
 }
 
 /// Stable exception categories exposed by the JVM binding.
@@ -40,7 +41,7 @@ pub(crate) enum BindingErrorKind {
 
 #[derive(Debug)]
 pub(crate) struct BindingDiagnostic {
-    json: Option<String>,
+    report: Box<DiagnosticReport>,
     pub(crate) code: String,
     pub(crate) category: Option<String>,
     pub(crate) hint: Option<String>,
@@ -61,7 +62,7 @@ impl BindingError {
             kind,
             message: message.into(),
             diagnostic: None,
-            plain_report_json: None,
+            plain_report: None,
         }
     }
 
@@ -89,7 +90,7 @@ impl BindingError {
             kind,
             message: report.render_human(),
             diagnostic: None,
-            plain_report_json: report.to_json().ok(),
+            plain_report: Some(Box::new(report)),
         }
     }
 
@@ -99,7 +100,7 @@ impl BindingError {
             kind: BindingErrorKind::Configuration,
             message: report.render_human(),
             diagnostic: Some(Box::new(BindingDiagnostic::from_config(&error))),
-            plain_report_json: None,
+            plain_report: None,
         }
     }
 
@@ -114,7 +115,7 @@ impl BindingError {
             message: rendered,
             kind,
             diagnostic: Some(Box::new(diagnostic)),
-            plain_report_json: None,
+            plain_report: None,
         }
     }
 
@@ -140,7 +141,7 @@ impl From<String> for BindingError {
             kind: BindingErrorKind::Internal,
             message,
             diagnostic: None,
-            plain_report_json: None,
+            plain_report: None,
         }
     }
 }
@@ -220,7 +221,7 @@ impl BindingDiagnostic {
         let diagnostic = error.error().diagnostic();
         let location = diagnostic.location();
         Self {
-            json: error.report().to_json().ok(),
+            report: Box::new(error.report().clone()),
             code: diagnostic.code().to_owned(),
             category: diagnostic.category().map(str::to_owned),
             hint: diagnostic.hint().map(str::to_owned),
@@ -249,13 +250,13 @@ impl BindingDiagnostic {
             error,
         );
         windows_advice(&mut report);
-        let command = display_command(command);
+        let command = command.command().program().to_string_lossy();
         let diagnostic =
             cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
         let location = diagnostic.location();
         (
             Self {
-                json: report.to_json().ok(),
+                report: Box::new(report.clone()),
                 code: diagnostic.code().to_owned(),
                 category: diagnostic.category().map(str::to_owned),
                 hint: report
@@ -300,7 +301,7 @@ impl<T: Default> ErrorPolicy<T, BindingError> for ThrowCageforgeException {
                     let message = jni::strings::JNIString::new(error.to_string());
                     let _ = env.throw_new(class, message);
                 }
-            } else if let Some(report) = error.plain_report_json.as_deref() {
+            } else if let Some(report) = error.plain_report.as_deref() {
                 if throw_report_exception(env, &class, &error.message, report).is_err()
                     && !env.exception_check()
                 {
@@ -377,18 +378,61 @@ fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::D
     report
 }
 
-fn display_command(command: &cageforge::CommandRequest) -> String {
-    std::iter::once(command.command().program())
-        .chain(
-            command
-                .command()
-                .args()
-                .iter()
-                .map(std::ffi::OsString::as_os_str),
-        )
-        .map(|part| part.to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join(" ")
+fn attach_report(
+    env: &mut Env<'_>,
+    object: &JObject<'_>,
+    report: &DiagnosticReport,
+) -> jni::errors::Result<()> {
+    if let Ok(json) = report.to_json() {
+        let json = env.new_string(json)?;
+        env.set_field(
+            object,
+            jni::jni_str!("diagnosticJson"),
+            jni::jni_sig!("Ljava/lang/String;"),
+            JValue::Object(json.as_ref()),
+        )?;
+    }
+    // Use the report schema for enum and OS domain labels. No exception text
+    // or native error message is parsed to reconstruct a category.
+    let value = serde_json::to_value(report).unwrap_or_default();
+    let field = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+    let mut fields: Vec<String> = ["code", "category", "stage", "field", "hint", "operation"]
+        .iter()
+        .map(|key| field(&value[*key]))
+        .collect();
+    if let Some(facts) = value["native"].as_array() {
+        for fact in facts {
+            fields.extend([
+                "native".to_owned(),
+                field(&fact["domain"]),
+                fact["code"].to_string(),
+                field(&fact["api"]),
+            ]);
+        }
+    }
+    if let Some(causes) = value["causes"].as_array() {
+        for cause in causes {
+            fields.extend([
+                "cause".to_owned(),
+                field(&cause["category"]),
+                field(&cause["code"]),
+                field(&cause["message"]),
+            ]);
+        }
+    }
+    let fields = super::java_strings(env, fields)?;
+    let diagnostic = env.new_object(
+        jni::jni_str!("ai/cageforge/Diagnostic"),
+        jni::jni_sig!("([Ljava/lang/String;)V"),
+        &[JValue::Object(&fields)],
+    )?;
+    env.set_field(
+        object,
+        jni::jni_str!("diagnostic"),
+        jni::jni_sig!("Lai/cageforge/Diagnostic;"),
+        JValue::Object(&diagnostic),
+    )?;
+    Ok(())
 }
 
 fn throw_diagnostic_exception(
@@ -399,9 +443,13 @@ fn throw_diagnostic_exception(
 ) -> jni::errors::Result<()> {
     let message = env.new_string(message)?;
     let code = env.new_string(&diagnostic.code)?;
+    // Some configuration errors omit the legacy category. Preserve the
+    // public report category in the Java getter in that case.
+    let reported = serde_json::to_value(diagnostic.report.category).ok();
     let category = diagnostic
         .category
         .as_deref()
+        .or_else(|| reported.as_ref()?.as_str())
         .map(|value| env.new_string(value))
         .transpose()?;
     let hint = diagnostic
@@ -467,15 +515,7 @@ fn throw_diagnostic_exception(
             JValue::Object(hint.as_ref().map_or(JObject::null().as_ref(), |value| value.as_ref())),
         ],
     )?;
-    if let Some(json) = &diagnostic.json {
-        let json = env.new_string(json)?;
-        env.set_field(
-            &object,
-            jni::jni_str!("diagnosticJson"),
-            jni::jni_sig!("Ljava/lang/String;"),
-            JValue::Object(json.as_ref()),
-        )?;
-    }
+    attach_report(env, &object, &diagnostic.report)?;
     let throwable = unsafe { JThrowable::from_raw(env, object.into_raw()) };
     env.throw(throwable)
 }
@@ -484,7 +524,7 @@ fn throw_report_exception(
     env: &mut Env<'_>,
     class: &JClass<'_>,
     message: &str,
-    report_json: &str,
+    report: &DiagnosticReport,
 ) -> jni::errors::Result<()> {
     let message = env.new_string(message)?;
     let object = env.new_object(
@@ -492,13 +532,7 @@ fn throw_report_exception(
         jni::jni_sig!("(Ljava/lang/String;)V"),
         &[JValue::Object(message.as_ref())],
     )?;
-    let json = env.new_string(report_json)?;
-    env.set_field(
-        &object,
-        jni::jni_str!("diagnosticJson"),
-        jni::jni_sig!("Ljava/lang/String;"),
-        JValue::Object(json.as_ref()),
-    )?;
+    attach_report(env, &object, report)?;
     let throwable = unsafe { JThrowable::from_raw(env, object.into_raw()) };
     env.throw(throwable)
 }

@@ -5,9 +5,7 @@ package ai.cageforge
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /**
  * A `java.lang.Process` facade over a Cageforge-native sandbox child.
@@ -32,16 +30,8 @@ class CageforgeProcess internal constructor(
         unit: TimeUnit,
     ): Boolean {
         require(timeout >= 0) { "timeout must not be negative" }
-        if (delegate.tryWait() != null) return true
-        if (timeout == 0L) return false
-        return try {
-            delegate.waitForAsync().get(timeout, unit)
-            true
-        } catch (_: TimeoutException) {
-            false
-        } catch (error: ExecutionException) {
-            throw rethrow(error.cause ?: error)
-        }
+        // The JDK polls exitValue. A timeout leaves no worker blocked in JNI.
+        return super.waitFor(timeout, unit)
     }
 
     override fun exitValue(): Int =
@@ -59,7 +49,7 @@ class CageforgeProcess internal constructor(
 
     override fun isAlive(): Boolean = delegate.tryWait() == null
 
-    override fun pid(): Long = delegate.id.toLong()
+    override fun pid(): Long = Integer.toUnsignedLong(delegate.id)
 
     override fun onExit(): CompletableFuture<Process> = delegate.waitForAsync().thenApply { this }
 
@@ -71,11 +61,4 @@ class CageforgeProcess internal constructor(
     }
 
     private fun exitCode(result: ProcessResult): Int = result.exitCode ?: -1
-
-    private fun rethrow(error: Throwable): RuntimeException =
-        when (error) {
-            is RuntimeException -> error
-            is Error -> throw error
-            else -> CageforgeProcessException("Cageforge process wait failed", error)
-        }
 }

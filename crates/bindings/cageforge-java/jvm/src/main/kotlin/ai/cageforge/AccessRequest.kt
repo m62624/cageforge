@@ -4,6 +4,8 @@ package ai.cageforge
 
 import java.lang.ref.Cleaner
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The host selects a lifetime for each explicit decision. */
 enum class PermissionScope {
@@ -13,28 +15,41 @@ enum class PermissionScope {
 }
 
 /** Build one request. Each path denotes exactly one file or directory. */
-class RequestBuilder<T> internal constructor(
+class RequestBuilder<T> private constructor(
     private val runtime: Cageforge,
-    private val argv: Array<String>?,
+    private val command: NativeBridge.Options?,
+    private val oneShot: AtomicBoolean?,
     private val wrap: (Long) -> T,
 ) {
+    internal companion object {
+        @JvmSynthetic
+        fun launch(
+            runtime: Cageforge,
+            options: NativeBridge.Options,
+            used: AtomicBoolean?,
+        ): RequestBuilder<LaunchRequest> = RequestBuilder(runtime, options, used, LaunchRequest::fromHandle)
+
+        @JvmSynthetic
+        fun session(runtime: Cageforge): RequestBuilder<SessionRequest> = RequestBuilder(runtime, null, null, SessionRequest::fromHandle)
+    }
+
     private val paths = mutableListOf<String>()
     private val domains = mutableListOf<String>()
     private var text: String? = null
 
-    fun request(): RequestBuilder<T> = this
+    private var disabled = false
 
     fun path(
         path: Path,
         access: Access,
-    ): RequestBuilder<T> = path(path.toString(), access)
+    ): RequestBuilder<T> = path(path.nativePath(), access)
 
     fun path(
         path: String,
         access: Access,
     ): RequestBuilder<T> =
         apply {
-            paths.add(access.name.lowercase().replace('_', '-'))
+            paths.add(access.wireName())
             paths.add(path)
         }
 
@@ -46,15 +61,32 @@ class RequestBuilder<T> internal constructor(
             values.forEach { path(it, access) }
         }
 
-    fun net(domain: String): RequestBuilder<T> = apply { domains.add(domain) }
+    @JvmName("paths")
+    fun paths(
+        values: Collection<Path>,
+        access: Access,
+    ): RequestBuilder<T> = apply { values.forEach { path(it, access) } }
+
+    fun net(
+        domain: String,
+        access: DomainAccess,
+    ): RequestBuilder<T> =
+        apply {
+            domains.add(access.wireName())
+            domains.add(domain)
+        }
+
+    fun offline(): RequestBuilder<T> = apply { disabled = true }
 
     /** Optional text for review. Omit it or pass null if no explanation is required. */
     fun reason(value: String?): RequestBuilder<T> = apply { text = value }
 
-    fun build(): T =
-        runtime.useNative {
-            wrap(NativeBridge.nativeAccessRequest(it, argv, paths.toTypedArray(), domains.toTypedArray(), text))
+    fun build(): T {
+        oneShot?.consumeOnce()
+        return runtime.useNative {
+            wrap(NativeBridge.nativeAccessRequest(it, command, paths.toTypedArray(), domains.toTypedArray(), disabled, text))
         }
+    }
 }
 
 private val cleaner = Cleaner.create()
@@ -67,6 +99,7 @@ sealed class AccessHandle protected constructor(id: Long) : AutoCloseable {
         }
     private val cleanup = cleaner.register(this, Runnable(native::close))
 
+    @JvmSynthetic
     internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
 
     override fun close() = cleanup.clean()
@@ -85,6 +118,9 @@ class LaunchGrant private constructor(id: Long) : AccessHandle(id) {
     /** Read the scope before launch. Values are launch, session and persistent. */
     val scope: String get() = useNative(NativeBridge::nativeLaunchScope)
 
+    /** Unix seconds, or null when no decision deadline applies. Read before launch. */
+    val expiresAt: Long? get() = useNative(NativeBridge::nativeLaunchExpiry).takeIf { it >= 0 }
+
     internal companion object {
         @JvmSynthetic
         fun fromHandle(id: Long): LaunchGrant = LaunchGrant(id)
@@ -102,7 +138,40 @@ sealed class AccessRequest<T> protected constructor(
     val filesystem: List<Pair<String, String>> get() = fields(1).chunked(2).map { it[0] to it[1] }
     val network: List<String> get() = fields(2)
 
+    val scopes: List<PermissionScope> get() = fields(5).map { it.wireEnum() }
+    val target: RequestTarget get() = fields(6).single().wireEnum()
+    val additional: PermissionSet get() = fields(7).permissionSet()
+    val revoked: PermissionSet get() = fields(8).permissionSet()
+    val current: PolicyReview get() = policy(9, 10)
+    val proposed: PolicyReview get() = policy(11, 12)
+    val changes: List<PermissionChange> get() = fields(13).changes()
+
+    private fun policy(
+        capabilities: Int,
+        network: Int,
+    ): PolicyReview {
+        val values = fields(network)
+        return PolicyReview(
+            fields(capabilities).permissionSet(),
+            values[0].wireEnum(),
+            values[1].wireEnum(),
+            values[2].wireEnum(),
+            values[3].wireEnum(),
+            values.drop(4).chunked(2).map { (domain, access) -> DomainRule(domain, access.wireEnum()) },
+        )
+    }
+
+    /** Check this proposal without granting it or launching a process. */
+    fun check() = useNative(NativeBridge::nativeCheckRequest)
+
     protected fun fields(code: Int): List<String> = useNative { NativeBridge.nativeAccessFields(it, code).toList() }
+
+    /** Remove additions before approval. Inspect the fresh request before proceeding. */
+    fun narrow(subset: PermissionSet): T =
+        narrow(
+            subset.filesystem.map { it.operation.wireName() to it.path },
+            subset.network,
+        )
 
     fun narrow(
         filesystem: List<Pair<String, String>>,
@@ -118,7 +187,12 @@ sealed class AccessRequest<T> protected constructor(
 }
 
 /** Approve this request for one session. Existing processes keep their original rights. */
-class SessionRequest internal constructor(id: Long) : AccessRequest<SessionRequest>(id, ::SessionRequest)
+class SessionRequest private constructor(id: Long) : AccessRequest<SessionRequest>(id, ::SessionRequest) {
+    internal companion object {
+        @JvmSynthetic
+        fun fromHandle(id: Long): SessionRequest = SessionRequest(id)
+    }
+}
 
 /** Capture at most 1 MiB per stream. */
 class Output(
@@ -127,16 +201,37 @@ class Output(
     val stderr: ByteArray,
     val stdoutTruncated: Boolean,
     val stderrTruncated: Boolean,
-)
+    warningValues: Array<String>,
+) {
+    val warnings: List<LaunchWarning> = warningValues.launchWarnings()
+}
 
 /** A grant for this invocation does not change the session policy. */
-class LaunchRequest internal constructor(id: Long) : AccessRequest<LaunchRequest>(id, ::LaunchRequest) {
+class LaunchRequest private constructor(id: Long) : AccessRequest<LaunchRequest>(id, ::LaunchRequest) {
     val argv: List<String> get() = fields(3)
+    val currentDir: Path? get() = fields(14).singleOrNull()?.let { Path.of(it) }
+    val stdin: StdioMode get() = fields(15)[0].wireEnum()
+    val stdout: StdioMode get() = fields(15)[1].wireEnum()
+    val stderr: StdioMode get() = fields(15)[2].wireEnum()
+    val timeoutMode: TimeoutMode get() = fields(15)[3].wireEnum()
+    val timeout: Duration? get() = fields(15).getOrNull(4)?.let { Duration.ofMillis(it.toLong()) }
+
+    internal companion object {
+        @JvmSynthetic
+        fun fromHandle(id: Long): LaunchRequest = LaunchRequest(id)
+    }
 
     /** True if Cageforge verified the executable. The profile still limits the scope. */
     fun canRemember(): Boolean = useNative(NativeBridge::nativeCanRemember)
 
-    fun run(grant: LaunchGrant): Output = useNative { request -> grant.useNative { NativeBridge.nativeRun(request, it) } }
+    @JvmOverloads
+    fun run(
+        grant: LaunchGrant,
+        diagnosticLog: Path? = null,
+    ): Output =
+        useNative { request ->
+            grant.useNative { NativeBridge.nativeRun(request, it, diagnosticLog?.toAbsolutePath()?.nativePath()) }
+        }
 
     @JvmOverloads
     fun spawn(
@@ -145,7 +240,7 @@ class LaunchRequest internal constructor(id: Long) : AccessRequest<LaunchRequest
     ): SandboxProcess =
         useNative { request ->
             grant.useNative { id ->
-                SandboxProcess.fromHandle(NativeBridge.nativeSpawn(request, id, diagnosticLog?.toAbsolutePath()?.toString()))
+                SandboxProcess.fromHandle(NativeBridge.nativeSpawn(request, id, diagnosticLog?.toAbsolutePath()?.nativePath()))
             }
         }
 }

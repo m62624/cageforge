@@ -285,6 +285,7 @@ fn execute_run(
         return Err(CliError::InvalidOptions);
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
+    let mut overview = None;
     let (runtime, source) = if let Some(path) = &args.config {
         // Enforce this at the adapter boundary as well as in clap. Embedders
         // can construct RunArgs directly without using the process parser.
@@ -296,12 +297,10 @@ fn execute_run(
         })?;
         if action == Action::Explain
             && args.profile.is_none()
-            && (config.default_profile_name().is_none() || config.profile_names().nth(1).is_some())
+            && config.default_profile_name().is_none()
         {
             crate::inspection::profile_overview(&config, platform, presentation)?;
-            if config.default_profile_name().is_none() {
-                return Ok(0);
-            }
+            return Ok(0);
         }
         let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
             match args.profile.as_deref() {
@@ -315,10 +314,13 @@ fn execute_run(
             Some(value) => profile.with_windows_backend(crate::inspection::backend_mode(value)?),
             None => profile,
         };
-        let cwd = std::env::current_dir()?;
+        let base = config.base_directory().ok_or(CliError::InvalidOptions)?;
         let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
-            Sandbox::from_profile(&profile, &cwd, None)
+            Sandbox::from_profile(&profile, base, None)
         })?;
+        if action == Action::Explain && args.profile.is_none() {
+            overview = Some(config);
+        }
         (runtime, Some(profile))
     } else {
         if args.profile.is_some() {
@@ -350,6 +352,16 @@ fn execute_run(
     {
         return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
     }
+    let context = source.as_ref().map(|s| {
+        s.source_context().clone().with_command(
+            launch
+                .command()
+                .command()
+                .program()
+                .to_string_lossy()
+                .into_owned(),
+        )
+    });
     let settings = launch.approval();
     let preflight = matches!(
         settings.mode(),
@@ -365,18 +377,27 @@ fn execute_run(
             .paths(args.request_read, cageforge::Access::Read)
             .paths(args.request_read_write, cageforge::Access::ReadWrite);
         for domain in args.request_net {
-            request = request.net(domain);
+            request = request.net(domain, cageforge::DomainAccess::Allow);
         }
         if let Some(reason) = args.reason {
             request = request.reason(reason);
         }
-        Some(request.build()?)
+        Some(request.build().map_err(|error| {
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            if let Some(context) = &context {
+                return enrich_native_error(context.clone(), error.into());
+            }
+            CliError::from(error)
+        })?)
     } else if args.reason.is_some() {
         return Err(CliError::InvalidOptions);
     } else {
         None
     };
     if action == Action::Explain {
+        if let Some(config) = overview {
+            crate::inspection::profile_overview(&config, platform, presentation)?;
+        }
         return crate::inspection::explain(
             &launch,
             request.as_ref(),
@@ -385,16 +406,7 @@ fn execute_run(
             presentation,
         );
     }
-    let source = source.map(|s| {
-        s.source_context().clone().with_command(
-            launch
-                .command()
-                .command()
-                .program()
-                .to_string_lossy()
-                .into_owned(),
-        )
-    });
+    let source = context;
     if action == Action::Check {
         return crate::inspection::check(&launch, request.as_ref(), missing, presentation).map_err(
             |error| {
@@ -430,7 +442,7 @@ fn authorize_command(
     presentation: &Presentation,
 ) -> Result<cageforge::AuthorizedLaunch, CliError> {
     use cageforge::{ApprovalPersistence, GrantAuthority, PermissionScope, PermissionStore};
-    let additions = !request.additional().is_empty();
+    let changes = !request.changes().is_empty();
     let persistent = settings.persistence() == ApprovalPersistence::Persistent;
     let store = if persistent && request.can_remember() {
         Some(PermissionStore::open(permission_store_path(path)?)?)
@@ -449,7 +461,7 @@ fn authorize_command(
     } else {
         PermissionScope::Launch
     };
-    if (additions || !approve_base)
+    if (changes || !approve_base)
         && !prompt_for_approval(&request, scope, settings.timeout_ms(), presentation)?
     {
         return Err(CliError::PermissionDenied);

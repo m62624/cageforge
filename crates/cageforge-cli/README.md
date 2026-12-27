@@ -133,7 +133,25 @@ Use only files you trust.
   It uses a system program if the profile has no command. A pass cannot guarantee that the program will succeed.
 - `run` starts the command. Use `--` to supply a program or replace the one in the file.
 
-The CLI resolves relative paths from the launch directory. The file location does not change that base.
+Relative rules and permission requests use the TOML file's directory. Inline
+rules still use the launch directory. When migrating a global file, replace
+relative project grants with trusted absolute paths. Review any saved decisions
+against the new paths before approving a command.
+
+Use [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+to review a request without launching a command. Put `app/job.log`,
+`reports/job.log` and `private/job.log` next to the configuration as shown
+in the [guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
+
+```sh
+cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
+```
+
+The profile starts offline. It can read the app log. An owner ceiling
+permits a request to read reports and forbids writing them. The preview
+shows the current permissions, the source of each limit and the proposed
+change. A ceiling never opens a path by itself.
+
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see
 only its permissions. Each profile can have a one-line description of up to 160 characters.
