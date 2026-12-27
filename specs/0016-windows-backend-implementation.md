@@ -670,7 +670,9 @@ keep the same diagnostic code and supply guidance for their own interface.
 The backend selects a conservative Windows core environment containing only
 the platform variables required for executable lookup, user profile, locale,
 system directories, and temporary paths. The complete host environment is
-never relabelled as `CoreEnvironment`.
+never relabelled as `CoreEnvironment`. For `inherit = "all"`, both engines omit
+Windows metadata with a leading `=`, such as the current directory for each
+drive (`=C:`). Explicit variable names still reject `=`.
 
 The final environment comes only from
 `PreparedBackendRequest::apply_environment`. Environment blocks are sorted by

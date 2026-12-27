@@ -49,9 +49,13 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
     else:
         command = ["/bin/sh", "-c", posix]
     review = preview(cli, workspace, config, command, profile, backend, denied=denied)
+    env = {**os.environ, "EXAMPLE_TOKEN": "excluded"}
+    if WINDOWS and name == "environment-order":
+        # cmd.exe can leave a hidden current-directory entry in the host block.
+        env["=C:"] = os.environ["SystemRoot"]
     result = subprocess.run([*argv, "--", *command], cwd=workspace, capture_output=True,
                             text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=90,
-                            env={**os.environ, "EXAMPLE_TOKEN": "excluded"})
+                            env=env)
     if denied:
         assert result.returncode != 0 and not result.stdout.strip(), (name, result)
         outcome = json.loads(result.stderr)
