@@ -116,10 +116,22 @@ fn allow_reports(session: &Session, host: &GrantAuthority, reports: &std::path::
 }
 ```
 
-If a service reports access denied, it keeps its original rights, even if it retries.
-After `apply` succeeds, stop the service when safe and start it again with
-`session.command(...)`. Children of the old process keep the old rights too.
-Cageforge does not repeat failed work. For [one command](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approve-one-command), use `command.request()` and `PermissionScope::Launch`.
+`session.apply(grant)` keeps the session open. It does not wait for commands to exit.
+If a script exits after a denial, run it again only if it is safe to repeat the work.
+A script waiting for a signal is still active. It keeps its original rights, even
+for children it starts later. To give a running service the new rights, stop it
+when safe and start it again with `session.command(...)`.
+
+| Scope | Wait for completion | Stop remaining work |
+| --- | --- | --- |
+| One command | `child.wait()` | `child.kill()` |
+| The whole session | `session.close(timeout)` | `session.shutdown()` |
+
+Use [`session.wait_idle(timeout)`](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) to wait and keep accepting commands.
+`close` rejects new commands immediately. If it times out, active commands
+continue. Retry `close` or call `shutdown`.
+
+For [one command](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approve-one-command), use `command.request()` and `PermissionScope::Launch`.
 
 ### Review each command before it starts
 

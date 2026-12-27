@@ -37,13 +37,17 @@ fn main() -> Result<(), RunError> {
 ```
 
 Expect `2:error: missing input` and `3:stop`. The time limit applies to each search.
-Use `session.close(timeout)` to let active commands finish before closing the session.
 
 ### Change access during a session
 
 With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
-`session.apply(grant)` changes access for future commands.
-A running shell and its children keep their mounts. Restart the program from the updated session when safe.
+`session.apply(grant)` changes access for new commands in the same session.
+A running script and any children it starts later keep their original mounts.
+If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
+
+A script that waits for a signal is still active.
+Use [`session.wait_idle(timeout)`](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime) to wait and keep the session open.
+To end the session, use `session.close(timeout)` to wait or `session.shutdown()` to stop the remaining commands.
 
 ## Run one command
 

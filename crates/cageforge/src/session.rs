@@ -110,13 +110,15 @@ impl Session {
         Ok(self.scope.is_idle()?)
     }
 
-    /// Wait for a confirmed idle state. Return false on timeout.
+    /// Wait for all accepted commands to finish. Keep accepting new commands.
+    /// A script waiting for a signal is still active. Return false on timeout.
     pub fn wait_idle(&self, timeout: Duration) -> Result<bool, RunError> {
         Ok(self.scope.wait_idle(timeout)?)
     }
 
-    /// Stop accepting commands and wait for natural exit. After a timeout,
-    /// retry close or call shutdown to terminate the remaining commands.
+    /// Stop accepting commands and wait for natural exit.
+    /// On timeout, running commands continue. The session still rejects new commands.
+    /// Retry this call or use [Session::shutdown] to stop the remaining commands.
     pub fn close(&self, timeout: Duration) -> Result<(), RunError> {
         self.scope.close(timeout)
     }

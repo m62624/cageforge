@@ -158,11 +158,20 @@ impl Session {
 
     /// Apply an approved change to future commands in this session.
     ///
-    /// A running process keeps its original rights. This includes children it
-    /// starts later. If a service reports access denied, retrying the same
-    /// operation in that service still fails. Stop the service when it is safe
-    /// and start it again with [Session::command] after this call succeeds.
-    /// Cageforge does not restart a process or replay a failed operation.
+    /// The session stays open. This call does not wait for commands to exit.
+    /// Create a new [Session::command] after this call succeeds.
+    /// A script waiting for a signal stays active. It and any children it
+    /// starts later keep the original rights. If the script has already
+    /// exited, run it again only if it is safe to repeat the work.
+    ///
+    /// Retrying a denied operation in a running service uses its old rights.
+    /// After this call succeeds, stop the service when safe and start it
+    /// again from this session. Cageforge does not restart a service or
+    /// repeat a failed operation.
+    ///
+    /// Use [Session::wait_idle] to wait without closing the session.
+    /// To end the session, use [Session::close] to wait for completion or
+    /// [Session::shutdown] to terminate the remaining process trees.
     ///
     /// To give access to only one new command, use [Command::request] and
     /// [LaunchRequest::spawn]. Other sessions keep their own permissions.
