@@ -81,7 +81,15 @@ mod permission_launch {
         let sandbox = super::sandbox(cageforge::PermissionMode::Preflight)?;
         let session = sandbox.start()?;
         let index = Cell::new(0);
-        review(&session, &super::tool()?, |request| {
+        // A queued request keeps its original deadline. On Linux the
+        // debug harness can take longer to fingerprint than that deadline.
+        // Use a small absolute executable and keep all approval checks.
+        #[cfg(target_os = "linux")]
+        let tool = std::path::PathBuf::from("/bin/echo");
+        #[cfg(not(target_os = "linux"))]
+        let tool = super::tool()?;
+        review(&session, &tool, |request| {
+            assert_eq!(request.command().command().program(), tool.as_os_str());
             let expected = ["first", "second"][index.get()];
             assert_eq!(
                 request.command().command().args(),
