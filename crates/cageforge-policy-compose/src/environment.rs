@@ -15,13 +15,13 @@ use cageforge_command::{
 
 use crate::CompositionError;
 
-/// An environment transformation constrained by two portable specifications.
+/// An environment transformation constrained by all portable specifications.
 /// The component specifications remain private so a backend can apply only
 /// the composed transformation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveEnvironment {
     requested: EnvironmentSpec,
-    ceiling: EnvironmentSpec,
+    ceilings: Vec<EnvironmentSpec>,
 }
 
 /// The environment features a backend must be able to enforce for one
@@ -34,22 +34,39 @@ pub struct EffectiveEnvironmentRequirements {
 }
 
 impl EffectiveEnvironment {
-    pub(crate) fn new(requested: EnvironmentSpec, ceiling: EnvironmentSpec) -> Self {
-        Self { requested, ceiling }
+    pub(crate) fn new(requested: EnvironmentSpec, ceilings: Vec<EnvironmentSpec>) -> Self {
+        Self {
+            requested,
+            ceilings,
+        }
+    }
+
+    pub(crate) fn with_request(&self, requested: &EnvironmentSpec) -> Self {
+        Self::new(requested.clone(), self.ceilings.clone())
     }
 
     /// Returns the least permissive inherited-environment base.
     pub fn base(&self) -> EnvironmentBase {
-        least_permissive_base(self.requested.base(), self.ceiling.base())
+        self.ceilings
+            .iter()
+            .map(EnvironmentSpec::base)
+            .fold(self.requested.base(), least_permissive_base)
     }
 
     /// Returns the aggregate environment requirements for backend preflight.
     pub fn requirements(&self) -> EffectiveEnvironmentRequirements {
         EffectiveEnvironmentRequirements {
             base: self.base(),
-            filters: !self.requested.filters().is_empty() || !self.ceiling.filters().is_empty(),
+            filters: !self.requested.filters().is_empty()
+                || self
+                    .ceilings
+                    .iter()
+                    .any(|limit| !limit.filters().is_empty()),
             overrides: !self.requested.overrides().is_empty()
-                || !self.ceiling.overrides().is_empty(),
+                || self
+                    .ceilings
+                    .iter()
+                    .any(|limit| !limit.overrides().is_empty()),
         }
     }
 
@@ -59,7 +76,7 @@ impl EffectiveEnvironment {
         self.requested == *environment
     }
 
-    /// Applies both environment transformations without allowing the ceiling
+    /// Applies all environment transformations without allowing the ceiling
     /// to introduce a variable absent from the requested result.
     ///
     /// The input carries the base selected by the backend. A broader base is
@@ -78,17 +95,25 @@ impl EffectiveEnvironment {
             .requested
             .apply_to(input)
             .map_err(environment_application_error)?;
-        let requested_names: HashSet<_> = requested
-            .variables()
-            .keys()
-            .map(|name| EnvironmentNameKey::new(name))
-            .collect();
-        let mut effective = self
-            .ceiling
-            .apply_to(requested)
-            .map_err(environment_application_error)?
-            .into_variables();
-        effective.retain(|name, _| requested_names.contains(&EnvironmentNameKey::new(name)));
+        // Evaluate each filter on the same snapshot. A later specification
+        // cannot restore a removal or substitute a different value.
+        let mut effective = requested.variables().clone();
+        for ceiling in &self.ceilings {
+            if ceiling.filters().is_empty() && ceiling.overrides().is_empty() {
+                continue;
+            }
+            let filtered = ceiling
+                .apply_to(requested.clone())
+                .map_err(environment_application_error)?;
+            let permitted: HashSet<_> = filtered
+                .variables()
+                .iter()
+                .map(|(name, value)| (EnvironmentNameKey::new(name), value))
+                .collect();
+            effective.retain(|name, value| {
+                permitted.contains(&(EnvironmentNameKey::new(name), &*value))
+            });
+        }
         Ok(effective)
     }
 }

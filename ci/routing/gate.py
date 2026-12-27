@@ -3,6 +3,9 @@
 import json
 import os
 
+import changes
+import matrices
+
 
 def verify(required, results):
     required = set(required)
@@ -22,11 +25,53 @@ def verify(required, results):
         raise ValueError("\n".join(lines))
 
 
+def verify_selection(required, outputs):
+    """Check the plan itself before matching reports to the selected runners.
+
+    GitHub reports one result per matrix job, including a reduced matrix.
+    Reconstruct expected rows and prerequisites using the same target catalog.
+    """
+    def flag(key):
+        if outputs.get(key) not in ("true", "false"):
+            raise ValueError(f"Missing or invalid CI selection: {key}")
+        return outputs[key] == "true"
+
+    def systems(name):
+        try:
+            rows = json.loads(outputs[name + "_matrix"])["include"]
+            if name == "cli":
+                return {matrices.TARGETS[row["target"]][0] for row in rows}
+            return {row["target"].lower() for row in rows}
+        except (AttributeError, KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"Invalid CI matrix: {name}") from error
+
+    plan = changes.Plan(
+        native={system for system in changes.ALL if flag(system + "_sandbox")},
+        common=systems("common"), java=systems("java"), python=systems("python"),
+        cli=systems("cli"), cli_only=flag("cli_only"), packages=flag("cli_packages"),
+    )
+    if not (plan.java | plan.python) <= plan.common:
+        raise ValueError("Missing common helper build for selected bindings")
+    expected = plan.outputs()
+    for name in ("common", "java", "python", "cli"):
+        key = name + "_matrix"
+        if json.loads(outputs[key]) != expected[key]:
+            raise ValueError(f"Incomplete or inconsistent CI matrix: {name}")
+    for key in ("common_components", "java_binding", "python_binding", "cli_build"):
+        if flag(key) != expected[key]:
+            raise ValueError(f"Inconsistent CI selection: {key}")
+    if sorted(required) != expected["required"]:
+        raise ValueError(f"Expected required jobs {expected['required']}, got {required}")
+    if outputs.get("matrix_digest") != expected["matrix_digest"]:
+        raise ValueError("CI matrix differs from the classified selection")
+
+
 def check_jobs(required, needs):
     verify(required, {job: data.get("result") for job, data in needs.items()})
+    verify_selection(required, needs["changes"].get("outputs", {}))
     if "cli-packages" in required:
         for suite in ("windows", "consumer"):
-            if needs["cli-packages"]["outputs"].get(suite) != "success":
+            if needs["cli-packages"].get("outputs", {}).get(suite) != "success":
                 raise ValueError(f"Missing package verification: {suite}")
 
 

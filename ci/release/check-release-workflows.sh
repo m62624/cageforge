@@ -40,6 +40,7 @@ jq --exit-status '
 
 # A renamed target or archive would break the later Actions downloads.
 for mutation in '.ci.github.artifacts_matrix.include[0].targets = ["missing"]' \
+                '.artifacts["cageforge-cli-installer.ps1"].install_hint = "wrong-command"' \
                 '.releases[0].artifacts[0] = "wrong-name.zip"'; do
     if jq "$mutation" <<<"$plan" | python3 ci/dist/check-dist.py --plan /dev/stdin 2>/dev/null; then
         echo "accepted an inconsistent dist plan: $mutation" >&2

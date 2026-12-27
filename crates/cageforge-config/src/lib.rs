@@ -33,12 +33,44 @@ mod schema;
 
 pub use diagnostics::{ConfigDiagnostic, DiagnosticSeverity};
 pub use error::{ConfigError, ConfigErrorContext, ReportedConfigError, SourceLocation};
-pub use resolve::{Config, ProfileSourceContext, ResolvedProfile};
+pub use resolve::{Config, LoadPolicyCeiling, ProfileSourceContext, ResolvedProfile};
 pub use schema::config_schema_json;
+/// An error that occurred while encoding the generated JSON Schema.
+pub use serde_json::Error as ConfigSchemaError;
 
-pub use cageforge_command::CommandRequest;
-pub use cageforge_network_proxy::GatewayConfig;
-pub use cageforge_policy::SandboxPolicy;
+pub use cageforge_backend_api::{
+    DiagnosticAuthority, DiagnosticCategory, DiagnosticCause, DiagnosticDecisionSource,
+    DiagnosticLocation, DiagnosticReport, DiagnosticResource, DiagnosticResourceKind,
+    DiagnosticSourceExcerpt, DiagnosticStage, DiagnosticWorkloadState, NativeDiagnosticFact,
+};
+pub use cageforge_command::{
+    CommandDiagnosticMetadata, CommandError, CommandRequest, CommandSpec, CoreEnvironment,
+    EnvironmentBase, EnvironmentFilterAction, EnvironmentInput, EnvironmentNameKey,
+    EnvironmentOverride, EnvironmentPattern, EnvironmentSpec, StdioMode, StdioSpec, TimeoutPolicy,
+};
+pub use cageforge_network_proxy::{
+    GatewayConfig, GatewayConfigDiagnosticMetadata, GatewayConfigError,
+};
+pub use cageforge_permissions::{
+    ApprovalConfig, ApprovalPersistence, ApprovalTimeoutAction, PermissionDiagnosticCategory,
+    PermissionDiagnosticMetadata, PermissionError, PermissionMode, PlatformError, PlatformId,
+};
+pub use cageforge_policy::{
+    AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
+    DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
+    FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
+    NetworkDecision, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext, PathSelector,
+    PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp,
+    UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
+};
+pub use cageforge_policy_compose::{
+    CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata, CompositionError,
+    CompositionRequest, EffectiveEnvironment, EffectiveEnvironmentRequirements,
+    EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveFilesystemPolicy,
+    EffectiveFilesystemRequirements, EffectiveNetworkLayer, EffectiveNetworkLowering,
+    EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox,
+    ExternalOwner, GlobScan, PolicyCeiling, PolicyCeilingBuilder, compose,
+};
 
 /// Maximum length of a profile description in Unicode scalar values.
 pub const MAX_DESCRIPTION_CHARS: usize = 160;

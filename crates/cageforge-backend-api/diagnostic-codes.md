@@ -1,5 +1,8 @@
 # Portable diagnostic codes
 
+To diagnose a failed command, [read the stage and category](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#reading-a-failure)
+before you look up the code. A program can also return a nonzero exit code after a successful launch.
+
 The version-one report is presentation data. It does not replace a typed Rust
 error or prove a grant, process creation, an authorization decision, or a
 native enforcement outcome. Legacy configuration diagnostics and native

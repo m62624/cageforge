@@ -3,7 +3,7 @@
 # cageforge-command
 
 Build a command for [Cageforge](https://github.com/m62624/cageforge) without starting a process.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a program directly.
+To set options for a command in a session, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#set-options-for-one-command).
 
 ## Keep arguments separate
 
@@ -21,8 +21,9 @@ fn main() -> Result<(), CommandError> {
 
 ## Reuse execution settings
 
-Show the output in the terminal. Close the child's input so that it cannot read a prompt.
-Set a limit of 30 seconds for each command.
+Prepare `git ls-files` and `git status` with the same settings.
+[`without_stdin`](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#stdiospec) closes input and keeps the output settings.
+[`with_argv`](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#commandrequest) changes only the program and its arguments.
 
 ```rust
 use cageforge_command::{CommandError, CommandRequest, EnvironmentSpec, StdioMode, StdioSpec};
@@ -42,9 +43,4 @@ fn main() -> Result<(), CommandError> {
 }
 ```
 
-## How it works
-
-[`with_argv`](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#commandrequest) replaces the program and arguments.
-It keeps the working directory, environment, streams and timeout.
-[`without_stdin`](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#stdiospec) disconnects input and keeps both output streams.
-The constructor checks the values. The backend checks access when you [run the command](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
+Both commands have a 30-second timeout. [Run a command in a sandbox](https://docs.rs/cageforge/latest/cageforge/#run-a-command) to apply access rules.

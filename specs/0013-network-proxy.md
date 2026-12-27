@@ -46,11 +46,11 @@ NetworkGateway<R>
   └── serve_connection(private_stream)
 ```
 
-The resolver trait is injectable for deterministic tests and applications
-with an existing DNS boundary. It returns candidates only; it cannot grant
-access. Every returned address is still captured in one
-`ResolvedNetworkTarget`, checked against both effective policy layers, and
-individually authorized immediately before connect.
+The resolver trait supports deterministic tests and applications with an
+existing DNS boundary. It supplies candidates only. Capture all candidates
+in one `ResolvedNetworkTarget`. Check the whole snapshot against the request
+and every [owner limit](0010-policy-composition.md#independent-ceilings).
+Authorize each chosen address immediately before connecting.
 
 The gateway owns its policy and resource semaphore. It may be cloned only as
 another handle to the same immutable enforcement instance. It must not expose
@@ -68,8 +68,9 @@ The canonical TOML adapter is
 `[profiles.<name>.network.gateway]`. It maps positive millisecond and count
 values through the public builders. A positive integer selects a relay byte
 ceiling; the explicit string `"unlimited"` calls the named API that removes
-it. Gateway fields inherit independently, while permission rules remain in the
-surrounding `network` section.
+it. Gateway fields inherit independently. The surrounding `network` section
+sets requested access. Gateway settings cannot grant access or override
+an owner limit. A ceiling cannot configure the gateway.
 
 ## Protocol contract
 

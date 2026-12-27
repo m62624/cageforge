@@ -39,21 +39,54 @@ Run these commands from the repository root.
 Use relative links between Markdown files in `specs/`. Use `#heading` for
 a section in the same file. The link check verifies the files and headings.
 Use absolute URLs elsewhere. Link crate names to crates.io, Rust API
-examples to docs.rs and project files to GitHub on `main`.
+items to docs.rs (latest) and project files to GitHub on `main`.
+The link check also compares the [TOML examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md),
+[specifications](https://github.com/m62624/cageforge/blob/main/specs/README.md)
+and [Rust examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/README.md)
+with their indexes. After building documentation, check method links against the generated HTML.
 
 ```sh
 python3 ci/checks/check-links.py
 python3 ci/checks/test-check-links.py
+bash ci/checks/cargo-common.sh doc --no-deps
+python3 ci/checks/check-links.py --rustdoc target/doc
 python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
 python3 ci/dist/test-binding-resources.py
+python3 ci/api/contract.py
+python3 ci/bindings/jvm-examples.py --discover
+python3 -m unittest discover -s ci/api
 ```
+
+The offline CLI suites run the first search in the root README and verify a denied read.
+The Python and JVM suites check examples against the packaged guides. The Linux JVM
+job checks the generated Javadoc for both timed and immediate session methods.
+
+The workspace job runs `python3 ci/api/rust_api.py` for each supported OS.
+Install the Rust toolchain and targets listed in [CI](https://github.com/m62624/cageforge/blob/main/.github/workflows/ci.yml).
+For an intentional change, compile the reference checkout with the same
+toolchain. Use `--baseline PATH` to regenerate the Rust inventory. Review
+the differences and assign each operation in `ci/api/operations.json`.
+Update both binding inventories and the native scenario. The final job
+checks the selected build and consumer reports for the tested revision.
 
 Select the `python` scope in a manual CI run to test the installed wheels
 on Linux, macOS and Windows. CI and release builds use the [same Python versions](https://github.com/m62624/cageforge/blob/main/ci/dist/targets.py)
 for regular and free-threaded CPython. Linux also tests the `abi3` wheel in QEMU.
+The [binding runner matrix](https://github.com/m62624/cageforge/blob/main/ci/routing/matrices.py)
+selects Linux x86-64, macOS arm64 and Windows x86-64 with ACL. Match each
+native result to its tested wheel or JAR. The Windows 11 ARM64 integration
+job also runs Java, Kotlin and both Python wheels on ACL and MXC. It builds
+ARM64 packages with the same helpers used by the CLI.
+
+Use JDK 17 or later to run `python3 ci/bindings/check-jvm-api.py path/to/cageforge.jar`.
+The [JVM signature check](https://github.com/m62624/cageforge/blob/main/ci/bindings/check-jvm-api.py)
+compares the compiled classes, overloads, nullability and JNI descriptors with
+the reviewed contract. Use `--list` to inspect the verified entry points.
+The Java and Kotlin consumers run separately against the same packaged JAR.
+Linux runs both programs in QEMU.
 
 The common component job runs the helper tests after preparing the native
 archive. For each test binary, [the group check](https://github.com/m62624/cageforge/blob/main/ci/checks/test-ignored-group.sh)
@@ -64,8 +97,8 @@ New tests matching `helpers::` join their group automatically on supported targe
 Windows 11 ARM64 runs three parallel `all-features` jobs on separate machines.
 **Setup** checks installation, upgrades and removal. **Backend** runs the PSEC
 tests. **Integration** checks MXC, ACL sessions, builds and network profiles.
-When CI selects Windows, all three jobs must pass before the bindings, CLI
-builds and packages can start.
+When CI selects Windows, all three jobs must pass before the separate
+binding and packaging jobs start.
 
 Before ACL setup, **Integration** checks the selected backend and runs every ignored `windows_mxc::`
 test in the [launch suite](https://github.com/m62624/cageforge/blob/main/crates/cageforge/tests/launch/windows_mxc.rs).
@@ -99,7 +132,10 @@ The metadata checks use PyYAML and Node.js. The distribution checks use cargo-di
 
 Open **classify changes** in the [CI workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/ci.yml).
 Its summary lists the selected systems and required jobs.
-**CI passed** verifies that each required job ran and passed.
+**CI passed** compares the selected matrices with their digest and the target catalog.
+It requires every selected job, including the Linux consumer VMs and all three
+Windows PSEC jobs when selected, to finish successfully. **Verify API evidence**
+checks the reports for that selection. A missing native run remains unverified.
 If a job shows `abandoned`, check its annotations in the original run.
 GitHub can report this when no runner accepts the job. A later attempt can
 show `cancelled` for the same job. Retry the affected job and its dependents.
@@ -111,19 +147,23 @@ Rerunning only **CI passed** checks the previous results again.
 | Shared code, Cargo.lock or unclassified files | All systems |
 | CLI only | CLI tests on all systems. Its manifest also selects builds and packages. |
 | Python or JVM only | The selected binding on all systems. JVM changes also select native tests. |
-| Shared crate README | Common tests and doctests. A native or CLI README follows its crate. |
-| Root README, installation guide, CI README or specification | Repository links and the offline manual |
+| Shared crate README, root README, installation guide, CI README or API specification | All systems, including binding consumers |
+| API inventory, shared binding fixtures, configuration schema or examples | All systems, including binding consumers |
+| Native, CLI or binding README and examples | Same checks as their crate |
+| Only `AGENTS.md`, project charter, provenance or upstream review notes | Repository links and the offline manual |
 | [Download catalog](https://github.com/m62624/cageforge/blob/main/ci/artifacts.toml) only | Changed pins with the reader from `main` |
 | Distribution inputs | Additional checks for installers, helper archives and Rust consumers |
 
 The [selection rules](https://github.com/m62624/cageforge/blob/main/ci/routing/changes.py) check both paths of a rename.
+An `AGENTS.md` change never excludes another file from the comparison.
 Use `sandbox-linux`, `sandbox-macos` or `sandbox-windows` to add a native job.
 For all checks, use **Run workflow** with `scope=full`.
 
 ## Main and releases
 
 For a squash merge, the [verifier](https://github.com/m62624/cageforge/blob/main/ci/routing/reuse.py)
-checks the last run for the PR.
+checks the last run for the PR. Both **Verify selected jobs** and
+**Verify API evidence** must have succeeded in that run's gate.
 It also checks both parents of the test merge and the resulting trees.
 A changed base, CI edits or missing evidence require another run.
 [Version synchronization](https://github.com/m62624/cageforge/blob/main/ci/release/release-sync.py) has separate checks.

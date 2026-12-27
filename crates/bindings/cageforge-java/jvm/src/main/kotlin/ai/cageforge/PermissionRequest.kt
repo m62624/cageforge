@@ -1,7 +1,7 @@
 package ai.cageforge
 
 /** Structured preflight request emitted by the shared Rust permission layer. */
-class PermissionRequest internal constructor(
+class PermissionRequest private constructor(
     handle: Long,
     val json: String,
     val toolId: String,
@@ -12,6 +12,28 @@ class PermissionRequest internal constructor(
     filesystemValues: Array<String>,
     val network: List<String>,
 ) : AutoCloseable {
+    internal companion object {
+        @JvmSynthetic
+        fun fromHandle(handle: Long): PermissionRequest {
+            try {
+                return PermissionRequest(
+                    handle = handle,
+                    json = NativeBridge.nativePermissionRequestJson(handle),
+                    toolId = NativeBridge.nativePermissionRequestToolId(handle),
+                    toolVersion = NativeBridge.nativePermissionRequestToolVersion(handle),
+                    platform = NativeBridge.nativePermissionRequestPlatform(handle),
+                    digest = NativeBridge.nativePermissionRequestDigest(handle),
+                    grantId = GrantId.fromHex(NativeBridge.nativePermissionRequestGrantId(handle)),
+                    filesystemValues = NativeBridge.nativePermissionRequestFilesystem(handle),
+                    network = NativeBridge.nativePermissionRequestNetwork(handle).toList(),
+                )
+            } catch (error: Throwable) {
+                NativeBridge.nativeClosePermissionRequest(handle)
+                throw error
+            }
+        }
+    }
+
     private val native =
         NativeHandle(
             handle,
@@ -39,16 +61,34 @@ class PermissionRequest internal constructor(
         native.close()
     }
 
+    @JvmSynthetic
     internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
 }
 
 /** Opaque JVM handle to a trusted permission grant. */
-class PermissionGrant internal constructor(
+class PermissionGrant private constructor(
     handle: Long,
     val requestDigest: String,
     val scope: String,
     val expiresAt: Long?,
 ) : AutoCloseable {
+    internal companion object {
+        @JvmSynthetic
+        fun fromHandle(grant: Long): PermissionGrant {
+            return try {
+                PermissionGrant(
+                    handle = grant,
+                    requestDigest = NativeBridge.nativePermissionGrantRequestDigest(grant),
+                    scope = NativeBridge.nativePermissionGrantScope(grant),
+                    expiresAt = NativeBridge.nativePermissionGrantExpiresAt(grant).takeUnless { it < 0 },
+                )
+            } catch (error: Throwable) {
+                NativeBridge.nativeClosePermissionGrant(grant)
+                throw error
+            }
+        }
+    }
+
     private val native =
         NativeHandle(
             handle,
@@ -56,9 +96,13 @@ class PermissionGrant internal constructor(
             { CageforgePermissionException("Cageforge permission grant is closed") },
         )
 
+    /** Check the timestamp in Unix seconds. Execution still revalidates the reviewed context. */
+    fun isValidAt(unixSeconds: Long): Boolean = native.use { NativeBridge.nativeGrantValidAt(it, unixSeconds) }
+
     override fun close() {
         native.close()
     }
 
+    @JvmSynthetic
     internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
 }

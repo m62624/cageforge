@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +13,9 @@ import tarfile
 import tempfile
 
 import native
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
+import facade_docs
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -47,17 +49,17 @@ def registry(staged, root):
     return index.as_uri()
 
 
-def backend_examples(staged, release):
-    # These two examples use the facade, which depends on the backend.
-    # Run them here to avoid adding a circular dependency to the backend crate.
-    system = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
-    package = f"cageforge-{system}-{release}"
+def packaged_examples(staged, release):
+    # Verify the README included in the exact facade archive. A separate
+    # native job exercises the full set of checkout examples.
+    system = {"linux": "linux", "darwin": "darwin", "win32": "windows"}[sys.platform]
+    package = f"cageforge-{release}"
     with tarfile.open(staged / f"{package}.crate") as archive:
-        readme = archive.extractfile(f"{package}/README.md").read().decode().splitlines()
-    blocks = re.findall(r"^```rust,ignore\n(.*?)^```$", "\n".join(readme), re.M | re.S)
-    if len(blocks) != 2:
-        raise ValueError(f"Expected Session and OneShot examples in {package}/README.md")
-    return "{\n" + "\n".join(blocks) + "\nOk(())\n}\n"
+        readme = archive.extractfile(f"{package}/README.md").read().decode().replace("\r\n", "\n")
+    samples = facade_docs.readme(readme, system)
+    # Each standalone program defines its own main function and imports.
+    blocks = ["{\n" + samples[name]["code"] + "\nmain()?;\n}\n" for name in ("session", "one_shot")]
+    return "{\n" + "".join(blocks) + "Ok(())\n}\n"
 
 
 def main():
@@ -81,7 +83,7 @@ def main():
         shutil.copyfile(ROOT / "Cargo.lock", app / "Cargo.lock")
         (app / "src").mkdir()
         shutil.copyfile(ROOT / "ci/dist/native-consumer.rs", app / "src/main.rs")
-        (app / "src/readme.rs").write_text(backend_examples(staged, release), encoding="utf-8")
+        (app / "src/readme.rs").write_text(packaged_examples(staged, release), encoding="utf-8")
         build = root / "build"
         run(["cargo", "build", "--target-dir", build], app)
         metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=app))
@@ -109,9 +111,10 @@ def main():
             env["PATH"] = str(isolated)
         project = root / "project"
         project.mkdir()
-        (project / "job.log").write_text("start\nerror: missing input\nstop\n", encoding="ascii")
+        (project / "job.log").write_text(facade_docs.JOB, encoding="ascii")
         output = subprocess.check_output([isolated / binary], cwd=project, env=env, timeout=180)
-        if output.splitlines() != [b"error: missing input", b"stop", b"error: missing input"]:
+        expected = (facade_docs.SEARCH + facade_docs.ONE_SHOT).encode("ascii")
+        if output.splitlines() != expected.splitlines():
             raise ValueError(f"Unexpected README search results: {output!r}")
         if sys.platform == "linux":
             bwrap, = (home / "cageforge/helpers" / release).glob("*/bwrap")

@@ -191,3 +191,202 @@ fn an_unnamed_launch_requires_a_default_even_with_one_profile() {
         assert!(explicit.contains("TOML profile \"test\""));
     }
 }
+
+#[test]
+fn owner_limits_and_changes_use_the_file_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(target_os = "macos")]
+    let caller = dir.path().canonicalize().unwrap();
+    #[cfg(not(target_os = "macos"))]
+    let caller = dir.path().to_path_buf();
+    let base = caller.join("review β");
+    fs::create_dir_all(base.join("app/private")).unwrap();
+    fs::create_dir_all(base.join("reports")).unwrap();
+    fs::create_dir_all(base.join("private")).unwrap();
+    let file = base.join("owner.toml");
+    let name = file.strip_prefix(&caller).unwrap().to_str().unwrap();
+    let normalize = |mut text: String| {
+        for path in ["app/private", "app", "reports", "private", ""] {
+            let selected = if path.is_empty() {
+                base.clone()
+            } else {
+                base.join(path)
+            };
+            let label = if path.is_empty() {
+                "BASE".into()
+            } else {
+                format!("BASE/{path}")
+            };
+            text = text.replace(&format!("{selected:?}"), &label);
+        }
+        text
+    };
+    fs::write(
+        &file,
+        include_str!("../../../cageforge-config/examples/permission-ceiling-shared.toml"),
+    )
+    .unwrap();
+    let preview = invoke(
+        &caller,
+        &["explain", "--config", name, "--profile", "review"],
+        0,
+    );
+    let view = normalize(preview)
+        .lines()
+        .filter(|line| {
+            line.starts_with("Description")
+                || line.starts_with("Path base")
+                || line.starts_with("Requested policy")
+                || line.starts_with("Ceiling") && !line.contains(".platforms.")
+                || line.starts_with("Effective policy")
+                || line.contains("BASE/app")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(view, @r#"
+    Description   Review the project with a second read-only limit.
+    Requested policy
+    Path base     BASE
+    Directory     BASE/app
+      Write BASE/app
+    Ceiling       "owner"
+        ReadWrite BASE/app
+        Deny BASE/app/private
+    Ceiling       "review"
+        Read BASE/app
+    Effective policy (all ceilings apply)
+      Write -> Read BASE/app
+      Write -> Deny BASE/app/private
+    "#);
+
+    fs::write(
+        &file,
+        include_str!("../../../cageforge-config/examples/permission-ceiling.toml"),
+    )
+    .unwrap();
+    let preview = invoke(
+        &caller,
+        &["explain", "--config", name, "--request-read", "reports"],
+        0,
+    );
+    assert!(preview.starts_with("Profiles\n  agent (default)"));
+    let view = normalize(preview)
+        .lines()
+        .filter(|line| {
+            line.starts_with("Approval required")
+                || line.starts_with("Change")
+                || line.starts_with("Requested ") && !line.ends_with("policy")
+                || line.contains("BASE/reports")
+                || line.contains("github.com")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(view, @r#"
+        Allow "github.com:443"
+        Read BASE/reports
+      Deny BASE/reports
+        Deny "github.com:443"
+    Approval required for this command.
+    Change        Deny -> Read BASE/reports
+    Requested     Read BASE/reports
+    "#);
+
+    let mut errors = Vec::new();
+    for (action, flags) in [
+        ("check", &["--request-read-write", "reports"][..]),
+        ("explain", &["--request-read", "private"][..]),
+        (
+            "run",
+            &[
+                "--request-read",
+                "reports",
+                "--request-read-write",
+                "reports",
+            ][..],
+        ),
+    ] {
+        let args = [&[action, "--config", name][..], flags].concat();
+        let message = invoke(&caller, &args, 2);
+        assert!(message.contains("owner.toml:"));
+        assert!(message.contains("profile: agent"));
+        let safe = message
+            .lines()
+            .filter(|line| {
+                line.starts_with("cageforge-cli:") || line.trim_start().starts_with("hint:")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        errors.push(format!("{action}\n{safe}"));
+    }
+    insta::assert_snapshot!(errors.join("\n"), @r#"
+    check
+    cageforge-cli: [approval_ceiling_exceeded] requested access exceeds the owner limit for filesystem.paths
+      hint: Use explain --config PATH to review owner limits. Approval cannot override them.
+    explain
+    cageforge-cli: [approval_ceiling_exceeded] requested access exceeds the owner limit for filesystem.paths
+      hint: Use explain --config PATH to review owner limits. Approval cannot override them.
+    run
+    cageforge-cli: [approval_access_conflict] the requested access conflicts with the sandbox policy
+      hint: Review the original denials with explain and request a compatible change.
+    "#);
+}
+
+#[test]
+fn unknown_ceiling_error_points_to_the_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("unknown.toml"),
+        "[profiles.bad]\nceiling=\"absent\"\n",
+    )
+    .unwrap();
+    let message = invoke(dir.path(), &["explain", "--config", "unknown.toml"], 2);
+    insta::assert_snapshot!(message, @r#"
+    cageforge-cli: configuration error:
+    [unknown_ceiling] Select a nonempty ceiling name defined in this document.
+      stage: resolve profile
+      --> unknown.toml:2:1
+        |
+      2 | ****************
+        | ^^^^^^^
+      Source values redacted.
+      profile: bad
+      field: ceiling
+      hint: Set ceiling to a name defined in this file under [ceilings.NAME].
+    "#);
+}
+
+#[test]
+fn request_shows_route_change_without_opening_a_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("app")).unwrap();
+    let source = format!(
+        "{}\n[profiles.agent.platforms.windows.network]\nunix_socket_mode = 'enabled'\n[ceilings.owner.platforms.windows.network]\nunix_socket_mode = 'enabled'\n",
+        include_str!("../../../cageforge-config/examples/permission-ceiling.toml")
+    );
+    fs::write(dir.path().join("offline.toml"), source).unwrap();
+    let preview = invoke(
+        dir.path(),
+        &[
+            "explain",
+            "--config",
+            "offline.toml",
+            "--request-net",
+            "github.com:443",
+        ],
+        0,
+    );
+    let view = preview
+        .lines()
+        .filter(|line| {
+            line.starts_with("Network route")
+                || line.starts_with("Route ")
+                || line.starts_with("Change")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(view, @r#"
+    Network route Offline
+    Route         Offline -> Proxy
+    Change        Deny -> Allow "github.com:443"
+    "#);
+}

@@ -63,7 +63,8 @@ Dir.mktmpdir do |dir|
 
   page = package.man1/"cageforge-cli.1"
   expected = Utils.safe_popen_read(binary, "manual", "--format", "man")
-  abort "Installed manual differs from CLI output" unless page.read == expected
+  # Homebrew reads stdout in binary mode. Compare bytes even for UTF-8 help.
+  abort "Installed manual differs from CLI output" unless page.binread == expected.b
   abort "Missing section 1 heading" unless expected.start_with?(".TH CAGEFORGE-CLI 1 ")
   host = OS.mac? ? "Seatbelt" : "Bubblewrap"
   abort "Missing #{host} notes" unless expected.include?(host)

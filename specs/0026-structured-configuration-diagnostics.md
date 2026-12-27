@@ -6,6 +6,13 @@ Structured reports describe public failures from profile loading through process
 - Redact input values and distinguish observed events from causal evidence.
 - Preserve the command's exit status and standard streams when diagnostics fail.
 
+**Find a cause.** [Read a failure](#reading-a-failure) · [Record a live trace](#recording-a-live-trace) · [Check Windows audits](#windows-diagnostic-auditing) · [Interpret events](#evidence-and-advice)
+
+**Integrate reports.** [Configuration](#configuration-boundary) · [Native failures](#native-boundary) · [Typed causes](#portable-report-and-typed-causes) · [CLI](#cli-rendering) · [Bindings](#binding-contract) · [Trace limits](#trace-contract)
+
+See the [diagnostic code list](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/diagnostic-codes.md)
+for individual errors.
+
 | File or module | Responsibility |
 | --- | --- |
 | [`cageforge-backend-api/report.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-backend-api/src/report.rs) | Versioned report |
@@ -17,10 +24,14 @@ Structured reports describe public failures from profile loading through process
 ## Reading a failure
 
 Check the reported stage and code first. For a profile error, inspect the
-field and source location if present. For a launch error, check the host
-requirements before changing the profile. A denied operation in a trace
-may be an optional probe. It does not prove that the program needs more
-access.
+field and source location if present. Use `explain` to review the effective
+policy. For a preparation error, run `doctor` to check the host and `check`
+to test the policy without starting the program.
+
+If the program ran, check its exit status and stderr. A search that found
+no matches can return a nonzero status even when the file was readable.
+A denied operation in a trace may be an optional probe. It does not prove
+that the program needs more access.
 
 Use `--diagnostic-file PATH` if you need to separate reports from the
 program's own stderr. A program can print text that looks like a report.
@@ -38,8 +49,8 @@ Use a new path for each run or arrange log rotation in the host.
 | --- | --- |
 | CLI | Add `--diagnostic-log PATH` before `run`. |
 | Rust | Open a `TraceJournal` and pass it to `launch_with_journal`. A successful wait drains the journal. |
-| Python | Call `runtime.launch(argv, diagnostic_log=path)`. |
-| Java or Kotlin | Call `runtime.launch(argv, path)`. |
+| Python | Call `session.command(argv).spawn(diagnostic_log=path)`. |
+| Java or Kotlin | Call `session.command(argv).spawn(path)`. |
 
 Group lines by `run_id` and use `sequence` for delivery order.
 A `dropped` record counts events the writer missed. The program keeps
@@ -338,9 +349,10 @@ Rust callers can inspect the report, render English text or serialize it.
 Python raises `CageforgeConfigurationError` for configuration failures and
 `CageforgeLaunchError` for source-aware native launch failures. Java raises
 `CageforgeConfigurationException` and `CageforgeLaunchException` respectively.
-These exceptions retain their existing hierarchies, constructors, cause
-semantics and legacy metadata: `code`, `config_path`, `profile`, `platform`,
-`field`, `line`, `column` and `command` where available.
+When a report is present, exception accessors use its exact code and category.
+The same rule applies to commands with no TOML source. Keep the exception
+hierarchy, constructors, cause and available source fields. Use a generic
+code only when no detailed report is available.
 
 The common exception base exposes the report through typed accessors or a
 documented read-only data object and a lossless JSON view. This contract

@@ -1,58 +1,45 @@
 # Install Cageforge
 
-Choose one installation method. Use the package for your operating system and processor (x86-64 or ARM64).
-If you use a library, go to [Native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers).
+For a library, see [Native helpers](https://github.com/m62624/cageforge/blob/main/INSTALL.md#native-helpers).
 
 ## Install the CLI
 
-On Windows, use the MSI. On macOS or Linux, use Homebrew or the shell
-installer. These options work without Rust.
+Choose one method. The [latest release](https://github.com/m62624/cageforge/releases/latest)
+includes x86-64 and ARM64 packages. The script commands below download and run the installer immediately.
 
-### Homebrew on macOS or Linux
+### Windows
 
-Install the CLI from the [Cageforge tap](https://github.com/m62624/homebrew-cageforge)
-and open the manual page for your system.
+**MSI**. Download the `cageforge-cli-` MSI for your processor from the
+[latest release](https://github.com/m62624/cageforge/releases/latest).
+Open the file and follow the installer.
+
+**PowerShell**
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1 | iex"
+```
+
+### macOS and Linux
+
+**Homebrew**
 
 ```sh
 brew install m62624/cageforge/cageforge-cli
-man 1 cageforge-cli
 ```
 
-### Windows MSI
+Use `man 1 cageforge-cli` to open the installed manual.
 
-Download the `cageforge-cli-` MSI for your processor from the
-[latest release](https://github.com/m62624/cageforge/releases/latest).
-Open the file and follow the installer. The default directory is
-`C:\Program Files\cageforge-cli\bin`. Continue with [Windows setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
-
-### Installer scripts
-
-Download the script for your system. Review it before you run the second
-command. The scripts install the latest release in `CARGO_HOME/bin`.
-The default is `.cargo/bin` in your home directory.
-
-**Linux or macOS**
+**Shell**
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL -o cageforge-cli-installer.sh \
-  https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh
-sh ./cageforge-cli-installer.sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh | sh
 ```
-
-**Windows PowerShell**
-
-```powershell
-Invoke-WebRequest -Uri https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1 -OutFile .\cageforge-cli-installer.ps1
-.\cageforge-cli-installer.ps1
-```
-
-If Windows blocks the script, use the MSI.
 
 ### Portable archive
 
-Download the `cageforge-cli-` ZIP for Windows or `.tar.xz` for Linux or macOS
+Download the ZIP for Windows or the `.tar.xz` archive for Linux or macOS
 from the [latest release](https://github.com/m62624/cageforge/releases/latest).
-Extract the entire archive. Add the directory that contains the CLI to `PATH`.
+Extract the entire archive. Add its directory to `PATH`.
 
 ### Prebuilt binary with Cargo
 
@@ -107,7 +94,7 @@ Use `cageforge-cli manual` for [offline help](https://github.com/m62624/cageforg
 
 ## Windows setup
 
-Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user in a ProcessContainer.
+Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user on [supported Windows 11 builds](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
 For ACL or the MXC proxy, run setup once as the user who will run the commands.
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) before you choose a network or temporary storage mode.
 

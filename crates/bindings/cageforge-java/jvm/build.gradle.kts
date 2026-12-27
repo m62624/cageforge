@@ -41,6 +41,7 @@ dependencies {
 }
 
 tasks.test {
+    inputs.files(fileTree("../src") { include("*.rs") })
     useJUnitPlatform()
 }
 
@@ -53,6 +54,28 @@ tasks.withType<Javadoc>().configureEach {
 tasks.named<Jar>("javadocJar") {
     dependsOn("dokkaGeneratePublicationJavadoc")
     from(layout.buildDirectory.dir("dokka/javadoc"))
+    doLast {
+        // Verify the shipped page, including each Java overload, without fixing its wording.
+        ZipFile(archiveFile.get().asFile).use { archive ->
+            val entry = checkNotNull(archive.getEntry("ai/cageforge/Session.html")) { "Missing Session Javadoc" }
+            val page = archive.getInputStream(entry).bufferedReader().use { it.readText() }
+            val methods =
+                listOf(
+                    "apply(ai.cageforge.SessionGrant)",
+                    "isIdle()",
+                    "shutdown()",
+                    "close()",
+                    "waitIdle(java.lang.Long)",
+                    "waitIdle(java.time.Duration)",
+                    "close(java.lang.Long)",
+                    "close(java.time.Duration)",
+                )
+            for (signature in methods) {
+                val detail = page.substringAfter("id=\"$signature\"", "").substringBefore("<a id=")
+                check("class=\"block\"" in detail) { "Missing Session.$signature documentation" }
+            }
+        }
+    }
 }
 
 checkstyle {

@@ -4,10 +4,10 @@
 
 - Reject unknown fields and invalid inheritance graphs.
 - Linearize inheritance once. Apply the platform overlay and validate the profile.
-- Bind relative paths to one absolute host directory before launch. The directory grants no access.
-- Accept `filesystem.system` as `minimal`, `standard` (default), or a list of absolute read-only paths. A list replaces all inherited system paths.
+- Bind relative paths to one absolute base per document before launch. The base grants no access.
+- Profiles accept `filesystem.system` as `minimal`, `standard` (default), or a list of absolute read-only paths. A list replaces the inherited request.
 - Each `filesystem.paths` entry specifies one path or one deny glob. Omitted access means deny. An inherited denial cannot be widened.
-- Use `filesystem.temp = "private"` for a directory owned by one execution. The default is `disabled`.
+- Use `filesystem.temp = "private"` for [private temporary storage](0018-cageforge-facade.md#session-lifetime). The default is `disabled`.
 - Use one schema for the CLI and host integrations.
 
 | File or module | Responsibility |
@@ -15,6 +15,7 @@
 | [`cageforge-config/model.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/model.rs) | TOML input |
 | [`cageforge-config/merge.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/merge.rs) | Canonical merge |
 | [`cageforge-config/resolve.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/resolve.rs) | Profile and source context |
+| [`cageforge-config/resolve/ceiling.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/resolve/ceiling.rs) | Named limits and source binding |
 | [`cageforge-config/resolve/validation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/resolve/validation.rs) | Validation |
 | [`cageforge-config/schema.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/schema.rs) | JSON Schema |
 | [`cageforge-config/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/error.rs) | Typed failures and source context |
@@ -38,11 +39,21 @@ A file supplies the base policy. Do not combine it with inline path,
 network or environment rules. For extra access, use an on-demand profile
 and request approval for one command.
 
+Relative TOML rules and requests use the directory containing that file.
+For global files that relied on the launch directory, use absolute project
+paths. Select a trusted file explicitly even when it lives in the project.
+
 Use `cageforge-cli schema` to get the JSON Schema for your installed version.
 Check field names against it. A matching schema does not guarantee that
 the host can enforce the selected policy.
 
 ## TOML shape
+
+For a first run, use the [search profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)
+with the [CLI instructions](0019-cageforge-cli.md#user-contract).
+The development profile below grants write access. Test it in a separate directory.
+On Windows, review [pipe and socket requirements](0016-windows-backend-implementation.md#windows-backend-compatibility)
+before you add the Windows settings.
 
 ```toml
 default_profile = "development"
@@ -64,7 +75,10 @@ mode = "disabled"
 ```
 
 Each rule selects one `path` or one deny-only `glob`. Use `read`, `read-write` or `deny`.
-A relative path uses the host launch base, independent of the command directory.
+A relative path uses the absolute parent of the file captured at load time.
+An explicit host base replaces this default for that document only.
+An in-memory document with relative rules requires an explicit absolute base
+when bound for execution. The command directory cannot change this base.
 A deny rule covers descendants. No rule can grant access to a filesystem root.
 The system set is read-only. Select `standard` (default), `minimal`, or an array of absolute paths.
 An array replaces the entire set. Use `[]` for no optional paths. Native requirements still apply.
@@ -83,6 +97,8 @@ modes are `inherit`, `null`, and `pipe`. `ResolvedProfile::configured_stdin()`
 distinguishes an omitted setting from an explicit mode after all merges.
 See [CLI input](0008-command-model.md#program-and-arguments) for the
 interactive default. Timeout modes are `backend-default`, `limit`, and `disabled`.
+After inheritance, `limit` requires a positive integer in
+`command.timeout.milliseconds`. Omit this field for the other two modes.
 
 Domain patterns are passed through `cageforge-policy` host normalization:
 matching is case-insensitive, trailing dots are removed, exact ports and inclusive port ranges are preserved,
@@ -91,6 +107,45 @@ bracketed IPv6 literals are unwrapped, IP literals are canonicalized, and
 validated before resolution.
 Working-directory values are passed to `cageforge-command`, which rejects
 empty, NUL-containing, and parent-traversing paths before backend resolution.
+
+## Owner limits
+
+Name a limit in `[ceilings.NAME]`. Select it with `ceiling = "NAME"` on one
+or more profiles. A child keeps all ceilings from its parents and can add
+another one. A shared ancestor contributes once. The resolver rejects
+empty or unknown references. The name refers only to the same document.
+The host can load an independent owner document without profiles. It can
+then pass that ceiling to several sandboxes. Each document keeps its own
+base directory. Editing either file has no effect on a bound policy.
+
+```toml
+[ceilings.offline.network]
+mode = "disabled"
+
+[profiles.review]
+ceiling = "offline"
+```
+
+An omitted area adds no restriction. Reject empty definitions and empty
+sections. A definition must contain limits that apply to the selected
+platform. Its platform section can fill an omitted socket mode. All
+explicit common limits and all applicable platform limits remain in force.
+
+- A filesystem section closes the list of project paths. Repeat every
+  permitted path. Use `paths = []` to allow none. Specify `system` to
+  include read-only runtime paths. Private temporary storage requires
+  compatible owner and request settings.
+- A domain or socket list implies restricted access unless an explicit
+  mode says otherwise. An empty restricted list allows no destinations.
+  A local IPC limit alone leaves IP access unchanged.
+- The environment may limit `inherit`, `filters` and `remove`. Omitting
+  the inheritance limit preserves the requested base. An explicit base
+  can narrow inheritance. No owner can assign a value, select a command
+  or backend, configure a gateway or approve a request.
+
+A [bound policy](0010-policy-composition.md#independent-ceilings) retains
+these limits when a host adds a separate ceiling, changes a command or
+approves access. A requested rule grants nothing beyond their intersection.
 
 ## Approval
 
@@ -119,6 +174,9 @@ separate from the optional reason supplied by the application.
 - Semantically duplicate filesystem targets, domains, protected paths, and
   local-IPC endpoints are rejected inside one profile. Parent-to-child canonical
   replacement remains the explicit inheritance override mechanism.
+- The resolver checks `runtime.executable_roots` in every platform section.
+  Use absolute paths in the syntax of the named system. A Windows path in
+  the macOS section can invalidate the document even on Windows.
 - Command argv replaces as a complete list when specified by the child.
 - Environment assignments/removals and stdio fields merge by key; a child
   value overrides the inherited value.
@@ -132,15 +190,16 @@ separate from the optional reason supplied by the application.
   on the target, and the relay byte ceiling can be removed only through the
   explicit `relay_byte_limit = "unlimited"` spelling. Construction delegates to
   proxy-crate builders so TOML and direct Rust callers share one invariant.
-- A backend must put its absolute runtime current directory in
-  `PathResolutionContext`, even when the command has no explicit working
-  directory. The backend API resolves an explicit relative cwd against it, or
-  treats it as the inherited cwd, and checks the effective directory before
-  preparation succeeds.
-- The host supplies the path base. The TOML `path` value is a literal file
-  or directory name. Only a separate `glob` value selects a pattern.
-- Environment inheritance is `all`, `core`, or `none`; omitted inheritance
-  means `core`. The canonical `filters` table maps patterns to `include` or
+- `Config::from_file` records the absolute directory containing the file.
+  The host can supply an explicit absolute base for this document.
+  In-memory TOML needs a supplied base when a selected rule, working
+  directory or owner path is relative. An independent owner document keeps
+  its own base. Binding resolves the template working directory before
+  [backend preparation](0011-backend-api-contract.md#preflight-behavior).
+- The TOML `path` value names a literal file or directory. Only a separate
+  `glob` value selects a pattern.
+- Profiles support `all`, `core` and `none` for environment inheritance.
+  The default for a profile is `core`. The `filters` table maps patterns to `include` or
   `exclude`, rejects duplicate matcher identities, and merges those same
   identities by child override. Pattern identity preserves Unicode scalar
   boundaries exactly as `EnvironmentPattern` matching does, so one scalar
@@ -149,12 +208,11 @@ separate from the optional reason supplied by the application.
   case-insensitive identity during validation and inheritance merge. Excludes
   have precedence over includes; an explicit set is applied after exclusion
   and may intentionally restore its named variable. The backend defines the
-  platform-specific `core` set. A backend that evaluates a hostname with
-  `decision_for_domain_with_resolved_ips` supplies every resolved address and
-  supplies an empty list after a failed or timed-out lookup. The config crate
-  only stores the typed local-network choice; it never performs DNS.
-  Native names that cannot be represented as Unicode remain distinct, but are
-  removed conservatively whenever wildcard filtering is active.
+  platform-specific `core` set. Native names that cannot be represented
+  as Unicode remain distinct. Wildcard filtering removes them conservatively.
+- The config crate stores the typed local-network choice without performing
+  DNS. The [resolved target contract](0005-shared-path-and-network-target-semantics.md#resolved-network-target-contract)
+  requires every resolved address, or an empty result on lookup failure.
 - `additional_protected_paths` is additive. Restricted profiles protect `.git`
   below writable scopes by default. The explicit
   `[profiles.<name>.filesystem.security] dangerously_allow_git_write = true`
@@ -168,9 +226,9 @@ separate from the optional reason supplied by the application.
 - A profile without a filesystem section resolves to a restricted policy with standard system reads.
   A profile without a network section resolves to disabled networking.
 - A profile may omit `command`; this is useful for policy-only consumers.
-- Composition with an outer safety limit is performed after resolution by
-  `cageforge-policy-compose`; config never assumes that the requested profile
-  is the effective policy.
+- `ResolvedProfile::policy` returns the request. Pass its owner limits
+  and all independent limits to `cageforge-policy-compose` to obtain the
+  effective policy.
 - The JSON Schema uses typed enum values for modes, access, targets, filters,
   stdio, and timeouts, and describes unknown-field rejection. It does not
   replace semantic resolution checks such as inheritance cycles or policy
@@ -199,6 +257,8 @@ path if they survive resolution.
 The crate exposes:
 
 - `Config::from_toml` and `Config::from_file`;
+- `base_directory`, `ceiling_names`, `resolve_ceiling` and `LoadPolicyCeiling` for trusted sources.
+- `ResolvedProfile::ceiling`, `ResolvedProfile::ceiling_names` and `ResolvedProfile::requires_base`.
 - `profile_names`, `default_profile_name`, `resolve`, and `resolve_default`;
 - `ResolvedProfile::policy` and `ResolvedProfile::command`;
 - `ResolvedProfile::network_gateway`;

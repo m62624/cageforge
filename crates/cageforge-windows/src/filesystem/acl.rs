@@ -3,6 +3,8 @@
 //! Transactional handle-based Windows filesystem ACL enforcement.
 
 mod entries;
+mod leaf_batch;
+mod leaf_recovery;
 mod materialization;
 mod ntfs;
 mod planning;
@@ -59,6 +61,7 @@ use entries::{
     ace, acl_information, canonical_acl, dacl_is_strictly_inherited, filter_acl, verify_entry,
     verify_exact_entries, verify_sid_absent,
 };
+pub(crate) use leaf_recovery::recover_leaf_prefix;
 use materialization::{
     MaterializedMissingPaths, recover_pending_materialization_removal, remove_materialized_object,
 };
@@ -386,6 +389,7 @@ impl PreparedAclPlan {
         let mut applied = Vec::new();
         let mut retained_paths = Vec::new();
         let mut schedule = verification::Schedule::new(remaining.as_slice());
+        let mut leaves = leaf_batch::Writer::default();
         while !remaining.as_slice().is_empty() {
             let pending = remaining.as_slice();
             match schedule.verify_pending(pending, state, &mut readers, watch.as_ref()) {
@@ -401,6 +405,16 @@ impl PreparedAclPlan {
                 }
                 Ok(None) => {}
                 Err(error) => return Err(rollback(&applied, state, error)),
+            }
+            if leaves.ready(remaining.as_slice()) {
+                match leaves.apply(remaining.as_slice(), state, &mut applied, watch.as_mut()) {
+                    Ok(0) => {}
+                    Ok(count) => {
+                        remaining.nth(count - 1);
+                        continue;
+                    }
+                    Err(error) => return Err(rollback(&applied, state, error)),
+                }
             }
             let Some(operation) = remaining.next() else {
                 break;
@@ -1223,7 +1237,9 @@ impl FilesystemAuthorities {
         let read_base_sid = state.read_base_sid()?;
         let mut read_roots = BTreeMap::new();
         if session {
-            for (key, package) in filesystem.read_packages() {
+            // Direct and Proxy require the composite file capability for denies.
+            // Offline tokens retain the full package SID alongside any read tags.
+            for (key, package) in filesystem.read_packages(!uses_file_capability) {
                 let (tag, sid) = Self::file_identity(&read_base_sid, &package, true)?;
                 read_roots.insert(key, ReadAuthority { package, tag, sid });
             }

@@ -1,15 +1,28 @@
 # Specification 0021: Cageforge Python Binding and Version Contract
 
 Use the [Python binding](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md)
-to check a TOML profile with `Cageforge.check_toml`. For preflight, build the final
+to check a TOML profile with `Cageforge.check_toml` or `check_toml_file`.
+Neither check prepares helpers or launches a process. For preflight, build the final
 `session.command(argv).request().build()` and review it before launch.
 Use [typed approvals](0025-dynamic-permission-escalation.md#binding-contract)
 with `PermissionApprover` and `PermissionScope`. A profile inspection alone
 cannot approve an invocation. Close the child before closing the sandbox.
+Keep saved approvals in a [host-owned directory](0022-permission-store-management.md#host-owned-directories).
+Use `PermissionStore` to [list or revoke grants](0022-permission-store-management.md#listing-and-revocation).
 
-Use `Cageforge.config_toml` for an inline policy. Use `template_toml` for a sample and `profile_description` for its description.
+Use `help(cageforge.Session)` in the installed package for the session methods.
+See the [native type hints](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/_cageforge.pyi)
+and [Python wrappers](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/__init__.py)
+for signatures and return types.
+
+See [profile limits](#policies-and-owner-limits), [session lifecycle](#session-lifecycle)
+and [errors](#public-error-and-lifecycle-contract).
+
+Use `Cageforge.builder()` for a simple policy. Use `Cageforge.config_toml` to export an offline profile. Use `template_toml` for a sample and `profile_description` for its description.
 Each path has an explicit access mode. The system list replaces the read-only defaults.
-A session can keep one private temporary directory. Each OneShot gets a separate directory.
+With private temp enabled, ordinary commands share a directory until `apply`
+changes the session policy. New commands then use a new directory.
+Each OneShot gets its own directory.
 Resolve file, profile and inline policies through the same Rust validation.
 
 - Build one resource set per wheel target. Keep Linux Bubblewrap in the wheel resource directory, with no second copy in the CPython extension or adapter.
@@ -21,6 +34,10 @@ Resolve file, profile and inline policies through the same Rust validation.
 | [`cageforge-python/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/lib.rs) | Module and runtime |
 | [`__init__.py`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/__init__.py) | Public imports and host approval |
 | [`cageforge-python/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/session.rs) | Session and OneShot commands |
+| [`cageforge-python/command.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/command.rs) | Command settings, direct launch and capture |
+| [`cageforge-python/policy.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/policy.rs) | Policy builders and owner limits |
+| [`cageforge-python/options.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/options.rs) | Typed options and exact integer conversion |
+| [`cageforge-python/helpers.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/helpers.rs) | Verified helper selection |
 | [`cageforge-python/access.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/access.rs) | Command and session approvals |
 | [`cageforge-python/grants.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/grants.rs) | Permission objects |
 | [`cageforge-python/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/error.rs) | Exception mapping |
@@ -118,8 +135,9 @@ hierarchy: configuration, initialization, launch, permission, process,
 stream, Windows setup, and unsupported-platform failures retain stable Python
 exception categories. A Rust panic must never cross the PyO3 boundary.
 The optional `CageforgeError.diagnostic_json` attribute exposes the complete
-versioned Rust report when supplied, while retaining existing exception
-classes and legacy fields. Its schema and safe human rendering follow
+versioned Rust report when supplied. The exception's `code` and `category`
+match that report. Read `stage`, `field` and `hint` directly when present.
+The schema and safe human rendering follow
 [Specification 0026](0026-structured-configuration-diagnostics.md).
 
 `PermissionRequest`, `PermissionGrant`, and `PermissionStore` preserve the
@@ -156,46 +174,112 @@ close error as a related report.
 
 ## Validation contract
 
-CI installs and tests the `abi3` and `cp314t` wheels on Linux, macOS and
-Windows. Each host runs Rust formatting, Clippy, stub generation, strict mypy
-and Ruff once. macOS and Windows run native smoke tests for both wheels.
-Linux also tests the `abi3` wheel in a disposable QEMU/KVM guest. Release
-validation audits wheel members, target isolation, ABI tags, license files,
-and the sdist member set before trusted PyPI publication. The configuration
-crate and each target-specific native crate check the checked-in TOML examples
-through the Rust API; binding consumer tests validate the packaged foreign-
-language surface without adding a separate CLI runnable-smoke step.
+Install the standard and free-threaded wheels in clean interpreter
+environments on Linux, macOS and Windows. Check the ABI tag, installed
+extension bytes, typed package files, imports, call signatures, properties
+and enum members. The free-threaded interpreter must keep the GIL disabled
+after import. Test the source distribution independently. It must not
+inherit the previous wheel's helper pins from the Cargo cache.
 
-The generated `_cageforge.pyi` file is a checked-in release artifact. Any
-public binding change must regenerate it and fail CI if the committed stub is
-out of date. Compare the stub with the loaded extension using `mypy.stubtest`.
-Check that the package exports all public extension names.
+Check the combined Python and generated PyO3 declarations against the
+operation inventory. Regenerate the checked-in `_cageforge.pyi` with
+`stub_gen` and reject a stale stub. Compare the stub with the installed
+extension using `mypy.stubtest`. Run strict mypy and Ruff on the package,
+examples and tests. Check Rust formatting and Clippy.
+
+Exercise every executable README example and example script with the
+installed wheel. Run native consumers for both variants on macOS and
+Windows and the standard wheel in the disposable Linux QEMU guest.
+Associate each report with its source revision, actual backend, wheel
+digest and fixture digests. Check native resource bytes, license files
+and the source distribution member set before publication.
 
 ## Native helper distribution
 
 Stage the verified native set for the wheel target and keep executable
 permissions on Unix. The Python extension uses its packaged resources.
-No external CLI or runtime download is required.
+Use `Cageforge.packaged_helpers()` to verify this selection.
+`Cageforge.helpers()` manages an independent directory. Inspection,
+resolution and verification do not download binaries or build from source.
+Only explicit `download()` and `build_from_source()` calls perform those
+operations. Pass a verified selection as `helpers` to a loader or use the
+builder's `helpers` method. No external CLI or runtime download is required.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+## Policies and owner limits
+
+Start a policy with `Cageforge.builder(context=None)`. Use `path` for one path
+or `paths` for a collection. Supply `Access.READ`, `READ_WRITE` or `DENY`.
+Each `net(domain, access)` needs a `DomainAccess.ALLOW` or `DENY`.
+Use `offline()` to disable IP networking. Windows named pipes and Unix
+sockets require separate decisions. Use `approval(mode)` to enable approval.
+The default is disabled, with a 10000 ms deadline, denial on timeout and
+session persistence. The deadline and persistence can be set separately.
+
+Use `PolicyCeiling.builder()` for a simple maximum or load a named maximum
+with `PolicyCeiling.from_toml` or `from_toml_file`. The trusted host supplies
+this immutable object to `builder.ceiling(limits)` or the loaders' `ceiling`
+parameter. Each sandbox preserves all restrictions in its profile and its
+owner's limits. An owner limit alone grants no access.
+
+A file uses its absolute parent as its path base. A supplied `RuntimeContext`
+sets a base for just that input. Supply a context for relative rules in a
+TOML string. A builder captures its base once. Command arguments, environment
+variables and working directories do not grant access.
 
 ## Session lifecycle
 
-Use `with sandbox.start() as session` for repeated calls to `session.launch()`.
-Use `sandbox.one_shot()` for one independent launch. A file profile uses
-its parent as the path base unless you supply `RuntimeContext`. Inline TOML
-uses the process directory. [System paths](0018-cageforge-facade.md#resolve-a-profile)
-and project grants are separate.
+Use `with sandbox.start() as session` for repeated calls. Use
+`sandbox.one_shot()` for one independent launch. A command from either
+source accepts the same options. Keep each OneShot single-use across
+references, request builders, failed starts and concurrent calls.
+
+Use `command(argv)` for an explicit argument vector. Omit argv to keep the
+profile command. Set `current_dir`, `env`, `env_remove`, `stdin`, `stdout`,
+`stderr` and `timeout_ms` for one command. Use `StdioMode.NULL`, `PIPE` or
+`INHERIT` independently. Set a positive integer time limit in milliseconds,
+or explicitly select `timeout_disabled()` or `timeout_backend_default()`.
+A Boolean, float or out-of-range integer is invalid.
+
+Use `check()` to validate the command without running it. Use `spawn()`
+to control a process, `status()` to wait without capture or `output()` to
+close stdin and collect both outputs concurrently. Capture retains at most
+1 MiB per stream and reports each truncation separately. A direct launch
+still requires any mandatory preflight. Supply `diagnostic_log` for a live
+journal. Results preserve the native exit status and preparation warnings.
 
 Use `session.request().path(path, Access.READ).build()` for a session change.
-Pass the confirmed `SessionGrant` to `session.extend`. A running service and
+Use `command(argv).request()` for a command change or preflight. Set final
+stream modes before review. Check the request, compare `current()` with
+`proposed()`, and review `additional()`, `revoked()` and `scopes()`.
+Use `changes()` for each resource's before and after modes. Compare
+`current_route()` with `proposed_route()` before approval. A transition
+to `NetworkRoute.PROXY` needs a proxy-aware client.
+Get the command arguments separately with `argv()`. The optional `reason`
+can contain at most 160 Unicode characters. An expiry is an absolute Unix
+timestamp in seconds. Review a narrowed or time-limited request again.
+
+Pass a confirmed `SessionGrant` to `session.apply`. A running service and
 its future children keep their original access. Restart the service from
 the updated session when safe. A `LaunchGrant` applies to one invocation.
 Pass it to `run` for bounded output or `spawn` for a process with streams.
-The optional `reason` can contain at most 160 Unicode characters.
+Revoking a saved decision stops future lookups. It leaves active sessions
+unchanged.
 
-Use `is_idle()` or `wait_idle(timeout_ms)` to check for idle.
-Timed close stops admission. A timeout allows another close or shutdown.
-Shutdown releases the GIL during native work.
+Use `wait_timeout(timeout_ms)` on a child for a bounded wait. A return
+value of `None` leaves the process running. Use `kill()` to stop its tree.
+A command timeout stops the tree even without a wait. After cleanup the
+session can become idle. On the open child, `try_wait()` and `wait()` still
+report the timeout as a `CageforgeProcessError`.
+
+Use `is_idle()` for a snapshot. `wait_idle(timeout_ms)` keeps the session
+open and returns false on timeout. Use `close(timeout_ms)` to reject new
+commands and wait for completion. If the wait expires, active commands
+continue. Retry `close` or call `shutdown()` to stop the remaining trees.
+
+Leaving the session's `with` block calls `shutdown()`. If you need commands
+to finish first, wait inside the block. Shutdown releases the GIL during
+native work. See [session lifetime](0018-cageforge-facade.md#session-lifetime).
 
 On Windows, inspect `WindowsSetup.stats()` and preview cleanup with
 `WindowsSetup.prune(project=id, dry_run=True)`. Select `all=True` for all projects.

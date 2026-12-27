@@ -1,19 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Unified ergonomic facade for Cageforge sandbox execution.
-//!
-//! [`Sandbox`] holds a policy. Use [`Session`] for a series of commands on
-//! Linux, Windows, and macOS. Use [`OneShot`] for one command.
-//! The portable command, policy,
-//! composition, path, and backend-contract types are re-exported here so an
-//! application can depend on one crate. The native backend is selected
-//! automatically from Rust's `target_os`.
-//!
-//! A backend is reusable, but each [`Command::spawn`] call creates one
-//! independent operating-system boundary around one command and its complete
-//! descendant process tree. The public facade is synchronous; internal
-//! gateways may use asynchronous tasks without imposing an async runtime on
-//! the caller.
+//! Use [`Sandbox::builder`] to set permissions for local commands.
+//! Call [`Sandbox::start`] for a [`Session`] or [`Sandbox::one_shot`] for one command.
+//! Each [`Command::spawn`] starts a separate process tree under the selected policy.
+//! This crate exports command and policy types and selects the native backend for your system.
+//! The public API is synchronous. You do not need an async runtime.
 
 #![doc = include_str!("../README.md")]
 #![deny(unsafe_code)]
@@ -50,8 +41,8 @@ pub use journal::TraceJournal;
 pub use journal_launch::launch_with_journal;
 pub use launch::{
     ApprovalRequest, AuthorizedLaunch, Cageforge, Child, Command, GrantAuthority, LaunchGrant,
-    LaunchPlan, LaunchRequest, Output, PermissionStore, RequestBuilder, Sandbox, SandboxBuilder,
-    SessionGrant, SessionRequest,
+    LaunchPlan, LaunchRequest, NetworkRoute, Output, PermissionChange, PermissionStore,
+    RequestBuilder, Sandbox, SandboxBuilder, SessionGrant, SessionRequest,
 };
 pub use native::{
     NativeDiagnosticMetadata, PackagedNativeResource, native_diagnostic_metadata,
@@ -87,7 +78,9 @@ pub use cageforge_command::{
 pub use cageforge_linux::LinuxBackend as NativeBackend;
 #[cfg(target_os = "macos")]
 pub use cageforge_macos::MacosBackend as NativeBackend;
-pub use cageforge_network_proxy::{GatewayConfig, GatewayConfigError};
+pub use cageforge_network_proxy::{
+    GatewayConfig, GatewayConfigDiagnosticMetadata, GatewayConfigError,
+};
 #[cfg(feature = "network-runtime")]
 pub use cageforge_network_proxy::{
     GatewayError, GatewayIngressKey, NetworkGateway, NetworkResolver, SystemResolver,
@@ -119,12 +112,12 @@ pub use cageforge_policy::{
     UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
-    CompositionBoundary, CompositionDiagnosticMetadata, CompositionError, CompositionRequest,
-    EffectiveEnvironment, EffectiveEnvironmentRequirements, EffectiveFilesystemLayer,
-    EffectiveFilesystemLowering, EffectiveFilesystemPolicy, EffectiveFilesystemRequirements,
-    EffectiveNetworkLayer, EffectiveNetworkLowering, EffectiveNetworkPolicy,
-    EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox, ExternalOwner, GlobScan,
-    PolicyCeiling, compose,
+    CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata, CompositionError,
+    CompositionRequest, EffectiveEnvironment, EffectiveEnvironmentRequirements,
+    EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveFilesystemPolicy,
+    EffectiveFilesystemRequirements, EffectiveNetworkLayer, EffectiveNetworkLowering,
+    EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox,
+    ExternalOwner, GlobScan, PolicyCeiling, PolicyCeilingBuilder, compose,
 };
 #[cfg(target_os = "windows")]
 pub use cageforge_windows::WindowsBackend as NativeBackend;
@@ -139,9 +132,9 @@ pub use windows_setup::BindingWindowsSetupStatus;
 
 #[cfg(feature = "config")]
 pub use cageforge_config::{
-    CONFIG_TEMPLATES, Config, ConfigDiagnostic, ConfigError, ConfigErrorContext,
-    DiagnosticSeverity, MAX_DESCRIPTION_CHARS, ProfileSourceContext, ReportedConfigError,
-    ResolvedProfile, SourceLocation, config_schema_json,
+    CONFIG_TEMPLATES, Config, ConfigDiagnostic, ConfigError, ConfigErrorContext, ConfigSchemaError,
+    DiagnosticSeverity, LoadPolicyCeiling, MAX_DESCRIPTION_CHARS, ProfileSourceContext,
+    ReportedConfigError, ResolvedProfile, SourceLocation, config_schema_json,
 };
 
 #[cfg(target_os = "linux")]

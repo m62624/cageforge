@@ -35,20 +35,7 @@ struct Package {
     gateway: crate::GatewayConfig,
     windows: crate::WindowsBackendMode,
     loaded: OnceLock<Arc<dyn Backend>>,
-}
-
-impl Package {
-    fn get(&self) -> Result<&Arc<dyn Backend>, RunError> {
-        if let Some(backend) = self.loaded.get() {
-            return Ok(backend);
-        }
-        let backend = crate::packaged_sandbox_with_backend(
-            &self.directory,
-            self.gateway.clone(),
-            self.windows,
-        )?;
-        Ok(self.loaded.get_or_init(|| backend.into()))
-    }
+    helpers: Option<crate::NativeHelpers>,
 }
 
 enum Target {
@@ -66,8 +53,44 @@ enum Decision {
 #[derive(Clone, Default)]
 pub struct Rules {
     pub paths: Vec<(PathBuf, Access)>,
-    pub domains: Vec<String>,
+    pub domains: Vec<(String, crate::DomainAccess)>,
+    pub offline: bool,
     pub reason: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub struct CommandOptions {
+    pub argv: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    pub env: Vec<(String, Option<String>)>,
+    pub stdin: Option<crate::StdioMode>,
+    pub stdout: Option<crate::StdioMode>,
+    pub stderr: Option<crate::StdioMode>,
+    pub timeout: Option<crate::TimeoutPolicy>,
+}
+
+impl Package {
+    fn get(&self) -> Result<&Arc<dyn Backend>, RunError> {
+        if let Some(backend) = self.loaded.get() {
+            return Ok(backend);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        if let Some(helpers) = &self.helpers {
+            let config = crate::NativeSandboxConfig::new()
+                .with_network_gateway(self.gateway.clone())
+                .with_helpers(helpers)?;
+            #[cfg(target_os = "windows")]
+            let config = config.with_backend(self.windows);
+            let backend = crate::native_sandbox_with(config)?;
+            return Ok(self.loaded.get_or_init(|| backend.into()));
+        }
+        let backend = crate::packaged_sandbox_with_backend(
+            &self.directory,
+            self.gateway.clone(),
+            self.windows,
+        )?;
+        Ok(self.loaded.get_or_init(|| backend.into()))
+    }
 }
 
 impl Runtime {
@@ -77,9 +100,31 @@ impl Runtime {
         minimal: Option<&Path>,
         directory: &Path,
     ) -> Result<Self, RunError> {
-        let sandbox = Sandbox::from_profile(profile, cwd, minimal)?;
+        Self::new_with_ceiling(profile, cwd, minimal, directory, None)
+    }
+
+    pub fn new_with_ceiling(
+        profile: &ResolvedProfile,
+        cwd: &Path,
+        minimal: Option<&Path>,
+        directory: &Path,
+        ceiling: Option<&crate::PolicyCeiling>,
+    ) -> Result<Self, RunError> {
+        Self::new_with_helpers(profile, cwd, minimal, directory, ceiling, None)
+    }
+
+    pub fn new_with_helpers(
+        profile: &ResolvedProfile,
+        cwd: &Path,
+        minimal: Option<&Path>,
+        directory: &Path,
+        ceiling: Option<&crate::PolicyCeiling>,
+        helpers: Option<&crate::NativeHelpers>,
+    ) -> Result<Self, RunError> {
+        let sandbox = Sandbox::from_profile_with_ceiling(profile, cwd, minimal, ceiling)?;
         let backend = Arc::new(Package {
             directory: directory.into(),
+            helpers: helpers.cloned(),
             gateway: profile.network_gateway().clone(),
             windows: profile.windows_backend(),
             loaded: OnceLock::new(),
@@ -110,12 +155,55 @@ impl Runtime {
         self.scope.as_deref().ok_or(RunError::SessionClosed)
     }
 
-    pub fn plan(&self, argv: Vec<String>) -> Result<LaunchPlan, RunError> {
-        let argv = argv.into_iter().map(Into::into).collect();
+    pub fn plan(&self, options: CommandOptions) -> Result<LaunchPlan, RunError> {
+        let argv = options.argv.into_iter().map(Into::into).collect();
+        let plan = match &self.scope {
+            Some(s) => s.plan(argv)?,
+            None => self.sandbox.plan(argv)?.once(),
+        };
+        plan.configure(crate::launch::Options {
+            cwd: options.cwd,
+            env: options
+                .env
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.map(Into::into)))
+                .collect(),
+            streams: crate::launch::Streams {
+                stdin: options.stdin,
+                stdout: options.stdout,
+                stderr: options.stderr,
+            },
+            timeout: options.timeout,
+        })
+    }
+
+    pub fn explain(&self) -> Result<String, RunError> {
         match &self.scope {
-            Some(s) => s.plan(argv),
-            None => self.sandbox.plan(argv),
+            Some(s) => s.explain(),
+            None => self.sandbox.explain(),
         }
+    }
+
+    pub fn check(&self, plan: &LaunchPlan) -> Result<(), RunError> {
+        plan.check_on(self.backend.get()?.as_ref())
+    }
+
+    pub fn output(
+        &self,
+        plan: LaunchPlan,
+        journal: Option<TraceJournal>,
+    ) -> Result<crate::Output, RunError> {
+        crate::launch::capture_output(self.launch(plan.capture()?, journal)?)
+    }
+
+    pub fn status(
+        &self,
+        plan: LaunchPlan,
+        journal: Option<TraceJournal>,
+    ) -> Result<(std::process::ExitStatus, Vec<crate::LaunchWarning>), RunError> {
+        let mut child = self.launch(plan.for_status()?, journal)?;
+        let warnings = child.warnings().to_vec();
+        Ok((child.wait()?, warnings))
     }
 
     pub fn launch(
@@ -128,7 +216,7 @@ impl Runtime {
     }
 
     // None means future commands. An empty argv selects the profile command.
-    pub fn request(&self, argv: Option<Vec<String>>, rules: Rules) -> Result<Request, RunError> {
+    pub fn request(&self, argv: Option<CommandOptions>, rules: Rules) -> Result<Request, RunError> {
         let target = match argv {
             None => Target::Session(rules.apply(self.session()?.request()).build()?),
             Some(argv) => {
@@ -142,12 +230,12 @@ impl Runtime {
         })
     }
 
-    pub fn extend(&self, grant: &Grant) -> Result<(), RunError> {
+    pub fn apply(&self, grant: &Grant) -> Result<(), RunError> {
         let session = self.session()?;
         let Decision::Session(decision) = grant.take()? else {
             return Err(RunError::ScopeMismatch);
         };
-        session.extend(decision)
+        session.apply(decision)
     }
 }
 
@@ -156,8 +244,11 @@ impl Rules {
         for (p, a) in self.paths {
             builder = builder.path(p, a);
         }
-        for domain in self.domains {
-            builder = builder.net(domain);
+        if self.offline {
+            builder = builder.offline();
+        }
+        for (domain, access) in self.domains {
+            builder = builder.net(domain, access);
         }
         if let Some(reason) = self.reason {
             builder = builder.reason(reason);
@@ -167,6 +258,75 @@ impl Rules {
 }
 
 impl Request {
+    pub fn current_route(&self) -> crate::NetworkRoute {
+        match &self.target {
+            Target::Launch(r) => r.current_route(),
+            Target::Session(r) => r.current_route(),
+        }
+    }
+
+    pub fn proposed_route(&self) -> crate::NetworkRoute {
+        match &self.target {
+            Target::Launch(r) => r.proposed_route(),
+            Target::Session(r) => r.proposed_route(),
+        }
+    }
+
+    pub fn check(&self) -> Result<(), RunError> {
+        match &self.target {
+            Target::Launch(r) => r.check_on(self.backend.get()?.as_ref()),
+            Target::Session(r) => r.check(),
+        }
+    }
+
+    pub fn proposed_permissions(&self) -> Result<PermissionSet, RunError> {
+        match &self.target {
+            Target::Launch(r) => r.proposed_permissions(),
+            Target::Session(r) => r.proposed_permissions(),
+        }
+    }
+    pub fn current_permissions(&self) -> Result<PermissionSet, RunError> {
+        match &self.target {
+            Target::Launch(r) => r.current_permissions(),
+            Target::Session(r) => r.current_permissions(),
+        }
+    }
+    pub fn scopes(&self) -> Vec<PermissionScope> {
+        match &self.target {
+            Target::Launch(r) => r.scopes(),
+            Target::Session(r) => r.scopes(),
+        }
+    }
+    pub fn proposed(&self) -> &crate::SandboxPolicy {
+        match &self.target {
+            Target::Launch(r) => r.proposed_policy(),
+            Target::Session(r) => r.proposed_policy(),
+        }
+    }
+    pub fn current(&self) -> &crate::SandboxPolicy {
+        match &self.target {
+            Target::Launch(r) => r.policy(),
+            Target::Session(r) => r.policy(),
+        }
+    }
+    pub fn revoked(&self) -> &PermissionSet {
+        match &self.target {
+            Target::Launch(r) => r.revoked(),
+            Target::Session(r) => r.revoked(),
+        }
+    }
+    pub fn additional(&self) -> &PermissionSet {
+        match &self.target {
+            Target::Launch(r) => r.additional(),
+            Target::Session(r) => r.additional(),
+        }
+    }
+    pub fn changes(&self) -> &[crate::PermissionChange] {
+        match &self.target {
+            Target::Launch(r) => r.changes(),
+            Target::Session(r) => r.changes(),
+        }
+    }
     pub fn is_session(&self) -> bool {
         matches!(self.target, Target::Session(_))
     }
@@ -190,7 +350,7 @@ impl Request {
     }
     pub fn permissions(&self) -> &PermissionSet {
         match &self.target {
-            Target::Launch(r) if r.additional().is_empty() => r.permissions().capabilities(),
+            Target::Launch(r) if r.changes().is_empty() => r.permissions().capabilities(),
             Target::Launch(r) => r.additional(),
             Target::Session(r) => r.additional(),
         }
@@ -207,7 +367,7 @@ impl Request {
     pub fn narrow(&self, mut subset: PermissionSet) -> Result<Self, RunError> {
         let target = match &self.target {
             Target::Launch(r) => {
-                if r.additional().is_empty() {
+                if r.changes().is_empty() {
                     for process in r.permissions().capabilities().child_processes() {
                         subset = subset.with_child_process(process.clone());
                     }
@@ -238,12 +398,14 @@ impl Request {
     }
     pub fn put(&self, store: &PermissionStore, grant: &Grant) -> Result<(), RunError> {
         let request = self.command()?;
-        let guard = grant.0.lock().map_err(|_| RunError::GrantUsed)?;
-        match guard.as_ref() {
-            Some(Decision::Launch(g)) => store.put(g, request),
-            Some(Decision::Session(_)) => Err(RunError::ScopeMismatch),
-            None => Err(RunError::GrantUsed),
-        }
+        // Reserve the decision during persistence. No guard spans file I/O.
+        let decision = grant.take()?;
+        let result = match &decision {
+            Decision::Launch(g) => store.put(g, request),
+            Decision::Session(_) => Err(RunError::ScopeMismatch),
+        };
+        *grant.0.lock().map_err(|_| RunError::GrantUsed)? = Some(decision);
+        result
     }
     pub fn spawn(&self, grant: &Grant, journal: Option<TraceJournal>) -> Result<Child, RunError> {
         let request = self.command()?;
@@ -254,17 +416,38 @@ impl Request {
             .authorize(g)?
             .launch_on(Some(self.backend.get()?.as_ref()), journal)
     }
-    pub fn run(&self, grant: &Grant) -> Result<crate::Output, RunError> {
-        crate::launch::capture_output(self.spawn(grant, None)?)
+    pub fn run(
+        &self,
+        grant: &Grant,
+        journal: Option<TraceJournal>,
+    ) -> Result<crate::Output, RunError> {
+        if self.command()?.command().stdio() != crate::StdioSpec::captured() {
+            grant.discard()?;
+            return Err(RunError::IncompatibleStreams);
+        }
+        crate::launch::capture_output(self.spawn(grant, journal)?)
     }
 }
 
 impl Grant {
+    pub fn discard(&self) -> Result<(), RunError> {
+        drop(self.take()?);
+        Ok(())
+    }
+
+    pub fn launch_expiry(&self) -> Result<Option<u64>, RunError> {
+        self.with_launch(LaunchGrant::expires_at)
+    }
+
     /// Read the scope of an unused launch grant without consuming it.
     pub fn launch_scope(&self) -> Result<PermissionScope, RunError> {
+        self.with_launch(LaunchGrant::scope)
+    }
+
+    fn with_launch<T>(&self, read: impl FnOnce(&LaunchGrant) -> T) -> Result<T, RunError> {
         let guard = self.0.lock().map_err(|_| RunError::GrantUsed)?;
         match guard.as_ref() {
-            Some(Decision::Launch(grant)) => Ok(grant.scope()),
+            Some(Decision::Launch(grant)) => Ok(read(grant)),
             Some(Decision::Session(_)) => Err(RunError::ScopeMismatch),
             None => Err(RunError::GrantUsed),
         }

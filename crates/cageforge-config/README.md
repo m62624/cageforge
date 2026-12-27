@@ -5,7 +5,8 @@
 Read trusted TOML files for [Cageforge](https://github.com/m62624/cageforge).
 Resolve a profile to inspect its permissions, command and gateway settings.
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network access and IPC.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run the [log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
+To run the selected command, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#load-a-log-profile)
+or follow the [CLI log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 
 ## Find the default profile
 
@@ -38,12 +39,10 @@ fn main() -> Result<(), ConfigError> {
 ## Check the program for each system
 
 Save [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) in your working directory.
-Use [cageforge-permissions](https://crates.io/crates/cageforge-permissions) for `PlatformId`.
 This example checks all three systems on the same computer.
 
 ```rust,no_run
-use cageforge_config::Config;
-use cageforge_permissions::PlatformId;
+use cageforge_config::{Config, PlatformId};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = Config::from_file("log.toml")?;
@@ -61,9 +60,39 @@ Expect `grep` on Linux and macOS and `findstr.exe` on Windows.
 For errors with a source location, use `Config::from_file_reported` or `Config::from_toml_reported`.
 Read the [diagnostic report](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#configuration-boundary) with `error.report()`.
 
-## How it works
+## Load an owner limit
+
+Select the named ceiling from trusted TOML. The returned object keeps its
+own path base even when the caller attaches it to a different profile.
+Use `PolicyCeiling::from_file(path, name)` for a trusted file.
+
+```rust
+use cageforge_config::{LoadPolicyCeiling, PolicyCeiling};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let base = std::env::current_dir()?;
+    let source = r#"
+        [ceilings.review.filesystem]
+        system = "standard"
+        paths = [{ path = "app", access = "read" }]
+        [ceilings.review.network]
+        mode = "disabled"
+    "#;
+    let owner = PolicyCeiling::from_toml(source, "review", &base)?;
+    assert_eq!(owner.sources().next().unwrap().name(), Some("review"));
+    Ok(())
+}
+```
+
+## Resolve inherited rules
 
 The [resolver](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#resolution-rules) reads parent profiles from left to right.
 For each profile, it applies the common rules first and the [platform settings](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#configuration-boundary) next.
 A child profile can replace an allow rule. An inherited filesystem deny stays in effect.
-The host supplies the base for relative paths when you [run the profile](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
+
+## Resolve relative paths
+
+Relative paths start in the directory that contains the TOML file.
+If a TOML string uses relative paths, supply an absolute base directory.
+A trusted host may override that base. Selecting a directory grants no access.
+See the [owner limits guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).

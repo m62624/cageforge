@@ -3,7 +3,8 @@
 //! Translate typed failures and related diagnostics at the Python boundary.
 
 use cageforge::{BackendDiagnostic, ProcessAccessError};
-use pyo3::prelude::{PyAnyMethods, PyErr, PyResult, Python};
+use pyo3::exceptions::PyBaseException;
+use pyo3::prelude::{Bound, PyAnyMethods, PyErr, PyResult, Python};
 
 #[cfg(target_os = "windows")]
 use super::CageforgeWindowsSetupError;
@@ -14,7 +15,6 @@ use super::{
     CageforgePermissionError, CageforgeProcessError, CageforgeStoreError,
     CageforgeStoreFormatError, CageforgeStoreLockedError, CageforgeStorePathError,
     CageforgeStoreReadError, CageforgeStoreWriteError, CageforgeStreamError, ProcessCallError,
-    display_command,
 };
 
 pub(super) fn configuration_error(error: impl ToString) -> PyErr {
@@ -22,25 +22,30 @@ pub(super) fn configuration_error(error: impl ToString) -> PyErr {
 }
 
 pub(super) fn runtime_input_error(error: cageforge::RuntimeInputError) -> PyErr {
-    let report = error.diagnostic_report();
-    let exception = CageforgeConfigurationError::new_err(report.render_human());
+    configuration_report(error.diagnostic_report())
+}
+
+pub(super) fn configuration_report(report: cageforge::DiagnosticReport) -> PyErr {
+    source_error(
+        CageforgeConfigurationError::new_err(report.render_human()),
+        &report,
+    )
+}
+
+// Use the same source-aware report for the typed attributes and the JSON.
+// The optional guidance in legacy configuration diagnostics can omit a
+// category, even when the report classifies the failure.
+fn source_error(exception: PyErr, report: &cageforge::DiagnosticReport) -> PyErr {
     let result = Python::attach(|py| -> PyResult<()> {
         let value = exception.value(py);
-        let category = serde_json::to_value(report.category).ok();
-        value.setattr("diagnostic_json", report.to_json().ok())?;
-        value.setattr("code", &report.code)?;
-        value.setattr(
-            "category",
-            category.as_ref().and_then(serde_json::Value::as_str),
-        )?;
-        value.setattr("field", report.field.as_deref())?;
+        set_report(value, report)?;
         value.setattr("profile", report.profile.as_deref())?;
         value.setattr("config_path", report.config_path.as_deref())?;
         value.setattr("platform", report.platform.as_deref())?;
         value.setattr("command", report.command.as_deref())?;
         value.setattr("line", report.location.as_ref().map(|l| l.line))?;
         value.setattr("column", report.location.as_ref().map(|l| l.column))?;
-        value.setattr("hint", py.None())
+        Ok(())
     });
     result.err().unwrap_or(exception)
 }
@@ -49,41 +54,11 @@ pub(super) fn configuration_diagnostic_error(
     error: impl Into<cageforge::ReportedConfigError>,
 ) -> PyErr {
     let error = error.into();
-    let diagnostic = error.error().diagnostic();
     let report = error.report();
-    let exception = CageforgeConfigurationError::new_err(report.render_human());
-    Python::attach(|py| {
-        let value = exception.value(py);
-        let set_result = (|| -> PyResult<()> {
-            value.setattr("diagnostic_json", report.to_json().ok())?;
-            value.setattr("code", diagnostic.code())?;
-            value.setattr("category", diagnostic.category())?;
-            value.setattr("hint", diagnostic.hint())?;
-            value.setattr(
-                "config_path",
-                diagnostic
-                    .config_path()
-                    .map(|path| path.display().to_string()),
-            )?;
-            value.setattr("profile", diagnostic.profile())?;
-            value.setattr(
-                "platform",
-                diagnostic.platform().map(|platform| platform.as_str()),
-            )?;
-            value.setattr("field", diagnostic.field())?;
-            value.setattr("command", diagnostic.command())?;
-            value.setattr("line", diagnostic.location().map(|location| location.line))?;
-            value.setattr(
-                "column",
-                diagnostic.location().map(|location| location.column),
-            )?;
-            Ok(())
-        })();
-        if let Err(attribute_error) = set_result {
-            return attribute_error;
-        }
-        exception
-    })
+    source_error(
+        CageforgeConfigurationError::new_err(report.render_human()),
+        report,
+    )
 }
 
 pub(super) fn initialization_error(error: impl ToString) -> PyErr {
@@ -155,42 +130,19 @@ pub(super) fn launch_diagnostic_error(
         error,
     );
     windows_advice(&mut report);
-    let command = display_command(command);
-    let diagnostic =
-        cageforge::config_diagnostic_for_runtime_failure(source, Some(&command), error);
-    let exception = CageforgeLaunchError::new_err(report.render_human());
-    Python::attach(|py| {
-        let value = exception.value(py);
-        let set_result = (|| -> PyResult<()> {
-            value.setattr("diagnostic_json", report.to_json().ok())?;
-            value.setattr("code", diagnostic.code())?;
-            value.setattr("category", diagnostic.category())?;
-            value.setattr("hint", report.hint.as_deref().or(diagnostic.hint()))?;
-            value.setattr(
-                "config_path",
-                diagnostic
-                    .config_path()
-                    .map(|path| path.display().to_string()),
-            )?;
-            value.setattr("profile", diagnostic.profile())?;
-            value.setattr(
-                "platform",
-                diagnostic.platform().map(|platform| platform.as_str()),
-            )?;
-            value.setattr("field", diagnostic.field())?;
-            value.setattr("command", diagnostic.command())?;
-            value.setattr("line", diagnostic.location().map(|location| location.line))?;
-            value.setattr(
-                "column",
-                diagnostic.location().map(|location| location.column),
-            )?;
-            Ok(())
-        })();
-        if let Err(attribute_error) = set_result {
-            return attribute_error;
-        }
-        exception
-    })
+    if report.field.is_none() || report.hint.is_none() {
+        let program = command.command().program().to_string_lossy();
+        let diagnostic =
+            cageforge::config_diagnostic_for_runtime_failure(source, Some(&program), error);
+        report.field = report
+            .field
+            .or_else(|| diagnostic.field().map(str::to_owned));
+        report.hint = report.hint.or_else(|| diagnostic.hint().map(str::to_owned));
+    }
+    source_error(
+        CageforgeLaunchError::new_err(report.render_human()),
+        &report,
+    )
 }
 
 pub(super) fn permission_error(error: impl ToString) -> PyErr {
@@ -252,14 +204,27 @@ pub(super) fn attach_diagnostic_report(
     report: &cageforge::DiagnosticReport,
 ) -> PyErr {
     Python::attach(|py| {
-        match exception
-            .value(py)
-            .setattr("diagnostic_json", report.to_json().ok())
-        {
-            Ok(()) => exception,
-            Err(error) => error,
-        }
+        set_report(exception.value(py), report)
+            .err()
+            .unwrap_or(exception)
     })
+}
+
+fn set_report(
+    value: &Bound<'_, PyBaseException>,
+    report: &cageforge::DiagnosticReport,
+) -> PyResult<()> {
+    let category = serde_json::to_value(report.category).ok();
+    let stage = serde_json::to_value(report.stage).ok();
+    value.setattr("diagnostic_json", report.to_json().ok())?;
+    value.setattr(
+        "category",
+        category.as_ref().and_then(serde_json::Value::as_str),
+    )?;
+    value.setattr("stage", stage.as_ref().and_then(serde_json::Value::as_str))?;
+    value.setattr("code", &report.code)?;
+    value.setattr("field", report.field.as_deref())?;
+    value.setattr("hint", report.hint.as_deref())
 }
 
 pub(super) fn process_call_error(error: ProcessCallError) -> PyErr {

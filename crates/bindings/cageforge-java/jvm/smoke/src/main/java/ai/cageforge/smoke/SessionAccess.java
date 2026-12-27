@@ -112,7 +112,7 @@ public final class SessionAccess {
             try (var request = session.request().path(reports, Access.READ).reason(null).build();
                  var grant = host.approve(request, PermissionScope.SESSION)) {
                 if (!request.getReviewJson().contains("future-commands")) throw new AssertionError();
-                session.extend(grant);
+                session.apply(grant);
             }
             read(session, argv, true);
             read(sibling, argv, false);

@@ -3,7 +3,8 @@
 # cageforge-backend-api
 
 Check what a [Cageforge](https://github.com/m62624/cageforge) backend must support before it starts a process.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) for a system check. For application code, start with [cageforge](https://crates.io/crates/cageforge).
+Use this crate to implement or inspect a backend. To run a command in an application,
+start with the [Rust guide](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
 
 `SandboxBackend` reports identity and capabilities. Use `Backend::launch` to start a command.
 `PreparedExecution` separates preparation from launch. `SandboxChild` controls the process.
@@ -51,11 +52,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## How it works
+## Prepare and launch a command
 
 During [preparation](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md#preflight-behavior), the backend checks paths and system controls without starting the program.
 Use the same backend instance for `prepare` and `spawn`.
+
 Keep the [child handle](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md#process-ownership) until the process tree stops.
 Use `SharedChild` if one thread must interrupt another thread's wait.
+
 For [tracing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#trace-contract), pass a `DiagnosticTraceRecorder` to `launch_with_trace`.
 See the [Rust launch example](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api).

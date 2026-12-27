@@ -7,6 +7,14 @@ identity checks, reinstalling the cached helper cannot supply these OS
 facilities. Use check with the intended profile to test Seatbelt preparation
 before starting the program.
 
+To test read access, use an empty directory with CAGEFORGE_CONFIG unset.
+Save start, ready and done on separate lines in job.log. The program can
+read the whole directory. Run this command.
+
+{cli} run --read . -- /usr/bin/grep -n ready job.log
+
+Expect 2:ready for line 2. The program exits with code 0.
+
 For a clean removal use helpers remove --yes before uninstalling the CLI.
 Homebrew removes its own manual page with brew uninstall cageforge-cli. Use
 cargo uninstall {cli} for Cargo or delete the executable installed

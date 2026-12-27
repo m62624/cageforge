@@ -314,6 +314,45 @@ fn journal_delivers_before_finish_and_appends_independent_runs() {
 
 #[cfg(feature = "config")]
 #[test]
+fn preflight_lists_the_intersection_of_inherited_limits() {
+    use cageforge::{Config, FilesystemOperation, PlatformId, PreflightIdentity, ProfileInputs};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let project = root.join("app");
+    let private = project.join("private");
+    std::fs::create_dir_all(&private).unwrap();
+    let config = Config::from_toml(include_str!(
+        "../../cageforge-config/examples/permission-ceiling-shared.toml"
+    ))
+    .unwrap();
+    let profile = config.resolve("review").unwrap();
+    let inputs = ProfileInputs::resolve(&profile, &root, None).unwrap();
+    let plan = inputs
+        .preflight(PreflightIdentity::new(
+            "review",
+            "1",
+            "a".repeat(64),
+            "b".repeat(64),
+            PlatformId::current().unwrap(),
+            std::env::consts::ARCH,
+        ))
+        .unwrap();
+    let paths = plan.request().capabilities().filesystem();
+    for (path, expected) in [
+        (project, FilesystemOperation::Read),
+        (private, FilesystemOperation::Deny),
+    ] {
+        let found: Vec<_> = paths
+            .iter()
+            .filter(|cap| std::path::Path::new(cap.path()) == path)
+            .map(|cap| cap.operation())
+            .collect();
+        assert_eq!(found, [expected]);
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
 fn profile_inputs_bind_the_program_and_require_the_configured_grant() {
     use cageforge::{Config, PlatformId, PreflightAccessError, PreflightIdentity, ProfileInputs};
     let directory = tempfile::tempdir().unwrap();

@@ -24,6 +24,14 @@ def check_plan(plan):
     release, = plan["releases"]
     if (release["app_name"], release["app_version"]) != (cli["name"], version):
         raise ValueError("dist must release the workspace cageforge-cli version")
+    # The guide selects the latest release. All other arguments come from dist.
+    guide = (native.ROOT / "INSTALL.md").read_text(encoding="utf-8").splitlines()
+    for name in ("cageforge-cli-installer.ps1", "cageforge-cli-installer.sh", "cageforge-cli.rb"):
+        hint = plan["artifacts"][name]["install_hint"]
+        command = hint.replace(f"/releases/download/{plan['announcement_tag']}/",
+                               "/releases/latest/download/")
+        if not command or guide.count(command) != 1:
+            raise ValueError(f"INSTALL.md must show the dist command for {name}: {command}")
     targets = TARGETS
     jobs = plan["ci"]["github"]["artifacts_matrix"]["include"]
     if sorted(j["targets"] for j in jobs) != sorted([t] for t in targets):

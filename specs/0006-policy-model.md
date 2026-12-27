@@ -1,6 +1,8 @@
 # Specification 0006: Cageforge Policy Model
 
-A `SandboxPolicy` describes requested filesystem and network access before the host applies its ceiling.
+A `SandboxPolicy` describes filesystem and network access. The request and
+each owner can supply separate policies. [Composition](0010-policy-composition.md)
+applies every mandatory limit before the backend prepares a command.
 
 - Keep denials and protected paths effective across normalization.
 - Evaluate the network mode, domain, port and local address rules together.
@@ -29,7 +31,8 @@ can reach.
 
 The public policy types include:
 
-- `Access`: `Read`, `Write`, and `Deny`;
+- `Access` for declaring a rule with `Read`, `ReadWrite` or `Deny`.
+- `FilesystemDecision` for reporting `Read`, `Write`, `Deny` or `ExternallyEnforced`.
 - `PathSelector`: native absolute paths, workspace-relative paths, and
   platform-defined scopes for minimal runtime files, the platform temporary
   directory, and `/tmp`;
@@ -71,10 +74,10 @@ dangerous request.
 - Specificity counts logical path components, excluding the native root or
   drive prefix. This lets a workspace-relative deny glob such as
   `Secrets/**` override the writable workspace-root rule it narrows.
-- Capability intersection is conservative: `Deny` over `Read` over `Write`.
-  A profile may explicitly override an equal canonical target while resolving a
-  requested policy, but the later backend grant intersection may only narrow
-  it.
+- For a local filesystem decision, `Deny` takes precedence over `Read`,
+  and `Read` over `Write`. A child may override an inherited allow
+  for the same canonical target. Neither that override nor a later
+  approval can remove a mandatory denial or override an owner limit.
 - Glob patterns support component wildcards, recursive `**` matching, and
   `globset`-compatible character classes, ranges, negative classes, and
   alternates. They reject parent traversal and malformed syntax and carry an
@@ -150,9 +153,9 @@ dangerous request.
 - A network backend must use `authorize_connection`; it is the only network
   API that can return an `AuthorizedSocketAddr` bound to the resolution
   snapshot and exact connected address.
-- Unrestricted and external enforcement are explicit ownership transfers. A
-  backend or policy composer may reject them when its grant does not permit the
-  transfer.
+- An unrestricted filesystem policy adds no local filesystem restriction.
+  Other layers still apply. External enforcement requires matching external
+  ownership throughout the composition and proof of enforcement from the host.
 - The policy crate never silently broadens an effective policy. Requested
   profile resolution and effective capability composition remain separate.
 

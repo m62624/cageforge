@@ -202,6 +202,19 @@ fn windows_network_profiles_share_one_proxy_allowlist() {
 }
 
 #[test]
+fn first_search_keeps_automatic_selection_and_default_input() {
+    let config = Config::from_toml(include_str!("../examples/search.toml")).unwrap();
+    for platform in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        let profile = config.resolve_default_for_platform(platform).unwrap();
+        assert_eq!(
+            profile.windows_backend(),
+            cageforge_policy::WindowsBackendMode::Auto
+        );
+        assert_eq!(profile.configured_stdin(), None);
+    }
+}
+
+#[test]
 fn cli_examples_with_closed_input_select_acl_only_on_windows() {
     use cageforge_command::StdioMode;
     use cageforge_policy::WindowsBackendMode;
@@ -209,6 +222,10 @@ fn cli_examples_with_closed_input_select_acl_only_on_windows() {
     for (name, source) in [
         ("build", include_str!("../examples/build.toml")),
         ("log", include_str!("../examples/log.toml")),
+        (
+            "command-options",
+            include_str!("../examples/command-options.toml"),
+        ),
         (
             "workspace-dev",
             include_str!("../examples/workspace-development.toml"),
@@ -266,5 +283,192 @@ fn filtered_windows_examples_preserve_startup_paths() {
                 "missing Windows startup variable {name}"
             );
         }
+    }
+}
+
+#[test]
+fn examples_exercise_network_exceptions_and_command_defaults() {
+    use cageforge_config::{StdioMode, TimeoutPolicy};
+    use cageforge_policy::NetworkDecision;
+    let config = Config::from_toml(include_str!("../examples/network-deny.toml")).unwrap();
+    let profile = config.resolve_default().unwrap();
+    for (endpoint, allowed) in [
+        ("example.com:443", true),
+        ("api.example.com:443", true),
+        ("private.example.com:443", false),
+        ("private.example.com:444", true),
+        ("elsewhere.test:443", false),
+        ("127.0.0.1:443", false),
+    ] {
+        let decision = profile
+            .policy()
+            .network()
+            .decision_for_domain(endpoint)
+            .unwrap();
+        assert_eq!(decision == NetworkDecision::Allow, allowed, "{endpoint}");
+    }
+    assert_eq!(
+        profile
+            .policy()
+            .network()
+            .decision_for_domain_with_resolved_ips(
+                "api.example.com:443",
+                &["127.0.0.1".parse().unwrap()]
+            )
+            .unwrap(),
+        NetworkDecision::Deny
+    );
+    let config = Config::from_toml(include_str!("../examples/command-options.toml")).unwrap();
+    for platform in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        let profile = config.resolve_default_for_platform(platform).unwrap();
+        let command = profile.command().unwrap();
+        assert_eq!(command.working_directory(), Some(Path::new("app")));
+        assert_eq!(
+            command.command().args(),
+            [OsStr::new("error"), OsStr::new("job.log")]
+        );
+        assert_eq!(command.stdio().stdin(), StdioMode::Null);
+        assert_eq!(command.stdio().stdout(), StdioMode::Pipe);
+        assert_eq!(command.stdio().stderr(), StdioMode::Pipe);
+        assert_eq!(
+            command.timeout_policy(),
+            TimeoutPolicy::Limit(std::time::Duration::from_secs(10))
+        );
+    }
+}
+
+#[test]
+fn schema_fields_have_a_valid_example_and_reject_a_mistyped_value() {
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+
+    // Follow references through maps and arrays, so one field spelling in
+    // unrelated tables never counts as coverage of both.
+    fn visit(
+        schema: &Value,
+        definition: &Value,
+        class: &str,
+        instance: &Value,
+        pointer: &str,
+        missing: &mut BTreeSet<String>,
+        mutations: &mut Vec<(String, String)>,
+    ) {
+        if let Some(reference) = definition["$ref"].as_str() {
+            let name = reference.strip_prefix("#/$defs/").unwrap();
+            visit(
+                schema,
+                &schema["$defs"][name],
+                name,
+                instance,
+                pointer,
+                missing,
+                mutations,
+            );
+        }
+        if let Some(choices) = definition["anyOf"].as_array() {
+            for choice in choices {
+                visit(schema, choice, class, instance, pointer, missing, mutations);
+            }
+        }
+        if let Some(entries) = instance.as_object() {
+            for (key, value) in entries {
+                let child = format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1"));
+                let field = format!("{class}.{key}");
+                let nested = if let Some(property) = definition["properties"].get(key) {
+                    if missing.remove(&field) {
+                        mutations.push((field, child.clone()));
+                    }
+                    property
+                } else if definition["additionalProperties"].is_object() {
+                    &definition["additionalProperties"]
+                } else {
+                    continue;
+                };
+                visit(schema, nested, class, value, &child, missing, mutations);
+            }
+        }
+        if let Some(entries) = instance.as_array()
+            && definition["items"].is_object()
+        {
+            for (index, value) in entries.iter().enumerate() {
+                visit(
+                    schema,
+                    &definition["items"],
+                    class,
+                    value,
+                    &format!("{pointer}/{index}"),
+                    missing,
+                    mutations,
+                );
+            }
+        }
+    }
+
+    let schema: Value =
+        serde_json::from_str(&cageforge_config::config_schema_json().unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    let mut missing = BTreeSet::new();
+    let mut coverage = std::collections::BTreeMap::new();
+    for (class, definition) in schema["$defs"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(key, value)| (key.as_str(), value))
+        .chain([("Config", &schema)])
+    {
+        if let Some(properties) = definition["properties"].as_object() {
+            for key in properties.keys() {
+                missing.insert(format!("{class}.{key}"));
+            }
+        }
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    for path in toml_examples(&root) {
+        let source = fs::read_to_string(&path).unwrap();
+        let name = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .replace('\\', "/");
+        let raw: toml::Value = toml::from_str(&source).unwrap();
+        let mut value = serde_json::to_value(raw).unwrap();
+        validator.validate(&value).unwrap();
+        let mut mutations = Vec::new();
+        visit(
+            &schema,
+            &schema,
+            "Config",
+            &value,
+            "",
+            &mut missing,
+            &mut mutations,
+        );
+        for (field, pointer) in mutations {
+            let slot = value.pointer_mut(&pointer).unwrap();
+            let original = std::mem::replace(slot, serde_json::json!({"wrong": 123}));
+            assert!(!validator.is_valid(&value), "schema ignored {field}");
+            let broken = toml::to_string(&value).unwrap();
+            assert!(
+                Config::from_toml(&broken).is_err(),
+                "parser ignored {field}"
+            );
+            *value.pointer_mut(&pointer).unwrap() = original;
+            coverage.insert(
+                field,
+                serde_json::json!({
+                    "example": name, "pointer": pointer,
+                    "schema": "rejected", "parser": "rejected"
+                }),
+            );
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "TOML fields without examples: {missing:?}"
+    );
+    if let Some(path) = std::env::var_os("CAGEFORGE_FIELD_EVIDENCE") {
+        fs::write(path, serde_json::to_vec(&coverage).unwrap()).unwrap();
     }
 }

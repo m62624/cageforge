@@ -20,7 +20,7 @@ module HomebrewManual
     "  test do",
     '    output = shell_output("#{bin}/cageforge-cli manual --format man")',
     '    assert_match "Cageforge #{version}", output',
-    '    assert_equal (man1/"cageforge-cli.1").read, output',
+    '    assert_equal (man1/"cageforge-cli.1").binread, output.b',
     "  end",
   ].join("\n")
 

@@ -77,10 +77,12 @@ def used_profiles(accounts, direct):
     if not accounts:
         return {}
     if direct:
-        config = EXAMPLES["EXAMPLES"] / "runnable/windows/network.toml"
+        source = EXAMPLES["EXAMPLES"] / "runnable/windows/network.toml"
         cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
         # Use the online account without sending any network traffic.
         with TemporaryDirectory() as work:
+            config = Path(work) / source.name
+            config.write_bytes(source.read_bytes())
             result = subprocess.run([CLI, "run", "--approve", "--windows-backend", "acl",
                                      "--config", config, "--profile", "direct", "--", cmd,
                                      "/d", "/c", "echo", "verified"], cwd=work,

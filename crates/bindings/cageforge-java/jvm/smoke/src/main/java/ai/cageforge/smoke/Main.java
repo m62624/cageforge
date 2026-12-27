@@ -24,6 +24,7 @@ import ai.cageforge.PermissionScope;
 import ai.cageforge.PermissionStore;
 import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
+import ai.cageforge.StdioMode;
 import ai.cageforge.WindowsSetup;
 import ai.cageforge.WindowsSetupState;
 import ai.cageforge.WindowsSetupStatus;
@@ -103,7 +104,9 @@ public final class Main {
                 throw new AssertionError("missing command was accepted as a launch");
             } catch (CageforgeLaunchException expected) {
                 String report = expected.getDiagnosticJson();
-                if (report == null || !report.contains("\"code\":\"linux_setup_handshake_failed\"")
+                var diagnostic = RuntimeContract.checkedReport(expected, "linux_setup_handshake_failed");
+                if (!"setup".equals(diagnostic.getCategory())
+                        || report == null || !report.contains("\"code\":\"linux_setup_handshake_failed\"")
                         || !report.contains("\"category\":\"setup\"")
                         || !report.contains("\"stage\":\"spawn\"")
                         || !report.contains("\"platform\":\"linux\"")
@@ -124,17 +127,39 @@ public final class Main {
                 throw new AssertionError("missing executable root was accepted");
             } catch (CageforgeLaunchException expected) {
                 String report = expected.getDiagnosticJson();
-                if (report == null || !report.contains("\"code\":\"macos_executable_root_missing\"")
+                var diagnostic = RuntimeContract.checkedReport(expected, "macos_executable_root_missing");
+                if (!"configuration".equals(diagnostic.getCategory())
+                        || report == null || !report.contains("\"code\":\"macos_executable_root_missing\"")
                         || !report.contains("\"category\":\"configuration\"")
                         || !report.contains("\"stage\":\"prepare\"")
                         || !report.contains("\"platform\":\"macos\"")
-                        || !report.contains("\"field\":\"runtime.executable_roots\"")
-                        || !"macos_invalid_executable_root".equals(expected.getCode())) {
+                        || !report.contains("\"field\":\"runtime.executable_roots\"")) {
                     throw new AssertionError("missing runtime root report differs from the Rust report");
                 }
                 System.out.println("macos-missing-runtime-root-report=ok");
             }
         }
+    }
+
+    static ProcessBuilder consumer(String mainClass, String... args) {
+        Path executable = Path.of(System.getProperty("java.home"), "bin",
+                WindowsSetup.isSupported() ? "java.exe" : "java");
+        var command = new java.util.ArrayList<String>();
+        command.add(executable.toString());
+        String cache = System.getProperty("cageforge.native.cache");
+        if (cache != null) command.add("-Dcageforge.native.cache=" + cache);
+        command.addAll(List.of("-cp", System.getProperty("java.class.path"), mainClass));
+        command.addAll(List.of(args));
+        return new ProcessBuilder(command);
+    }
+
+    static void runConsumer(String mainClass, String... args) throws Exception {
+        var child = consumer(mainClass, args).inheritIO().start();
+        if (!child.waitFor(600, TimeUnit.SECONDS)) {
+            child.destroyForcibly();
+            throw new AssertionError(mainClass + " timed out");
+        }
+        if (child.exitValue() != 0) throw new AssertionError(mainClass + " failed");
     }
 
     public static void main(String[] args) throws Exception {
@@ -476,6 +501,7 @@ public final class Main {
                 }
                 System.out.println("nonzero-exit-result=ok");
             }
+            ExampleChecks.run(args);
             SessionAccess.main(new String[]{"acl"});
             if (windows && WindowsSetup.status().getSelectedBackend() == WindowsBackendMode.MXC) {
                 SessionAccess.main(new String[]{"mxc"});
@@ -494,7 +520,7 @@ public final class Main {
             PermissionApprover host = new PermissionApprover();
             try (Cageforge runtime = Cageforge.fromToml(onDemandToml, null, context);
                  var session = runtime.start();
-                 var one = session.command(argv).request().path(approvedInput, Access.READ)
+                 var one = session.command(argv).stdin(StdioMode.NULL).request().path(approvedInput, Access.READ)
                          .reason("read an approved input").build();
                  var other = runtime.oneShot().command(List.of(argv.get(0), "different"))
                          .request().path(approvedInput, Access.READ).build();
@@ -525,7 +551,7 @@ public final class Main {
                     }
                 }
                 try (var grant = host.approve(scope, PermissionScope.SESSION)) {
-                    session.extend(grant);
+                    session.apply(grant);
                 }
                 if (!session.waitIdle(30000) || !session.isIdle()) throw new AssertionError("session is busy");
                 session.close(30000);

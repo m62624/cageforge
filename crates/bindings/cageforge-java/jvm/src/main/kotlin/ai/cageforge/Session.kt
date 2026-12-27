@@ -4,10 +4,17 @@ package ai.cageforge
 
 import java.io.Closeable
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** A group of commands. Each command keeps the rights it had at launch. */
-class Session internal constructor(runtime: Cageforge) : Closeable {
+class Session private constructor(runtime: Cageforge) : Closeable {
+    internal companion object {
+        @JvmSynthetic
+        operator fun invoke(runtime: Cageforge): Session = Session(runtime)
+    }
+
     private val owner = AtomicReference<Cageforge?>(runtime)
 
     @JvmOverloads
@@ -27,38 +34,54 @@ class Session internal constructor(runtime: Cageforge) : Closeable {
 
     private fun current() = owner.get() ?: throw CageforgeLaunchException("Session is closed")
 
-    /** Prepare a request for future commands. The host must approve it before [extend]. */
-    fun request(): RequestBuilder<SessionRequest> = RequestBuilder(current(), null, ::SessionRequest)
+    /** Inspect the current version of the policy for future commands. */
+    fun explain(): String = current().explain()
 
-    /** Prepare a request for one invocation. An empty list selects the profile command. */
+    /** Prepare a request for future commands. The host must approve it before [apply]. */
+    fun request(): RequestBuilder<SessionRequest> = RequestBuilder.session(current())
+
+    /** Configure one invocation. An empty list selects the profile command. */
     @JvmOverloads
-    fun command(argv: List<String> = emptyList()): RequestBuilder<LaunchRequest> = current().command(argv)
+    fun command(argv: List<String> = emptyList()): Command = current().command(argv)
 
     /**
      * Give future commands in this session the approved access.
      *
-     * A running service and its children keep their original rights. This also
-     * applies to children it starts after this call. If the service reports
-     * access denied, a retry in that process still fails. Stop it when safe
-     * and start it again with [launch] after this call succeeds.
-     * Cageforge does not restart services or repeat failed operations.
+     * This call keeps the session open. It does not wait for commands to exit.
+     * A script waiting for a signal and any children it starts later keep
+     * the original rights. To use new rights, stop the service when safe and
+     * start it again with [launch]. Cageforge does not retry failed work.
+     *
+     * Use [waitIdle] to wait and keep accepting commands. To end the session,
+     * use `close(timeout)` to wait for completion or [shutdown] to stop the
+     * remaining process trees. [close] without a timeout calls [shutdown].
      */
-    fun extend(grant: SessionGrant) {
+    fun apply(grant: SessionGrant) {
         current().useNative { runtime ->
-            grant.useNative { NativeBridge.nativeExtend(runtime, it) }
+            grant.useNative { NativeBridge.nativeApply(runtime, it) }
         }
     }
 
-    /** Check for idle commands without closing admission. */
+    /** Check whether all commands and cleanup have finished. Keep the session open. */
     fun isIdle(): Boolean = owner.get()?.useNative { NativeBridge.nativeSessionIdle(it, -1) } ?: true
 
-    /** Wait for natural exit. A timeout keeps the session open. */
+    /** Wait up to [timeoutMillis] milliseconds. Return false on timeout. Keep accepting commands. */
     fun waitIdle(timeoutMillis: Long): Boolean {
         require(timeoutMillis >= 0)
         return owner.get()?.useNative { NativeBridge.nativeSessionIdle(it, timeoutMillis) } ?: true
     }
 
-    /** End admission and wait for commands. After a timeout, retry or call [shutdown]. */
+    /** Wait for all commands to finish. Return false on timeout. Keep accepting commands. */
+    fun waitIdle(timeout: Duration): Boolean = waitIdle(timeout.exactMillis(allowZero = true))
+
+    /**
+     * Reject new commands and wait for the others to finish.
+     * On timeout, running commands continue. Retry `close(timeout)` or call
+     * [shutdown] to stop them. The session still rejects new commands.
+     */
+    fun close(timeout: Duration) = close(timeout.exactMillis(allowZero = true))
+
+    /** Reject new commands and wait up to [timeoutMillis] milliseconds. On timeout, retry or call [shutdown]. */
     fun close(timeoutMillis: Long) {
         require(timeoutMillis >= 0)
         val session = owner.get() ?: return
@@ -78,22 +101,29 @@ class Session internal constructor(runtime: Cageforge) : Closeable {
         if (owner.compareAndSet(session, null)) session.close()
     }
 
+    /** Call [shutdown] to stop remaining commands. Java try-with-resources and Kotlin `use` call this method. */
     override fun close() = shutdown()
 }
 
 /** One launch using the caller's resolved policy. */
-class OneShot internal constructor(runtime: Cageforge) {
-    private val owner = AtomicReference<Cageforge?>(runtime)
+class OneShot private constructor(private val runtime: Cageforge) {
+    internal companion object {
+        @JvmSynthetic
+        operator fun invoke(runtime: Cageforge): OneShot = OneShot(runtime)
+    }
 
-    private fun consume(): Cageforge = owner.getAndSet(null) ?: throw CageforgeLaunchException("One-shot already used")
+    private val used = AtomicBoolean()
 
     @JvmOverloads
     fun launch(
         argv: List<String> = emptyList(),
         diagnosticLog: Path? = null,
-    ): SandboxProcess = consume().launch(argv, diagnosticLog)
+    ): SandboxProcess = command(argv).spawn(diagnosticLog)
 
-    /** Consume this one-shot to review one command. */
+    /** All builders from this selection share one launch or approval request. */
     @JvmOverloads
-    fun command(argv: List<String> = emptyList()): RequestBuilder<LaunchRequest> = consume().command(argv)
+    fun command(argv: List<String> = emptyList()): Command {
+        if (used.get()) throw CageforgeLaunchException("One-shot already used")
+        return Command(runtime, argv, used)
+    }
 }

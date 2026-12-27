@@ -3,7 +3,7 @@
 # cageforge-policy
 
 Define which files and network destinations a [Cageforge](https://github.com/m62624/cageforge) command can use.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a command under a policy.
+To set access rules for a program, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#select-paths).
 
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for file permissions, private temp and network modes.
 
@@ -55,11 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## How it works
-
-A matching [deny rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#security-invariants) takes priority.
-Otherwise, the most specific matching path determines read or write access.
-The [native backend](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#native-enforcement-boundary) checks the filesystem when it applies the rules.
+The more specific `out` rule permits writes to `out/list`. A matching
+[deny rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#security-invariants) always takes priority.
 
 Use [cageforge-policy-compose](https://crates.io/crates/cageforge-policy-compose) to apply a host limit
 before you send the policy to a backend.

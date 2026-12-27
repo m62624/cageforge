@@ -156,6 +156,24 @@ impl CliError {
     /// failures that do not yet have a detailed domain-owned report.
     pub fn diagnostic_report(&self) -> DiagnosticReport {
         let mut report = self.source_report();
+        let hint = match report.code.as_str() {
+            "unknown_ceiling" => {
+                Some("Set ceiling to a name defined in this file under [ceilings.NAME].")
+            }
+            "invalid_ceiling" => {
+                Some("Check the owner limit and its platform settings in the selected file.")
+            }
+            "approval_ceiling_exceeded" => Some(
+                "Use explain --config PATH to review owner limits. Approval cannot override them.",
+            ),
+            "approval_access_conflict" => {
+                Some("Review the original denials with explain and request a compatible change.")
+            }
+            _ => None,
+        };
+        if let Some(hint) = hint {
+            report.hint = Some(hint.to_owned());
+        }
         windows_advice(&mut report);
         report
     }
@@ -343,13 +361,11 @@ impl CliError {
                 self.diagnostic_report().render_human()
             ),
             #[cfg(feature = "config")]
-            Self::Config(error) => format!(
-                "configuration error:\n{}",
-                error.diagnostic_report().render_human()
-            ),
-            #[cfg(feature = "config")]
-            Self::ReportedConfig(error) => {
-                format!("configuration error:\n{}", error.report().render_human())
+            Self::Config(_) | Self::ReportedConfig(_) => {
+                format!(
+                    "configuration error:\n{}",
+                    self.diagnostic_report().render_human()
+                )
             }
             _ => self.diagnostic_report().render_human(),
         }

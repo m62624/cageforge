@@ -3,8 +3,9 @@
 Use `cageforge` to embed the native sandbox in Rust. Build a policy with
 `Sandbox::builder()`. Call `start()` for a session or `one_shot()` for one command.
 Enable `config` and use [profile resolution](#resolve-a-profile) to load TOML.
-The [example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) builds a request
-without starting a child.
+The [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs)
+builds a request without starting a child. See the [example guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/README.md)
+for programs you can run.
 
 - Cargo selects the platform at compile time. Windows selects MXC or ACL before launch.
 - `native_sandbox` uses host defaults. `native_sandbox_with` takes the native configuration.
@@ -34,8 +35,8 @@ See [Windows backend compatibility](0016-windows-backend-implementation.md#windo
 `SandboxBuilder::build` creates an immutable `Sandbox`. Start a `Session` with
 `sandbox.start()`. A session owns its backend lease and active commands. It
 reuses the approved configuration. Each command has a new process tree,
-streams, time limit and native controls. Stop admission before shutdown.
-Wait for pending launches, terminate remaining children, then release resources.
+streams, time limit and native controls. Shutdown rejects new commands,
+waits for pending launches, stops remaining children and releases resources.
 Retry a failed shutdown without reopening the session. A saved command or plan
 cannot start after shutdown. Closing one session leaves all others active.
 
@@ -55,7 +56,7 @@ Keep network access disabled unless the caller requests it.
 
 `Temp::Disabled` is the default. With `Temp::Private`, bind a host-owned lease on first use.
 Only the data directory is writable. Set `TEMP`, `TMP` and `TMPDIR` after filtering the environment.
-Hold the lease until session shutdown or standalone child completion.
+Hold each lease while its [session policy or command](#session-lifetime) uses it.
 Reclaim only recognized abandoned directories. Never remove a locked lease.
 A shared temp path requires an explicit rule and exposes other files there.
 
@@ -74,19 +75,72 @@ the original policy and ceiling. Use `plan.request().build()?` for a fresh
 acquire rights from a later session change. Only the trusted host can
 approve a command. Review the final executable and arguments.
 
+## Configure one command
+
+Use the same command builder in a session and in a one-shot launch.
+Use `command(program)` for an explicit executable. Use `template_command()`
+to keep the profile program and arguments. The Python and JVM equivalents
+are `command(argv)` and `command()`.
+A command inherits its template. Override only the fields you need with
+`current_dir`, `env`, `env_remove`, `stdin`, `stdout`, `stderr` and `timeout`.
+The last command override for a variable wins. A new command starts from
+the template again. The owner can prohibit a variable. A file grant cannot
+change the environment. Set a positive limit in whole milliseconds, or use
+`timeout_policy` for the backend default or an explicit disabled timeout.
+
+Use `spawn` to manage individual pipes. For `output` use null input and
+two output pipes. For `status` use inherited or null streams. Reject
+incompatible explicit streams before starting the child. Review the final
+streams before approving a command. An approved `run` requires capture.
+
 ## Session lifetime
 
-Use `is_idle()` for a snapshot or `wait_idle(timeout)` to wait for idle.
-Both keep admission open. A script waiting for service A, a signal or a timer
-before it starts B remains active. If the host starts B later, it uses the
-policy in effect at admission. Never close a session because of a pause,
-an empty PID list or a missing trace event.
+A session can run commands with different versions of its policy.
+The process that starts a child determines which version the child uses.
 
-Use `close(timeout)` to stop admission and drain accepted commands.
-A timeout keeps admission closed. Retry close or use `shutdown()` to
-terminate the remaining trees. Keep old resources until pending launches
-and native cleanup finish. Do not hold the registry lock during I/O or waits.
-The session owns private temporary files. Project files and builds remain.
+1. The host starts a script in the session. The script starts A. After A exits,
+   the script waits for a signal. The session is still busy.
+2. The host [approves a change](0025-dynamic-permission-escalation.md#changing-access)
+   and calls `session.apply(grant)`. It can continue without waiting for the script to exit.
+3. If the script starts B after the signal, B keeps the script's original rights.
+   If the host creates and starts B with a new `session.command(...)` after
+   `apply` succeeds, B gets the updated rights.
+
+To give a service new rights, stop it when safe and start it again from
+the session. Cageforge does not restart a service or retry a failed operation.
+If a script has exited, check what it already changed before you repeat it.
+The [session example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs)
+compares a waiting reader with a new command after a change.
+
+| Method on an open session | Effect on active commands | Accept new commands? |
+| --- | --- | --- |
+| `is_idle()` | Check once. | Yes |
+| `wait_idle(timeout)` | Wait for idle. Return false if the wait expires. | Yes |
+| `close(timeout)` | Wait for completion. On timeout, report `CloseTimeout` and let active commands continue. | No, even after a timeout |
+| `shutdown()` | Terminate the remaining process trees and confirm cleanup. | No |
+
+After a close timeout, retry `close` or call `shutdown`. An idle result is a
+snapshot. Never close a session because of a pause, an empty PID list or a
+missing trace event. Keep resources until pending launches, policy updates
+and native cleanup finish. Report idle only after these operations finish.
+Do not hold the registry lock during I/O or waits.
+
+For one command, use `child.wait()` to wait or `child.kill()` to stop its tree.
+`child.wait_timeout(timeout)` limits only the wait. A command timeout
+stops the tree even if the caller does not poll. After confirmed cleanup, the
+session can become idle while the caller still holds the child. The child
+keeps the timeout error for later waits.
+
+With private temp enabled, ordinary commands share a directory while the
+session policy stays the same. After `apply` succeeds, new commands use a
+new directory. Earlier commands keep the old one until they finish.
+OneShot and commands with one-time additional access get separate directories.
+Release the directory when its last owner finishes. Shutdown releases the
+session's current directory. Project files and build outputs remain. The [helper cache](0027-native-helper-distribution.md#locations)
+and [Windows ACL records](0016-windows-backend-implementation.md#session-ownership-and-cleanup)
+have separate cleanup procedures.
+
+## Native configuration
 
 `SandboxBuilder::build_with` accepts native helper settings from a trusted
 host. The runtime retains its gateway settings. On Windows, `Auto` selects
@@ -145,8 +199,20 @@ and Standard.
 - Only on-demand modes permit [additional access](0025-dynamic-permission-escalation.md).
   Approve a single launch or the future commands of one session.
 
-See the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs). For a
-separate host ceiling use the [composition API](0010-policy-composition.md) directly.
+See the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs). Pass a separate maximum with
+`with_ceiling(&limits)` or `Sandbox::builder().ceiling(&limits)`. A profile
+can only reduce this maximum. For an existing [composition](0010-policy-composition.md),
+use `Sandbox::builder().composition(input, &context)`. Do not redefine
+policy fields on this builder.
+
+File profiles use the parent directory of the selected file. For relative
+rules in a string, supply the host base. Resolve a separate owner document
+against its own base. Select a different child directory without changing
+any of these roots. Keep all host, inherited and profile limits. Check their
+intersection when loading a profile, reviewing a change and admitting a
+command. An absent limit grants nothing. Use the requested environment as
+the input to each check. A filesystem decision cannot enable inheritance
+or restore a removed variable.
 
 ## Execution
 

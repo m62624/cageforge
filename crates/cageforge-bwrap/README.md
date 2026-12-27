@@ -3,7 +3,7 @@
 # cageforge-bwrap
 
 Build or load the Linux Bubblewrap executable for [Cageforge](https://github.com/m62624/cageforge).
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check which copy the Linux backend selects.
+To check which copy the backend selects, see the [Linux guide](https://docs.rs/cageforge-linux/latest/cageforge_linux/#check-the-selected-bubblewrap).
 
 ## Build a local copy
 
@@ -34,7 +34,7 @@ fn main() {
 }
 ```
 
-## How it works
+## Which copy runs?
 
 By default, [cageforge-linux](https://crates.io/crates/cageforge-linux) checks the [system copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#runtime-selection) first.
 If the system copy is missing or incompatible, the backend checks the [packaged copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#security-invariants) against its SHA-256 digest.

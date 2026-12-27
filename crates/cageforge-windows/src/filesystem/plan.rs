@@ -31,7 +31,7 @@ pub(crate) struct FilesystemPlan {
     targets: Vec<FilesystemPlanTarget>,
     missing: Vec<MissingFilesystemTarget>,
     profile_anchor: PathBuf,
-    independent_reads: bool,
+    has_glob: bool,
 }
 
 struct FilesystemPlanCollector<'scope, 'request, B: SandboxBackend> {
@@ -197,7 +197,7 @@ impl FilesystemPlan {
         }
         let opened = std::mem::take(&mut collector.opened);
         let mut plan = collector.finish()?;
-        plan.independent_reads = !has_glob && plan.plain_read_directories();
+        plan.has_glob = has_glob;
         if let Some(scopes) = cache
             && scopes.0.get().is_none()
         {
@@ -206,11 +206,11 @@ impl FilesystemPlan {
         Ok(plan)
     }
 
-    // A per-root allow must never survive a new exclusion. Mixed policies,
-    // unresolved boundaries and overlapping or aliased scopes keep the
-    // complete policy SID and take the ordinary verification path.
-    fn plain_read_directories(&self) -> bool {
-        if !self.missing.is_empty() {
+    // Reuse a read capability only when no exception applies to that tree.
+    // In Offline, the complete package SID still enforces a separate deny.
+    // Every denied tree is pinned and checked in full on each admission.
+    fn independent_reads(&self, allow_disjoint_denies: bool) -> bool {
+        if self.has_glob || !self.missing.is_empty() {
             return false;
         }
         let mut roots = Vec::<&ValidatedPath>::new();
@@ -220,7 +220,11 @@ impl FilesystemPlan {
             }
             let path = &target.path;
             if roots.len() >= crate::runner::protocol::MAX_FILE_TAGS
-                || target.access != FilesystemPlanAccess::ReadRoot
+                || !(target.access == FilesystemPlanAccess::ReadRoot
+                    || (allow_disjoint_denies
+                        && target.access == FilesystemPlanAccess::Deny
+                        && target.origins.scope
+                        && !target.origins.platform_default))
                 || target.origins.glob
                 || target.origins.read_only
                 || target.origins.protected
@@ -238,12 +242,14 @@ impl FilesystemPlan {
         !roots.is_empty()
     }
 
-    pub(crate) fn read_packages(&self) -> impl Iterator<Item = (NativePathKey, String)> + '_ {
+    pub(crate) fn read_packages(
+        &self,
+        allow_disjoint_denies: bool,
+    ) -> impl Iterator<Item = (NativePathKey, String)> + '_ {
+        let independent = self.independent_reads(allow_disjoint_denies);
         self.targets
             .iter()
-            .filter(|target| {
-                self.independent_reads && target.access == FilesystemPlanAccess::ReadRoot
-            })
+            .filter(move |target| independent && target.access == FilesystemPlanAccess::ReadRoot)
             .map(|target| {
                 let path = &target.path;
                 let mut hash = Sha256::new();
@@ -506,6 +512,10 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             ValidatedPath::open_for_container(path)?
         } else if origins.platform_default {
             ValidatedPath::open_file_for_readback(path)?
+        } else if decision == FilesystemDecision::Read {
+            // A ceiling can name a runtime root by its absolute path. Merge
+            // the pinned scopes before requesting WRITE_DAC in classify_pending.
+            ValidatedPath::open_for_acl_inspection(path)?
         } else {
             ValidatedPath::open_for_acl(path)?
         };
@@ -639,7 +649,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             targets,
             missing,
             profile_anchor,
-            independent_reads: false,
+            has_glob: false,
         })
     }
 
@@ -1175,6 +1185,38 @@ mod tests {
     }
 
     #[test]
+    fn only_offline_can_reuse_a_read_tree_beside_a_denied_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("runtime");
+        let project = temp.path().join("project");
+        let sibling = temp.path().join("sibling");
+        let nested = project.join("private");
+        let file = sibling.join("file.txt");
+        for path in [&runtime, &project, &sibling, &nested] {
+            std::fs::create_dir(path).unwrap();
+        }
+        std::fs::write(&file, b"private").unwrap();
+        let lower = |deny: &Path| {
+            let rules = FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(absolute(&project), Access::Read),
+                FilesystemRule::new(absolute(deny), Access::Deny),
+            ]);
+            plan(&project, &runtime, rules.clone(), rules)
+        };
+        let isolated = lower(&sibling);
+        assert_eq!(
+            target_access(&isolated, &sibling),
+            Some(FilesystemPlanAccess::Deny)
+        );
+        // The synthetic runtime is an ordinary read directory in this fixture.
+        assert_eq!(isolated.read_packages(true).count(), 2);
+        assert_eq!(isolated.read_packages(false).count(), 0);
+        assert_eq!(lower(&nested).read_packages(true).count(), 0);
+        assert_eq!(lower(&file).read_packages(true).count(), 0);
+    }
+
+    #[test]
     fn filesystem_profile_digest_ignores_declaration_order() {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let minimal = temporary.path().join("minimal");
@@ -1260,6 +1302,33 @@ mod tests {
         let extended = plan(&workspace, &minimal, extended.clone(), extended);
 
         assert_ne!(base.profile_sha256(), extended.profile_sha256());
+    }
+
+    #[test]
+    fn absolute_ceiling_keeps_the_runtime_root_on_its_system_dacl() {
+        let workspace = tempfile::tempdir().unwrap();
+        let system = super::windows_runtime_roots().into_iter().next().unwrap();
+        let policy = |selector| {
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(selector, Access::Read),
+                FilesystemRule::new(absolute(workspace.path()), Access::Read),
+            ])
+        };
+        let runtime = policy(PathSelector::runtime());
+        let ceiling = policy(absolute(&system));
+        let plan = plan(workspace.path(), &system, runtime, ceiling);
+        let pin = crate::filesystem::path::ValidatedPath::open_for_acl_inspection(&system).unwrap();
+        let targets: Vec<_> = plan
+            .targets()
+            .iter()
+            .filter(|target| target.path().identity() == pin.identity())
+            .map(|target| target.access())
+            .collect();
+        assert_eq!(targets, [FilesystemPlanAccess::PlatformReadRoot]);
+        assert_eq!(
+            target_access(&plan, workspace.path()),
+            Some(FilesystemPlanAccess::ReadRoot)
+        );
     }
 
     #[test]

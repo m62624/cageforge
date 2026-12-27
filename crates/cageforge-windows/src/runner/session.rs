@@ -45,12 +45,19 @@ pub(crate) struct RunnerSession {
     watchdog: Option<TimeoutWatchdog>,
     timed_out: Arc<AtomicBool>,
     explicit_exit_code: Option<u32>,
-    finished: bool,
+    completion: Option<Completion>,
 }
 
 pub(crate) struct RunnerSessionStartError {
     pub(crate) error: RunnerSessionError,
     pub(crate) boundary: Arc<BoundaryTerminator>,
+}
+
+#[derive(Clone, Copy)]
+enum Completion {
+    Exited(ExitStatus),
+    TimedOut,
+    Terminated,
 }
 
 enum RunnerTerminal {
@@ -325,7 +332,7 @@ impl RunnerSession {
             watchdog,
             timed_out,
             explicit_exit_code: None,
-            finished: false,
+            completion: None,
         })
     }
 
@@ -351,7 +358,7 @@ impl RunnerSession {
     }
 
     pub(crate) const fn finished(&self) -> bool {
-        self.finished
+        self.completion.is_some()
     }
 
     pub(crate) fn stdin(&mut self) -> Option<&mut File> {
@@ -383,8 +390,8 @@ impl RunnerSession {
     }
 
     pub(crate) fn try_wait(&mut self) -> Result<Option<ExitStatus>, RunnerSessionError> {
-        if self.finished {
-            return Err(RunnerSessionError::LifecycleConsumed);
+        if let Some(completion) = self.completion {
+            return completion.result().map(Some);
         }
         match self.terminal.try_recv() {
             Ok(terminal) => self.finish(terminal).map(Some),
@@ -394,8 +401,8 @@ impl RunnerSession {
     }
 
     pub(crate) fn wait(&mut self) -> Result<ExitStatus, RunnerSessionError> {
-        if self.finished {
-            return Err(RunnerSessionError::LifecycleConsumed);
+        if let Some(completion) = self.completion {
+            return completion.result();
         }
         let terminal = self
             .terminal
@@ -405,8 +412,10 @@ impl RunnerSession {
     }
 
     pub(crate) fn kill(&mut self) -> Result<(), RunnerSessionError> {
-        if self.finished {
-            return Err(RunnerSessionError::LifecycleConsumed);
+        // A confirmed timeout is still a wait error. Session cleanup can
+        // acknowledge termination without touching a parked runner.
+        if self.finished() {
+            return Ok(());
         }
         self.close_stdin();
         if let Some(mut watchdog) = self.watchdog.take() {
@@ -422,7 +431,7 @@ impl RunnerSession {
     }
 
     pub(crate) fn mark_termination_confirmed(&mut self) {
-        self.finished = true;
+        self.completion.get_or_insert(Completion::Terminated);
         self.close_stdin();
         if let Some(mut watchdog) = self.watchdog.take() {
             let _ = watchdog.stop();
@@ -433,26 +442,20 @@ impl RunnerSession {
     }
 
     fn finish(&mut self, terminal: RunnerTerminal) -> Result<ExitStatus, RunnerSessionError> {
-        let result = self.finish_inner(terminal);
-        if matches!(&result, Err(RunnerSessionError::TimedOut)) {
-            // The watchdog reports this error only after the complete Job
-            // Object termination has succeeded. The command result is an
-            // error, but the process boundary is already a confirmed
-            // terminal state.
-            self.finished = true;
-        } else if result.is_err() {
-            // An error does not prove that the complete process boundary was
-            // terminated. Keep Drop responsible for another bounded
-            // termination attempt instead of making a failed lifecycle
-            // indistinguishable from a confirmed terminal state.
-            if let Some(boundary) = self.boundary() {
-                let _ = boundary.terminate(125);
+        let completion = match self.finish_inner(terminal) {
+            Ok(status) => Completion::Exited(status),
+            // Only a successful watchdog teardown produces this variant.
+            Err(RunnerSessionError::TimedOut) => Completion::TimedOut,
+            Err(error) => {
+                // Preserve Drop's retry if the boundary is still live.
+                if let Some(boundary) = self.boundary() {
+                    let _ = boundary.terminate(125);
+                }
+                return Err(error);
             }
-        } else {
-            // Only a fully successful lifecycle may suppress the Drop retry.
-            self.finished = true;
-        }
-        result
+        };
+        self.completion = Some(completion);
+        completion.result()
     }
 
     fn finish_inner(&mut self, terminal: RunnerTerminal) -> Result<ExitStatus, RunnerSessionError> {
@@ -504,7 +507,7 @@ impl RunnerSession {
 
 impl Drop for RunnerSession {
     fn drop(&mut self) {
-        if !self.finished
+        if !self.finished()
             && let Some(boundary) = self.boundary()
         {
             let _ = boundary.terminate(125);
@@ -515,6 +518,16 @@ impl Drop for RunnerSession {
         }
         if let Some(dispatcher) = self.dispatcher.take() {
             let _ = dispatcher.join();
+        }
+    }
+}
+
+impl Completion {
+    fn result(self) -> Result<ExitStatus, RunnerSessionError> {
+        match self {
+            Self::Exited(status) => Ok(status),
+            Self::TimedOut => Err(RunnerSessionError::TimedOut),
+            Self::Terminated => Err(RunnerSessionError::LifecycleConsumed),
         }
     }
 }

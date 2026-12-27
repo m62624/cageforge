@@ -3,7 +3,7 @@
 //! Python methods for permission requests, approvals, pages and revocation.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use pyo3::prelude::{Py, PyAny, PyRef, PyResult, Python, pymethods};
 use pyo3_stub_gen::derive::gen_stub_pymethods;
@@ -16,6 +16,7 @@ use super::{
 use crate::error::{
     attach_diagnostic_report, permission_error, permission_model_error, store_error,
 };
+use crate::options::PermissionScope;
 
 #[gen_stub_pymethods]
 #[pymethods]
@@ -132,15 +133,13 @@ impl PermissionStore {
         py: Python<'_>,
         request: &super::access::LaunchRequest,
     ) -> PyResult<Option<super::access::LaunchGrant>> {
-        store_inner(self)?;
+        let _active = store_inner(self)?;
         py.detach(|| {
-            let store = cageforge::PermissionStore::open(&self.path).map_err(store_error)?;
-            request
-                .inner
-                .get(&store)
-                .map(|g| g.map(super::access::LaunchGrant::new))
-                .map_err(super::access::runtime_error)
+            let store = cageforge::PermissionStore::open(&self.path)?;
+            request.inner.get(&store)
         })
+        .map(|g| g.map(super::access::LaunchGrant::new))
+        .map_err(super::access::runtime_error)
     }
 
     fn _put_launch(
@@ -149,14 +148,12 @@ impl PermissionStore {
         grant: &super::access::LaunchGrant,
         request: &super::access::LaunchRequest,
     ) -> PyResult<()> {
-        store_inner(self)?;
+        let _active = store_inner(self)?;
         py.detach(|| {
-            let store = cageforge::PermissionStore::open(&self.path).map_err(store_error)?;
-            request
-                .inner
-                .put(&store, &grant.inner)
-                .map_err(super::access::runtime_error)
+            let store = cageforge::PermissionStore::open(&self.path)?;
+            request.inner.put(&store, &grant.inner)
         })
+        .map_err(super::access::runtime_error)
     }
 
     /// Opens a host-owned permission store at an absolute path.
@@ -170,9 +167,10 @@ impl PermissionStore {
     fn new(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
         let open_path = path.clone();
         let inner = py
-            .detach(move || cageforge::HostPermissionStore::open(open_path).map_err(store_error))?;
+            .detach(move || cageforge::HostPermissionStore::open(open_path))
+            .map_err(store_error)?;
         Ok(Self {
-            inner: Some(Arc::new(inner)),
+            inner: Mutex::new(Some(Arc::new(inner))),
             path,
         })
     }
@@ -188,14 +186,11 @@ impl PermissionStore {
         py: Python<'_>,
         request: &PermissionRequest,
     ) -> PyResult<Option<PermissionGrant>> {
-        let store = store_inner(self)?.clone();
+        let store = store_inner(self)?;
         let request = request_inner(request)?.clone();
-        py.detach(move || {
-            store
-                .get(&request)
-                .map(|grant| grant.map(|inner| PermissionGrant { inner: Some(inner) }))
-                .map_err(store_error)
-        })
+        py.detach(move || store.get(&request))
+            .map(|grant| grant.map(|inner| PermissionGrant { inner: Some(inner) }))
+            .map_err(store_error)
     }
 
     /// Persists a persistent grant after validating it against the request.
@@ -205,10 +200,11 @@ impl PermissionStore {
         grant: &PermissionGrant,
         request: &PermissionRequest,
     ) -> PyResult<()> {
-        let store = store_inner(self)?.clone();
+        let store = store_inner(self)?;
         let grant = grant_inner(grant)?.clone();
         let request = request_inner(request)?.clone();
-        py.detach(move || store.put(&grant, &request).map_err(store_error))
+        py.detach(move || store.put(&grant, &request))
+            .map_err(store_error)
     }
 
     /// Lists one bounded page of safe persistent-grant summaries.
@@ -219,61 +215,61 @@ impl PermissionStore {
         page_size: usize,
         cursor: Option<&GrantPageCursor>,
     ) -> PyResult<GrantPage> {
-        let store = store_inner(self)?.clone();
+        let store = store_inner(self)?;
         let cursor = cursor.map(|value| value.inner.clone());
-        py.detach(move || {
-            let request =
-                cageforge::GrantPageRequest::new(page_size, cursor).map_err(store_error)?;
-            let page = store.list_page(request).map_err(store_error)?;
-            Ok(GrantPage {
-                entries: page
-                    .entries()
-                    .iter()
-                    .map(|entry| GrantSummary {
-                        id: GrantId { inner: entry.id },
-                        tool_id: entry.tool_id.clone(),
-                        tool_version: entry.tool_version.clone(),
-                        platform: entry.platform.as_str().to_owned(),
-                        architecture: entry.architecture.clone(),
-                        scope: entry.scope.as_str().to_owned(),
-                        issued_at: entry.issued_at,
-                        expires_at: entry.expires_at,
-                    })
-                    .collect(),
-                next_cursor: page
-                    .next_cursor()
-                    .cloned()
-                    .map(|inner| GrantPageCursor { inner }),
-            })
+        let request = cageforge::GrantPageRequest::new(page_size, cursor).map_err(store_error)?;
+        let page = py
+            .detach(move || store.list_page(request))
+            .map_err(store_error)?;
+        Ok(GrantPage {
+            entries: page
+                .entries()
+                .iter()
+                .map(|entry| GrantSummary {
+                    id: GrantId { inner: entry.id },
+                    tool_id: entry.tool_id.clone(),
+                    tool_version: entry.tool_version.clone(),
+                    platform: entry.platform.as_str().to_owned(),
+                    architecture: entry.architecture.clone(),
+                    scope: PermissionScope(entry.scope),
+                    issued_at: entry.issued_at,
+                    expires_at: entry.expires_at,
+                })
+                .collect(),
+            next_cursor: page
+                .next_cursor()
+                .cloned()
+                .map(|inner| GrantPageCursor { inner }),
         })
     }
 
     /// Revokes one persistent grant for future launches.
     fn revoke(&self, py: Python<'_>, id: &GrantId) -> PyResult<RevokeResult> {
-        let store = store_inner(self)?.clone();
+        let store = store_inner(self)?;
         let id = id.inner;
-        py.detach(move || {
-            store
-                .revoke(id)
-                .map(|result| RevokeResult {
-                    value: match result {
-                        cageforge::RevokeResult::Revoked => "revoked".to_owned(),
-                        cageforge::RevokeResult::NotFound => "not-found".to_owned(),
-                    },
-                })
-                .map_err(store_error)
-        })
+        py.detach(move || store.revoke(id))
+            .map(|result| RevokeResult {
+                value: match result {
+                    cageforge::RevokeResult::Revoked => "revoked".to_owned(),
+                    cageforge::RevokeResult::NotFound => "not-found".to_owned(),
+                },
+            })
+            .map_err(store_error)
     }
 
     /// Revokes all persistent grants while retaining the store file.
     fn revoke_all(&self, py: Python<'_>) -> PyResult<()> {
-        let store = store_inner(self)?.clone();
-        py.detach(move || store.revoke_all().map_err(store_error))
+        let store = store_inner(self)?;
+        py.detach(move || store.revoke_all()).map_err(store_error)
     }
 
     /// Releases the store and makes later operations fail closed.
-    fn close(&mut self) {
-        self.inner = None;
+    fn close(&self) -> PyResult<()> {
+        self.inner
+            .lock()
+            .map_err(|_| permission_error("permission store unavailable"))?
+            .take();
+        Ok(())
     }
 
     fn __enter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -281,12 +277,12 @@ impl PermissionStore {
     }
 
     fn __exit__(
-        &mut self,
+        &self,
         _ty: Option<Py<PyAny>>,
         _value: Option<Py<PyAny>>,
         _traceback: Option<Py<PyAny>>,
     ) -> PyResult<bool> {
-        self.close();
+        self.close()?;
         Ok(false)
     }
 }
@@ -300,8 +296,8 @@ impl PermissionGrant {
     }
 
     /// Returns the grant lifetime as `launch`, `session`, or `persistent`.
-    fn scope(&self) -> PyResult<String> {
-        Ok(grant_inner(self)?.scope().as_str().to_owned())
+    fn scope(&self) -> PyResult<PermissionScope> {
+        Ok(PermissionScope(grant_inner(self)?.scope()))
     }
 
     /// Returns the optional Unix expiration timestamp.

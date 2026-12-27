@@ -1,0 +1,467 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Public command and permission contracts that do not require native launch.
+
+use cageforge::{
+    Access, CompositionRequest, DomainAccess, EnvironmentSpec, FilesystemDecision,
+    FilesystemOperation, FilesystemPolicy, FilesystemRule, GrantAuthority, NetworkDecision,
+    NetworkPolicy, NetworkRoute, PathResolutionContext, PathSelector, PermissionMode,
+    PermissionScope, PermissionSet, PolicyCeiling, RunError, Sandbox, SandboxPolicy, StdioMode,
+    TimeoutPolicy,
+};
+use std::{fs, time::Duration};
+
+#[test]
+fn terminal_inherits_implicit_input_but_keeps_explicit_null() {
+    let sandbox = Sandbox::builder().build().unwrap();
+    let inherited = sandbox.command("tool").plan().unwrap().terminal();
+    assert_eq!(inherited.command().stdio().stdin(), StdioMode::Inherit);
+    let closed = sandbox
+        .one_shot()
+        .command("tool")
+        .stdin(StdioMode::Null)
+        .plan()
+        .unwrap()
+        .terminal();
+    let streams = closed.command().stdio();
+    assert_eq!(streams.stdin(), StdioMode::Null);
+    assert_eq!(streams.stdout(), StdioMode::Inherit);
+    assert_eq!(streams.stderr(), StdioMode::Inherit);
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn template_command_selects_the_profile_and_overrides_only_this_invocation() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = cageforge::Config::from_toml(
+        r#"
+[profiles.tool.command]
+program = "runner"
+args = ["first", "", "two words"]
+working_directory = "."
+stdio.stdin = "null"
+timeout = { mode = "limit", milliseconds = 1 }
+"#,
+    )
+    .unwrap()
+    .resolve("tool")
+    .unwrap();
+    let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
+    let original = sandbox.plan(Vec::new()).unwrap().terminal();
+    assert_eq!(original.command().stdio().stdin(), StdioMode::Null);
+    assert_eq!(
+        original.command().timeout_policy(),
+        TimeoutPolicy::Limit(Duration::from_millis(1))
+    );
+    let changed = sandbox
+        .one_shot()
+        .template_command()
+        .unwrap()
+        .arg("tail")
+        .stdin(StdioMode::Inherit)
+        .timeout_policy(TimeoutPolicy::Disabled)
+        .plan()
+        .unwrap()
+        .terminal();
+    let command = changed.command();
+    assert_eq!(command.command().program(), "runner");
+    assert_eq!(command.command().args(), ["first", "", "two words", "tail"]);
+    assert_eq!(command.working_directory(), Some(root.path()));
+    assert_eq!(command.stdio().stdin(), StdioMode::Inherit);
+    assert_eq!(command.timeout_policy(), TimeoutPolicy::Disabled);
+    let again = sandbox.one_shot().plan(Vec::new()).unwrap().terminal();
+    assert_eq!(again.command(), original.command());
+}
+
+#[test]
+fn invocation_options_do_not_move_the_permissions_base_or_change_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let inside = dir.path().join("project");
+    let sandbox = Sandbox::builder()
+        .path(&inside, Access::Read)
+        .env("BEFORE", "value")
+        .build()
+        .unwrap();
+    let outside = dir.path().join("private");
+    let plan = sandbox
+        .one_shot()
+        .command("tool")
+        .args(["", "a b", "λ"])
+        .current_dir(&outside)
+        .env_remove("BEFORE")
+        .env("AFTER", "secret-value")
+        .stdin(StdioMode::Pipe)
+        .stdout(StdioMode::Null)
+        .stderr(StdioMode::Inherit)
+        .timeout(Duration::from_millis(173))
+        .plan()
+        .unwrap();
+    let command = plan.command();
+    assert_eq!(command.working_directory(), Some(outside.as_path()));
+    assert_eq!(command.command().args(), ["", "a b", "λ"]);
+    assert_eq!(command.stdio().stdin(), StdioMode::Pipe);
+    assert_eq!(command.stdio().stdout(), StdioMode::Null);
+    assert_eq!(command.stdio().stderr(), StdioMode::Inherit);
+    assert_eq!(
+        command.timeout_policy(),
+        TimeoutPolicy::Limit(Duration::from_millis(173))
+    );
+    assert_eq!(super::access(&plan, &outside), FilesystemDecision::Deny);
+    assert!(!plan.explain().unwrap().contains("secret-value"));
+    let next = sandbox.command("tool").plan().unwrap();
+    assert_eq!(
+        next.context().workspace_roots(),
+        plan.context().workspace_roots()
+    );
+    assert_eq!(next.command().environment().overrides().len(), 1);
+    assert_ne!(
+        next.command().working_directory(),
+        command.working_directory()
+    );
+    assert_ne!(next.command().timeout_policy(), command.timeout_policy());
+    for invalid in [Duration::ZERO, Duration::from_nanos(1), Duration::MAX] {
+        assert!(matches!(
+            sandbox.command("tool").timeout(invalid).plan(),
+            Err(RunError::InvalidTimeout)
+        ));
+    }
+    assert!(matches!(
+        sandbox.command("tool").stdout(StdioMode::Null).output(),
+        Err(RunError::IncompatibleStreams)
+    ));
+    assert!(matches!(
+        sandbox.command("tool").stderr(StdioMode::Pipe).status(),
+        Err(RunError::IncompatibleStreams)
+    ));
+}
+
+#[test]
+fn adding_read_access_to_a_parent_keeps_the_writable_child() {
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("build");
+    fs::create_dir(&child).unwrap();
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::OnDemand)
+        .path(&child, Access::ReadWrite)
+        .build()
+        .unwrap();
+    let plan = sandbox.command("tool").plan().unwrap();
+    let request = sandbox
+        .command("tool")
+        .request()
+        .path(root.path(), Access::Read)
+        .build()
+        .unwrap();
+    assert!(request.revoked().filesystem().is_empty());
+    assert_eq!(
+        request
+            .proposed_policy()
+            .filesystem()
+            .access_for_path(&child, plan.context())
+            .unwrap(),
+        FilesystemDecision::Write
+    );
+}
+
+#[test]
+fn mixed_change_preserves_restrictions_when_the_host_removes_an_addition() {
+    let dir = tempfile::tempdir().unwrap();
+    let [project, extra] = ["app", "reports"].map(|p| dir.path().join(p));
+    for folder in [&project, &extra] {
+        fs::create_dir(folder).unwrap();
+    }
+    let forbidden = project.join("private");
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::OnDemand)
+        .path(&project, Access::ReadWrite)
+        .path(&forbidden, Access::Deny)
+        .net("example.org", DomainAccess::Allow)
+        .net("other.test", DomainAccess::Allow)
+        .build()
+        .unwrap();
+    let request = sandbox
+        .command("reader")
+        .request()
+        .path(&extra, Access::Read)
+        .path(&project, Access::Read)
+        .net("example.org:443", DomainAccess::Deny)
+        .build()
+        .unwrap();
+    assert_eq!(request.additional().filesystem().len(), 1);
+    assert_eq!(
+        request.revoked().filesystem()[0].operation(),
+        FilesystemOperation::Write
+    );
+    assert_eq!(request.revoked().network()[0].endpoint(), "example.org:443");
+    let narrowed = request.narrow(PermissionSet::new()).unwrap();
+    assert!(narrowed.additional().filesystem().is_empty());
+    assert_eq!(request.revoked(), narrowed.revoked());
+    let net = narrowed.proposed_policy().network();
+    for (host, decision) in [
+        ("example.org:443", NetworkDecision::Deny),
+        ("example.org:80", NetworkDecision::Allow),
+        ("other.test:443", NetworkDecision::Allow),
+        ("private.test:443", NetworkDecision::Deny),
+    ] {
+        assert_eq!(net.decision_for_domain(host).unwrap(), decision);
+    }
+    let plan = sandbox.command("reader").plan().unwrap();
+    for (path, decision) in [
+        (&project, FilesystemDecision::Read),
+        (&extra, FilesystemDecision::Deny),
+        (&forbidden, FilesystemDecision::Deny),
+    ] {
+        assert_eq!(
+            narrowed
+                .proposed_policy()
+                .filesystem()
+                .access_for_path(path, plan.context())
+                .unwrap(),
+            decision
+        );
+    }
+    assert_eq!(super::access(&plan, &project), FilesystemDecision::Write);
+    let grant = GrantAuthority::new()
+        .approve(&narrowed, PermissionScope::Launch)
+        .unwrap();
+    fs::rename(&project, dir.path().join("old")).unwrap();
+    fs::create_dir(&project).unwrap();
+    assert!(matches!(
+        narrowed.authorize(grant),
+        Err(RunError::TargetChanged)
+    ));
+}
+
+#[test]
+fn owner_limits_bind_every_proposal_and_preserve_default_denial() {
+    let dir = tempfile::tempdir().unwrap();
+    let [app, extra, private] = ["app", "reports", "private"].map(|p| dir.path().join(p));
+    for folder in [&app, &extra, &private] {
+        fs::create_dir(folder).unwrap();
+    }
+    let user = PolicyCeiling::builder()
+        .path(&app, Access::ReadWrite)
+        .path(&extra, Access::Read)
+        .net("example.org:443", DomainAccess::Allow)
+        .build()
+        .unwrap();
+    let owner = PolicyCeiling::builder()
+        .path(&app, Access::Read)
+        .path(&extra, Access::Read)
+        .build()
+        .unwrap();
+    for (first, second) in [(&owner, &user), (&user, &owner)] {
+        let sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .path(&app, Access::Read)
+            .ceiling(first)
+            .ceiling(second)
+            .build()
+            .unwrap();
+        let plan = sandbox.command("tool").plan().unwrap();
+        assert_eq!(plan.ceiling_sources().count(), 2);
+        assert_eq!(plan.network_route(), NetworkRoute::Offline);
+        let propose = || sandbox.command("tool").request().path(&extra, Access::Read);
+        for invalid in [
+            propose().path(&app, Access::ReadWrite),
+            propose().path(&private, Access::Read),
+            propose().net("example.org:80", DomainAccess::Allow),
+        ] {
+            assert!(matches!(
+                invalid.build(),
+                Err(RunError::CeilingExceeded { .. })
+            ));
+        }
+        let ok = propose()
+            .net("example.org:443", DomainAccess::Allow)
+            .build()
+            .unwrap();
+        assert_eq!(ok.current_route(), NetworkRoute::Offline);
+        assert_eq!(ok.proposed_route(), NetworkRoute::Proxy);
+        assert!(
+            ok.current_permissions()
+                .unwrap()
+                .filesystem()
+                .iter()
+                .all(|cap| cap.path() != extra.to_str().unwrap()
+                    || cap.operation() == FilesystemOperation::Deny)
+        );
+        assert_eq!(ok.additional().filesystem().len(), 1);
+        assert_eq!(ok.proposed_permissions().unwrap().network().len(), 1);
+        assert_eq!(sandbox.network_route(), NetworkRoute::Offline);
+    }
+}
+
+#[test]
+fn route_preview_accounts_for_owner_socket_limits_on_macos() {
+    use cageforge::UnixSocketMode;
+
+    let cwd = std::env::current_dir().unwrap();
+    let socket = cwd.join("service.sock");
+    let context = PathResolutionContext::new()
+        .with_current_directory(cwd)
+        .unwrap();
+    let requested = SandboxPolicy::full_access();
+    let environment = EnvironmentSpec::empty();
+    let route = |network| {
+        let owner = PolicyCeiling::from_limits(None, Some(network), None, None, None).unwrap();
+        let input = CompositionRequest::new(&requested, &environment, &owner);
+        let sandbox = Sandbox::builder()
+            .composition(input, &context)
+            .build()
+            .unwrap();
+        sandbox.command("client").plan().unwrap().network_route()
+    };
+    assert_eq!(route(NetworkPolicy::disabled()), NetworkRoute::Offline);
+    assert_eq!(route(NetworkPolicy::unrestricted()), NetworkRoute::Direct);
+    let expected = if cfg!(target_os = "macos") {
+        NetworkRoute::Proxy
+    } else {
+        NetworkRoute::Direct
+    };
+    for limit in [
+        NetworkPolicy::unrestricted().with_unix_socket_mode(UnixSocketMode::Disabled),
+        NetworkPolicy::unrestricted()
+            .with_unix_socket_mode(UnixSocketMode::Restricted)
+            .with_unix_socket(&socket, DomainAccess::Allow)
+            .unwrap(),
+        NetworkPolicy::unrestricted()
+            .with_unix_socket(&socket, DomainAccess::Deny)
+            .unwrap(),
+    ] {
+        assert_eq!(route(limit), expected);
+    }
+}
+
+#[test]
+fn prepared_composition_preserves_owner_context_and_command_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let context = PathResolutionContext::new()
+        .with_current_directory(dir.path())
+        .unwrap()
+        .with_workspace_root(dir.path())
+        .unwrap();
+    let initial = SandboxPolicy::new(
+        FilesystemPolicy::restricted([FilesystemRule::new(
+            PathSelector::workspace(".").unwrap(),
+            Access::Read,
+        )]),
+        NetworkPolicy::disabled(),
+    );
+    let environment = EnvironmentSpec::empty().with_var("APP", "only").unwrap();
+    let maximum = PolicyCeiling::new(
+        SandboxPolicy::full_access(),
+        EnvironmentSpec::inherit_all().without_var("BLOCK").unwrap(),
+    );
+    let input = || {
+        CompositionRequest::new(&initial, &environment, &maximum)
+            .with_workspace_roots([dir.path()])
+            .unwrap()
+    };
+    let builder = || {
+        Sandbox::builder()
+            .composition(input(), &context)
+            .approval(PermissionMode::OnDemand)
+    };
+    assert!(matches!(
+        builder().path(dir.path(), Access::ReadWrite).build(),
+        Err(RunError::LockedProfile)
+    ));
+    let other = tempfile::tempdir().unwrap();
+    let foreign = PathResolutionContext::new()
+        .with_workspace_root(other.path())
+        .unwrap();
+    assert!(
+        Sandbox::builder()
+            .composition(input(), &foreign)
+            .build()
+            .is_err()
+    );
+    let sandbox = builder().build().unwrap();
+    assert!(
+        sandbox
+            .command("tool")
+            .env("BLOCK", "secret")
+            .plan()
+            .is_err()
+    );
+    let request = sandbox
+        .command("tool")
+        .env("EXTRA", "visible")
+        .request()
+        .path(other.path(), Access::Read)
+        .build()
+        .unwrap();
+    let host = GrantAuthority::new();
+    let launch = request
+        .authorize(host.approve(&request, PermissionScope::Launch).unwrap())
+        .unwrap();
+    assert_eq!(
+        launch.context().workspace_roots(),
+        &[dir.path().to_path_buf()]
+    );
+    let expected = environment.with_var("EXTRA", "visible").unwrap();
+    assert!(
+        launch
+            .request()
+            .sandbox()
+            .environment()
+            .requested_matches(&expected)
+    );
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn relative_profiles_require_a_stable_source_base() {
+    use cageforge::Cageforge;
+    let source = include_str!("../../../cageforge-config/examples/permission-ceiling.toml");
+    let file = Cageforge::from_toml(source).unwrap();
+    assert!(matches!(file.default_profile(), Err(RunError::MissingBase)));
+    let tmp = tempfile::tempdir().unwrap();
+    let invalid = |path: &std::path::Path| {
+        assert!(
+            Cageforge::from_toml(source)
+                .unwrap()
+                .with_base(path)
+                .is_err(),
+            "{path:?}"
+        );
+    };
+    invalid("".as_ref());
+    invalid("app".as_ref());
+    invalid(&tmp.path().join("app\0name"));
+    invalid(&tmp.path().join("../outside"));
+    #[cfg(windows)]
+    for path in [r"C:relative", r"\drive-relative", "/no-drive"] {
+        invalid(path.as_ref());
+    }
+    let file = tmp.path().join("sandbox.toml");
+    fs::write(&file, source).unwrap();
+    let host = Cageforge::from_file(file)
+        .unwrap()
+        .default_profile()
+        .unwrap();
+    let memory = Cageforge::from_toml(source)
+        .unwrap()
+        .with_base(tmp.path())
+        .unwrap()
+        .default_profile()
+        .unwrap();
+    for runtime in [host, memory] {
+        let plan = runtime.plan(Vec::new()).unwrap();
+        assert_eq!(
+            plan.command().working_directory(),
+            Some(tmp.path().join("app").as_path())
+        );
+        assert_eq!(plan.context().workspace_roots(), &[tmp.path().to_owned()]);
+        assert_eq!(
+            super::access(&plan, &tmp.path().join("app/job.log")),
+            FilesystemDecision::Read
+        );
+        assert_eq!(
+            super::access(&plan, &tmp.path().join("reports/job.log")),
+            FilesystemDecision::Deny
+        );
+        assert_eq!(plan.ceiling_sources().next().unwrap().name(), Some("owner"));
+    }
+}

@@ -3,12 +3,13 @@
 # cageforge-policy-compose
 
 Apply a host limit to a [Cageforge](https://github.com/m62624/cageforge) request.
-A command can use only the access that both policies permit.
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to inspect a profile first.
+A command can use only the access that every applicable policy permits.
+To load a host limit from TOML, see the [owner limits guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
 
 ## Keep a workspace read-only
 
-The tool requests write access. The host allows reads.
+The tool requests write access. The host allows only reads, so
+[`compose`](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#composition-contract) keeps the workspace read-only.
 Use [cageforge-command](https://crates.io/crates/cageforge-command) and
 [cageforge-policy](https://crates.io/crates/cageforge-policy) for the inputs.
 
@@ -57,11 +58,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## How it works
+## Combine independent limits
 
-[`compose`](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#composition-contract) checks the requested policy and the host limit separately.
-If the command requests write access and the host allows only reads, the result is read-only.
-For [external enforcement](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#ownership-boundary), both policies must name the same owner.
+An omitted area leaves the request and other limits in force. A closed
+list with no entries allows no project paths. Attach each limit before
+preparing a command. Resolve built-in system sets through the trusted
+runtime when a filesystem limit includes them.
 
-Pass the resulting `EffectiveSandbox` to [cageforge-backend-api](https://crates.io/crates/cageforge-backend-api).
-Keep the path context with the result that created it.
+```rust
+use cageforge_policy::Access;
+use cageforge_policy_compose::PolicyCeiling;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let project = std::env::current_dir()?;
+    let files = PolicyCeiling::builder().path(&project, Access::Read).build()?;
+    let offline = PolicyCeiling::builder().offline().build()?;
+    let host = files.intersect(&offline);
+    assert_eq!(host.sources().len(), 2);
+    Ok(())
+}
+```
+
+For [external enforcement](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#ownership-boundary), all policies must name the same owner.
+
+Pass the combined limit to `compose`. Keep the resulting `EffectiveSandbox`
+and its path context together when you [prepare a command](https://crates.io/crates/cageforge-backend-api).

@@ -1,0 +1,54 @@
+default_profile = "agent"
+
+# Limit access. These rules do not grant access by themselves.
+[ceilings.owner.filesystem]
+system = "standard"
+temp = "disabled"
+paths = [
+  { path = "app", access = "read-write" },
+  { path = "reports", access = "read" },
+  { path = "private", access = "deny" },
+]
+
+# An approved request can open this destination only.
+[ceilings.owner.network]
+mode = "enabled"
+domain_mode = "restricted"
+local_network_access = "deny"
+domains = [
+  { pattern = "github.com:443", access = "allow" },
+]
+
+[profiles.agent]
+description = "Read the application log. Ask before reading reports."
+ceiling = "owner"
+
+[profiles.agent.approval]
+mode = "on-demand"
+persistence = "session"
+
+[profiles.agent.filesystem]
+system = "standard"
+paths = [
+  { path = "app", access = "read" },
+]
+
+# Start offline. The ceiling does not enable the network.
+[profiles.agent.network]
+mode = "disabled"
+
+[profiles.agent.command]
+program = "/usr/bin/grep"
+args = ["error", "job.log"]
+working_directory = "app"
+
+[profiles.agent.platforms.windows.command]
+program = 'C:\Windows\System32\findstr.exe'
+args = ["error", "job.log"]
+
+# The Windows token and each pipe ACL control named pipes.
+[profiles.agent.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[ceilings.owner.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

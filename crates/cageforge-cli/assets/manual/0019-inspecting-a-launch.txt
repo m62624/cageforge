@@ -5,7 +5,17 @@ Start with {cli} explain to preview the default policy. If
 CAGEFORGE_CONFIG is set, this previews the selected file instead. Use
 explain --config sandbox.toml to see profile descriptions and the default
 policy. Without a default, select a name with --profile NAME to inspect its
-rules. Run and check require a selection or a declared default_profile.
+rules. Run and check require a selection or a declared default_profile. An
+explicit --config overrides CAGEFORGE_CONFIG. Relative rules and permission
+requests use the selected file's directory. Inline rules use the launch
+directory. The command working directory grants no access.
+
+When a profile selects an owner ceiling, review both the requested and
+effective rules. Each ancestor keeps its own limits. A ceiling can remove
+write access, keep a command offline or filter inherited variables. An
+omitted section adds no limit. An empty path list grants no project files.
+Use mode = "disabled" under the ceiling's network table to require offline
+execution. The preview shows proposed changes before approval.
 
 Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules. Argument and environment

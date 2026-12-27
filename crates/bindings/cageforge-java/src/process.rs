@@ -5,9 +5,14 @@
 use cageforge::{BackendDiagnostic, ProcessAccessError};
 use jni::EnvUnowned;
 use jni::objects::{JByteArray, JClass};
-use jni::sys::{jbyteArray, jint, jlong, jobjectArray};
+use jni::sys::{jbyteArray, jint, jlong, jobject, jobjectArray};
 
-use super::{ChildState, java_string_array};
+use super::{
+    ChildState,
+    command::{java_status, warning_fields},
+    handles::CHILDREN,
+    java_string_array,
+};
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
 #[derive(Clone, Copy)]
@@ -17,13 +22,10 @@ enum StreamKind {
     Stderr,
 }
 
-fn child_ref(handle: jlong) -> Result<&'static ChildState, ProcessAccessError> {
-    if handle == 0 {
-        return Err(ProcessAccessError::ProcessClosed);
-    }
-    // SAFETY: handles are created from Box::into_raw and reclaimed exactly
-    // once by `native_close_process`; Java treats the value as opaque.
-    Ok(unsafe { &*(handle as *const ChildState) })
+fn child_ref(handle: jlong) -> Result<std::sync::Arc<ChildState>, ProcessAccessError> {
+    CHILDREN
+        .get(handle)
+        .ok_or(ProcessAccessError::ProcessClosed)
 }
 
 fn process_adapter_error(error: ProcessAccessError) -> BindingError {
@@ -57,13 +59,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWarnings<'caller>(
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
-        java_string_array(
-            env,
-            child
-                .warnings()
-                .iter()
-                .flat_map(|warning| [warning.code.to_owned(), warning.message.to_owned()]),
-        )
+        java_string_array(env, warning_fields(child.warnings()))
     })
 }
 
@@ -132,23 +128,19 @@ fn process_failure(error: cageforge::SandboxExecutionError) -> BindingError {
     )
 }
 
-fn status_code(status: cageforge::ChildCompletion) -> jint {
-    status.code().unwrap_or(-2)
-}
-
 /// Checks process completion without waiting.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTryWait<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     process: jlong,
-) -> jint {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
+) -> jobject {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
-        child
-            .try_wait()
-            .map(|status| status.map_or(-1, status_code))
-            .map_err(process_failure)
+        match child.try_wait().map_err(process_failure)? {
+            Some(status) => java_status(env, status.code(), child.warnings()),
+            None => Ok(std::ptr::null_mut()),
+        }
     })
 }
 
@@ -158,10 +150,14 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWait<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     process: jlong,
-) -> jint {
-    ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
+) -> jobject {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
-        child.wait().map(status_code).map_err(process_failure)
+        java_status(
+            env,
+            child.wait().map_err(process_failure)?.code(),
+            child.warnings(),
+        )
     })
 }
 
@@ -206,7 +202,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeReadStdout<'caller>(
 ) -> jbyteArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
         let child = child_ref(process).map_err(stream_adapter_error)?;
-        read_stream(child, true, size)
+        read_stream(&child, true, size)
             .map_err(stream_adapter_error)
             .and_then(|bytes| {
                 env.byte_array_from_slice(&bytes)
@@ -226,7 +222,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeReadStderr<'caller>(
 ) -> jbyteArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Stream, |env| {
         let child = child_ref(process).map_err(stream_adapter_error)?;
-        read_stream(child, false, size)
+        read_stream(&child, false, size)
             .map_err(stream_adapter_error)
             .and_then(|bytes| {
                 env.byte_array_from_slice(&bytes)
@@ -279,12 +275,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCloseProcess<'caller
     process: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |_env| {
-        if process == 0 {
-            return Ok(());
-        }
-        // SAFETY: Java owns each handle exactly once; close is idempotent at
-        // the facade, which zeroes its field before calling this function.
-        unsafe { drop(Box::from_raw(process as *mut ChildState)) };
+        CHILDREN.remove(process);
         Ok(())
     });
 }

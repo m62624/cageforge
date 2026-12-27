@@ -15,9 +15,9 @@ use windows_sys::Win32::Foundation::{GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_GENERIC_READ, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo, GetDriveTypeW,
-    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW, OPEN_EXISTING,
-    READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
+    FILE_GENERIC_READ, FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE, FileAttributeTagInfo,
+    GetDriveTypeW, GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLongPathNameW,
+    OPEN_EXISTING, READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
 };
 
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_FIXED;
@@ -116,6 +116,10 @@ impl ValidatedPath {
         &self.final_path
     }
 
+    pub(super) fn into_pin(self) -> File {
+        File::from(self.handle)
+    }
+
     pub(super) fn into_final_path(self) -> PathBuf {
         self.final_path
     }
@@ -148,6 +152,27 @@ impl ValidatedPath {
         };
         let drive = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
         self.is_directory && unsafe { GetDriveTypeW(drive.as_ptr()) } == DRIVE_FIXED
+    }
+
+    // Check the live name and identity again after the group intent reaches disk.
+    #[allow(unsafe_code)]
+    pub(super) fn is_current_leaf(
+        &self,
+        buffers: &mut PathBuffers,
+    ) -> Result<bool, ValidatedPathError> {
+        let path = self.final_path();
+        if validate_object_kind(path, self.raw_handle())?
+            || object_identity(path, self.raw_handle())? != self.identity
+        {
+            return Ok(false);
+        }
+        let n = buffers.read_units(path, true, |_, p, n| unsafe {
+            GetFinalPathNameByHandleW(self.raw_handle(), p, n, VOLUME_NAME_DOS)
+        })?;
+        Ok(path
+            .as_os_str()
+            .encode_wide()
+            .eq(buffers.output[..n].iter().copied()))
     }
 
     pub(super) fn is_current_directory(&self) -> Result<bool, ValidatedPathError> {
@@ -195,6 +220,31 @@ impl ValidatedPath {
                 .encode_wide()
                 .chain([u16::from(b'\\')])
                 .collect(),
+        )
+    }
+
+    // NTFS can ignore share flags on metadata-only handles. Request data
+    // access (list access on a directory) so a rename conflicts with the pin.
+    // Never read file contents. If pinning fails, do not start a group.
+    pub(super) fn pin_batch_member(path: &Path) -> Result<Self, ValidatedPathError> {
+        Self::open(
+            path,
+            READ_CONTROL | FILE_READ_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+    }
+
+    pub(super) fn pin_batch_child(
+        &self,
+        path: &Path,
+        buffers: &mut PathBuffers,
+    ) -> Result<Self, ValidatedPathError> {
+        Self::open_buffered(
+            path,
+            READ_CONTROL | FILE_READ_DATA | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            buffers,
+            Some(BatchTarget::Child(self)),
         )
     }
 

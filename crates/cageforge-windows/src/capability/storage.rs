@@ -109,9 +109,10 @@ impl Files<'_> {
             let mut bytes = Vec::new();
             wal.read_to_end(&mut bytes)?;
             snapshot.state.acl_objects.changed = Some(Default::default());
-            snapshot.state.replay_log(seed, &bytes)?;
+            let pins = snapshot.state.replay_log(seed, &bytes)?;
             file.checkpoint(&mut snapshot.state, None)?;
             delete(&wal)?;
+            drop(pins);
         } else {
             // Creation precedes arming, and disarming precedes deletion.
             self.remove_if_present(&log)?;

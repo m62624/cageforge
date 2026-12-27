@@ -19,7 +19,6 @@ from cageforge import (
     Cageforge,
     CageforgeConfigurationError,
     CageforgeError,
-    CageforgeEscalationError,
     CageforgeInvalidCursorError,
     CageforgeInvalidGrantIdError,
     CageforgeLaunchError,
@@ -37,6 +36,7 @@ from cageforge import (
     RuntimeContext,
     SandboxProcess,
     Session,
+    StdioMode,
     Temp,
     WindowsSetup,
     wait_for_async,
@@ -114,6 +114,8 @@ def test_configuration_errors_expose_stable_source_fields() -> None:
 
     error = caught.value
     assert error.code == "invalid_value"
+    assert error.category == "configuration"
+    assert error.stage == "config_resolve"
     assert error.profile == "broken"
     assert error.field == "filesystem.system"
     assert error.config_path is None
@@ -361,28 +363,19 @@ def test_on_demand_escalation_relaunches_with_a_new_grant(tmp_path: Path) -> Non
             request.spawn(grant)
 
 
-def test_on_demand_escalation_rejects_unsupported_capability(tmp_path: Path) -> None:
+def test_conflicting_access_rejected_before_launch(tmp_path: Path) -> None:
     require_linux_guest()
     ensure_windows_setup()
-    context = runtime_context(tmp_path)
-    toml = (ROOT / "crates/cageforge-config/examples/permission-on-demand.toml").read_text(encoding="utf-8")
-    runtime = Cageforge.from_toml(toml, context=context)
-    try:
-        with pytest.raises(CageforgeEscalationError) as caught:
-            runtime.command().request().path(tmp_path, Access.DENY).build()
+    project = tmp_path / "project"
+    project.mkdir()
+    config = ROOT / "crates/cageforge-config/examples/permission-on-demand.toml"
+    with Cageforge.from_toml_file(config, context=RuntimeContext(project)) as runtime:
+        change = runtime.command().request().path(project, Access.DENY)
+        with pytest.raises(CageforgePermissionError) as caught:
+            change.path(project, Access.READ_WRITE).build()
         diagnostic = caught.value.diagnostic_json
         assert diagnostic is not None
-        assert json.loads(diagnostic) == {
-            "schema_version": 1,
-            "category": "permission",
-            "code": "permission_invalid_capability",
-            "severity": "error",
-            "message": "The requested capability contains an invalid value.",
-            "stage": "authorize",
-            "operation": "validate_permission_request",
-        }
-    finally:
-        runtime.close()
+        assert json.loads(diagnostic)["code"] == "approval_access_conflict"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="native Windows pipe contract")
@@ -750,7 +743,8 @@ def test_macos_missing_executable_root_has_typed_report(tmp_path: Path) -> None:
         assert report["operation"] == "validate_executable_root"
         assert report["profile"] == "smoke"
         assert "native" not in report and "causes" not in report
-        assert caught.value.code == "macos_invalid_executable_root"
+        assert caught.value.code == report["code"]
+        assert caught.value.category == report["category"]
 
 def verify_session_access(directory: Path, backend: str) -> None:
     """Use real file reads. An argv override must not grant the target."""
@@ -791,7 +785,11 @@ def verify_session_access(directory: Path, backend: str) -> None:
         sandbox.start() as sibling,
     ):
         read(session, False)
-        one = session.command(argv).request().path(reports, Access.READ).reason(None).build()
+        one = (
+            session.command(argv)
+            .stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
+            .request().path(reports, Access.READ).reason(None).build()
+        )
         assert one.can_remember()
         assert one.argv() == argv and one.reason() is None
         review = json.loads(one.review_json())
@@ -812,6 +810,9 @@ def verify_session_access(directory: Path, backend: str) -> None:
         read(session, False)
         request = session.request().paths([reports], Access.READ).reason("  отчёт  ").build()
         assert request.reason() == "отчёт"
+        with pytest.raises(CageforgePermissionError) as expiring:
+            request.with_expiry(int(time.time()) + 60)
+        assert expiring.value.code == "approval_scope_mismatch"
         assert json.loads(request.review_json())["target"] == "future-commands"
         try:
             host.approve(request, PermissionScope.LAUNCH)
@@ -819,7 +820,7 @@ def verify_session_access(directory: Path, backend: str) -> None:
             assert "approval_scope_mismatch" in str(error)
         else:
             raise AssertionError("a session request accepted a launch grant")
-        session.extend(host.approve(request, PermissionScope.SESSION))
+        session.apply(host.approve(request, PermissionScope.SESSION))
         read(session, True)
         read(sibling, False)
         assert session.wait_idle(30_000) and session.is_idle()
@@ -835,3 +836,28 @@ def test_explicit_session_access(tmp_path: Path) -> None:
         mxc = tmp_path / "mxc"
         mxc.mkdir()
         verify_session_access(mxc, "mxc")
+
+
+def test_installed_examples(tmp_path: Path, windows_process_fixture: Path | None) -> None:
+    require_linux_guest()
+    ensure_windows_setup()
+    binary = windows_process_fixture
+    if binary is None:
+        binary = tmp_path / "binding-process"
+        subprocess.run(
+            ["rustc", "--edition=2024", ROOT / "ci/bindings/binding-process-fixture.rs", "-o", binary],
+            check=True,
+        )
+    options = []
+    if evidence := os.getenv("CAGEFORGE_PYTHON_EVIDENCE"):
+        options.extend(["--evidence-dir", evidence])
+    if variant := os.getenv("CAGEFORGE_PYTHON_VARIANT"):
+        options.extend(["--variant", variant])
+    subprocess.run(
+        [
+            sys.executable, "-I", str(ROOT / "ci/bindings/python-examples.py"),
+            "--native", str(ROOT / "crates/bindings/cageforge-python/dist"),
+            "--process", str(binary), *options,
+        ],
+        cwd=tmp_path, check=True, timeout=1800,
+    )

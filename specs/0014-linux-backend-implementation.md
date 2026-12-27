@@ -18,6 +18,15 @@ On Linux, `LinuxBackend` builds a separate process and mount boundary for each p
 | [`cageforge-linux/process.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/process.rs) | Reaping and recovery |
 | [`cageforge-linux/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/src/error.rs) | Lowering, transport and hardening failures |
 
+## Direct Rust use
+
+Use `cageforge_linux` as the only direct dependency for a Linux backend.
+The crate exports the command and policy types, composition, runtime
+context and execution traits. Prepare a `BackendRequest` with the
+effective sandbox. Pass the prepared request to the same backend instance.
+Wait for the child and check the exit code separately from launch errors.
+See [the native example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/examples/linux_read.rs).
+
 ## First run
 
 Use the release CLI as your normal user. It carries the launcher and a
@@ -29,6 +38,14 @@ required isolation.
 `doctor` shows the Landlock ABI and checks two offline policies.
 If only Unix sockets are unavailable, you can still run offline without
 socket grants. Use `check` with your profile on the destination host.
+
+To test read access, use an empty directory with `CAGEFORGE_CONFIG` unset.
+Save `start`, `ready` and `done` on separate lines in `job.log`.
+The program can read the whole directory. Run this command.
+
+`cageforge-cli run --read . -- /usr/bin/grep -n ready job.log`
+
+Expect `2:ready` for line 2. The program exits with code 0.
 
 Before uninstalling, use `helpers remove --yes` if you want to clear the
 current cache. Then use `brew uninstall cageforge-cli` or
@@ -76,8 +93,9 @@ Like the local process registry in `exec-server/src/local_process.rs`, a
 session owns its children. Close admission and wait for pending launches
 before stopping them. Share the verified Bubblewrap and helper snapshots
 until shutdown. Keep mounts, namespaces, streams, timers and gateways
-local to each launch. Prepare a new request for every command. An approved
-expansion runs once on a separate backend.
+local to each launch. Prepare a new request for every command.
+A launch grant applies to one command tree. A session grant changes access
+for [future commands](#access-changes-in-a-session).
 
 Like `linux-sandbox/src/launcher.rs`, select and verify launchers before
 reuse. Scope the selection to one immutable Sandbox. Share sealed executables
@@ -207,7 +225,8 @@ directory until the last command admitted under that policy has finished.
 A shell waiting for input still owns its namespace. Its next child inherits
 the same mounts. After [session approval](0025-dynamic-permission-escalation.md),
 only commands admitted by the host under the new policy get the new mounts.
-Use a separate session command for a long-running service.
+To give a running service new mounts, stop it when safe and start it again
+from the updated session. See [session lifetime](0018-cageforge-facade.md#session-lifetime).
 
 This retains the parent-death and PID namespace behavior of
 `linux-sandbox/src/bwrap.rs` and `launcher.rs` in the pinned baseline.
@@ -222,6 +241,11 @@ return therefore means that the boundary has been reaped, not merely that a
 signal was sent. The state records that the child was reaped so a later
 cleanup failure or detached recovery owner never attempts a second wait on the
 same child.
+
+Keep the command result until the caller drops the child. The watchdog uses
+a pidfd to stop the Bubblewrap boundary. A signal can succeed after exit.
+Report a timeout only when the watchdog sent SIGKILL and the boundary
+terminated with that signal. Preserve an earlier exit on a late poll.
 
 Cleanup is transactional with respect to enforcement ownership. Watchdogs,
 gateway runtimes, protected-path monitors, and synthetic mount targets remain

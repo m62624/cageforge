@@ -10,6 +10,6 @@ mod command;
 mod gateway;
 mod policy;
 
-pub(crate) use command::build_command;
+pub(crate) use command::{build_command, build_environment};
 pub(crate) use gateway::build_gateway_config;
-pub(crate) use policy::build_policy;
+pub(crate) use policy::{build_ceiling_filesystem, build_network, build_policy};

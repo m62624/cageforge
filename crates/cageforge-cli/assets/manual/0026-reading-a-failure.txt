@@ -1,7 +1,12 @@
 Check the reported stage and code first. For a profile error, inspect the
-field and source location if present. For a launch error, check the host
-requirements before changing the profile. A denied operation in a trace may
-be an optional probe. It does not prove that the program needs more access.
+field and source location if present. Use explain to review the effective
+policy. For a preparation error, run doctor to check the host and check to
+test the policy without starting the program.
+
+If the program ran, check its exit status and stderr. A search that found no
+matches can return a nonzero status even when the file was readable. A
+denied operation in a trace may be an optional probe. It does not prove that
+the program needs more access.
 
 Use --diagnostic-file PATH if you need to separate reports from the
 program's own stderr. A program can print text that looks like a report.

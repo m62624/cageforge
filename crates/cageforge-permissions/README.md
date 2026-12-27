@@ -3,7 +3,9 @@
 # cageforge-permissions
 
 Review access requests and issue grants for [Cageforge](https://github.com/m62624/cageforge).
-[Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) with a [preflight profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-preflight.toml) first.
+[Review a command in the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals) with a [preflight profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-preflight.toml) first.
+
+For a one-time change or a session update, [request access in Rust](https://docs.rs/cageforge/latest/cageforge/#approve-a-permission-change).
 
 ## Compare the requested and approved access
 
@@ -57,10 +59,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## How it works
-
 A [grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#stable-identities) applies to a specific tool, configuration and permission request.
 The host must apply the approved limits before launch.
+
+## Store and revoke grants
+
 Keep the [grant store](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) outside the workspace.
 [Revoking a grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#listing-and-revocation) affects future launches. It leaves running commands alone.
-For [additional access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract), choose one command or future commands in one session.

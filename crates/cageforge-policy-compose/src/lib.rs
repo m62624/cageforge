@@ -5,8 +5,8 @@
 //! The crate computes the effective decision as the intersection of a
 //! requested policy and a [`PolicyCeiling`]. It deliberately does not select
 //! a backend, inspect an operating system, start a process, or decide whether
-//! a native backend supports a particular rule. The result keeps both policy
-//! sides internally, exposes combined decisions and aggregate requirements,
+//! a native backend supports a particular rule. The result keeps the policy
+//! layers internally, exposes combined decisions and aggregate requirements,
 //! and provides immutable lowering views containing every constraint layer. A
 //! later backend must enforce all layers together and cannot accidentally
 //! widen the result by selecting one side. Network backends should use the
@@ -27,6 +27,7 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 
+mod ceiling;
 mod compose;
 mod context;
 mod environment;
@@ -37,6 +38,7 @@ mod model;
 mod ownership;
 
 pub use cageforge_command::{CoreEnvironment, EnvironmentInput};
+pub use ceiling::{CeilingSource, PolicyCeiling, PolicyCeilingBuilder};
 pub use compose::compose;
 pub use context::EffectivePathContext;
 pub use environment::{EffectiveEnvironment, EffectiveEnvironmentRequirements};
@@ -50,6 +52,5 @@ pub use lowering::{
 };
 pub use model::{
     CompositionRequest, EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectiveSandbox,
-    PolicyCeiling,
 };
 pub use ownership::ExternalOwner;

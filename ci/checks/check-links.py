@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 """Validate published Markdown links against this checkout without network access."""
+import argparse
 from functools import cache
 from pathlib import Path
 import re
+import runpy
 import subprocess
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 REPO = "/m62624/cageforge"
 LINK = re.compile(r"\]\(([^\s()]+)\)|^\[[^]]+\]:\s*<?([^\s>]+)")
-CRATE_PAGE = re.compile(r"/(cageforge[\w-]*)/latest/([\w]+)/")
+CRATE_PAGE = re.compile(r"/(cageforge[\w-]*)/latest/(\w+)/((?:\w+/)*[\w.]+\.html)?")
 
 
 def markdown(path):
@@ -35,7 +37,12 @@ def headings(path):
     }
 
 
-def problem(source, link):
+@cache
+def rustdoc_ids(path):
+    return set(re.findall(r'\bid="([^"]+)"', path.read_text(encoding="utf-8")))
+
+
+def problem(source, link, rustdoc=None):
     url = urlsplit(link)
     if not url.scheme or not url.netloc:
         specs = ROOT / "specs"
@@ -58,11 +65,22 @@ def problem(source, link):
         if parts[2] != "main":
             return "link to main"
         path = (ROOT / unquote(parts[3])).resolve()
-    elif url.netloc == "docs.rs" and (page := CRATE_PAGE.fullmatch(url.path)):
-        # These crate landing pages include their README via rustdoc.
-        if page[2] != page[1].replace("-", "_"):
-            return "incorrect rustdoc crate name"
+    elif url.netloc == "docs.rs" and url.path.startswith("/cageforge"):
+        page = CRATE_PAGE.fullmatch(url.path)
+        if not page or page[2] != page[1].replace("-", "_"):
+            return "use the latest rustdoc page for the crate"
         path = ROOT / "crates" / page[1] / "README.md"
+        if page[3]:
+            if not path.is_file():
+                return "missing target"
+            if rustdoc is None:
+                return None
+            item = (rustdoc / page[2] / page[3]).resolve()
+            if not item.is_relative_to(rustdoc) or not item.is_file():
+                return "missing rustdoc item"
+            if url.fragment and unquote(url.fragment) not in rustdoc_ids(item):
+                return "missing rustdoc anchor"
+            return None
     elif url.netloc == "crates.io" and url.path.startswith("/crates/cageforge"):
         path = ROOT / "crates" / url.path.split("/")[2] / "Cargo.toml"
     else:
@@ -74,18 +92,44 @@ def problem(source, link):
     return None
 
 
+def indexes():
+    specs = ROOT / "specs"
+    yield specs / "README.md", {p.name for p in specs.glob("[0-9][0-9][0-9][0-9]-*.md")}
+    folder = ROOT / "crates/cageforge-config/examples"
+    yield folder / "README.md", {
+        f"https://github.com{REPO}/blob/main/{p.relative_to(ROOT).as_posix()}"
+        for p in folder.rglob("*.toml")
+    }
+    folder = "crates/cageforge/examples"
+    guide = ROOT / folder / "README.md"
+    if guide.parent.is_dir():
+        facade = runpy.run_path(str(ROOT / "ci/api/facade.py"))
+        base = f"https://github.com{REPO}/blob/main/{folder}"
+        yield guide, {f"{base}/{name}.rs" for name in facade["discover"]()}
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rustdoc", type=Path, help="check item links in built HTML")
+    args = parser.parse_args()
+    rustdoc = args.rustdoc.resolve() if args.rustdoc else None
     files = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "*.md", ":(exclude)**/vendor/**"], cwd=ROOT
     ).decode().split("\0")
     errors = []
+    missing = dict(indexes())
     for name in filter(None, files):
         source = ROOT / name
         for number, line in markdown(source):
             for match in LINK.finditer(line):
                 link = match[1] or match[2]
-                if message := problem(source, link):
+                if source in missing:
+                    missing[source].discard(link.partition("#")[0])
+                if message := problem(source, link, rustdoc):
                     errors.append(f"{name}:{number}: {message}: {link}")
+    for index, targets in missing.items():
+        for target in sorted(targets):
+            errors.append(f"{index.relative_to(ROOT)}: missing index entry: {target}")
     if errors:
         raise SystemExit("\n".join(errors))
 

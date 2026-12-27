@@ -1,0 +1,25 @@
+# Save job.log next to this file. The second line should contain "ready".
+default_profile = "search"
+
+[profiles.search]
+description = "Find the line that says ready in job.log."
+
+[profiles.search.filesystem]
+system = "standard"
+paths = [{ path = ".", access = "read" }]
+
+[profiles.search.network]
+mode = "disabled"
+
+[profiles.search.command]
+program = "/usr/bin/grep"
+args = ["-n", "ready", "job.log"]
+
+# Keep automatic backend selection and the default input stream.
+[profiles.search.platforms.windows.command]
+program = 'C:\Windows\System32\findstr.exe'
+args = ["/n", "ready", "job.log"]
+
+# Use this profile only if you accept Windows permissions for named pipes.
+[profiles.search.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

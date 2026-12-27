@@ -1889,6 +1889,27 @@ fn workspace_glob_rejects_a_non_utf8_root_before_launch() {
 }
 
 #[test]
+fn late_first_poll_preserves_exit_before_timeout() {
+    let workspace = TempDir::new().expect("workspace");
+    let policy = restricted_policy(workspace.path());
+    let (request, effective, context) =
+        request_for(workspace.path(), &policy, shell_command("exit 37"));
+    let request = request.with_timeout(Duration::from_millis(500));
+    let backend = backend();
+    let prepared = backend
+        .prepare(BackendRequest::new(&request, &effective), &context)
+        .expect("prepare");
+    let mut child = backend.spawn(prepared).expect("spawn");
+    std::thread::sleep(Duration::from_millis(750));
+    // A busy host may still be confirming coalition cleanup.
+    let first = child.try_wait().expect("check the command result");
+    let status = child.wait().expect("preserve a completed command");
+    assert_eq!(status.code(), Some(37));
+    assert!(first.is_none_or(|observed| observed == status));
+    assert_eq!(child.try_wait().unwrap(), Some(status));
+}
+
+#[test]
 fn command_timeout_closes_pipes_without_wait_or_polling() {
     let workspace = TempDir::new().expect("workspace");
     let policy = restricted_policy(workspace.path());
@@ -1914,6 +1935,10 @@ fn command_timeout_closes_pipes_without_wait_or_polling() {
         matches!(result, Err(MacosBackendError::ProcessTimedOut)),
         "timeout must retain its typed result: {result:?}"
     );
+    assert!(matches!(
+        child.try_wait(),
+        Err(MacosBackendError::ProcessTimedOut)
+    ));
 }
 
 #[test]

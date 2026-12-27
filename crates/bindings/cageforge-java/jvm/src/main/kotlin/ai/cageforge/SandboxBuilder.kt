@@ -3,6 +3,7 @@
 package ai.cageforge
 
 import java.nio.file.Path
+import java.time.Duration
 
 /** Access to one file or directory. DENY also covers descendants. */
 enum class Access {
@@ -17,13 +18,37 @@ enum class SystemPaths {
     MINIMAL,
 }
 
-/** PRIVATE sets TEMP, TMP and TMPDIR for a session or one standalone command. */
+/**
+ * PRIVATE sets TEMP, TMP and TMPDIR for one session policy or standalone command.
+ * After [Session.apply], new commands use a new directory.
+ */
 enum class Temp {
     DISABLED,
     PRIVATE,
 }
 
-/** Build one offline profile. Use TOML for network access or multiple profiles. */
+enum class DomainAccess {
+    ALLOW,
+    DENY,
+}
+
+enum class PermissionMode {
+    DISABLED,
+    PREFLIGHT,
+    ON_DEMAND,
+    PREFLIGHT_AND_ON_DEMAND,
+}
+
+enum class ApprovalPersistence {
+    LAUNCH,
+    SESSION,
+    PERSISTENT,
+}
+
+@JvmSynthetic
+internal fun Enum<*>.wireName(): String = name.lowercase().replace('_', '-')
+
+/** Build a profile. The default policy starts offline with approval disabled. */
 class SandboxBuilder {
     private val rules = mutableListOf<Pair<Path, Access>>()
     private var selected: SystemPaths? = SystemPaths.STANDARD
@@ -33,6 +58,45 @@ class SandboxBuilder {
     private var backend = WindowsBackendMode.AUTO
     private var pipes = false
     private var sockets = false
+
+    private val domains = mutableListOf<String>()
+    private var disabled = false
+    private var mode = PermissionMode.DISABLED
+    private var deadline = 10_000L
+    private var persistence = ApprovalPersistence.SESSION
+    private var limits: PolicyCeiling? = null
+
+    private var selectedHelpers: NativeHelpers? = null
+
+    fun helpers(helpers: NativeHelpers) = apply { selectedHelpers = helpers }
+
+    fun ceiling(limits: PolicyCeiling) =
+        apply {
+            if (this.limits != null) throw CageforgeConfigurationException("A host ceiling is already set")
+            this.limits = limits
+        }
+
+    fun net(
+        domain: String,
+        access: DomainAccess,
+    ) = apply {
+        domains.add(access.wireName())
+        domains.add(domain)
+    }
+
+    fun offline() = apply { disabled = true }
+
+    /** A missed approval always denies access. A process timeout is set separately on Command. */
+    @JvmOverloads
+    fun approval(
+        mode: PermissionMode,
+        timeout: Duration = Duration.ofSeconds(10),
+        persistence: ApprovalPersistence = ApprovalPersistence.SESSION,
+    ) = apply {
+        deadline = timeout.exactMillis()
+        this.mode = mode
+        this.persistence = persistence
+    }
 
     /** Add one rule. A path is always a single value. */
     fun path(
@@ -71,20 +135,31 @@ class SandboxBuilder {
 
     /** Serialize a validated document with one default profile. */
     fun toToml(): String {
+        if (limits != null) throw CageforgeConfigurationException("An external ceiling requires build()")
+        return profile()
+    }
+
+    private fun profile(): String {
         NativeLoader.load()
         return NativeBridge.nativeConfigToml(
-            rules.map { it.first.toString() }.toTypedArray(),
-            rules.map { it.second.name.lowercase().replace('_', '-') }.toTypedArray(),
+            rules.map { it.first.nativePath() }.toTypedArray(),
+            rules.map { it.second.wireName() }.toTypedArray(),
             selected?.name?.lowercase(),
-            custom?.map { it.toString() }?.toTypedArray(),
+            custom?.map { it.nativePath() }?.toTypedArray(),
             storage.name.lowercase(),
             text,
             backend.name.lowercase(),
             pipes,
             sockets,
+            domains.toTypedArray(),
+            disabled,
+            mode.wireName(),
+            deadline,
+            persistence.wireName(),
         )
     }
 
     @JvmOverloads
-    fun build(context: RuntimeContext = RuntimeContext()): Cageforge = Cageforge.fromToml(toToml(), context = context)
+    fun build(context: RuntimeContext = RuntimeContext()): Cageforge =
+        Cageforge.fromToml(profile(), context = context, ceiling = limits, helpers = selectedHelpers)
 }

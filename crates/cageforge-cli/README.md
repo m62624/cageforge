@@ -2,27 +2,22 @@
 
 # cageforge-cli
 
-Each `cageforge-cli run` command starts a separate `OneShot` sandbox.
-Use a [Cageforge](https://github.com/m62624/cageforge) library to run several commands in one `Session`.
+Run a program and its child processes in a sandbox on Linux, macOS or Windows.
+Choose which files the program can change and which servers it can contact.
+
+Each `cageforge-cli run` starts a separate `OneShot` sandbox.
+[Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
+Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
-On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available.
+On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available and ACL otherwise.
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
-Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
-A policy error stops the command. Use `--acl-warning never` to hide the performance warning.
-Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
-Use `setup install --windows-backend both` to install both backends.
-For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
-ACL creates two users and can start large projects more slowly than MXC.
-Set `CAGEFORGE_ACL_WARNING=never` to [hide ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
-
-For ACL, run `cageforge-cli setup stats` to list projects.
-Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
-Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
-The installation and user files stay in place.
+See [Windows setup and cleanup](https://docs.rs/cageforge-cli/latest/cageforge_cli/#windows-setup-and-cleanup) to select an engine or remove prepared permissions.
 
 ## Run without a file
 
+For a read-only check, [search a test file](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
+The next examples also let the command write to a directory.
 Start in an empty directory. Leave `CAGEFORGE_CONFIG` unset.
 Put the program and its arguments after `--`.
 The CLI passes each argument to the program without opening a shell.
@@ -123,8 +118,8 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 ## Use a TOML file
 
 Follow the [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log)
-to run a search with `job.log` and `log.toml`. On Windows this profile needs
-`cageforge-cli setup install --windows-backend acl` if ACL is missing.
+to find `2:ready` in `job.log` with [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml).
+The profile uses automatic selection on Windows. Check its named pipe setting first.
 For other tasks, choose a [sample profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md).
 Use only files you trust.
 
@@ -133,7 +128,25 @@ Use only files you trust.
   It uses a system program if the profile has no command. A pass cannot guarantee that the program will succeed.
 - `run` starts the command. Use `--` to supply a program or replace the one in the file.
 
-The CLI resolves relative paths from the launch directory. The file location does not change that base.
+Relative rules and permission requests use the TOML file's directory. Inline
+rules still use the launch directory. When migrating a global file, replace
+relative project grants with trusted absolute paths. Review any saved decisions
+against the new paths before approving a command.
+
+Use [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+to review a request without launching a command. Put `app/job.log`,
+`reports/job.log` and `private/job.log` next to the configuration as shown
+in the [guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
+
+```sh
+cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
+```
+
+The profile starts offline. It can read the app log. An owner ceiling
+permits a request to read reports and forbids writing them. The preview
+shows the current permissions, the source of each limit and the proposed
+change. A ceiling never opens a path by itself.
+
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see
 only its permissions. Each profile can have a one-line description of up to 160 characters.
@@ -141,7 +154,7 @@ Keep permission changes in the file when you use `--config`.
 An explicit path takes priority over `CAGEFORGE_CONFIG`.
 
 Use a single source for your settings. Point `--config` or `CAGEFORGE_CONFIG` to the file.
-The CLI reads the file on each invocation.
+The CLI reads the file on each invocation and applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#execution-sequence).
 
 ## Inspect and export profiles
 
@@ -203,13 +216,32 @@ This preview needs no toolchain. For a real build, add the
 [toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace).
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
 
-## How it works
+## Windows setup and cleanup
 
-The CLI applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#execution-sequence) before it selects the final command.
-If the profile requires [approval](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#approval), the CLI checks it for that command before launch.
-On normal completion, `run` returns the [exit code](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#exit-status) of the program.
+ACL requires at least Windows 10 or Windows Server 2016.
+MXC requires build 26100.9278 or later on Windows 11 24H2.
+Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
+
+Windows requires administrator approval to install, update or remove components.
+You can check status and run commands as a regular user.
+
+Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
+A policy error stops the command.
+Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+The ACL installer creates two local users. To install both backends, run
+`cageforge-cli setup install --windows-backend both`.
+For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
+To hide the performance warning, use `--acl-warning never`
+for one command or set `CAGEFORGE_ACL_WARNING=never` for all commands.
+
+For ACL, run `cageforge-cli setup stats` to list projects.
+Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
+Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
+The installation and user files stay in place.
 
 ## Diagnostic reports
+
+When the program exits normally, `run` returns its [exit code](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#exit-status).
 
 Use `--diagnostic-trace` before `run` to show the stages of a failure.
 Use `--diagnostic-trace=full` for any program exit, including a nonzero exit code.

@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Native wheel consumer using the same byte-exact child as the JVM suite."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from cageforge import (
+    Access,
+    Cageforge,
+    CageforgeLaunchError,
+    CageforgePermissionError,
+    CageforgeProcessError,
+    LaunchRequest,
+    PermissionApprover,
+    PermissionScope,
+    RuntimeContext,
+    Session,
+    StdioMode,
+    native_target,
+)
+
+VARIABLE = "CAGEFORGE_FIXTURE_VAR"
+MARKER = b"verified\r\n"
+LIMIT = 1 << 20
+
+
+def settings(program: Path, backend: str) -> str:
+    profile = f"""
+default_profile = "fixture"
+[profiles.fixture.approval]
+mode = "on-demand"
+persistence = "session"
+
+[profiles.fixture.filesystem]
+paths = [{{ path = "app", access = "read" }}]
+
+[profiles.fixture.network]
+mode = "disabled"
+
+[profiles.fixture.command]
+program = {json.dumps(str(program))}
+args = ["env", "{VARIABLE}"]
+working_directory = "app"
+environment.set = {{ {VARIABLE} = "profile" }}
+timeout = {{ mode = "limit", milliseconds = 30000 }}
+
+[profiles.fixture.platforms.windows]
+backend = "{backend}"
+[profiles.fixture.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+"""
+    # Each overlay uses its own path syntax even when another OS is selected.
+    if sys.platform == "darwin":
+        profile += f"""
+[profiles.fixture.platforms.macos.runtime]
+executable_roots = [{json.dumps(str(program.parent))}]
+"""
+    return profile
+
+
+def preflight_effective(base: Path) -> None:
+    fixture = Path(__file__).resolve().parents[2] / (
+        "crates/cageforge-config/examples/permission-ceiling-shared.toml"
+    )
+    source = fixture.read_text(encoding="utf-8")
+    app = base / "app"
+    (app / "private").mkdir()
+    for name, access in (("reader", "read"), ("writer", "write"), ("review", "read")):
+        request = Cageforge.permission_request(source, name, RuntimeContext(base))
+        rights = {(op, Path(path)) for op, path in request.filesystem()}
+        assert (access, app) in rights
+        assert ("deny", app / "private") in rights
+        if access == "read":
+            assert ("write", app) not in rights
+
+
+def command_options(session: Session, tool: str, application: Path) -> None:
+    values = ["", "two words", 'a"b', "c\\d", "строка"]
+    command = session.command([tool, "argv", *values])
+    command.check()
+    captured = command.timeout_backend_default().output()
+    assert captured.exit_code == 0 and captured.stderr == b""
+    assert captured.stdout == b"".join(arg.encode() + b"\0" for arg in values)
+    assert not captured.stdout_truncated and not captured.stderr_truncated
+
+    alternate = application / "subfolder"
+    alternate.mkdir()
+    (application / "job.log").write_bytes(b"original")
+    (alternate / "job.log").write_bytes(b"changed")
+    read = [tool, "read", "job.log"]
+    assert session.command(read).current_dir(alternate).output().stdout == b"changed"
+    assert session.command(read).output().stdout == b"original"
+
+    assert session.command().env(VARIABLE, "override").output().stdout == b"override"
+    deleted = session.command().env(VARIABLE, "override").env_remove(VARIABLE).output()
+    assert deleted.exit_code == 7 and not deleted.stdout
+    empty = session.command().env_remove(VARIABLE).env(VARIABLE, "").output()
+    assert empty.exit_code == 0 and empty.stdout == b""
+    assert session.command([]).output().stdout == b"profile"
+    assert session.command().env_remove(VARIABLE).status().exit_code == 7
+    assert session.command().output().stdout == b"profile"
+
+    for size in (LIMIT, LIMIT + 1):
+        result = (
+            session.command([tool, "streams", str(size)]).timeout_disabled().output()
+        )
+        assert result.exit_code == 0
+        assert result.stdout == b"\xff" * LIMIT and result.stderr == b"\xfe" * LIMIT
+        assert result.stdout_truncated == (size > LIMIT)
+        assert result.stderr_truncated == (size > LIMIT)
+
+
+def timeout(session: Session, tool: str) -> None:
+    try:
+        session.command([tool, "sleep", "30"]).timeout_ms(300).status()
+    except CageforgeLaunchError as error:
+        assert error.diagnostic_json
+        report = json.loads(error.diagnostic_json)
+        assert (error.code, error.category) == (report["code"], report["category"])
+        target = native_target().split("-")[0]
+        assert report["code"] == f"{target}_process_timed_out", report
+        assert report["category"] == "timeout" and report["stage"] == "wait", report
+    else:
+        raise AssertionError("process did not report timeout")
+    assert session.wait_idle(30_000)
+
+    # The session can observe the deadline first. Keep the handle open.
+    with session.command([tool, "sleep", "30"]).timeout_ms(300).spawn() as child:
+        assert session.wait_idle(5_000)
+        for poll in (child.try_wait, child.wait):
+            try:
+                poll()
+            except CageforgeProcessError as error:
+                assert error.code == f"{target}_process_timed_out"
+                assert error.category == "timeout"
+            else:
+                raise AssertionError("idle check consumed the command timeout")
+
+
+def permission_lifetime(
+    sandbox: Cageforge, session: Session, tool: str, report: Path
+) -> None:
+    argv = [tool, "read", str(report)]
+    host = PermissionApprover()
+
+    def probe(source: Session, allowed: bool) -> None:
+        outcome = source.command(argv).output()
+        assert (outcome.exit_code, outcome.stdout) == (
+            (0, MARKER) if allowed else (7, b"")
+        )
+
+    with sandbox.start() as sibling:
+        probe(session, False)
+
+        def read_request() -> LaunchRequest:
+            return (
+                session.command(argv)
+                .stdin(StdioMode.NULL)
+                .stdout(StdioMode.PIPE)
+                .stderr(StdioMode.PIPE)
+                .request()
+                .path(report.parent, Access.READ)
+                .build()
+            )
+
+        once = read_request()
+        grant = host.approve(once, PermissionScope.LAUNCH)
+
+        def consume() -> str:
+            try:
+                output = once.run(grant)
+            except CageforgePermissionError as error:
+                assert error.code == "approval_grant_used"
+                return "consumed"
+            assert output.exit_code == 0 and output.stdout == MARKER
+            return "read"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(lambda _: consume(), range(2))) == [
+                "consumed",
+                "read",
+            ]
+        probe(session, False)
+        streamed = read_request()
+        permission = host.approve(streamed, PermissionScope.LAUNCH)
+        with streamed.spawn(permission) as reader:
+            result = reader.wait_timeout(30_000)
+            assert result is not None and result.exit_code == 0
+            assert reader.read_stdout(1024) == MARKER
+            assert reader.read_stderr(1024) == b""
+        try:
+            streamed.run(permission)
+        except CageforgePermissionError as error:
+            assert error.code == "approval_grant_used"
+        else:
+            raise AssertionError("reused a launch grant after spawn")
+        probe(session, False)
+        probe(sibling, False)
+        assert sandbox.one_shot().command(argv).output().exit_code == 7
+
+        for access, old_permission in ((Access.READ, False), (Access.DENY, True)):
+            request = session.request().path(report.parent, access).build()
+            request.check()
+            # The waiting parent starts its reader only after the new policy
+            # is active. Both belong to the previous process tree.
+            waiting = session.command([tool, "read-after-stdin", str(report)]).stdin(
+                StdioMode.PIPE
+            )
+            with waiting.spawn() as child:
+                assert child.read_stdout(1) == b"R"
+                assert child.wait_timeout(10) is None and not session.is_idle()
+                session.apply(host.approve(request, PermissionScope.SESSION))
+                probe(session, not old_permission)
+                assert child.write_stdin(b"x") == 1
+                child.close_stdin()
+                result = child.wait_timeout(30_000)
+                assert result is not None
+                assert result.exit_code == (0 if old_permission else 7)
+                assert child.read_stdout(1024) == (MARKER if old_permission else b"")
+            probe(sibling, False)
+            assert sandbox.one_shot().command(argv).output().exit_code == 7
+            assert session.command().output().stdout == b"profile"
+
+
+def close_retry(session: Session, tool: str) -> None:
+    assert session.wait_idle(30_000)
+    saved = session.command()
+    with session.command([tool, "sleep", "30"]).spawn() as child:
+        assert child.id() and child.try_wait() is None
+        assert not session.wait_idle(1)
+        try:
+            session.close(1)
+        except CageforgeLaunchError as error:
+            assert error.code == "session_close_timeout"
+        else:
+            raise AssertionError("closed a busy session")
+        assert child.wait_timeout(1) is None
+        try:
+            saved.spawn()
+        except CageforgeLaunchError as error:
+            assert error.code == "session_closed"
+        else:
+            raise AssertionError("reopened a closing session")
+        child.kill()
+        assert child.wait_timeout(30_000) is not None
+    session.close(30_000)
+    session.close(30_000)
+
+
+def main(binary: Path, backend: str) -> None:
+    if not __debug__:
+        raise RuntimeError("native assertions must be enabled")
+    with tempfile.TemporaryDirectory() as folder:
+        base = Path(folder).resolve()
+        app, reports = base / "app", base / "reports"
+        app.mkdir()
+        reports.mkdir()
+        preflight_effective(base)
+        report = reports / "job.log"
+        report.write_bytes(MARKER)
+        program = Path(shutil.copy2(binary, app / binary.name))
+        profile = settings(program, backend)
+        Cageforge.check_toml(profile, context=RuntimeContext(base))
+        with (
+            Cageforge.from_toml(profile, context=RuntimeContext(base)) as sandbox,
+            sandbox.start() as session,
+        ):
+            command_options(session, str(program), app)
+            timeout(session, str(program))
+            permission_lifetime(sandbox, session, str(program), report)
+            close_retry(session, str(program))
+        print("python-preflight-effective=ok")
+        print("python-command-options=ok")
+        print("python-timeout=ok")
+        print("python-permission-lifetime=ok")
+        print("python-close-retry=ok")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]), sys.argv[2])

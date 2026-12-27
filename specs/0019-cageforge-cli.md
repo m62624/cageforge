@@ -2,6 +2,9 @@
 
 `cageforge-cli` translates command-line arguments into a profile, command request and native launch.
 
+See [profile selection](0009-config-model.md#choosing-a-profile), [host and policy checks](#inspecting-a-launch),
+[approval](#approval), [exit status](#exit-status) and [diagnostics](0026-structured-configuration-diagnostics.md#reading-a-failure).
+
 - Keep argv literal after `--`. Replace the profile command through `with_argv` when a template exists.
 - Load only the selected configuration. Require the configured approval before launch.
 - Keep command output separate from reports and traces. Preserve the native exit status.
@@ -25,7 +28,22 @@ Never search the project for a profile. Select a trusted file with `--config`
 or `CAGEFORGE_CONFIG`. A named `--profile` requires a file.
 Keep permission changes in that file. Inline rules apply only without a file.
 
-Use a trusted file and an explicit command together as follows.
+For a first run, use the test directory and `job.log` from the
+[CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
+Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)
+in that directory. It allows reads in the directory and blocks IP access.
+On Windows it uses Auto and lets Windows control named pipes. Proceed only
+if you accept these settings.
+
+```text
+cageforge-cli run --config search.toml
+```
+
+The `search` profile prints `2:ready` and exits with code 0.
+The separate [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml)
+profile searches for `error`, closes standard input and requires ACL on Windows.
+
+To replace the program and arguments in a profile, pass them after `--`.
 
 ```text
 cageforge-cli run --config cageforge.toml --profile isolated -- untrusted-program --safe-mode
@@ -65,6 +83,16 @@ Start with `cageforge-cli explain` to preview the default policy. If
 Use `explain --config sandbox.toml` to see profile descriptions and the default policy.
 Without a default, select a name with `--profile NAME` to inspect its rules.
 Run and check require a selection or a declared `default_profile`.
+An explicit `--config` overrides `CAGEFORGE_CONFIG`. Relative rules and
+permission requests use the selected file's directory. Inline rules use
+the launch directory. The command working directory grants no access.
+
+When a profile selects an owner ceiling, review both the requested and
+effective rules. Each ancestor keeps its own limits. A ceiling can remove
+write access, keep a command offline or filter inherited variables.
+An omitted section adds no limit. An empty path list grants no project files.
+Use `mode = "disabled"` under the ceiling's network table to require offline
+execution. The preview shows proposed changes before approval.
 
 Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules.
@@ -99,7 +127,8 @@ Review the exact command with `check` or `explain`. Neither issues a grant.
 Repeat `--request-read PATH`, `--request-read-write PATH` or
 `--request-net DOMAIN` for extra access. Use `--reason TEXT` for one
 optional line. These options require a compatible profile.
-`--approve` covers only the original preflight. An addition needs a
+A request outside an owner ceiling fails before any prompt.
+`--approve` covers only the original preflight. A change needs a
 matching saved decision or separate terminal confirmation. Otherwise
 refuse the launch. Save a new decision only with persistent approval,
 a verified program and an explicit `--permission-store PATH`.

@@ -4,17 +4,20 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pyo3::prelude::{Py, PyAny, PyRef, PyResult, Python, pyclass, pymethods};
 use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 use super::{Cageforge, RuntimeState, SandboxProcess};
 use crate::{
-    access::{LaunchBuilder, SessionBuilder, SessionGrant, runtime_error},
+    access::{SessionBuilder, SessionGrant, runtime_error},
+    command::Command,
     error::launch_error,
+    options::Integer,
 };
-use std::time::Duration;
 
+/// Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
 #[gen_stub_pyclass]
 #[pyclass(module = "cageforge._cageforge")]
 pub(super) struct Session {
@@ -40,47 +43,63 @@ impl Session {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Session {
+    /// Describe the effective session policy without launching a process.
+    fn explain(&self, py: Python<'_>) -> PyResult<String> {
+        self.runtime.explain(py)
+    }
+
     /// Review a policy change for future commands in this session.
     fn request(&self) -> PyResult<SessionBuilder> {
         SessionBuilder::new(&self.runtime)
     }
 
-    /// Review just this invocation. An omitted argv selects the profile command.
+    /// Configure a command. An omitted argv selects the profile command.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<LaunchBuilder> {
-        LaunchBuilder::new(&self.runtime, argv)
+    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+        Command::new(&self.runtime, argv, false)
     }
 
-    /// Give future commands in this session the approved access.
-    /// A running service and its children keep their original rights. If it
-    /// reported access denied, start it again from this session to use the
-    /// new access. Cageforge does not restart it or retry failed operations.
-    fn extend(&self, py: Python<'_>, grant: &SessionGrant) -> PyResult<()> {
+    /// Apply one approved change to future commands in this session.
+    ///
+    /// This call keeps the session open. It does not wait for commands to exit.
+    /// A script waiting for a signal and any children it starts later keep
+    /// the original rights. To use new rights, stop the service when safe and
+    /// start it again with `command(argv)`. Cageforge does not retry failed work.
+    ///
+    /// Use `wait_idle(timeout_ms)` to wait and keep accepting commands.
+    /// To end the session, use `close(timeout_ms)` to wait for completion or
+    /// `shutdown()` to stop the remaining process trees.
+    fn apply(&self, py: Python<'_>, grant: &SessionGrant) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
-        py.detach(|| state.extend(&grant.inner))
+        py.detach(|| state.apply(&grant.inner))
             .map_err(runtime_error)
     }
 
+    /// Check whether all commands and cleanup have finished. Keep the session open.
     fn is_idle(&self, py: Python<'_>) -> PyResult<bool> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| state.session()?.is_idle())
             .map_err(runtime_error)
     }
 
-    fn wait_idle(&self, py: Python<'_>, timeout_ms: u64) -> PyResult<bool> {
+    /// Wait up to `timeout_ms` milliseconds. Return False on timeout.
+    /// The session continues to accept commands.
+    fn wait_idle(&self, py: Python<'_>, timeout_ms: Integer) -> PyResult<bool> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| {
             state
                 .session()?
-                .wait_idle(Duration::from_millis(timeout_ms))
+                .wait_idle(Duration::from_millis(timeout_ms.0))
         })
         .map_err(runtime_error)
     }
 
-    /// Stop accepting launches and wait for admitted commands. Retry on timeout.
-    fn close(&self, py: Python<'_>, timeout_ms: u64) -> PyResult<()> {
+    /// Reject new commands and wait for the others to finish.
+    /// On timeout, running commands continue. Retry `close(timeout_ms)` or
+    /// call `shutdown()` to stop them. The session still rejects new commands.
+    fn close(&self, py: Python<'_>, timeout_ms: Integer) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
-        py.detach(|| state.session()?.close(Duration::from_millis(timeout_ms)))
+        py.detach(|| state.session()?.close(Duration::from_millis(timeout_ms.0)))
             .map_err(runtime_error)
     }
 
@@ -92,10 +111,12 @@ impl Session {
         argv: Option<Vec<String>>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
-        self.runtime.launch(py, argv, diagnostic_log)
+        self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Stop all commands in this session. Other sessions remain available.
+    /// Stop the remaining process trees. Leaving the session's `with` block calls this method.
+    /// Retry after a cleanup failure.
+    /// Repeated shutdown is safe. Other sessions remain available.
     fn shutdown(&self, py: Python<'_>) -> PyResult<()> {
         let state = snapshot(&self.runtime)?;
         py.detach(|| state.session()?.shutdown())
@@ -145,13 +166,13 @@ impl OneShot {
         argv: Option<Vec<String>>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
-        self.consume()?.launch(py, argv, diagnostic_log)
+        self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Consume this one-shot for one command review.
+    /// Select the only command for this independent run.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<LaunchBuilder> {
-        LaunchBuilder::new(&self.consume()?, argv)
+    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+        Command::new(&self.consume()?, argv, true)
     }
 }
 

@@ -5,6 +5,10 @@ on:
   # the pull-request tree. CI calls it for PRs and main pushes; manual mode
   # remains available for an explicit rerun.
   workflow_call:
+    outputs:
+      evidence:
+        description: Revision checked inside the full native guest
+        value: ${{ jobs.native-linux-vm.outputs.evidence }}
     inputs:
       cli_only:
         description: Run only the CLI checks inside the guest
@@ -70,6 +74,8 @@ jobs:
     name: Linux native tests in disposable QEMU/KVM VM
     if: inputs.full || inputs.pr_number != '' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    outputs:
+      evidence: ${{ steps.reports.outputs.revision }}
     timeout-minutes: 60
     steps:
       - name: Checkout trusted launcher from main
@@ -212,6 +218,22 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          ./ci/vm/run-native-linux-vm.sh \
+          GITHUB_SHA="$HEAD_SHA" ./ci/vm/run-native-linux-vm.sh \
             --image "$CAGEFORGE_VM_IMAGE" \
-            --source-archive "$RUNNER_TEMP/cageforge-source.tar.gz"
+            --source-archive "$RUNNER_TEMP/cageforge-source.tar.gz" | tee "$RUNNER_TEMP/native-guest.log"
+      - name: Collect native Linux evidence from the tested revision
+        id: reports
+        if: ${{ !inputs.cli_only && !inputs.offline_unix }}
+        run: |
+          python3 ci/cli/check-evidence.py "$RUNNER_TEMP/api-coverage" \
+            --extract-guest "$RUNNER_TEMP/native-guest.log" --revision "$HEAD_SHA"
+          echo "revision=$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - name: Upload API evidence
+        if: ${{ !inputs.cli_only && !inputs.offline_unix }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-evidence-linux
+          path: ${{ runner.temp }}/api-coverage/*.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

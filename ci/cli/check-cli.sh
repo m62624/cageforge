@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
+python3 ci/cli/test_config_evidence.py
 python3 ci/dist/prepare-native-helpers.py
 export RUSTDOCFLAGS="-D warnings"
 cli=(--locked -p cageforge-cli --no-default-features)
@@ -15,7 +16,7 @@ cargo doc "${cli[@]}" --features config --no-deps
 # Native Linux CLI tests run inside the disposable guest. Keep the concurrent
 # service fixture separate from the remaining bundled tests, as in the full suite.
 if [[ "$(uname -s)" == Linux ]]; then
-    bash ci/cli/check-profile-launch.sh
+    CAGEFORGE_CLI_ONLY=1 bash ci/cli/check-profile-launch.sh
     bundled=("${cli[@]}" --features linux-bundled-bubblewrap)
     service_test=service_startup_trace_preserves_config_read_outcomes
     cargo clippy "${bundled[@]}" --all-targets -- -D warnings

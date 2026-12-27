@@ -13,30 +13,17 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-EXAMPLES = Path(__file__).resolve().parents[2] / "crates/cageforge-config/examples"
+import readme_examples
+from config_evidence import EXAMPLES, PLATFORM, preview, record, save
+
 WINDOWS = sys.platform == "win32"
-PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
-EXERCISED = set()
+RESULTS = []
 
 
-def check_coverage(suites):
-    # These files have their own native launch tests: build-profile.py,
-    # per-OS IPC tests, the session tests and the macOS runtime test.
-    separate = {"build.toml", "local-ipc-platforms.toml", "permission-on-demand.toml",
-                "runnable/macos/runtime-executable.toml"}
-    network = {"direct-network.toml", "network-gateway.toml", "permission-inheritance.toml",
-               "profile-inheritance.toml", "platform-targets-windows.toml", "platform-targets-unix.toml"}
-    missing = []
-    for path in EXAMPLES.rglob("*.toml"):
-        name = path.relative_to(EXAMPLES).as_posix()
-        if name in separate or (name.startswith("runnable/") and not name.startswith(f"runnable/{PLATFORM}/")):
-            continue
-        if name == ("platform-targets-unix.toml" if WINDOWS else "platform-targets-windows.toml"):
-            continue
-        suite = "network" if name in network else "offline"
-        if (suite in suites or name == "runnable/windows/network.toml") and name not in EXERCISED:
-            missing.append(name)
-    assert not missing, f"No native example check for {sorted(missing)}"
+def stage(work, name):
+    target = work / Path(name).name
+    shutil.copyfile(EXAMPLES / name, target)
+    return target
 
 
 def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
@@ -45,7 +32,7 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
     for original, value in replacements:
         assert original in source, (name, original)
         source = source.replace(original, value.as_posix())
-    config = root / (name + ".toml")
+    config = workspace / (name + ".toml")
     config.write_text(source, encoding="utf-8")
     store = root / (name + ".json")
     argv = [cli, "--diagnostic-format", "json", "run", "--config", config, "--permission-store", store]
@@ -61,16 +48,21 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
         command = [Path(os.environ["SystemRoot"]) / "System32" / program, *arguments]
     else:
         command = ["/bin/sh", "-c", posix]
+    review = preview(cli, workspace, config, command, profile, backend, denied=denied)
+    env = {**os.environ, "EXAMPLE_TOKEN": "excluded"}
+    if WINDOWS and name == "environment-order":
+        # cmd.exe can leave a hidden current-directory entry in the host block.
+        env["=C:"] = os.environ["SystemRoot"]
     result = subprocess.run([*argv, "--", *command], cwd=workspace, capture_output=True,
                             text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=90,
-                            env={**os.environ, "EXAMPLE_TOKEN": "excluded"})
+                            env=env)
     if denied:
         assert result.returncode != 0 and not result.stdout.strip(), (name, result)
         outcome = json.loads(result.stderr)
     else:
         assert result.returncode == 0 and result.stdout.strip() == expected, (name, result)
         outcome = store
-    EXERCISED.add(name + ".toml")
+    record(RESULTS, name + ".toml", profile, review, outcome if denied else None)
     return outcome
 
 
@@ -90,15 +82,16 @@ def check_child_stdin(cli, root):
                    'if IFS= read -r line; then echo "$line"; else echo eof; fi; echo probe-error >&2']
 
     # A positive control catches a test launcher that already discards stdin.
-    config = root / "stdin.toml"
+    config = work / "stdin.toml"
     args = [cli, "run", "--config", config, "--permission-store", root / "stdin.json"]
     for settings, expected in [("", "host"), ('\n[profiles.smoke.command.stdio]\nstdin = "null"\n', "eof")]:
         config.write_text(source + settings, encoding="utf-8")
+        review = preview(cli, work, config, command)
         result = subprocess.run([*args, "--approve", "--", *command], cwd=work, input="host\n",
                                 capture_output=True, text=True, errors="replace", timeout=90)
         assert result.returncode == 0 and result.stdout.strip() == expected, result
         assert "probe-error" in result.stderr, result
-    EXERCISED.add(f"runnable/{PLATFORM}/smoke.toml")
+        record(RESULTS, f"runnable/{PLATFORM}/smoke.toml", None, review)
     print(f"{PLATFORM}: inherited and null child stdin verified", flush=True)
 
 
@@ -157,15 +150,160 @@ def check_windows_temp(cli, work, backend):
     print(f"Windows {backend} private temp: write, read and cleanup passed", flush=True)
 
 
+def expect_child_denial(invoke, backend, *command):
+    # A failed launch and a denied child read can both exit with status 2.
+    # Keep CLI diagnostics separate from the native program's stderr.
+    with TemporaryDirectory() as directory:
+        report = Path(directory) / "diagnostics.jsonl"
+        result = invoke("--diagnostic-file", report, "--", *command)
+        if report.exists():
+            notice = json.loads(report.read_text(encoding="utf-8"))
+            assert backend == "acl" and notice.get("severity") == "warning", notice
+            assert notice.get("code") == "windows_legacy_acl" and notice.get("message"), notice
+        assert result.returncode in (1, 2) and not result.stdout, result
+        assert result.stderr.strip() and "cageforge-cli:" not in result.stderr, result
+
+
+def check_policy_examples(cli, root):
+    # Same names in the caller and file directories expose accidental cwd use.
+    base = root / "policy space"
+    caller = root / "caller"
+    for directory in [base, caller]:
+        for area in ["app", "app/private", "private", "reports"]:
+            path = directory / area
+            path.mkdir(parents=True)
+            (path / "job.log").write_text(f"error {directory.name} {area}\n", encoding="ascii")
+    target = "error policy space app"
+    system = Path(os.environ["SystemRoot"]) / "System32" if WINDOWS else Path("/usr/bin")
+    reader = system / ("findstr.exe" if WINDOWS else "grep")
+    env = dict(os.environ, DEMO_PRIVATE="dummy", DEMO_OLD="dummy", DEMO_ORDINARY="dummy")
+
+    def launch(name, profile=None):
+        config = stage(base, name)
+        if WINDOWS:
+            config.write_text(config.read_text(encoding="utf-8").replace(
+                r"C:\Windows\System32\findstr.exe", str(reader)), encoding="utf-8")
+        review = preview(cli, caller, config, profile=profile)
+        options = ["--config", config]
+        if profile:
+            options += ["--profile", profile]
+
+        def invoke(*args, action="run"):
+            return subprocess.run(
+                [cli, "--diagnostic-format", "json", action, *options, *args],
+                cwd=caller, env=env, capture_output=True, text=True,
+                errors="replace", stdin=subprocess.DEVNULL, timeout=90,
+            )
+
+        for args in [(), ("--", reader, "error", "job.log")]:
+            result = invoke(*args)
+            assert result.returncode == 0 and result.stdout.strip() == target, result
+        # Require a denial from the actual reader. Each file has a positive
+        # host control and the exact same command just read the application log.
+        private = base / ("app/private" if name == "permission-ceiling-shared.toml" else "private") / "job.log"
+        control = subprocess.run([reader, "error", private], check=True, capture_output=True, timeout=10)
+        assert b"error" in control.stdout
+        expect_child_denial(invoke, review["backend"], reader, "error", private)
+        record(RESULTS, name, profile, review)
+        return invoke, review["backend"]
+
+    agent, _ = launch("permission-ceiling.toml")
+    proposal = agent("--request-read", "reports", action="explain")
+    assert proposal.returncode == 0 and "Deny -> Read" in proposal.stdout, proposal
+    for flag, directory in [("--request-read-write", "reports"), ("--request-read", "private")]:
+        denial = agent("--approve", flag, directory)
+        assert denial.returncode == 2 and not denial.stdout, denial
+        assert json.loads(denial.stderr)["code"] == "approval_ceiling_exceeded", denial
+
+    for profile in [None, "reader", "writer", "review"]:
+        runner, backend = launch("permission-ceiling-shared.toml", profile)
+        name = f"{profile or 'default'}.out"
+        file = base / "app" / name
+        write = ([system / "cmd.exe", "/d", "/c", "echo", "new", ">", name] if WINDOWS
+                 else ["/bin/sh", "-c", f"echo new > {name}"])
+        if profile == "writer":
+            result = runner("--", *write)
+            assert result.returncode == 0 and file.read_text().strip() == "new", result
+        else:
+            expect_child_denial(runner, backend, *write)
+            assert not file.exists(), file
+        assert not (caller / "app" / name).exists()
+
+    launch("ceiling-platforms.toml")
+    launch("command-options.toml")
+    environment, _ = launch("environment-limits.toml")
+    observe = ([system / "cmd.exe", "/d", "/c",
+                "if not defined DEMO_PRIVATE if not defined DEMO_OLD if not defined DEMO_ORDINARY echo %LANG%"]
+               if WINDOWS else ["/bin/sh", "-c",
+                                'test -z "${DEMO_PRIVATE+x}${DEMO_OLD+x}${DEMO_ORDINARY+x}" && echo "$LANG"'])
+    result = environment("--", *observe)
+    assert result.returncode == 0 and result.stdout.strip() == "C", result
+
+
+def stage_macos_runtime(root):
+    runtime = root / "runtime-tool"
+    runtime.mkdir()
+    # Keep the executable mode. macOS can reject attempts to copy system file flags.
+    shutil.copy("/bin/echo", runtime / "echo")
+    return runtime
+
+
+def check_platform_examples(cli, root):
+    work = root / "tools"
+    work.mkdir()
+    run_example(cli, root, work, "permission-on-demand", "echo verified", "echo verified", approve=False)
+    if WINDOWS:
+        run_example(cli, root, work, "local-ipc-platforms", "", "echo verified")
+    else:
+        sock = root / "service.sock"
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(str(sock))
+            listener.listen()
+            # Replace the longer macOS sample first to avoid a partial Linux match.
+            replacements = [("/var/run/tool/service.sock", sock), ("/run/tool/service.sock", sock)]
+            if PLATFORM == "linux":
+                doctor = subprocess.run([cli, "--color", "never", "doctor"],
+                                        capture_output=True, text=True, check=True, timeout=60)
+                missing = "Offline Unix sockets (optional): unavailable" in doctor.stdout
+            else:
+                missing = False
+            outcome = run_example(cli, root, work, "local-ipc-platforms", "echo verified", "",
+                                  replacements=replacements, denied=missing)
+            if missing:
+                assert outcome["code"] == "linux_offline_unix_socket_unavailable", outcome
+    if PLATFORM == "macos":
+        runtime = stage_macos_runtime(root)
+        name = "runnable/macos/runtime-executable.toml"
+        config = stage(work, name)
+        source = config.read_text(encoding="utf-8").replace("/tmp/cageforge-runtime-executable-root", str(runtime))
+        config.write_text(source, encoding="utf-8")
+        review = preview(cli, work, config)
+        result = subprocess.run([cli, "run", "--config", config], cwd=work, check=True,
+                                capture_output=True, stdin=subprocess.DEVNULL, timeout=90)
+        assert result.stdout.strip() == b"cageforge-runtime-root-smoke", result
+        record(RESULTS, name, None, review)
+
+
 def offline(cli, root, work):
     check_child_stdin(cli, root)
+    check_policy_examples(cli, root)
+    check_platform_examples(cli, root)
     if WINDOWS:
         check_windows_temp(cli, work, "acl")
         with local_origin() as origin:
             check_windows_profiles(cli, root, work, origin, offline_only=True)
+    # The introductory profile allows automatic engine selection. Keep the
+    # closed-input example separate, since it explicitly selects ACL on Windows.
     log = work / "job.log"
+    log.write_text(readme_examples.search_sample(), encoding="ascii")
+    search = stage(work, "search.toml")
+    review = preview(cli, work, search)
+    result = readme_examples.invoke(cli, work, ["run", "--config", search.name])
+    assert result.stdout.splitlines() == ["2:ready"], result
+    record(RESULTS, "search.toml", None, review)
     log.write_text("start\nerror: missing input\nstop\n", encoding="ascii")
-    profile = EXAMPLES / "log.toml"
+    profile = stage(work, "log.toml")
+    review = preview(cli, work, profile)
     for action in ("check", "run"):
         result = subprocess.run([cli, action, "--config", profile], cwd=work, capture_output=True,
                                 text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=90)
@@ -173,7 +311,7 @@ def offline(cli, root, work):
         if action == "run":
             assert result.stdout.splitlines() == ["2:error: missing input"], result
 
-    EXERCISED.add("log.toml")
+    record(RESULTS, "log.toml", None, review)
     (work / "input.txt").write_text("verified\n", encoding="ascii")
     check_workspace_access(cli, work, work / "input.txt")
     # The default working directory can be a system directory for a file-only
@@ -238,6 +376,7 @@ def offline(cli, root, work):
                         "echo verified>session.txt && type session.txt")
     assert (work / "session.txt").read_text().strip() == "verified"
     assert not store.exists(), store
+    return readme_examples.offline(cli, root, PLATFORM)
 
 
 class Origin(BaseHTTPRequestHandler):
@@ -270,7 +409,7 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
     source = (EXAMPLES / "runnable/windows/network.toml").read_text(encoding="utf-8")
     address = f"127.0.0.1:{origin.server_port}"
     assert 'pattern = "127.0.0.1:8080"' in source
-    config = root / "network.toml"
+    config = work / "network.toml"
     config.write_text(source.replace("127.0.0.1:8080", address), encoding="utf-8")
     curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe"
 
@@ -279,7 +418,8 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
         selection = ["--profile", profile] if profile else []
         if backend:
             selection += ["--windows-backend", backend]
-        bypass = ["--noproxy", "*"] if profile in (None, "direct") else []
+        bypass = ["--noproxy", "*"] if profile in (None, "offline", "direct") else []
+        review = preview(cli, work, config, [curl, "-q", *bypass, "-sS", url], profile, backend)
         result = subprocess.run(
             [cli, "run", "--config", config, *selection, "--", curl, "-q", *bypass, "-sS",
              "--max-time", "8", "--output", "NUL", "--write-out", "%{http_code}", url],
@@ -292,16 +432,17 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
             assert result.returncode == 0, (profile, result)
         assert result.stdout.strip() == expected, (profile, result)
         assert origin.requests == before + int(expected == "200"), (profile, result)
+        record(RESULTS, "runnable/windows/network.toml", profile, review)
 
     url = f"http://{address}/probe"
     # A missing client or an unreachable server must not pass as an offline denial.
     control = subprocess.run([curl, "-q", "--noproxy", "*", "-fsS", "--max-time", "5", url],
                              check=True, capture_output=True, timeout=10)
     assert control.stdout == b"verified"
-    request(None, url, "000")
-    EXERCISED.add("runnable/windows/network.toml")
-    print("network.toml: default offline denied localhost", flush=True)
     if offline_only:
+        request(None, url, "000")
+        request("offline", url, "000")
+        print("network.toml: default and named offline denied localhost", flush=True)
         return
     request("direct", url, "200")
     print("network.toml: direct reached localhost", flush=True)
@@ -317,7 +458,7 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
         root_input.touch(exist_ok=True)
         for action in ("check", "run"):
             result = subprocess.run(
-                [cli, "--diagnostic-format", "json", action, "--config", EXAMPLES / "private-temp.toml",
+                [cli, "--diagnostic-format", "json", action, "--config", stage(work, "private-temp.toml"),
                  "--windows-backend", "mxc", "--", curl, "-q", "--version"],
                 cwd=work, capture_output=True, text=True, timeout=90,
             )
@@ -357,7 +498,7 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
 def check_mxc_loopback(cli, work, curl, origin, url):
     # Use the same client and live origin for the positive and negative cases.
     for mode in ("direct", "offline"):
-        options = (["--config", EXAMPLES / "direct-network.toml"] if mode == "direct" else ["--windows-os-pipes"])
+        options = (["--config", stage(work, "direct-network.toml")] if mode == "direct" else ["--windows-os-pipes"])
         before = origin.requests
         result = subprocess.run(
             [cli, "run", "--windows-backend", "mxc", *options,
@@ -394,11 +535,43 @@ def check_windows_proxy(cli, work, curl, origin, url, backends):
         print(f"Proxy allow and deny ({backend}): passed", flush=True)
 
 
+def check_network_denials(cli, work):
+    config = stage(work, "network-deny.toml")
+    curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe" if WINDOWS else Path("/usr/bin/curl")
+    source = config.read_text(encoding="utf-8").replace(r"C:\Windows\System32\curl.exe", str(curl))
+    config.write_text(source, encoding="utf-8")
+    review = preview(cli, work, config)
+    base = [cli, "run", "--config", config]
+    result = subprocess.run(base, cwd=work, capture_output=True, check=True, timeout=90)
+    assert result.stdout.startswith(b"curl "), result
+    with local_origin() as allowed, local_origin() as blocked:
+        # Independent live controls for both ports. Keep the deny exception
+        # inside the broad host grant and retain the local-address restriction.
+        args = [curl, "-q", "--max-time", "8", "-sS", "-o", os.devnull, "-w", "%{http_code}"]
+        endpoints = [(allowed, "200"), (blocked, "403")]
+        for server, _ in endpoints:
+            url = f"http://127.0.0.1:{server.server_port}/probe"
+            ok = subprocess.run([*args, "--noproxy", "*", url], capture_output=True, check=True, timeout=12)
+            assert ok.stdout == b"200" and server.requests == 1, ok
+        source = source.replace("**.example.com", "127.0.0.1").replace(
+            "private.example.com:443", f"127.0.0.1:{blocked.server_port}")
+        config.write_text(source, encoding="utf-8")
+        for server, expected in endpoints:
+            url = f"http://127.0.0.1:{server.server_port}/probe"
+            result = subprocess.run([*base, "--", *args, url], cwd=work, capture_output=True,
+                                    check=True, timeout=90, text=True, stdin=subprocess.DEVNULL)
+            assert result.stdout == expected, result
+            assert server.requests == 1 + int(expected == "200"), (url, result)
+    record(RESULTS, "network-deny.toml", None, review)
+
+
 def network(cli, root, work):
+    documentation = []
     if WINDOWS:
         doctor = subprocess.run([cli, "--color", "never", "doctor"], cwd=work,
                                 capture_output=True, text=True, check=True, timeout=90)
         mxc = "Selected backend: Mxc" in doctor.stdout.splitlines()
+    check_network_denials(cli, work)
     with local_origin() as origin:
         url = f"http://127.0.0.1:{origin.server_port}/probe"
         if WINDOWS:
@@ -421,6 +594,7 @@ def network(cli, root, work):
                 raise AssertionError("\n".join(failures))
             check_windows_profiles(cli, root, work, origin, acl_only=not mxc)
             if mxc:
+                documentation = readme_examples.windows(cli, root, origin)
                 check_windows_temp(cli, work, "mxc")
                 check_mxc_loopback(cli, work, curl, origin, url)
             backends = ("auto", "mxc", "acl") if mxc else ("auto", "acl")
@@ -438,20 +612,33 @@ def network(cli, root, work):
             run_example(cli, root, work, "direct-network",
                         f"/usr/bin/curl -q --noproxy '*' -fsS {url}", "")
     (work / "readonly.txt").write_text("verified\n", encoding="ascii")
+    for profile in [None, "gateway-base", "restricted-network"]:
+        run_example(cli, root, work, "network-gateway",
+                    "cat readonly.txt && ! (echo bad >readonly.txt)",
+                    "(echo bad)>readonly.txt || type readonly.txt", profile=profile)
+    # local-tools intentionally grants no workspace access.
+    path = work / "readonly.txt"
     run_example(cli, root, work, "network-gateway",
-                "cat readonly.txt && ! (echo bad >readonly.txt)",
-                "(echo bad)>readonly.txt || type readonly.txt")
+                f'! cat {shlex.quote(str(path))} && echo verified',
+                ["cmd.exe", "/d", "/c", "type", path, "||", "echo", "verified"],
+                profile="local-tools")
     assert (work / "readonly.txt").read_text().strip() == "verified"
     (work / "cache").mkdir()
     (work / "artifacts").mkdir()
     (work / "cache/closed").write_text("closed", encoding="ascii")
     run_example(cli, root, work, "profile-inheritance",
-                'echo "$CI_JOB" >"$TMPDIR/job" && ! (cat cache/closed) && cat "$TMPDIR/job"',
-                r"echo %CI_JOB%>%TMPDIR%\job && (type cache\closed || type %TMPDIR%\job)",
-                expected="cageforge")
-    run_example(cli, root, work, "permission-inheritance",
-                "echo verified >inherited && cat inherited",
-                "echo verified>inherited && type inherited", approve=not WINDOWS)
+                'cat cache/closed && ! (echo bad >cache/closed)',
+                r"(echo bad)>cache\closed || type cache\closed", profile="base", expected="closed")
+    for profile in [None, "ci"]:
+        run_example(cli, root, work, "profile-inheritance",
+                    'echo "$CI_JOB" >"$TMPDIR/job" && ! (cat cache/closed) && cat "$TMPDIR/job"',
+                    r"echo %CI_JOB%>%TMPDIR%\job && (type cache\closed || type %TMPDIR%\job)",
+                    expected="cageforge", profile=profile)
+    for profile in [None, "approval-base", "tool"]:
+        run_example(cli, root, work, "permission-inheritance",
+                    "echo verified >inherited && cat inherited",
+                    "echo verified>inherited && type inherited", profile=profile,
+                    approve=not WINDOWS or profile == "approval-base")
     assert (work / "inherited").read_text().strip() == "verified"
     # The all-fields references use host paths and a sample command. Provide
     # the sites in a disposable directory while keeping their policy fields.
@@ -468,7 +655,7 @@ def network(cli, root, work):
         # Exercise the previous IPC failure independently on ACL.
         if mxc:
             glob = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
-                               replacements=paths, backend="auto")
+                               replacements=paths, backend="mxc")
             assert glob["code"] == "windows_mxc_glob_unsupported", glob
         report = run_example(cli, root, work, target, "", "echo unexpected", denied=True,
                              replacements=paths, backend="acl")
@@ -486,6 +673,7 @@ def network(cli, root, work):
                         "echo ok >artifact && ! (echo bad >secrets/blocked) && echo verified", "",
                         replacements=[("/work/project", dependency), ("/var/tmp/cageforge-example", root / "site"),
                                       ("/var/run/cageforge-example.sock", sock)])
+    return documentation
 
 
 if __name__ == "__main__":
@@ -494,7 +682,9 @@ if __name__ == "__main__":
         root = Path(directory).resolve()
         work = root / "workspace"
         work.mkdir()
+        if not sys.argv[2:]:
+            raise SystemExit("Specify offline or network")
         for suite in sys.argv[2:]:
-            {"offline": offline, "network": network}[suite](cli, root, work)
-            print(f"{PLATFORM}: {suite} configuration examples passed", flush=True)
-        check_coverage(sys.argv[2:])
+            RESULTS.clear()
+            documentation = {"offline": offline, "network": network}[suite](cli, root, work)
+            save(cli, suite, RESULTS, documentation)

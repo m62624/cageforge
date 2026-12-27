@@ -1,5 +1,11 @@
 # Specification 0027: Native Helper Distribution
 
+Cageforge uses native programs called helpers to start or manage sandboxed processes.
+Check the [directory for your OS](#locations) before you prepare or remove files.
+For Rust applications, see [how to supply helpers](#supplying-helpers-from-rust).
+On Windows, the [protected installation](0016-windows-backend-implementation.md#windows-setup-selection)
+has a separate lifetime from the helper cache.
+
 ## Managing helpers
 
 If you installed the CLI, start with `cageforge-cli helpers`. A missing cache

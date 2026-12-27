@@ -11,6 +11,13 @@ use cageforge_backend_api::{
 
 use crate::{Backend, NativeResourceError, NativeSandboxError};
 
+#[cfg(target_os = "linux")]
+use cageforge_linux::LinuxBackendError as NativeError;
+#[cfg(target_os = "macos")]
+use cageforge_macos::MacosBackendError as NativeError;
+#[cfg(target_os = "windows")]
+use cageforge_windows::WindowsBackendError as NativeError;
+
 /// Configuration of the backend selected for the compilation target.
 #[cfg(target_os = "linux")]
 pub use cageforge_linux::LinuxBackendConfig as NativeSandboxConfig;
@@ -78,6 +85,24 @@ impl PackagedNativeResource {
             Self::MacosHelper | Self::MacosJvmLibrary => "macos",
             Self::WindowsSetup | Self::WindowsRunner | Self::WindowsJvmLibrary => "windows",
         }
+    }
+}
+
+// Only a direct native command timeout proves that cleanup succeeded.
+// A transport timeout or a failure with related cleanup errors does not.
+pub(crate) fn confirmed_timeout(error: &SandboxExecutionError) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        matches!(
+            error,
+            SandboxExecutionError::TryWait { source } | SandboxExecutionError::Wait { source }
+                if matches!(source.downcast_ref::<NativeError>(), Some(NativeError::ProcessTimedOut))
+        )
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = error;
+        false
     }
 }
 

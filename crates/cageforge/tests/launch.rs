@@ -2,8 +2,12 @@
 
 //! Portable checks for policy and command selection before native preparation.
 
+#[path = "launch/approval_contract.rs"]
+mod approval_contract;
 #[path = "launch/approvals.rs"]
 mod approvals;
+#[path = "launch/runtime.rs"]
+mod runtime;
 #[cfg(all(
     feature = "config",
     any(
@@ -45,7 +49,7 @@ fn one_shot_and_reused_policies_bind_paths_and_literal_arguments() {
         .current_dir(&root)
         .paths([&root, &shared], Access::Read)
         .path(root.join("dist"), Access::ReadWrite)
-        .net("example.org")
+        .net("example.org", cageforge::DomainAccess::Allow)
         .offline()
         .env("MODE", "a=b")
         .build()
@@ -86,13 +90,22 @@ fn one_shot_and_reused_policies_bind_paths_and_literal_arguments() {
         runtime.command("tool").path(".", Access::ReadWrite).plan(),
         Err(RunError::LockedProfile)
     ));
-    assert!(matches!(
-        runtime.command("tool").env("APP", "1").plan(),
-        Err(RunError::LockedProfile)
-    ));
+    let command = runtime.command("tool").env("APP", "1").plan().unwrap();
+    assert_eq!(command.command().environment().overrides().len(), 2);
+    assert_eq!(
+        runtime
+            .command("tool")
+            .plan()
+            .unwrap()
+            .command()
+            .environment()
+            .overrides()
+            .len(),
+        1
+    );
     let plan = Cageforge::command("curl")
         .arg("https://example.org")
-        .net("example.org")
+        .net("example.org", cageforge::DomainAccess::Allow)
         .plan()
         .unwrap();
     let net = plan.policy().network();
@@ -164,7 +177,7 @@ fn invalid_inputs_fail_during_planning() {
     );
     assert!(
         Cageforge::command("a")
-            .net("https://host/path")
+            .net("https://host/path", cageforge::DomainAccess::Allow)
             .plan()
             .is_err()
     );
@@ -256,7 +269,10 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
     std::fs::write(path, "invalid").unwrap();
     let runtime = file.profile("tool").unwrap();
     assert!(matches!(
-        runtime.command("tool").net("example.org").plan(),
+        runtime
+            .command("tool")
+            .net("example.org", cageforge::DomainAccess::Allow)
+            .plan(),
         Err(RunError::LockedProfile)
     ));
     assert!(matches!(
@@ -288,7 +304,7 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
         .unwrap();
     assert_eq!(
         approved.context().workspace_roots(),
-        &[std::env::current_dir().unwrap()]
+        &[temp.path().to_owned()]
     );
 }
 
@@ -1053,7 +1069,7 @@ fn runtime_only_profile_preserves_explicit_command_directories() {
     let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
     let plan = sandbox.plan(Vec::new()).unwrap();
     assert_eq!(plan.context().current_directory(), Some(root.path()));
-    assert_eq!(plan.command().working_directory(), Some(Path::new(".")));
+    assert_eq!(plan.command().working_directory(), Some(root.path()));
     assert_eq!(access(&plan, root.path()), FilesystemDecision::Deny);
 }
 

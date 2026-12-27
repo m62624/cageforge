@@ -8,24 +8,47 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::windows::process::ExitStatusExt;
 use std::process::ExitStatus;
+use std::sync::{Arc, Mutex, TryLockError, mpsc};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use super::{Error, text};
 
 pub(crate) struct Child {
-    process: v1::MxcProcess,
+    id: u32,
+    process: Arc<Mutex<Process>>,
+    finisher: Option<Finisher>,
+    drains: Vec<Discard>,
     pub(crate) stdin: Option<Box<dyn Write + Send>>,
     pub(crate) stdout: Option<Box<dyn Read + Send>>,
     pub(crate) stderr: Option<Box<dyn Read + Send>>,
-    status: Option<v1::WaitResult>,
     proxy: Option<super::proxy::Active>,
+}
+
+struct Process {
+    inner: v1::MxcProcess,
+    status: Option<v1::WaitResult>,
+    finish_error: Option<Arc<Error>>,
+}
+
+struct Finisher {
+    exited: mpsc::SyncSender<()>,
+    worker: JoinHandle<()>,
+}
+
+struct Discard {
+    closer: v1::StreamCloser,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl Child {
     pub(super) fn new(
         mut process: v1::MxcProcess,
         stdio: StdioSpec,
+        timeout_ms: Option<u32>,
         proxy: Option<super::proxy::Active>,
     ) -> Result<Self, Error> {
+        let deadline = timeout_ms.map(|ms| Instant::now() + Duration::from_millis(ms.into()));
         if !process.warnings().is_empty() {
             let _ = process.kill();
             return Err(failure(std::io::Error::other(
@@ -41,16 +64,19 @@ impl Child {
         let stdin = process
             .take_stdin()
             .filter(|_| stdio.stdin() == StdioMode::Pipe);
-        let stdout = if stdio.stdout() == StdioMode::Pipe {
-            process.take_stdout()
-        } else {
-            None
-        };
-        let stderr = if stdio.stderr() == StdioMode::Pipe {
-            process.take_stderr()
-        } else {
-            None
-        };
+        let mut drains = Vec::new();
+        let stdout = output_stream(
+            process.take_stdout(),
+            stdio.stdout(),
+            process.stdout_closer(),
+            &mut drains,
+        )?;
+        let stderr = output_stream(
+            process.take_stderr(),
+            stdio.stderr(),
+            process.stderr_closer(),
+            &mut drains,
+        )?;
         if (stdio.stdin() == StdioMode::Pipe && stdin.is_none())
             || (stdio.stdout() == StdioMode::Pipe && stdout.is_none())
             || (stdio.stderr() == StdioMode::Pipe && stderr.is_none())
@@ -60,61 +86,208 @@ impl Child {
                 "MXC did not supply the requested streams.",
             )));
         }
+        let id = process.id();
+        let process = Arc::new(Mutex::new(Process {
+            inner: process,
+            status: None,
+            finish_error: None,
+        }));
+        let finisher = Finisher::start(deadline, Arc::clone(&process))?;
         Ok(Self {
+            id,
             process,
+            finisher: Some(finisher),
+            drains,
             stdin,
             stdout,
             stderr,
-            status: None,
             proxy,
         })
     }
 
     pub(crate) fn id(&self) -> u32 {
-        self.process.id()
+        self.id
     }
 
     pub(crate) fn kill(&mut self) -> Result<(), Error> {
-        if self.status.is_none() {
-            self.process.kill().map_err(failure)?;
+        {
+            let mut process = self
+                .process
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if process.status.is_none() {
+                process.inner.kill().map_err(failure)?;
+                process.status = Some(process.inner.wait().map_err(failure)?);
+            }
         }
-        Ok(())
+        self.join_workers()
     }
 
     pub(crate) fn wait(&mut self) -> Result<ExitStatus, Error> {
         drop(self.stdin.take());
-        if self.status.is_none() {
-            self.status = Some(self.process.wait().map_err(failure)?);
+        // Never hold the watchdog's lock across a blocking wait on a live child.
+        loop {
+            if let Some(status) = self.try_wait()? {
+                return Ok(status);
+            }
+            thread::sleep(Duration::from_millis(5));
         }
-        self.result()?
-            .ok_or_else(|| failure(std::io::Error::other("MXC returned no exit status.")))
     }
 
     pub(crate) fn try_wait(&mut self) -> Result<Option<ExitStatus>, Error> {
-        if self.status.is_none() {
-            self.status = self.process.try_wait_detailed().map_err(failure)?;
+        let status = {
+            let mut process = match self.process.try_lock() {
+                Ok(process) => process,
+                Err(TryLockError::WouldBlock) => return Ok(None),
+                Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            };
+            if let Some(error) = &process.finish_error {
+                return Err(failure(Arc::clone(error)));
+            }
+            // SDK polling reports only the root. Signal the worker to reap
+            // descendants without blocking a caller that polls the session.
+            if process.status.is_none() {
+                let finisher = self.finisher.as_ref().ok_or_else(worker_failure)?;
+                if finisher.worker.is_finished() {
+                    return Err(worker_failure());
+                }
+                if process
+                    .inner
+                    .try_wait_detailed()
+                    .map_err(failure)?
+                    .is_some()
+                {
+                    let _ = finisher.exited.try_send(());
+                }
+            }
+            process.status
+        };
+        if status.is_some() {
+            self.join_workers()?;
         }
-        self.result()
-    }
-
-    fn result(&self) -> Result<Option<ExitStatus>, Error> {
         if let Some(active) = &self.proxy {
             active.route.check_health()?;
         }
-        match &self.status {
+        match status {
             None => Ok(None),
-            Some(v1::WaitResult::Exited(code)) => Ok(Some(ExitStatus::from_raw(*code as u32))),
+            Some(v1::WaitResult::Exited(code)) => Ok(Some(ExitStatus::from_raw(code as u32))),
             Some(_) => Err(Error::ProcessTimedOut),
         }
+    }
+
+    fn join_workers(&mut self) -> Result<(), Error> {
+        if let Some(finisher) = self.finisher.take() {
+            drop(finisher.exited);
+            finisher.worker.join().map_err(|_| worker_failure())?;
+        }
+        self.drains.clear();
+        Ok(())
     }
 }
 
 impl Drop for Child {
     fn drop(&mut self) {
-        if self.status.is_none() {
-            let _ = self.process.kill();
+        let _ = self.kill();
+        let _ = self.join_workers();
+    }
+}
+
+impl Process {
+    fn finish(&mut self, expired: bool) -> Result<(), Error> {
+        if self.status.is_some() {
+            return Ok(());
+        }
+        // An unpolled command can have exited before the deadline. Preserve
+        // its status. Only publish timeout after SDK tree cleanup succeeds.
+        let running = expired && self.inner.try_wait_detailed().map_err(failure)?.is_none();
+        if running {
+            self.inner.kill().map_err(failure)?;
+        }
+        let status = self.inner.wait().map_err(failure)?;
+        self.status = Some(if running {
+            v1::WaitResult::TimedOut
+        } else {
+            status
+        });
+        Ok(())
+    }
+}
+
+impl Finisher {
+    fn start(deadline: Option<Instant>, process: Arc<Mutex<Process>>) -> Result<Self, Error> {
+        // The SDK counts time inside wait(). Sessions use try_wait(), and
+        // a caller may hold a pipe without polling the command at all.
+        let (exited, receiver) = mpsc::sync_channel(1);
+        let worker = thread::Builder::new()
+            .name("cageforge-mxc-finish".into())
+            .spawn(move || {
+                let expired = match deadline {
+                    Some(at) => {
+                        match receiver.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                            Ok(()) => false,
+                            Err(mpsc::RecvTimeoutError::Timeout) => true,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                    None if receiver.recv().is_ok() => false,
+                    None => return,
+                };
+                let mut process = process
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Err(error) = process.finish(expired) {
+                    // Failed teardown is not a timeout. Preserve the failure
+                    // on every poll and let explicit cleanup retry termination.
+                    let _ = process.inner.kill();
+                    process.finish_error = Some(Arc::new(error));
+                }
+            })
+            .map_err(failure)?;
+        Ok(Self { exited, worker })
+    }
+}
+
+impl Drop for Discard {
+    fn drop(&mut self) {
+        self.closer.close();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
     }
+}
+
+fn worker_failure() -> Error {
+    failure(std::io::Error::other(
+        "MXC process worker stopped unexpectedly.",
+    ))
+}
+
+// MXC provides pipes for null output. Drain them while the process runs
+// because a polling caller never starts the SDK's blocking wait drains.
+fn output_stream(
+    stream: Option<Box<dyn Read + Send>>,
+    mode: StdioMode,
+    closer: Option<v1::StreamCloser>,
+    drains: &mut Vec<Discard>,
+) -> Result<Option<Box<dyn Read + Send>>, Error> {
+    if mode == StdioMode::Pipe {
+        return Ok(stream);
+    }
+    if let Some(mut stream) = stream {
+        let closer = closer
+            .ok_or_else(|| failure(std::io::Error::other("MXC did not supply a stream closer.")))?;
+        let worker = thread::Builder::new()
+            .name("cageforge-mxc-discard".into())
+            .spawn(move || {
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+            })
+            .map_err(failure)?;
+        drains.push(Discard {
+            closer,
+            worker: Some(worker),
+        });
+    }
+    Ok(None)
 }
 
 pub(super) fn failure(error: impl std::error::Error + Send + Sync + 'static) -> Error {
