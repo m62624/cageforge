@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -38,6 +39,32 @@ class EvidenceChecks(unittest.TestCase):
                   "results": rows, "suite": group}
         evidence.validate(report, binary, group)
         return report
+
+    def test_child_denial_is_distinct_from_cli_warnings_and_errors(self):
+        denied = runpy.run_path(str(Path(__file__).with_name("config-examples.py")))["expect_child_denial"]
+        warning = {"code": "windows_legacy_acl", "severity": "warning", "message": "ACL notice"}
+        failure = {"code": "windows_filesystem_planning", "severity": "error"}
+
+        def run(*reports, backend="acl", status=1, stdout="", stderr="Cannot open file"):
+            def invoke(flag, path, separator, command):
+                self.assertEqual((flag, separator, command), ("--diagnostic-file", "--", "reader"))
+                if reports:
+                    path.write_text("\n".join(map(json.dumps, reports)), encoding="utf-8")
+                return CompletedProcess([command], status, stdout, stderr)
+
+            denied(invoke, backend, "reader")
+
+        run(warning)
+        run(backend="mxc", status=2)
+        for reports, options in [
+            ([failure], {}), ([warning, failure], {}), ([warning], {"backend": "mxc"}),
+            ([dict(warning, code="other")], {}), ([dict(warning, severity="error")], {}),
+            ([], {"status": 0}), ([], {"stdout": "private"}), ([], {"stderr": ""}),
+            ([], {"stderr": "cageforge-cli: warning: could not write diagnostic file"}),
+        ]:
+            with self.subTest(reports=reports, options=options):
+                with self.assertRaises((AssertionError, json.JSONDecodeError)):
+                    run(*reports, **options)
 
     def test_missing_profile_even_if_another_profile_ran_twice(self):
         report = self.report()

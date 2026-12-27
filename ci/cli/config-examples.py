@@ -150,6 +150,20 @@ def check_windows_temp(cli, work, backend):
     print(f"Windows {backend} private temp: write, read and cleanup passed", flush=True)
 
 
+def expect_child_denial(invoke, backend, *command):
+    # A failed launch and a denied child read can both exit with status 2.
+    # Keep CLI diagnostics separate from the native program's stderr.
+    with TemporaryDirectory() as directory:
+        report = Path(directory) / "diagnostics.jsonl"
+        result = invoke("--diagnostic-file", report, "--", *command)
+        if report.exists():
+            notice = json.loads(report.read_text(encoding="utf-8"))
+            assert backend == "acl" and notice.get("severity") == "warning", notice
+            assert notice.get("code") == "windows_legacy_acl" and notice.get("message"), notice
+        assert result.returncode in (1, 2) and not result.stdout, result
+        assert result.stderr.strip() and "cageforge-cli:" not in result.stderr, result
+
+
 def check_policy_examples(cli, root):
     # Same names in the caller and file directories expose accidental cwd use.
     base = root / "policy space"
@@ -189,12 +203,11 @@ def check_policy_examples(cli, root):
         private = base / ("app/private" if name == "permission-ceiling-shared.toml" else "private") / "job.log"
         control = subprocess.run([reader, "error", private], check=True, capture_output=True, timeout=10)
         assert b"error" in control.stdout
-        denied = invoke("--", reader, "error", private)
-        assert denied.returncode in (1, 2) and not denied.stdout and not denied.stderr.startswith("{"), denied
+        expect_child_denial(invoke, review["backend"], reader, "error", private)
         record(RESULTS, name, profile, review)
-        return invoke
+        return invoke, review["backend"]
 
-    agent = launch("permission-ceiling.toml")
+    agent, _ = launch("permission-ceiling.toml")
     proposal = agent("--request-read", "reports", action="explain")
     assert proposal.returncode == 0 and "Deny -> Read" in proposal.stdout, proposal
     for flag, directory in [("--request-read-write", "reports"), ("--request-read", "private")]:
@@ -203,22 +216,22 @@ def check_policy_examples(cli, root):
         assert json.loads(denial.stderr)["code"] == "approval_ceiling_exceeded", denial
 
     for profile in [None, "reader", "writer", "review"]:
-        runner = launch("permission-ceiling-shared.toml", profile)
+        runner, backend = launch("permission-ceiling-shared.toml", profile)
         name = f"{profile or 'default'}.out"
         file = base / "app" / name
         write = ([system / "cmd.exe", "/d", "/c", "echo", "new", ">", name] if WINDOWS
                  else ["/bin/sh", "-c", f"echo new > {name}"])
-        result = runner("--", *write)
         if profile == "writer":
+            result = runner("--", *write)
             assert result.returncode == 0 and file.read_text().strip() == "new", result
         else:
-            assert result.returncode != 0 and not file.exists(), result
-            assert not result.stderr.startswith("{"), result
+            expect_child_denial(runner, backend, *write)
+            assert not file.exists(), file
         assert not (caller / "app" / name).exists()
 
     launch("ceiling-platforms.toml")
     launch("command-options.toml")
-    environment = launch("environment-limits.toml")
+    environment, _ = launch("environment-limits.toml")
     observe = ([system / "cmd.exe", "/d", "/c",
                 "if not defined DEMO_PRIVATE if not defined DEMO_OLD if not defined DEMO_ORDINARY echo %LANG%"]
                if WINDOWS else ["/bin/sh", "-c",
