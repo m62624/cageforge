@@ -142,11 +142,12 @@ impl ProfileBuilder {
             plan.denied_paths(),
             plan.read_roots().len() + plan.write_roots().len() + plan.executable_roots().len(),
         );
-        let write_denied = Exclusions::new(plan.write_denied_paths(), plan.write_roots().len());
+        let write_exclusions = write_exclusions(plan);
+        let write_denied = Exclusions::new(&write_exclusions, plan.write_roots().len());
         for (index, path) in plan.denied_paths().iter().enumerate() {
             self.add_definition(format!("DENIED_PATH_{index}"), path.clone())?;
         }
-        for (index, path) in plan.write_denied_paths().iter().enumerate() {
+        for (index, path) in write_exclusions.iter().enumerate() {
             self.add_definition(format!("WRITE_DENIED_PATH_{index}"), path.clone())?;
         }
         if plan.unrestricted() {
@@ -183,7 +184,7 @@ impl ProfileBuilder {
         self.add_executable_roots(plan.executable_roots(), &denied, &expressions)?;
         self.add_denied_glob_rules(&expressions);
         self.add_writable_root_anchor_denies(plan.write_roots());
-        self.add_protected_ancestor_denies(plan)?;
+        self.add_protected_ancestor_denies(plan, &write_exclusions)?;
         for (index, _path) in plan.denied_paths().iter().enumerate() {
             let name = format!("DENIED_PATH_{index}");
             self.deny(&format!("file-read* (subpath (param \"{name}\"))"));
@@ -281,9 +282,10 @@ impl ProfileBuilder {
     fn add_protected_ancestor_denies(
         &mut self,
         plan: &MacosFilesystemPlan,
+        write_exclusions: &[PathBuf],
     ) -> Result<(), SeatbeltProfileError> {
         let mut ancestors = BTreeSet::new();
-        let protected_paths = plan.denied_paths().iter().chain(plan.write_denied_paths());
+        let protected_paths = plan.denied_paths().iter().chain(write_exclusions);
         for protected in protected_paths {
             let Some(parent) = protected.parent() else {
                 continue;
@@ -466,6 +468,29 @@ impl SeatbeltDefinition {
     pub(crate) fn value(&self) -> &Path {
         &self.value
     }
+}
+
+// Explicit carve-outs also receive a final deny. An ordinary read rule
+// only excludes its subtree from broader write grants, so a more specific
+// writable descendant can still use its own grant.
+fn write_exclusions(plan: &MacosFilesystemPlan) -> Vec<PathBuf> {
+    let mut paths = plan.write_denied_paths().to_vec();
+    if plan.write_roots().is_empty() {
+        return paths;
+    }
+    let writable: BTreeSet<_> = plan
+        .write_roots()
+        .iter()
+        .map(|p| NativePathKey::new(p))
+        .collect();
+    for path in plan.read_roots() {
+        let key = NativePathKey::new(path);
+        if !writable.contains(&key) && key.ancestor_lookup(|parent| writable.get(parent)).is_some()
+        {
+            paths.push(path.clone());
+        }
+    }
+    paths
 }
 
 impl<'a> Exclusions<'a> {

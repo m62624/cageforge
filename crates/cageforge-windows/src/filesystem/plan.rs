@@ -45,6 +45,7 @@ struct FilesystemPlanCollector<'scope, 'request, B: SandboxBackend> {
     pending: BTreeMap<NativePathKey, PendingFilesystemTarget>,
     missing: BTreeMap<(MissingFilesystemTargetKind, NativePathKey), MissingFilesystemTarget>,
     protected_relative_paths: BTreeMap<NativePathKey, PathBuf>,
+    read_only_paths: Vec<PathBuf>,
     readable_platform_base: bool,
 }
 
@@ -79,6 +80,8 @@ type ScopeDecisions = BTreeMap<OsString, FilesystemDecision>;
 #[derive(Debug, Clone, Copy, Default)]
 struct TargetOrigins {
     scope: bool,
+    // Every spelling was a positive scope with no grant in the intersection.
+    unmatched_grant: bool,
     platform_default: bool,
     read_only: bool,
     glob: bool,
@@ -309,6 +312,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             pending: BTreeMap::new(),
             missing: BTreeMap::new(),
             protected_relative_paths: BTreeMap::new(),
+            read_only_paths: Vec::new(),
             readable_platform_base: false,
         }
     }
@@ -352,13 +356,17 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                         {
                             self.readable_platform_base = true;
                         }
-                        let exists = opened.is_some()
+                        // A later explicit denial must still participate in the
+                        // merge even when the container already pinned this path.
+                        let exists = (opened.is_some() && decision != FilesystemDecision::Deny)
                             || self.collect_scope(
                                 &path,
                                 rule.missing_path_behavior(),
                                 decision,
                                 TargetOrigins {
                                     scope: true,
+                                    unmatched_grant: decision == FilesystemDecision::Deny
+                                        && rule.access().can_read(),
                                     platform_default: !self.container
                                         && is_windows_platform_default_read_root(selector, &path),
                                     ..TargetOrigins::default()
@@ -367,7 +375,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                         if self.container && exists && opened.is_none() {
                             self.opened.insert(key.to_owned(), decision);
                         }
-                        if exists && decision == FilesystemDecision::Write {
+                        if exists {
                             self.collect_read_only_subpaths(&path, rule.read_only_subpaths())?;
                         }
                     }
@@ -422,26 +430,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                         root: write_root.to_path_buf(),
                     });
                 }
-                match fs::symlink_metadata(&path) {
-                    Ok(_) => self.insert_existing(
-                        &path,
-                        TargetOrigins {
-                            read_only: true,
-                            ..TargetOrigins::default()
-                        },
-                    )?,
-                    Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                        self.insert_missing(
-                            &path,
-                            MissingFilesystemTargetKind::ReadOnly,
-                            Some(write_root),
-                            None,
-                        )?;
-                    }
-                    Err(source) => {
-                        return Err(FilesystemPlanError::Metadata { path, source });
-                    }
-                }
+                self.read_only_paths.push(path);
             }
         }
         Ok(())
@@ -512,7 +501,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
             ValidatedPath::open_for_container(path)?
         } else if origins.platform_default {
             ValidatedPath::open_file_for_readback(path)?
-        } else if decision == FilesystemDecision::Read {
+        } else if decision == FilesystemDecision::Read || origins.unmatched_grant {
             // A ceiling can name a runtime root by its absolute path. Merge
             // the pinned scopes before requesting WRITE_DAC in classify_pending.
             ValidatedPath::open_for_acl_inspection(path)?
@@ -523,6 +512,7 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         if let Some(existing) = self.pending.get_mut(&key) {
             existing.decision = combine_local_decisions(existing.decision, decision)?;
             existing.origins.merge(origins);
+            existing.origins.unmatched_grant &= paths_equal(&existing.policy_path, policy_path);
         } else {
             self.pending.insert(
                 key,
@@ -570,7 +560,9 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
         let write_roots = self
             .pending
             .values()
-            .filter(|target| target.decision == FilesystemDecision::Write)
+            .filter(|target| {
+                target.decision == FilesystemDecision::Write && target.path.is_directory()
+            })
             .map(|target| {
                 (
                     target.path.final_path().to_path_buf(),
@@ -578,6 +570,37 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
                 )
             })
             .collect::<Vec<_>>();
+
+        // A layer can grant a broad tree with an exception while the other
+        // grants only a writable child. Bind exceptions to the effective
+        // writable directory, regardless of which layer declared them.
+        for path in std::mem::take(&mut self.read_only_paths) {
+            let Some((_, write_root)) = write_roots
+                .iter()
+                .filter(|(_, root)| is_within(&path, root))
+                .max_by_key(|(_, root)| root.components().count())
+            else {
+                continue;
+            };
+            match fs::symlink_metadata(&path) {
+                Ok(_) => self.insert_existing(
+                    &path,
+                    TargetOrigins {
+                        read_only: true,
+                        ..TargetOrigins::default()
+                    },
+                )?,
+                Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+                    self.insert_missing(
+                        &path,
+                        MissingFilesystemTargetKind::ReadOnly,
+                        Some(write_root),
+                        None,
+                    )?;
+                }
+                Err(source) => return Err(FilesystemPlanError::Metadata { path, source }),
+            }
+        }
 
         for (root, policy_root) in &write_roots {
             let protected_paths = self
@@ -655,11 +678,31 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemPlanCollector<'scope, 'reque
 
     fn classify_pending(&mut self) -> Result<Vec<FilesystemPlanTarget>, FilesystemPlanError> {
         self.validate_pending()?;
+        // A ceiling can name a whole tree when the request grants one file.
+        // An inherited deny on that tree would override the file grant. Omit
+        // only unmatched positive scopes outside any native grant. Keep
+        // explicit, glob, protected and alias restrictions after merging.
+        let mut unmatched = Vec::new();
         let mut write_roots = Vec::new();
-        for pending in self.pending.values() {
+        for (key, pending) in &self.pending {
+            if pending.origins.unmatched_grant
+                && key
+                    .clone()
+                    .ancestor_lookup(|ancestor| {
+                        self.pending
+                            .get(ancestor)
+                            .filter(|target| target.decision != FilesystemDecision::Deny)
+                    })
+                    .is_none()
+            {
+                unmatched.push(key.clone());
+            }
             if pending.decision == FilesystemDecision::Write {
                 write_roots.push(pending.path.final_path().to_path_buf());
             }
+        }
+        for key in unmatched {
+            self.pending.remove(&key);
         }
         let mut targets = Vec::with_capacity(self.pending.len());
         for pending in std::mem::take(&mut self.pending).into_values() {
@@ -755,6 +798,7 @@ impl MissingFilesystemTarget {
 impl TargetOrigins {
     fn merge(&mut self, other: Self) {
         self.scope |= other.scope;
+        self.unmatched_grant &= other.unmatched_grant;
         self.platform_default |= other.platform_default;
         self.read_only |= other.read_only;
         self.glob |= other.glob;
@@ -1158,6 +1202,50 @@ mod tests {
     }
 
     #[test]
+    fn intersecting_file_and_directory_grants_do_not_create_inherited_denies() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("runtime");
+        let work = temp.path().join("work");
+        let parent = temp.path().join("shared");
+        for dir in [&runtime, &work, &parent] {
+            std::fs::create_dir(dir).unwrap();
+        }
+        let file = parent.join("file");
+        std::fs::write(&file, b"data").unwrap();
+        let policy = |path, access| {
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(absolute(&work), Access::Read),
+                FilesystemRule::new(absolute(path), access),
+            ])
+        };
+        let modes = [Access::Deny, Access::Read, Access::ReadWrite];
+        for outer in modes {
+            for inner in modes {
+                let folder = policy(&parent, outer);
+                let leaf = policy(&file, inner);
+                let expected = match outer.most_restrictive(inner) {
+                    Access::ReadWrite => Some(FilesystemPlanAccess::WriteRoot),
+                    Access::Read => Some(FilesystemPlanAccess::ReadRoot),
+                    Access::Deny if inner == Access::Deny => Some(FilesystemPlanAccess::Deny),
+                    Access::Deny => None,
+                };
+                for (request, limit) in [(&folder, &leaf), (&leaf, &folder)] {
+                    for cache in [None, Some(&ContainerScopes::default())] {
+                        let plan = lower(&work, &runtime, request.clone(), limit.clone(), cache);
+                        assert_eq!(
+                            target_access(&plan, &parent),
+                            (outer == Access::Deny).then_some(FilesystemPlanAccess::Deny)
+                        );
+                        assert_eq!(target_access(&plan, &file), expected);
+                        assert!(plan.missing_targets().is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn filesystem_plan_consumes_ceiling_deny_layer() {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let minimal = temporary.path().join("minimal");
@@ -1329,6 +1417,51 @@ mod tests {
             target_access(&plan, workspace.path()),
             Some(FilesystemPlanAccess::ReadRoot)
         );
+    }
+
+    #[test]
+    fn narrower_write_grant_preserves_exceptions_from_either_layer() {
+        let temporary = tempfile::tempdir().unwrap();
+        let minimal = temporary.path().join("minimal");
+        let parent = temporary.path().join("parent");
+        let child = parent.join("work");
+        let locked = child.join("locked");
+        let unrelated = parent.join("other");
+        std::fs::create_dir(&minimal).unwrap();
+        std::fs::create_dir_all(&locked).unwrap();
+        let runtime = FilesystemRule::new(PathSelector::runtime(), Access::Read);
+        let broad = FilesystemPolicy::restricted([
+            runtime.clone(),
+            FilesystemRule::new(absolute(&parent), Access::ReadWrite)
+                .with_read_only_subpath(absolute(&locked))
+                .unwrap()
+                .with_read_only_subpath(absolute(&unrelated))
+                .unwrap(),
+        ]);
+        let narrow = FilesystemPolicy::restricted([
+            runtime,
+            FilesystemRule::new(absolute(&child), Access::ReadWrite),
+        ]);
+        for (request, owner) in [(&broad, &narrow), (&narrow, &broad)] {
+            for cache in [None, Some(&ContainerScopes::default())] {
+                let plan = lower(&child, &minimal, request.clone(), owner.clone(), cache);
+                assert_eq!(target_access(&plan, &parent), None);
+                assert_eq!(
+                    target_access(&plan, &child),
+                    Some(FilesystemPlanAccess::WriteRoot)
+                );
+                assert_eq!(
+                    target_access(&plan, &locked),
+                    Some(FilesystemPlanAccess::ReadOnly)
+                );
+                assert!(
+                    !plan
+                        .missing
+                        .iter()
+                        .any(|target| paths_equal(&target.path, &unrelated))
+                );
+            }
+        }
     }
 
     #[test]

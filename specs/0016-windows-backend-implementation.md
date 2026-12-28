@@ -659,7 +659,17 @@ Use the existing system DACL for the verified default `System32` read root.
 If a ceiling names the same root, merge both declarations without requesting
 DACL write access. An explicit directory or volume root alone remains an
 ordinary target. A file grant covers only that file. Keep exact file ACEs
-separate from inheritable directory ACEs.
+separate from inheritable directory ACEs. A file has no protected child
+directories to create.
+
+As in the frozen `deny_read_resolver.rs`, distinguish explicit denies from
+the absence of a grant. A directory allowed by only one layer requires
+no inheritable deny when no grant covers it. Validate it and merge native
+aliases before omitting it. Retain explicit denies, glob matches, protected
+paths and restrictions inside granted trees. A narrower approved file must
+remain usable without granting its siblings or modifying the parent DACL.
+Keep read-only exceptions from either layer inside each effective writable
+directory, even when the layer declaring them names a broader root.
 
 Neither a file grant nor the `USERPROFILE` environment variable authorizes
 listing the parent directory. An explicit directory read permits

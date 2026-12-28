@@ -13,10 +13,12 @@ use std::time::{Duration, Instant};
 use cageforge_backend_api::{
     Backend, BackendRequest, PreparedExecution, SandboxChild, SandboxExecutionError,
 };
-use cageforge_command::{CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
+use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
 use cageforge_policy::{
-    Access, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathSelector, WindowsNamedPipeMode,
+    Access, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathResolutionContext, PathSelector,
+    SandboxPolicy, WindowsNamedPipeMode,
 };
+use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 use cageforge_windows::{
     BackendDiagnostic, WindowsMaintenanceSettings, WindowsSetup, WindowsSetupError,
     WindowsSetupStatus, WindowsSetupTarget,
@@ -285,6 +287,23 @@ pub(super) fn check_session_cleanup(network: NetworkPolicy) {
     let unrelated = outside.path().join("outside.txt");
     fs::write(&unrelated, "outside").unwrap();
     let original = Snapshot::read(&samples[0]);
+    let [allowed, denied] = ["allowed", "denied"].map(|name| outside.path().join(name));
+    fs::write(&allowed, b"0").unwrap();
+    fs::write(&denied, b"denied").unwrap();
+    let snapshot = || [outside.path(), &unrelated, &allowed, &denied].map(Snapshot::read);
+    let before = snapshot();
+    let check_files = |backend: &dyn Backend| {
+        check_file_ceiling(
+            backend,
+            projects[0].path(),
+            &network,
+            [&allowed, &unrelated, &denied],
+        );
+        let current = snapshot();
+        assert_eq!(current[..2], before[..2], "parent and unrequested neighbor");
+        assert_ne!(current[2], before[2], "file grant");
+        assert_ne!(current[3], before[3], "explicit denial");
+    };
     // Check the exact allowed bytes, denied sibling and unrelated reads,
     // and denied writes to all three files inside each actual sandbox.
     let check = |backend: &dyn Backend, own: usize| {
@@ -324,6 +343,29 @@ pub(super) fn check_session_cleanup(network: NetworkPolicy) {
 
     with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
         let disabled = pause_cleanup(setup);
+        check_files(&backend);
+        expire_and_resume(setup, disabled);
+        // An active policy would defer restoration of the explicit deny.
+        let idle = backend.session_instance().unwrap().unwrap();
+        let deadline = Instant::now() + END_TO_END_PROBE_TIMEOUT;
+        loop {
+            let status = setup.maintenance().unwrap();
+            if status.last_cleanup_unix_seconds().is_some() {
+                assert_eq!(status.deferred_records(), 0);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "cleanup did not finish: {status:?}"
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+        drop(idle);
+        assert!(setup.stats().unwrap().projects.is_empty());
+        assert_eq!(snapshot(), before);
+        assert_eq!(Snapshot::read(&samples[0]), original);
+
+        let disabled = pause_cleanup(setup);
         check(&backend, 0);
         assert_ne!(Snapshot::read(&samples[0]), original);
         let first = setup.stats().unwrap();
@@ -359,8 +401,79 @@ pub(super) fn check_session_cleanup(network: NetworkPolicy) {
                 .any(|project| project.id == *old)
         );
         check(session.as_ref(), 1);
+        drop(session);
+        check_files(&backend);
+        drop(backend);
+        super::assert_recovered(setup);
     });
     assert_eq!(Snapshot::read(&samples[0]), original);
+    assert_eq!(snapshot(), before);
+    assert_eq!(fs::read(allowed).unwrap(), b"0");
+    assert_eq!(fs::read(unrelated).unwrap(), b"outside");
+    assert_eq!(fs::read(denied).unwrap(), b"denied");
+}
+
+fn check_file_ceiling(
+    backend: &dyn Backend,
+    root: &Path,
+    network: &NetworkPolicy,
+    [allowed, neighbor, denied]: [&Path; 3],
+) {
+    let command = CommandRequest::from_argv([
+        root.join("probe.exe").as_os_str(),
+        OsStr::new("--tree-child"),
+        OsStr::new("1"),
+        allowed.as_os_str(),
+        neighbor.as_os_str(),
+        denied.as_os_str(),
+    ])
+    .unwrap()
+    .with_working_directory(root)
+    .unwrap();
+    let context = PathResolutionContext::new()
+        .with_workspace_root(root)
+        .unwrap()
+        .with_minimal_path(&cageforge_windows::windows_runtime_roots()[0])
+        .unwrap()
+        .with_current_directory(root)
+        .unwrap();
+    let rule =
+        |path: &Path, access| FilesystemRule::new(PathSelector::absolute(path).unwrap(), access);
+    let policy = |scope, exception| {
+        SandboxPolicy::new(
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
+                scope,
+                exception,
+            ]),
+            network
+                .clone()
+                .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
+                .unwrap(),
+        )
+    };
+    let request = policy(rule(allowed, Access::Read), rule(denied, Access::Read));
+    let limit = PolicyCeiling::new(
+        policy(
+            rule(allowed.parent().unwrap(), Access::Read),
+            rule(denied, Access::Deny),
+        ),
+        command.environment().clone(),
+    );
+    let effective = compose(CompositionRequest::new(
+        &request,
+        command.environment(),
+        &limit,
+    ))
+    .unwrap();
+    let mut child = backend
+        .launch(BackendRequest::new(&command, &effective), &context)
+        .unwrap();
+    let status = child.wait().unwrap();
+    let mut errors = String::new();
+    child.stderr().unwrap().read_to_string(&mut errors).unwrap();
+    assert!(status.success(), "{status}, {errors}");
 }
 
 #[test]

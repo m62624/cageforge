@@ -100,7 +100,11 @@ missing API produces a typed error. No unrestricted launch follows.
 
 Intersect both layers before generating positive Seatbelt rules. Validate
 the native spelling and reject NUL, parent traversal and unsupported aliases.
-Apply explicit denials and read-only carve-outs after positive scopes. Guard
+A directory in one layer and a single file in the other grant at most that
+file. Leave the directory and its siblings under the default deny. Only an
+explicit denial blocks the entire subtree, whichever layer supplied it.
+Preserve read-only carve-outs from both layers even when only a descendant
+of their root is writable. Guard
 a writable root against replacement. Protect ancestors of read-only, denied
 and protected descendants against rename. Allow user-preference IPC only with
 unrestricted filesystem access. Backslashes are ordinary glob characters.
@@ -108,7 +112,10 @@ unrestricted filesystem access. Backslashes are ordinary glob characters.
 Combine write exclusions from all effective roots, including an explicit
 temporary directory that covers a workspace or sits inside one. A broader
 grant cannot re-enable writes to a nested read-only entry or protected
-metadata. An allowed sibling retains its ordinary permissions.
+metadata. An ordinary read rule inside a writable directory excludes its
+subtree from that grant. A more specific write rule can grant a subdirectory
+of the read scope, subject to both layers and explicit exclusions. An
+allowed sibling retains its ordinary permissions.
 
 For a restricted filesystem, deny `F_MAKECOMPRESSED` and `F_TRANSFEREXTENTS`
 with `system-fcntl` even on read-only file descriptors. Leave ordinary

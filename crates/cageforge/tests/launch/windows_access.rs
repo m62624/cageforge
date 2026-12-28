@@ -25,6 +25,12 @@ fn signal(child: &mut Child, value: u8) {
 }
 
 pub(super) fn check(mode: WindowsBackendMode) {
+    let builder = Sandbox::builder().windows_backend(mode).windows_os_pipes();
+    super::file_access::check(if mode == WindowsBackendMode::Mxc {
+        builder.windows_os_sockets()
+    } else {
+        builder
+    });
     let root = tempfile::tempdir().unwrap();
     let dirs = ["project", "extra", "private"].map(|key| root.path().join(key));
     let files = dirs.each_ref().map(|path| path.join("report.txt"));

@@ -25,6 +25,7 @@ test "$signal" = go
 pub(super) fn check() {
     review_pending_commands();
     reuse_complete_command();
+    super::file_access::check(Sandbox::builder());
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let project = base.join("project");
@@ -275,8 +276,8 @@ fn reuse_complete_command() {
     let output = once
         .run(host.approve(&once, PermissionScope::Launch).unwrap())
         .unwrap();
-    assert_eq!(output.stdout, b"allowed");
-    assert!(output.status.success());
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"allowed", "{output:?}");
     let run = |s: &cageforge::Session| {
         let plan = s.plan(&command).unwrap();
         assert_eq!(s.gateway().unwrap(), &gateway);

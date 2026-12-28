@@ -6,6 +6,16 @@
 mod approval_contract;
 #[path = "launch/approvals.rs"]
 mod approvals;
+#[cfg(all(
+    feature = "config",
+    any(
+        target_os = "windows",
+        target_os = "macos",
+        all(feature = "embedded-helpers", target_os = "linux")
+    )
+))]
+#[path = "launch/file_access.rs"]
+mod file_access;
 #[path = "launch/runtime.rs"]
 mod runtime;
 #[cfg(all(
