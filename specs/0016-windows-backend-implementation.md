@@ -4,7 +4,7 @@ A backend accepts only a prepared request bound to that instance.
 Select the engine once, before checking the policy.
 
 - **Run a command.** [First run](#first-run) · [Compatibility](#windows-backend-compatibility) · [Resolve a conflict](#resolve-a-conflict) · [Direct Rust use](#direct-rust-use)
-- **Manage setup.** [Select components](#windows-setup-selection) · [Upgrade ACL](#upgrade-an-older-acl-installation) · [Warnings](#windows-acl-warnings) · [Cleanup](#session-ownership-and-cleanup)
+- **Manage setup.** [Select components](#windows-setup-selection) · [Upgrade ACL](#upgrade-an-older-acl-installation) · [Warnings](#windows-acl-warnings) · [Remove setup](#setup-removal) · [Session cleanup](#session-ownership-and-cleanup)
 - **Check a restriction.** [Requirements](#requirements) · [Processes](#launch-and-process-ownership) · [Files](#filesystem-transaction) · [Network](#network-lowering) · [Streams](#environment-and-standard-streams)
 - **Check a slow or failed launch.** [Diagnostics](#diagnostics-and-native-verification) · [First launch](#launch-and-recovery-costs) · [Repeated commands](#repeated-commands-on-windows) · [ACL journal](#acl-journal)
 
@@ -46,10 +46,13 @@ requires administrator-provisioned sandbox accounts.
 | File or module | Responsibility |
 | --- | --- |
 | [`cageforge-windows/setup/mod.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/setup/mod.rs) | Installation and verification |
+| [`cageforge-windows/setup/uninstall.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/setup/uninstall.rs) | Recovery and removal report |
+| [`cageforge-windows/bin/windows_setup/cleanup.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/bin/windows_setup/cleanup.rs) | Elevated verification and journal retention |
 | [`cageforge-windows/runner/installation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/runner/installation.rs) | Separate manifest and credential records |
 | [`cageforge-windows/runner/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/runner/session.rs) | Parent lifecycle |
 | [`cageforge-windows/bin/windows_runner/token.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/bin/windows_runner/token.rs) | Restricted token checks |
 | [`cageforge-windows/filesystem/acl.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/filesystem/acl.rs) | ACL transaction |
+| [`cageforge-windows/filesystem/acl/cleanup.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/filesystem/acl/cleanup.rs) | Permission recovery and deferred records |
 | [`cageforge-windows/filesystem/acl/materialization.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/filesystem/acl/materialization.rs) | Missing paths and removal |
 | [`cageforge-windows/network/mod.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/network/mod.rs) | Ingress and routes |
 | [`cageforge-windows/psec.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/psec.rs) | Process security environment |
@@ -205,17 +208,22 @@ A repeat can request administrator approval again. You can change the source
 pair without uninstalling first. Replacing files in the cache alone leaves the
 protected copies unchanged.
 
-To remove the sandbox resources, stop children and close applications that
-still hold a backend. Run `cageforge-cli setup uninstall` before removing the
-CLI. This removes the protected copies, accounts and rules. It also removes
-the Windows profiles used by this ACL installation, including their local
-settings. MXC alone creates no ACL users. If the state directory is already
-absent, removal succeeds.
+To remove all installed backends, stop sandboxes and run
+`cageforge-cli setup uninstall`. This removes the protected helpers and
+firewall rules. For ACL it also removes the sandbox accounts, their Windows
+profiles and settings, the local group and the trace service.
 
-For a full removal, run `setup uninstall` first. Next use
-`helpers remove --yes` for the current cache. Finally uninstall the MSI to
-remove its three executables, delete the three files installed by PowerShell
-or ZIP, or use `cargo uninstall cageforge-cli` for a Cargo installation.
+If cleanup records remain, setup was removed. Retry with
+`cageforge-cli setup prune --recovery` when the original files are available.
+This keeps any new setup. To permanently delete only the saved records,
+use `cageforge-cli setup prune --discard-recovery`. Discarding records leaves
+permissions unchanged and prevents further retries. Add `--dry-run` to either
+command to count records first. On error, keep the CLI and permissions journal.
+
+To clear the current cache, run `cageforge-cli helpers remove --yes`.
+Finally uninstall the MSI to remove its three executables, delete the
+three files installed by PowerShell or ZIP, or use
+`cargo uninstall cageforge-cli` for a Cargo installation.
 Removing the program files alone leaves the protected installation intact.
 
 With ACL, Direct and Proxy require a compatible process security environment
@@ -259,8 +267,8 @@ this also prepares MXC. Keep ACL if a policy requires it, for example for
 glob rules. To switch to MXC alone, run `setup uninstall`. Only after it
 succeeds, run `setup install --windows-backend mxc`. Use the same Windows
 account and the updated tools for both steps. On failure keep the journal.
-The reference Windows cleanup retains user ACLs. Cageforge must restore
-managed permissions before it removes the verified accounts and profiles.
+Use `setup prune --recovery` for [pending cleanup](#setup-removal) after
+switching. A later uninstall removes the new setup too.
 
 In Rust use `WindowsSetup::install()` or `install_for(WindowsSetupTarget::Both)`.
 In Python use `WindowsSetup.install(backend="both")`. In Java and Kotlin use
@@ -399,22 +407,87 @@ Install and uninstall require exclusive lifecycle access. Refuse teardown
 while a child is active. Byte zero serializes mutations across processes.
 A timeout conveys no authority to write.
 
-The unelevated owner restores filesystem state under the exclusive lease.
-It releases that lease for UAC. The helper must reacquire it without waiting
-before changing the installation. A launch during this handoff blocks
-teardown. Delete the lock by handle while still holding it.
-
-After filesystem recovery, remove ACL profiles before removing the accounts.
-Match each local account SID to the elevated owner's saved account grant.
-Check the registered profile path under the Windows profiles directory.
-Wait for the profile to unload. If the identity changes or the profile stays
-loaded, stop and keep the setup for retry. Use the Windows profile service
-by SID. Never scan for old profiles to delete by name.
-
 Under the mutation lock, pin the protected capability database and verify
 its owner, DACL, single link and final path. Verify the version, SID namespace,
 unique identities, canonical keys and recovery evidence before use. Never
 replace an unreadable or invalid database with an empty installation.
+
+### Setup removal
+
+`WindowsSetup::uninstall()` removes every installed backend for the owner.
+It also retries earlier cleanup even when `status()` reports `Missing`.
+With no setup or recovery records it succeeds with zero counts. A new
+installation gets its own identity namespace. Uninstalling it also retries
+older records using their original identities.
+
+Both `uninstall()` and `uninstall_with_progress(callback)` return a
+`WindowsUninstallReport` on success. Count records across all journals.
+A path can have both a permission record and a directory creation record.
+
+| Field | What it counts |
+| --- | --- |
+| `restored` | Records resolved by restoring permissions, removing a verified empty directory or proving no further action is needed. |
+| `unresolved` | Records retained for a retry, including related directories that cannot yet be restored safely. |
+
+The optional callback receives `WindowsUninstallProgress`. Its `completed`
+count includes deferred records. The `total` is zero while opening the
+journal. Counts restart for each journal. MXC alone emits no progress.
+The callback runs under the cleanup lock. Return promptly and do not call
+setup from the callback. Only the final result confirms removal.
+
+The caller restores [managed objects](#filesystem-transaction) under the
+exclusive lease. If a file has moved, its permissions have changed or its
+drive is unavailable, keep any record that cannot be resolved safely.
+Skip ancestors whose restoration could change that file by inheritance.
+Continue with independent objects. A changed file may remain unresolved
+indefinitely. Project pruning still requires complete recovery of the
+selected records.
+
+Stop on an invalid journal, an unresolved ACL write, an unfinished creation
+or outstanding named pipe permissions. Never discard a record to finish
+removal. If an interrupted directory removal must wait, preserve its exact
+phase and marker evidence before attempting any further mutation.
+
+Release the lease for UAC. The elevated helper must reacquire it without
+waiting, lock mutations and verify the caller's database digest and cleanup
+state. A live child or changed checkpoint blocks removal. The helper never
+opens project paths to change permissions.
+
+Check both local users against the machine's saved account SIDs before
+removing either profile. For early installations without saved SIDs or
+a backend record, require the machine's owner binding, the managed group,
+the expected local accounts and their logon rights. Check the legacy marker
+for conflicts. A user-writable marker alone cannot authorize deletion.
+Verify each registered path under the Windows profiles directory. Wait for
+the profile to unload and remove it by SID through the Windows profile
+service. Recheck identities before deleting the accounts and group.
+An identity mismatch or a profile that stays loaded stops removal.
+
+For pending work, rename the pinned [ACL journal](#acl-journal) in the
+owner directory to `recovery-*.db` without replacing an existing file.
+Bind its name to the original identity namespace and group SID when known.
+Keep one protected database per affected installation and retain
+`capabilities.lock`. On retry, verify each database before using it.
+Remove completed journals by handle. Only an explicit discard can remove
+unresolved records.
+
+### Saved recovery records
+
+`WindowsSetup::prune_recovery(discard, dry_run)` operates on the owner's
+`recovery-*.db` archives. It requires exclusive access with no active
+sandboxes. It works without an installation or an elevated helper. Keep
+the current setup and its permissions database intact. The report counts
+records across all verified archives.
+
+| Operation | `discard` | `dry_run` | `restored` | `unresolved` |
+| --- | --- | --- | --- | --- |
+| Preview either action | Either | `true` | 0 | Records selected |
+| Retry | `false` | `false` | Records resolved | Records still pending |
+| Permanently discard | `true` | `false` | Records discarded | 0 |
+
+A preview changes nothing. Retry uses the same checks as uninstall.
+Discard never changes project files, directories or their permissions.
+Without the saved records Cageforge cannot retry recovery.
 
 ## Launch and process ownership
 
@@ -549,28 +622,36 @@ descriptor before deferring the file. Keep the original record intact and
 repeat both checks after restoring the parent. Replaced files must still
 follow the separate revocation rules while their parent remains managed.
 
-On uninstall only, a missing path can retire a settled ACL record when
+During cleanup, a missing path can retire a settled ACL record when
 the original file identity is proven absent. On local NTFS 3.1, require
 a read-only query on the recorded volume and check the original file
 reference against the [in-use NTFS records](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_get_ntfs_file_record).
 A lower occupied slot or a different live sequence at the same slot
 establishes absence. No file is modified in this case. An unavailable
-volume, insufficient rights, ambiguous metadata, a renamed file, or
-another live link must leave cleanup incomplete. Interrupted cleanup repeats
+volume, insufficient rights, ambiguous metadata, a renamed file or
+another live link leaves the record [pending](#setup-removal). A retry repeats
 the proof. This rule does not resolve pending mutations. A volume query
 may require an elevated shell under the same owner.
 
 A replacement never receives the deleted object's descriptor. Under the
 uninstall lease, allow revocation of copied read grants only after the same
-NTFS deletion proof. Require an unmanaged, single-link regular file owned
-by the setup user at the exact path and a pinned, unchanged managed parent.
-Both records must show the same additional read grants for the setup group,
-installation read SID and one file policy. Offline adds a package SID.
-Direct and Proxy add a named capability SID. A file can have both. For a
-named capability, derive its exact SID and any paired package SID from the
-recorded policy. For an imported journal, require the recorded digest of
-the read-only project and System32 policy. Reject any other delta. Require the
-exact protected file DACL and preserve protection, ordering and every other
+NTFS deletion proof. Require an unmanaged, single-link regular file at the
+exact path. Pin the file and its immediate parent on the same volume.
+Both must belong to the setup user. Verify the exact additional read grants
+for the setup group, installation read SID and one file policy. Offline
+adds a package SID. Direct and Proxy add a named capability SID. A file
+can have both.
+
+If a managed ancestor exists, require the immediate parent's recorded
+identity, unchanged descriptor and matching grants. Never use policy
+matching to override a conflicting record. Without a managed ancestor,
+require an independent policy match even for Offline. Match the exact
+project root and directory identity, or the imported profile digest for
+the read-only project and System32 policy. Derive each named capability
+and its paired package SID from the recorded policy. Recheck the parent's
+identity, owner and descriptor before writing.
+
+Require the exact protected file DACL and preserve protection, ordering and every other
 ACE. Journal both identities and the expected change before writing by
 handle. Retire the old record only after verified readback. An interrupted
 revocation can also finish on the exact protected result after repeating
@@ -582,8 +663,8 @@ volume and a settled read-only change. Pin the unmanaged replacement at
 the exact path. Check the setup owner and require a single link for a file.
 Accept an unprotected DACL only if it matches the original or contains only
 explicit grants to the owner, Local System or Administrators. Check it again
-before retirement. Do not write to the replacement. All other replacements
-block cleanup.
+before retirement. Do not write to the replacement. Retain unverified
+replacements for [later recovery](#setup-removal).
 
 Restore each managed ancestor of an unprotected replacement by handle
 without [propagating its ACL](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-setsecurityinfo)
@@ -596,11 +677,15 @@ before creating each component. Verify marker contents and pin marker and
 directory identities through the child lifetime. Record removal separately.
 On uninstall, work deepest first. Recheck identity, marker and directory
 emptiness before deleting by handle. Check the owner, saved descriptor and
-marker nonce on the pinned handles. Remove the marker before the directory. Preserve changed or nonempty objects.
+marker nonce on the pinned handles. Before removing the marker, verify
+that it is the only entry and that both objects have released their ACLs.
+Check emptiness again before deleting the directory. Preserve changed or
+nonempty objects.
 If a directory is missing, require NTFS proof that both the original
 directory and its marker are gone. Retire only the settled record at
 checkpoint. Do not delete anything at the path. A missing marker in a
-live directory still blocks removal.
+live directory leaves that directory pending unless the journal records
+the interrupted marker removal.
 
 ## Network lowering
 
@@ -969,7 +1054,8 @@ ownership from a path prefix. Restore exclusive objects in dependency order.
 For a shared object remove only retired trustees. Reduce the group mask to
 the remaining grants. Check the pinned identity and descriptor before and
 after each change. Commit ownership changes only with the final checkpoint.
-Keep the journal on failure. Require full cleanup for unassigned legacy ACLs.
+Keep the journal on failure. To prune unassigned legacy ACLs, select
+all projects. Only [setup removal](#setup-removal) can defer a conflict.
 
 For new databases and JSON imports, use SQLite FULL auto-vacuum to return
 free pages at commit. This does not select a project or change its permissions.
@@ -1071,7 +1157,8 @@ Keep command history and file contents out of the database. Repeated commands
 with unchanged state leave the database untouched. Keep identity and
 descriptor evidence until the corresponding rights have actually been
 restored or their removal has been proven. Time and cache pressure cannot
-retire recovery records.
+retire recovery records. The owner can explicitly [discard saved records](#saved-recovery-records)
+after removal.
 Track changed identities in memory under the mutation lock. Checkpoint
 their final states, collect unreferenced descriptors in that transaction
 and reuse freed pages. Keep authority assignments stable across policy

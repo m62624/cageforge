@@ -45,7 +45,7 @@ use error::{
     preflight_permission_error, process_error, runtime_input_error,
 };
 use session::{OneShot, Session};
-use setup::WindowsSetupStatus;
+use setup::{WindowsSetupStatus, WindowsUninstallReport};
 
 create_exception!(
     cageforge._cageforge,
@@ -1049,6 +1049,7 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ProcessResult>()?;
     module.add_class::<WindowsSetup>()?;
     module.add_class::<WindowsSetupStatus>()?;
+    module.add_class::<WindowsUninstallReport>()?;
     module.add_class::<PermissionRequest>()?;
     module.add_class::<LocalIpcEndpoint>()?;
     module.add_class::<GrantId>()?;

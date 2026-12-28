@@ -210,5 +210,7 @@ final class NativeBridge {
 
     static native String[] nativeWindowsPrune(String nativeDirectory, String project, boolean all, boolean dryRun);
 
-    static native void nativeWindowsUninstall(String nativeDirectory);
+    static native String[] nativeWindowsUninstall(String nativeDirectory);
+
+    static native String[] nativeWindowsPruneRecovery(String nativeDirectory, boolean discard, boolean dryRun);
 }

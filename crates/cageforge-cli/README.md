@@ -239,6 +239,14 @@ Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --pro
 Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
 The installation and user files stay in place.
 
+To remove all installed backends, run `cageforge-cli setup uninstall`.
+For ACL, the terminal shows progress as Cageforge checks permissions.
+If cleanup is pending, use the same account to retry with
+`cageforge-cli setup prune --recovery` when the originals are available.
+This keeps any new setup. To [discard saved records](https://github.com/m62624/cageforge/blob/main/INSTALL.md#1-remove-windows-setup),
+preview with `cageforge-cli setup prune --discard-recovery --dry-run`.
+Omitting `--dry-run` deletes the records permanently without restoring permissions.
+
 ## Diagnostic reports
 
 When the program exits normally, `run` returns its [exit code](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#exit-status).

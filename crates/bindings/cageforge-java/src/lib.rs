@@ -69,6 +69,7 @@ pub use process::{
 pub use setup::{
     Java_ai_cageforge_NativeBridge_nativeWindowsInstall,
     Java_ai_cageforge_NativeBridge_nativeWindowsPrune,
+    Java_ai_cageforge_NativeBridge_nativeWindowsPruneRecovery,
     Java_ai_cageforge_NativeBridge_nativeWindowsSetupStatus,
     Java_ai_cageforge_NativeBridge_nativeWindowsStats,
     Java_ai_cageforge_NativeBridge_nativeWindowsUninstall,

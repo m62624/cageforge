@@ -151,7 +151,7 @@ class JavaApiTest {
         Runnable install = WindowsSetup::install;
         Supplier<WindowsSetupStatus> status = WindowsSetup::status;
         Runnable verify = WindowsSetup::verify;
-        Runnable uninstall = WindowsSetup::uninstall;
+        Supplier<WindowsUninstallReport> uninstall = WindowsSetup::uninstall;
 
         assertNotNull(profileNames);
         assertNotNull(fromToml);

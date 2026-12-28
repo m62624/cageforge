@@ -138,8 +138,8 @@ For MXC alone, first check that `doctor` selects MXC and that your policies
 do not need ACL. For example, glob rules require ACL. Use the new CLI under
 the same Windows account for both steps.
 
-1. Run `cageforge-cli setup uninstall` to restore permissions and remove
-   the managed accounts and their profiles. Stop if this fails.
+1. Run `cageforge-cli setup uninstall` to remove the managed accounts and
+   their profiles. Stop on error. You can retry [pending cleanup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#1-remove-windows-setup) later.
 2. Run `cageforge-cli setup install --windows-backend mxc` for MXC Proxy.
    MXC Offline and Direct need no setup.
 
@@ -189,14 +189,34 @@ setup. Run this command **before** you remove the CLI or the MSI.
 cageforge-cli setup uninstall
 ```
 
-This command removes both backends if you installed both. It restores file
-permissions and removes the setup files and firewall rules for your account.
+This removes all installed backends, their protected helpers and firewall rules.
 For ACL, it also removes the two sandbox accounts, their Windows profiles,
-the local group and the trace service.
+the local group and the trace service. Your project files, CLI and user cache
+stay in place. Cageforge restores the permissions it can verify.
 
-Your project files, CLI and user cache stay in place.
-**If removal fails, stop here.** Keep the CLI and the permissions journal.
+**If the command fails, stop here.** Keep the CLI and the permissions journal.
 Follow the instructions in the error message.
+
+**If you see `Cleanup records pending`, setup was removed.** Some permissions
+or directories may remain. For example, a drive may be offline or another
+program may have replaced a file. When the originals are available, run
+`cageforge-cli setup prune --recovery`. It works after removal and keeps
+any new installation.
+
+<details>
+<summary>Review or discard pending cleanup records</summary>
+
+Stop all sandboxes and use the same Windows account. These commands do
+not ask for elevation. Some NTFS checks may need an elevated terminal.
+Preview the number of saved records with
+`cageforge-cli setup prune --recovery --dry-run`.
+
+To **permanently discard** the records, preview with
+`cageforge-cli setup prune --discard-recovery --dry-run`, then omit
+`--dry-run`. This leaves permissions, directories and project files
+unchanged. Cageforge cannot retry cleanup after you discard the records.
+
+</details>
 
 <details>
 <summary>Where Windows stores setup files</summary>
@@ -211,6 +231,13 @@ account. Let `setup uninstall` remove these resources.
 | `%ProgramData%\Cageforge\windows-sandbox\OWNER\bin` | Protected helper programs and `runner-manifest.json`. |
 | `%ProgramData%\Cageforge\Cageforge.KernelFile.SID.exe` | ACL trace service program. `SID` is your Windows account ID. |
 | `HKLM\SOFTWARE\Cageforge\WindowsSandbox\Owners\OWNER` | Setup records. The registry key can remain after removal. |
+
+For [pending cleanup](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#setup-removal),
+Cageforge keeps one protected `recovery-*.db` per affected installation
+and `capabilities.lock` in the owner directory. These records contain paths
+and permissions. File contents stay out of the journal. Cageforge removes
+each database once all its records are resolved or explicitly discarded.
+The owner directory and `capabilities.lock` can remain after `setup prune`.
 
 The ACL group name starts with `CgfGrp_`. Windows chooses the profile paths
 for the `CgfOff_` and `CgfOn_` accounts. To see matching paths before removal,

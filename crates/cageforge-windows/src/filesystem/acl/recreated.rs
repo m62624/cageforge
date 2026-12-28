@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::mem::size_of;
+use std::path::Path;
 
 use cageforge_path::paths_equal;
 use windows_sys::Win32::Security::{ACL, INHERITED_ACE};
@@ -12,18 +13,18 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
 };
 
+use super::cleanup::Cleanup;
 use super::{
     ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, AclRestoreOutcome, FilesystemAclError,
     FilesystemAuthorities, LocalSid, READ_ALLOW_MASK, SUBTREE_INHERITANCE, SecurityDescriptor,
     apply_persisted_dacl, ntfs, persisted_identity,
 };
-use crate::account_identity::ManagedAccountNames;
 use crate::capability::state::{
     CapabilityRole, CapabilityState, ManagedAclObject, PersistedDacl, PersistedFileIdentity,
 };
 use crate::capability::state_runtime::CapabilityStateTransitionError;
 use crate::capability::store::CapabilityStateSession;
-use crate::filesystem::path::ValidatedPath;
+use crate::filesystem::path::{PathBuffers, ValidatedPath};
 use crate::filesystem::plan::legacy_read_digests;
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -44,17 +45,30 @@ impl ReadGrants<'_> {
         if self.capability.is_none() {
             return Ok(self.package.is_some());
         }
+        self.matches_recorded_policy(state, parent.path(), parent.identity(), base)
+    }
+
+    // Without a parent ACL record even an Offline package needs an
+    // independent proof. An imported profile guard binds the exact old
+    // read-root policy. Modern project records also bind the directory ID.
+    fn matches_recorded_policy(
+        &self,
+        state: &CapabilityState,
+        root: &Path,
+        identity: &PersistedFileIdentity,
+        base: &str,
+    ) -> Result<bool, FilesystemAclError> {
         for project in &state.projects {
-            if project.capability
-                && &project.identity == parent.identity()
-                && paths_equal(&project.root, parent.path())
+            if project.capability == self.capability.is_some()
+                && &project.identity == identity
+                && paths_equal(&project.root, root)
                 && self.matches_policy(base, &project.package)?
             {
                 return Ok(true);
             }
         }
         if state.unassigned
-            && let Some((profile, package)) = legacy_read_digests(parent.path())
+            && let Some((profile, package)) = legacy_read_digests(root)
             && state.entries.iter().any(|entry| {
                 entry.role == CapabilityRole::ProfileGuard && entry.profile_sha256 == profile
             })
@@ -65,15 +79,17 @@ impl ReadGrants<'_> {
     }
 
     fn matches_policy(&self, base: &str, policy: &str) -> Result<bool, FilesystemAclError> {
-        let (tag, capability) = FilesystemAuthorities::file_identity(base, policy, true)?;
-        if self.capability != Some(LocalSid::parse("file capability", &capability)?.bytes()) {
-            return Ok(false);
+        if let Some(capability) = self.capability {
+            let (_, sid) = FilesystemAuthorities::file_identity(base, policy, true)?;
+            if capability != LocalSid::parse("file capability", &sid)?.bytes() {
+                return Ok(false);
+            }
         }
         if let Some(package) = self.package {
-            let sid = super::derive_package_sid(&tag)?;
+            let (_, sid) = FilesystemAuthorities::file_identity(base, policy, false)?;
             return Ok(package == LocalSid::parse("package", &sid)?.bytes());
         }
-        Ok(true)
+        Ok(self.capability.is_some())
     }
 }
 
@@ -83,6 +99,7 @@ pub(super) fn recover_replacement(
     file: &ValidatedPath,
     identity: &PersistedFileIdentity,
     non_recursive: &mut HashSet<PersistedFileIdentity>,
+    cleanup: &Cleanup<'_>,
 ) -> Result<AclRestoreOutcome, FilesystemAclError> {
     let mismatch = || CapabilityStateTransitionError::AclObjectIdentityMismatch {
         path: object.path().to_owned(),
@@ -110,9 +127,7 @@ pub(super) fn recover_replacement(
         return Err(mismatch().into());
     }
     let actual = descriptor.snapshot(file)?;
-    let names = ManagedAccountNames::for_owner(state.owner_sid());
-    let group = crate::win::account_sid(&names.group).map_err(|_| mismatch())?;
-    let group = LocalSid::parse("setup group", &group)?;
+    let group = LocalSid::parse("setup group", cleanup.group().ok_or_else(mismatch)?)?;
     let base_sid = state.read_base_sid()?;
     let base = LocalSid::parse("read authority", &base_sid)?;
     let flags = if file.is_directory() {
@@ -148,73 +163,108 @@ pub(super) fn recover_replacement(
             }
             ancestor = state.managed_ancestor(row.path());
         }
+        // Keep the evidence that forbids propagation until every managed
+        // ancestor has actually been restored, even across archived retries.
+        if cleanup.is_uninstall()
+            && let Some(row) = parent
+        {
+            return Ok(AclRestoreOutcome::WaitForParent(row.identity().clone()));
+        }
         state.retire_deleted_acl(object)?;
         return Ok(AclRestoreOutcome::Restored);
     }
 
-    // Only the copied-grant case can write a DACL. It still requires
-    // the exact live parent and the same verified read policy.
-    let parent = parent.ok_or_else(mismatch)?;
-    if file.is_directory()
-        || parent.restore_parent().is_some()
-        || object.path().parent() != Some(parent.path())
-        || identity.volume_serial_number != parent.identity().volume_serial_number
-        || (&actual != object.current() && actual != after)
-    {
+    // Only a protected file carrying the exact copied read grants can
+    // be changed. Never fall back to policy matching for a drifted record.
+    let root = object.path().parent().ok_or_else(mismatch)?;
+    if file.is_directory() || (&actual != object.current() && actual != after) {
         return Err(mismatch().into());
     }
-    let directory = ValidatedPath::open_for_acl(parent.path())?;
+    let directory = if parent.is_some() {
+        ValidatedPath::open_for_acl(root)?
+    } else {
+        ValidatedPath::open_for_acl_inspection(root)?
+    };
+    let parent_id = persisted_identity(&directory);
     let parent_acl = SecurityDescriptor::read(&directory)?;
     let parent_before = parent_acl.snapshot(&directory)?;
     if !directory.is_fixed_directory()
-        || directory.final_path().as_os_str() != parent.path().as_os_str()
-        || &persisted_identity(&directory) != parent.identity()
-        || &parent_before != parent.current()
+        || directory.final_path().as_os_str() != root.as_os_str()
+        || parent_id.volume_serial_number != identity.volume_serial_number
         || parent_acl.verify_owner(&directory, &owner).is_err()
     {
         return Err(mismatch().into());
     }
-
-    let (parent_grants, _) = read_delta(
-        parent,
-        SUBTREE_INHERITANCE as u8,
-        group.bytes(),
-        base.bytes(),
-    )
-    .ok_or_else(mismatch)?;
-    if grants != parent_grants || !grants.verified(state.metadata(), parent, &base_sid)? {
+    if let Some(parent) = parent {
+        if parent.restore_parent().is_some()
+            || root.as_os_str() != parent.path().as_os_str()
+            || &parent_id != parent.identity()
+            || &parent_before != parent.current()
+        {
+            return Err(mismatch().into());
+        }
+        let (parent_grants, _) = read_delta(
+            parent,
+            SUBTREE_INHERITANCE as u8,
+            group.bytes(),
+            base.bytes(),
+        )
+        .ok_or_else(mismatch)?;
+        if grants != parent_grants || !grants.verified(state.metadata(), parent, &base_sid)? {
+            return Err(mismatch().into());
+        }
+    } else if !cleanup.is_uninstall()
+        || state.managed_identity(&parent_id).is_some()
+        || state.materialized_objects().iter().any(|item| {
+            item.identity() == &parent_id
+                || item.marker_identity() == &parent_id
+                || paths_equal(item.path(), root)
+                || paths_equal(item.marker_path(), root)
+        })
+        || !grants.matches_recorded_policy(state.metadata(), root, &parent_id, &base_sid)?
+    {
         return Err(mismatch().into());
     }
     state.begin_read_revocation(object, identity, &after)?;
-    // Recheck after flushing the intent. A retry may already see the exact
-    // protected result. Never roll back by adding permissions to another ID.
-    let parent_live = SecurityDescriptor::read(&directory)?;
-    if parent_live.verify_owner(&directory, &owner).is_err()
-        || parent_live.snapshot(&directory)? != parent_before
-    {
-        return Err(mismatch().into());
-    }
-    let live = SecurityDescriptor::read(file)?;
-    if !single_link(file)
-        || live.verify_owner(file, &owner).is_err()
-        || live.snapshot(file)? != actual
-    {
-        return Err(mismatch().into());
-    }
-    if actual != after {
-        apply_persisted_dacl(file, &after)?;
-    }
-    let verified = SecurityDescriptor::read(file)?;
-    if verified.verify_owner(file, &owner).is_err()
-        || verified.snapshot(file)? != after
-        || !single_link(file)
-    {
-        return Err(FilesystemAclError::DescriptorSnapshotMismatch {
-            path: object.path().to_owned(),
-        });
-    }
-    state.finish_read_revocation(object)?;
-    Ok(AclRestoreOutcome::Restored)
+    let mut revoke = || -> Result<_, FilesystemAclError> {
+        // Recheck after flushing the intent. A retry may already see the exact
+        // protected result. Never roll back by adding permissions to another ID.
+        let parent_live = SecurityDescriptor::read(&directory)?;
+        if !directory.is_current_directory()?
+            || parent_live.verify_owner(&directory, &owner).is_err()
+            || parent_live.snapshot(&directory)? != parent_before
+        {
+            return Err(mismatch().into());
+        }
+        let live = SecurityDescriptor::read(file)?;
+        let mut buffers = PathBuffers::default();
+        if !file.is_current_leaf(&mut buffers)?
+            || !single_link(file)
+            || live.verify_owner(file, &owner).is_err()
+            || live.snapshot(file)? != actual
+        {
+            return Err(mismatch().into());
+        }
+        if actual != after {
+            apply_persisted_dacl(file, &after)?;
+        }
+        let verified = SecurityDescriptor::read(file)?;
+        if !file.is_current_leaf(&mut buffers)?
+            || verified.verify_owner(file, &owner).is_err()
+            || verified.snapshot(file)? != after
+            || !single_link(file)
+        {
+            return Err(FilesystemAclError::DescriptorSnapshotMismatch {
+                path: object.path().to_owned(),
+            });
+        }
+        state.finish_read_revocation(object)?;
+        Ok(AclRestoreOutcome::Restored)
+    };
+    // No further journal record may follow an unresolved revocation.
+    revoke().map_err(|source| FilesystemAclError::InterruptedReadRevocation {
+        source: Box::new(source),
+    })
 }
 
 // SetSecurityInfo on a parent would also give its original inheritable
@@ -224,6 +274,7 @@ pub(super) fn verify_independent_children(
     state: &CapabilityStateSession<'_>,
     object: &ManagedAclObject,
     directory: &ValidatedPath,
+    group_sid: Option<&str>,
 ) -> Result<(), FilesystemAclError> {
     let mismatch = || CapabilityStateTransitionError::AclObjectIdentityMismatch {
         path: object.path().to_owned(),
@@ -233,9 +284,7 @@ pub(super) fn verify_independent_children(
     {
         return Err(mismatch().into());
     }
-    let names = ManagedAccountNames::for_owner(state.owner_sid());
-    let sid = crate::win::account_sid(&names.group).map_err(|_| mismatch())?;
-    let group = LocalSid::parse("setup group", &sid)?;
+    let group = LocalSid::parse("setup group", group_sid.ok_or_else(mismatch)?)?;
     let base = LocalSid::parse("read authority", &state.read_base_sid()?)?;
     let (grants, _) = read_delta(
         object,
@@ -539,6 +588,58 @@ mod tests {
             parent.current = acl(&entries, true);
             assert!(read_delta(&parent, 0, group.bytes(), base.bytes()).is_none());
         }
+    }
+
+    #[test]
+    fn missing_parent_requires_independent_proof_even_for_an_offline_package() {
+        use crate::capability::state::ProjectUse;
+        let mut state: CapabilityState = serde_json::from_value(serde_json::json!({
+            "version": 1, "namespace_sid": "S-1-5-21-1-2-3-4",
+            "entries": [], "acl_objects": [], "materialized_objects": []
+        }))
+        .unwrap();
+        let base = state.read_base_sid().unwrap();
+        let root = PathBuf::from(r"C:\project");
+        let identity = PersistedFileIdentity::new(4, [1; 16]);
+        let (profile, policy) = legacy_read_digests(&root).unwrap();
+        let (_, package) = FilesystemAuthorities::file_identity(&base, &policy, false).unwrap();
+        let sid = LocalSid::parse("package", &package).unwrap();
+        let grants = ReadGrants {
+            package: Some(sid.bytes()),
+            capability: None,
+        };
+        let accepts = |state: &CapabilityState, root: &Path, identity: &PersistedFileIdentity| {
+            grants
+                .matches_recorded_policy(state, root, identity, &base)
+                .unwrap()
+        };
+        assert!(!accepts(&state, &root, &identity));
+        state
+            .ensure_authority(&profile, CapabilityRole::ProfileGuard, root.clone())
+            .unwrap();
+        assert!(accepts(&state, &root, &identity));
+        assert!(!accepts(&state, &root.join("other"), &identity));
+        state.unassigned = false;
+        assert!(!accepts(&state, &root, &identity));
+        state.projects.push(ProjectUse {
+            profile,
+            root: root.clone(),
+            package: policy,
+            capability: false,
+            identity: identity.clone(),
+        });
+        assert!(accepts(&state, &root, &identity));
+        assert!(!accepts(
+            &state,
+            &root,
+            &PersistedFileIdentity::new(4, [2; 16])
+        ));
+        assert!(!accepts(&state, &root.join("other"), &identity));
+        state.projects[0].capability = true;
+        assert!(!accepts(&state, &root, &identity));
+        state.projects[0].capability = false;
+        state.projects[0].package = "0".repeat(64);
+        assert!(!accepts(&state, &root, &identity));
     }
 
     #[test]

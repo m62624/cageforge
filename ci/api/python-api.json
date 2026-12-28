@@ -474,7 +474,11 @@
   },
   "windows.setup.uninstall": {
     "WindowsSetup.prune": "@staticmethod def prune(*, project: typing.Optional[builtins.str]=None, all: builtins.bool=..., dry_run: builtins.bool=...) -> tuple[builtins.int, builtins.int]",
-    "WindowsSetup.uninstall": "@staticmethod def uninstall() -> None"
+    "WindowsSetup.prune_recovery": "@staticmethod def prune_recovery(*, discard: builtins.bool=..., dry_run: builtins.bool=...) -> WindowsUninstallReport",
+    "WindowsSetup.uninstall": "@staticmethod def uninstall() -> WindowsUninstallReport",
+    "WindowsUninstallReport": "@typing.final class WindowsUninstallReport()",
+    "WindowsUninstallReport.restored": "@property def restored(self) -> builtins.int",
+    "WindowsUninstallReport.unresolved": "@property def unresolved(self) -> builtins.int"
   },
   "windows.setup.status": {
     "WindowsBackend": "class WindowsBackend(_StringOption)",

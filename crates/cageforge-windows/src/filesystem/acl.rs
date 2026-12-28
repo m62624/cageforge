@@ -2,6 +2,7 @@
 
 //! Transactional handle-based Windows filesystem ACL enforcement.
 
+mod cleanup;
 mod entries;
 mod leaf_batch;
 mod leaf_recovery;
@@ -52,9 +53,7 @@ use crate::capability::state::{
 use crate::capability::state_runtime::{
     AclMutationRecovery, CapabilityStateTransitionError, dacl_fingerprint,
 };
-use crate::capability::store::{
-    CapabilityStateSession, CapabilityStateStore, CapabilityStateStoreError,
-};
+use crate::capability::store::{CapabilityStateSession, CapabilityStateStoreError};
 use crate::filesystem::path::{PathBuffers, ValidatedPath};
 use crate::filesystem::plan::{FilesystemPlan, FilesystemPlanAccess, MissingFilesystemTargetKind};
 use entries::{
@@ -62,13 +61,9 @@ use entries::{
     verify_exact_entries, verify_sid_absent,
 };
 pub(crate) use leaf_recovery::recover_leaf_prefix;
-use materialization::{
-    MaterializedMissingPaths, recover_pending_materialization_removal, remove_materialized_object,
-};
+use materialization::MaterializedMissingPaths;
 pub(crate) use prune::project_id;
-use recovery::{
-    recover_pending_acl_mutation, recover_pending_inherited_acl_release, restore_managed_acls,
-};
+use recovery::{recover_pending_acl_mutation, recover_pending_inherited_acl_release};
 pub(crate) use watch::TreeCache;
 
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
@@ -162,6 +157,11 @@ enum AclRestoreOutcome {
 
 #[derive(Debug, Error)]
 pub(crate) enum FilesystemAclError {
+    #[error("copied read grant removal was interrupted: {source}")]
+    InterruptedReadRevocation {
+        #[source]
+        source: Box<FilesystemAclError>,
+    },
     #[error("unknown Windows project ID")]
     UnknownProject,
     #[error("cannot isolate project permissions for selective cleanup")]
@@ -1139,35 +1139,6 @@ impl FilesystemAclEnforcement {
         } = self;
         drop(retained_paths);
         drop(authorities);
-    }
-
-    pub(crate) fn cleanup_persistent(
-        state_store: &CapabilityStateStore,
-    ) -> Result<(), FilesystemAclError> {
-        let mut state = state_store.begin()?;
-        recover_pending_acl_mutation(&mut state)?;
-        recover_pending_inherited_acl_release(&mut state)?;
-        restore_managed_acls(&mut state)?;
-        let owner_sid = state.owner_sid().to_string();
-        let owner = LocalSid::parse("materialization owner", &owner_sid)?;
-        let mut recovered_creation = MaterializedMissingPaths {
-            retained_paths: Vec::new(),
-            directories: Vec::new(),
-        };
-        recovered_creation.recover_pending(&mut state, &owner)?;
-        drop(recovered_creation);
-        recover_pending_materialization_removal(&mut state, &owner)?;
-        let mut materialized = state.materialized_objects().to_vec();
-        materialized.sort_by_key(|object| std::cmp::Reverse(object.path().components().count()));
-        for object in materialized {
-            remove_materialized_object(&mut state, &object, &owner)?;
-        }
-        if !state.filesystem_cleanup_complete() {
-            return Err(CapabilityStateTransitionError::InvalidMaterializationRemoval.into());
-        }
-        state.forget_projects(None)?;
-        state.finish()?;
-        Ok(())
     }
 }
 

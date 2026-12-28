@@ -19,6 +19,8 @@ pub(crate) enum Action {
     Install,
     #[cfg(target_os = "windows")]
     Uninstall,
+    #[cfg(target_os = "windows")]
+    Recovery,
 }
 
 impl Action {
@@ -51,6 +53,11 @@ impl Action {
                 } => Self::Explicit,
                 crate::SetupCommand::Install { .. } => Self::Install,
                 crate::SetupCommand::Uninstall { .. } => Self::Uninstall,
+                crate::SetupCommand::Prune { recovery: true, .. }
+                | crate::SetupCommand::Prune {
+                    discard_recovery: true,
+                    ..
+                } => Self::Recovery,
                 crate::SetupCommand::Status
                 | crate::SetupCommand::Stats
                 | crate::SetupCommand::Prune { .. } => Self::Default,
@@ -211,6 +218,11 @@ impl Action {
                 component: "setup helper" | "command runner",
                 ..
             }) if matches!(self, Self::Default) => Some(setup_hint()),
+            E::UninstallFilesystemCleanup { .. } if matches!(self, Self::Recovery) => {
+                Some(format!(
+                    "Keep the recovery records. Stop all sandboxes and check the records as the same Windows user.\n  {CLI_NAME} setup prune --recovery --dry-run"
+                ))
+            }
             E::UninstallFilesystemCleanup { .. } => {
                 let selection = if matches!(self, Self::Explicit) {
                     " --helpers-dir PATH"
@@ -218,7 +230,7 @@ impl Action {
                     ""
                 };
                 Some(format!(
-                    "Keep the CLI and its permissions journal. Close apps using managed files.\nRestore moved originals without overwriting other files.\nFor NTFS cleanup, retry as the same Windows user in an elevated terminal.\n  {CLI_NAME} setup uninstall{selection}"
+                    "Keep the CLI and its permissions journal. Close apps using managed files.\nRetry as the same Windows user in an elevated terminal.\n  {CLI_NAME} setup uninstall{selection}"
                 ))
             }
             _ => None,
@@ -321,10 +333,17 @@ mod tests {
         let hint = Action::Uninstall
             .hint(&cleanup, &mut cleanup.diagnostic_report(), None)
             .unwrap();
-        assert!(hint.contains("without overwriting"));
-        assert!(hint.contains("NTFS"));
+        assert!(hint.contains("permissions journal"));
+        assert!(hint.contains("same Windows user"));
+        assert!(!hint.contains("Restore moved originals"));
         assert!(hint.ends_with("cageforge-cli setup uninstall"));
         assert!(!hint.contains("--replace"));
+        let recovery = Action::Recovery
+            .hint(&cleanup, &mut cleanup.diagnostic_report(), None)
+            .unwrap();
+        assert!(recovery.ends_with("setup prune --recovery --dry-run"));
+        assert!(!recovery.contains("uninstall"));
+        assert!(!recovery.contains("--discard-recovery"));
         let active = CliError::WindowsSetup(WindowsSetupError::ActiveSandboxes);
         assert!(
             Action::Uninstall

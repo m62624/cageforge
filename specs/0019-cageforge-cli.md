@@ -358,15 +358,34 @@ The default install follows the host. Use `--windows-backend mxc`, `acl` or `bot
 to add components. See [setup selection](0016-windows-backend-implementation.md#windows-setup-selection)
 and [ACL warnings](0016-windows-backend-implementation.md#windows-acl-warnings).
 Follow the [Windows resource and owner checks](0016-windows-backend-implementation.md#owner-setup).
-Run `setup uninstall` before removing the application files.
-For default Windows removal, append recovery advice to the human diagnostic
-after any trace. Suggest verifying the CLI source and running
-`helpers embedded --replace` before retrying only for a helper trust or
-checksum mismatch. For filesystem cleanup errors, give only actions to
-preserve the journal, close applications, restore moved originals safely
-and retry under the same account in an elevated terminal. Omit advice on
-success. Keep JSON diagnostics and exit codes unchanged. Never refresh
-helpers automatically.
+Run [`setup uninstall`](0016-windows-backend-implementation.md#setup-removal)
+before removing the application files. For ACL, show progress on one stderr
+line only in human mode with both output streams connected to a terminal.
+Show the first stage immediately. Redraw on changed counts at most twice
+per second. Never poll or start an animation thread. MXC alone shows no
+progress.
+
+Print the final report to stdout. Successful removal exits with code 0,
+including when cleanup records remain. Show the resolved count if records
+were processed. If records remain, show their count. In human mode, show
+how to retry with `setup prune --recovery`, then how to preview discarding with
+`setup prune --discard-recovery --dry-run`. Explain that discarding leaves
+permissions unchanged and permanently prevents recovery. Keep JSON diagnostics unchanged.
+
+Require exactly one of `--project ID`, `--all`, `--recovery` or
+`--discard-recovery` for `setup prune`. The last two select only
+[saved records](0016-windows-backend-implementation.md#saved-recovery-records).
+Both work without an active installation. With `--dry-run` show the selected
+count without changing anything. On discard, report the discarded count
+and explain that discarding records does not restore permissions.
+
+On failure, append advice after any trace in the human diagnostic. For a
+helper trust or checksum mismatch, suggest verifying the CLI source before
+running `helpers embedded --replace`. Never refresh helpers automatically.
+For filesystem cleanup errors, keep the journal, close applications using
+managed files and retry uninstall as the same user in an elevated terminal.
+For recovery errors suggest a recovery preview. Never suggest uninstalling
+the current setup to retry an archive.
 
 The generated Homebrew formula installs `share/man/man1/cageforge-cli.1`
 by invoking the installed binary with `manual --format man`. The page

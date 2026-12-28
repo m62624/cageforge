@@ -1,0 +1,6 @@
+---
+source: crates/cageforge-cli/src/execution/uninstall.rs
+expression: "render(30, 0, true)"
+---
+Windows Cageforge setup was removed
+  Cleanup records resolved  30

@@ -38,6 +38,16 @@ pub struct WindowsSetupStatus {
     pub install_target: Option<String>,
 }
 
+/// Permission records from Windows setup removal or a later recovery attempt.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+pub struct WindowsUninstallReport {
+    /// Records resolved, or discarded when explicitly requested. Zero for a preview.
+    pub restored: u64,
+    /// Records still saved. Retry with WindowsSetup.prune_recovery() when the originals are available.
+    pub unresolved: u64,
+}
+
 type SetupStats = (u64, usize, bool, Vec<(String, PathBuf, usize)>);
 
 enum WindowsSetupOperation {
@@ -46,7 +56,16 @@ enum WindowsSetupOperation {
     InstallAcl,
     InstallBoth,
     Verify,
-    Uninstall,
+}
+
+#[cfg(target_os = "windows")]
+impl From<cageforge::WindowsUninstallReport> for WindowsUninstallReport {
+    fn from(report: cageforge::WindowsUninstallReport) -> Self {
+        Self {
+            restored: report.restored,
+            unresolved: report.unresolved,
+        }
+    }
 }
 
 #[gen_stub_pymethods]
@@ -183,10 +202,49 @@ impl WindowsSetup {
         }
     }
 
-    /// Removes the owner-scoped Windows boundary.
+    /// Retry saved permissions from past installations without removing the current setup.
+    /// Use dry_run=True to count records. discard=True permanently forgets them without restoring permissions.
     #[staticmethod]
-    fn uninstall(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Uninstall)
+    #[pyo3(signature = (*, discard=false, dry_run=false))]
+    fn prune_recovery(
+        py: Python<'_>,
+        discard: bool,
+        dry_run: bool,
+    ) -> PyResult<WindowsUninstallReport> {
+        #[cfg(target_os = "windows")]
+        {
+            let setup = windows_setup(&module_native_directory(py)?)?;
+            py.detach(move || setup.prune_recovery(discard, dry_run))
+                .map(Into::into)
+                .map_err(setup_error)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (py, discard, dry_run);
+            Err(UnsupportedPlatformError::new_err(
+                "Windows setup is available only on Windows",
+            ))
+        }
+    }
+
+    /// Remove Windows setup, including any ACL accounts. Stop all sandboxes first.
+    /// A repeat call retries saved permissions, even after setup is gone.
+    #[staticmethod]
+    fn uninstall(py: Python<'_>) -> PyResult<WindowsUninstallReport> {
+        #[cfg(target_os = "windows")]
+        {
+            let setup = windows_setup(&module_native_directory(py)?)?;
+            py.detach(move || setup.uninstall())
+                .map(Into::into)
+                .map_err(setup_error)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = py;
+            Err(UnsupportedPlatformError::new_err(
+                "Windows setup is available only on Windows",
+            ))
+        }
     }
 }
 
@@ -208,7 +266,6 @@ fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyRes
             }
             WindowsSetupOperation::Install => setup.install().map(|_| ()),
             WindowsSetupOperation::Verify => setup.verify().map(|_| ()),
-            WindowsSetupOperation::Uninstall => setup.uninstall(),
         });
         if checking {
             result.map_err(setup_check_error)

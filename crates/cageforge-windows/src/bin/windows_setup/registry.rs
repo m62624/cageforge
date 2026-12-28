@@ -28,6 +28,7 @@ use super::{NativeSetupFailure, NativeSetupResult};
 
 const REGISTRY_SUBKEY: &str = r"SOFTWARE\Cageforge\WindowsSandbox\Owners";
 const STATE_DIRECTORY_VALUE: &str = "StateDirectory";
+const GROUP_SID_VALUE: &str = "ManagedGroupSid";
 const MUTEX_PREFIX: &str = r"Global\Cageforge.WindowsSandbox.Setup.";
 const MAX_STATE_DIRECTORY_UNITS: usize = 32_768;
 
@@ -40,6 +41,18 @@ pub(super) struct OwnerSetupLease {
 pub(super) struct VolumeLease(HANDLE);
 
 impl OwnerSetupLease {
+    pub(super) fn has_binding(&self) -> NativeSetupResult<bool> {
+        Ok(read_state_directory(self.key)?.is_some())
+    }
+
+    pub(super) fn group_sid(&self) -> NativeSetupResult<Option<String>> {
+        self.read_grant(GROUP_SID_VALUE)
+    }
+
+    pub(super) fn record_group_sid(&self, sid: &str) -> NativeSetupResult<()> {
+        self.record_grant(GROUP_SID_VALUE, sid)
+    }
+
     pub(super) fn read_grant(&self, name: &str) -> NativeSetupResult<Option<String>> {
         read_string(self.key, name)?
             .map(|v| {
@@ -70,6 +83,7 @@ impl OwnerSetupLease {
     }
 
     pub(super) fn clear(&self) -> NativeSetupResult<()> {
+        self.forget_grant(GROUP_SID_VALUE)?;
         let value = wide(STATE_DIRECTORY_VALUE);
         let status = unsafe { RegDeleteValueW(self.key, value.as_ptr()) };
         if status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND {
@@ -132,6 +146,9 @@ pub(super) fn claim(request: &SetupRequest) -> NativeSetupResult<OwnerSetupLease
             ))
         }
         Some(_) => Ok(lease),
+        // An uninstall must never manufacture proof of a previous installation,
+        // even if it fails and the caller retries with the same state directory.
+        None if request.operation == SetupOperation::Uninstall => Ok(lease),
         None => {
             write_state_directory(lease.key, &request.state_directory)?;
             Ok(lease)

@@ -9,6 +9,5 @@ cageforge-cli: [windows_setup_uninstall_filesystem_cleanup] The Windows setup fi
   decision source: unknown
 
 Keep the CLI and its permissions journal. Close apps using managed files.
-Restore moved originals without overwriting other files.
-For NTFS cleanup, retry as the same Windows user in an elevated terminal.
+Retry as the same Windows user in an elevated terminal.
   cageforge-cli setup uninstall

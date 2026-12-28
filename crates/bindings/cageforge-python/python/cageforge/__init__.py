@@ -71,6 +71,7 @@ from ._cageforge import (
     UnsupportedPlatformError,
     WindowsSetup,
     WindowsSetupStatus,
+    WindowsUninstallReport,
     native_target,
     verify_owner_directory,
 )
@@ -375,6 +376,7 @@ __all__ = [
     "WindowsBackend",
     "WindowsSetup",
     "WindowsSetupStatus",
+    "WindowsUninstallReport",
     "native_target",
     "verify_owner_directory",
     "wait_for_async",

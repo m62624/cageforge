@@ -220,8 +220,14 @@ If `install_target` is present, an installer can call
 `WindowsSetup.install(backend=status.install_target)` after user approval.
 Windows requires administrator approval to install, update or remove components.
 Use `backend="both"` to prepare both engines. ACL setup creates two local
-accounts. Stop all sandboxes and call `WindowsSetup.uninstall()` before
-removing the package to remove setup and the accounts.
+accounts. Stop all sandboxes and run `report = WindowsSetup.uninstall()`
+before removing the package. This removes setup and its accounts.
+Offer to retry [saved permissions](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#setup-removal)
+only when `report.unresolved > 0`. Call `WindowsSetup.prune_recovery()`
+when the files are available again. This keeps any new installation.
+Preview discarding the records with `WindowsSetup.prune_recovery(discard=True, dry_run=True)`.
+Only omit `dry_run=True` if the user accepts losing the records permanently.
+File permissions stay unchanged.
 
 For [older ACL installations](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
 `WindowsSetup.install()` keeps ACL. For MXC alone, wait for `uninstall()` to

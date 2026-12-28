@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod accounts;
+mod cleanup;
 mod credentials;
 mod firewall;
 mod pinned;
@@ -132,6 +133,7 @@ fn install(
     );
     security::prepare_state_directory(&request.state_directory, &request.owner_sid)?;
     let owner_setup_lease = registry::claim(request)?;
+    cleanup::Checkpoint::allow_install(&owner_setup_lease)?;
     let (lifecycle_guard, mutation_guard) = acquire_install_lifecycle_guard(request)?;
     progress(
         SetupStage::CapabilityState,
@@ -151,6 +153,9 @@ fn install(
         Some(old) if old != requested => WindowsSetupTarget::Both,
         _ => requested,
     };
+    if target.includes_acl() {
+        profiles::check_group_before_install(&owner_setup_lease, request)?;
+    }
     owner_setup_lease.record_grant(
         INSTALLED_BACKENDS,
         match target {
@@ -193,7 +198,7 @@ fn install(
         SetupStage::OfflineAccount,
         "provisioning dedicated sandbox accounts",
     );
-    let accounts = accounts::provision(request)?;
+    let accounts = accounts::provision(request, &owner_setup_lease)?;
     progress(
         SetupStage::StateDirectory,
         "staging protected helper resources and runner manifest",
@@ -548,15 +553,23 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
         Ok(guard) => guard,
     };
     let mutation = mutation_guard(&pinned_lock)?;
-    require_completed_filesystem_cleanup(request)?;
+    let checkpoint = cleanup::Checkpoint::verify(request, &owner_setup_lease)?;
     let backends = installed_backends(&owner_setup_lease, request)?;
-    if backends.is_some_and(WindowsSetupTarget::includes_acl) {
+    if !checkpoint.live() && backends.is_some() {
+        return Err(database_failure(DatabaseError::Invalid));
+    }
+    let removal = if backends.is_some_and(WindowsSetupTarget::includes_acl) {
         // Keep the account SIDs and network controls intact if Windows
         // cannot unload a profile. The exclusive lease blocks new runners.
-        profiles::remove(&owner_setup_lease, &request.owner_sid)?;
+        Some(profiles::remove(&owner_setup_lease, request)?)
+    } else {
+        None
+    };
+    checkpoint.begin(&owner_setup_lease)?;
+    if checkpoint.live() {
+        firewall::remove(&request.owner_sid)?;
     }
-    firewall::remove(&request.owner_sid)?;
-    if backends.is_some_and(WindowsSetupTarget::includes_acl) {
+    if let Some(removal) = removal {
         trace_service::remove(&request.owner_sid, &owner_setup_lease)?;
         wfp::remove(
             &owner_setup_lease,
@@ -576,73 +589,80 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
             &request.owner_sid,
             None,
         )?;
-        accounts::remove(request)?;
+        accounts::remove(request, &removal)?;
     }
-    for path in [
-        request
-            .state_directory
-            .join(crate::setup_protocol::SETUP_MARKER_FILE),
-        request
-            .state_directory
-            .join(crate::capability_state::CAPABILITY_STATE_NAME)
-            .with_extension("db-journal"),
-        request
-            .state_directory
-            .join(crate::capability_state::CAPABILITY_STATE_NAME),
-        request
-            .state_directory
-            .join(crate::setup_protocol::CREDENTIALS_FILE),
-        request
-            .state_directory
-            .join(crate::setup_protocol::SETUP_BIN_DIR)
-            .join(SETUP_HELPER_NAME),
-        request
-            .state_directory
-            .join(crate::setup_protocol::SETUP_BIN_DIR)
-            .join(COMMAND_RUNNER_NAME),
-        request
-            .state_directory
-            .join(crate::setup_protocol::SETUP_BIN_DIR)
-            .join(crate::runner_installation::RUNNER_MANIFEST_NAME),
-    ] {
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(NativeSetupFailure::new(
-                    SetupStage::Uninstall,
-                    SetupFailureCode::Cleanup,
-                    error.raw_os_error().map(|code| code as u32),
-                    format!("failed to remove setup file {path:?}: {error}"),
-                ));
+    if checkpoint.live() {
+        for path in [
+            request
+                .state_directory
+                .join(crate::setup_protocol::SETUP_MARKER_FILE),
+            request
+                .state_directory
+                .join(crate::setup_protocol::CREDENTIALS_FILE),
+            request
+                .state_directory
+                .join(crate::setup_protocol::SETUP_BIN_DIR)
+                .join(SETUP_HELPER_NAME),
+            request
+                .state_directory
+                .join(crate::setup_protocol::SETUP_BIN_DIR)
+                .join(COMMAND_RUNNER_NAME),
+            request
+                .state_directory
+                .join(crate::setup_protocol::SETUP_BIN_DIR)
+                .join(crate::runner_installation::RUNNER_MANIFEST_NAME),
+        ] {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(NativeSetupFailure::new(
+                        SetupStage::Uninstall,
+                        SetupFailureCode::Cleanup,
+                        error.raw_os_error().map(|code| code as u32),
+                        format!("failed to remove setup file {path:?}: {error}"),
+                    ));
+                }
             }
         }
     }
+    // Keep the lock and the machine binding until all setup files are gone.
+    // A retry after retiring the database must not see a live backend.
+    if checkpoint.live() {
+        remove_empty_directory(
+            &request
+                .state_directory
+                .join(crate::setup_protocol::SETUP_BIN_DIR),
+        )?;
+        owner_setup_lease.forget_grant(INSTALLED_BACKENDS)?;
+    }
+    let retained = checkpoint.finish(request, &owner_setup_lease)?;
+    owner_setup_lease.clear()?;
     drop(mutation);
-    delete_pinned_setup_file(&pinned_lock, &lock_path)?;
+    if !retained {
+        delete_pinned_setup_file(&pinned_lock, &lock_path)?;
+    }
     drop(uninstall_guard);
     drop(pinned_lock);
-    for directory in [
-        request
-            .state_directory
-            .join(crate::setup_protocol::SETUP_BIN_DIR),
-        request.state_directory.clone(),
-    ] {
-        match fs::remove_dir(&directory) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(NativeSetupFailure::new(
-                    SetupStage::Uninstall,
-                    SetupFailureCode::Cleanup,
-                    error.raw_os_error().map(|code| code as u32),
-                    format!("failed to remove empty setup directory {directory:?}: {error}"),
-                ));
-            }
+    if !retained {
+        remove_empty_directory(&request.state_directory)?;
+    }
+    Ok(())
+}
+
+fn remove_empty_directory(directory: &Path) -> NativeSetupResult<()> {
+    match fs::remove_dir(directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(NativeSetupFailure::new(
+                SetupStage::Uninstall,
+                SetupFailureCode::Cleanup,
+                error.raw_os_error().map(|code| code as u32),
+                format!("failed to remove empty setup directory {directory:?}: {error}"),
+            ));
         }
     }
-    owner_setup_lease.forget_grant(INSTALLED_BACKENDS)?;
-    owner_setup_lease.clear()?;
     Ok(())
 }
 
@@ -673,23 +693,4 @@ fn delete_pinned_setup_file(path: &File, expected_path: &std::path::Path) -> Nat
         ));
     }
     Ok(())
-}
-
-fn require_completed_filesystem_cleanup(request: &SetupRequest) -> NativeSetupResult<()> {
-    let path = request
-        .state_directory
-        .join(crate::capability_state::CAPABILITY_STATE_NAME);
-    let (state, _file) = state_files(request, &path)
-        .open(None)
-        .map_err(database_failure)?;
-    if state.filesystem_cleanup_complete() {
-        Ok(())
-    } else {
-        Err(NativeSetupFailure::new(
-            SetupStage::Uninstall,
-            SetupFailureCode::Cleanup,
-            None,
-            "refusing to remove Windows setup before all managed ACL and materialization state is restored",
-        ))
-    }
 }

@@ -300,14 +300,14 @@ Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
 ACL needs setup for all network modes. It creates two local users.
 Windows requires administrator approval to install, update or remove components.
 You can check status and run commands as a regular user.
-[Windows setup and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) explains which files and accounts remain.
+[Windows setup and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#1-remove-windows-setup) explains which files and accounts remain.
 
 Call this from your installer with the user's approval. `status()` is read-only.
 A ready installation may contain only the other backend. Add the missing
 component before you start a session. Stop on a stale installation or an error.
 On upgrade, check `status()` separately even if MXC needs no setup. For
 [`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
-`install()` keeps ACL. Only call `uninstall()` if the user requests removal.
+`install()` keeps ACL.
 
 ```rust,no_run
 #[cfg(windows)]
@@ -345,6 +345,12 @@ fn ensure_setup(
 For the offline examples, call `ensure_setup(WindowsBackendMode::Auto, false)?`.
 For the MXC proxy profile below, call `ensure_setup(WindowsBackendMode::Mxc, true)?`.
 See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
+
+If the user requests [removal](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#setup-removal),
+stop all sessions and call `let report = setup.uninstall()?;`. This removes
+all installed backends. Only if `report.unresolved > 0`, offer to retry with
+`setup.prune_recovery(false, false)?` when the original files are available.
+This keeps any new installation.
 
 ### Windows proxy profile
 

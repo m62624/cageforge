@@ -688,7 +688,11 @@ fn no_command_is_a_usage_error() {
 #[cfg(target_os = "windows")]
 #[test]
 fn windows_cleanup_help_is_snapshotted() {
-    for (name, action) in [("setup_stats", "stats"), ("setup_prune", "prune")] {
+    for (name, action) in [
+        ("setup_stats", "stats"),
+        ("setup_prune", "prune"),
+        ("setup_uninstall", "uninstall"),
+    ] {
         let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
             .args(["setup", action, "--help"])
             .output()
@@ -708,38 +712,42 @@ fn windows_cleanup_help_is_snapshotted() {
 #[cfg(target_os = "windows")]
 #[test]
 fn parses_windows_setup_commands() {
-    for args in [vec![], vec!["--dry-run"], vec!["--project", "id", "--all"]] {
-        assert!(
-            Cli::try_parse_from(["cageforge-cli", "setup", "prune"].into_iter().chain(args))
-                .is_err()
-        );
+    let choices: [&[&str]; 4] = [
+        &["--project", "id"],
+        &["--all"],
+        &["--recovery"],
+        &["--discard-recovery"],
+    ];
+    for dry_run in [false, true] {
+        let mut base = vec!["cageforge-cli", "setup", "prune"];
+        if dry_run {
+            base.push("--dry-run");
+        }
+        assert!(Cli::try_parse_from(&base).is_err());
+        for choice in choices {
+            let mut args = base.clone();
+            args.extend_from_slice(choice);
+            let parsed = Cli::try_parse_from(&args).unwrap();
+            let Command::Setup(actual) = parsed.command else {
+                panic!("expected Windows setup command");
+            };
+            assert_eq!(
+                actual,
+                SetupCommand::Prune {
+                    project: choice.get(1).map(|id| id.to_string()),
+                    all: choice[0] == "--all",
+                    recovery: choice[0] == "--recovery",
+                    discard_recovery: choice[0] == "--discard-recovery",
+                    dry_run,
+                },
+            );
+            for other in choices {
+                let mut conflict = args.clone();
+                conflict.extend_from_slice(other);
+                assert!(Cli::try_parse_from(&conflict).is_err(), "{conflict:?}");
+            }
+        }
     }
-    let selected = Cli::try_parse_from([
-        "cageforge-cli",
-        "setup",
-        "prune",
-        "--project",
-        "id",
-        "--dry-run",
-    ])
-    .unwrap();
-    assert!(matches!(
-        selected.command,
-        Command::Setup(SetupCommand::Prune {
-            project: Some(id),
-            all: false,
-            dry_run: true,
-        }) if id == "id"
-    ));
-    let all = Cli::try_parse_from(["cageforge-cli", "setup", "prune", "--all"]).unwrap();
-    assert!(matches!(
-        all.command,
-        Command::Setup(SetupCommand::Prune {
-            project: None,
-            all: true,
-            dry_run: false
-        })
-    ));
     for (arguments, expected) in [
         (
             ["cageforge-cli", "setup", "install"],

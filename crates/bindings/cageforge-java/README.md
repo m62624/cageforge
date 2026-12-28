@@ -302,8 +302,14 @@ After a package upgrade, the protected helpers may still belong to the previous
 release. If the setup check reports `helper_checksum_mismatch` with a
 `WindowsSetup.install()` hint, stop active sandboxes and call that method
 once with the user's approval. No prior uninstall is required.
-To remove setup and the accounts, stop all sessions and call
-`WindowsSetup.uninstall()` before removing the package.
+To remove setup and its accounts, stop all sessions and call
+`var report = WindowsSetup.uninstall();` before removing the package.
+Offer to retry [saved permissions](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#setup-removal)
+only when `report.getUnresolved() > 0` (in Kotlin, `report.unresolved > 0`).
+Call `WindowsSetup.pruneRecovery()` when the files are available again.
+This keeps any new installation. Preview discarding the records with
+`WindowsSetup.pruneRecovery(true, true)`. Only use `pruneRecovery(true, false)`
+if the user accepts losing the records permanently. File permissions stay unchanged.
 
 ## Verify native helpers
 

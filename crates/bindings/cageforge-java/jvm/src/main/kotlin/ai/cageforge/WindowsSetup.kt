@@ -104,11 +104,40 @@ object WindowsSetup {
         return WindowsPruneReport(raw[0].toLong(), raw[1].toLong())
     }
 
-    /** Removes the owner-scoped Windows Cageforge boundary. */
+    /**
+     * Remove Windows setup, including any ACL accounts. Stop all sandboxes first.
+     * A repeat call retries saved permissions, even after setup is gone.
+     */
     @JvmStatic
-    fun uninstall() {
+    fun uninstall(): WindowsUninstallReport {
         requireWindows()
-        NativeBridge.nativeWindowsUninstall(NativeLoader.load().toString())
+        return recoveryReport(NativeBridge.nativeWindowsUninstall(NativeLoader.load().toString()))
+    }
+
+    /** Retry saved permissions from past installations without removing the current setup. */
+    @JvmStatic
+    fun pruneRecovery(): WindowsUninstallReport = pruneRecovery(discard = false, dryRun = false)
+
+    /**
+     * Set [dryRun] to count saved records without changes.
+     * Set [discard] to permanently forget them without restoring permissions.
+     */
+    @JvmStatic
+    fun pruneRecovery(
+        discard: Boolean,
+        dryRun: Boolean,
+    ): WindowsUninstallReport {
+        requireWindows()
+        return recoveryReport(NativeBridge.nativeWindowsPruneRecovery(NativeLoader.load().toString(), discard, dryRun))
+    }
+
+    private fun recoveryReport(raw: Array<String>): WindowsUninstallReport {
+        val restored = raw.getOrNull(0)?.toLongOrNull()
+        val unresolved = raw.getOrNull(1)?.toLongOrNull()
+        if (raw.size != 2 || restored == null || restored < 0 || unresolved == null || unresolved < 0) {
+            throw CageforgeWindowsSetupException("Invalid Windows uninstall report")
+        }
+        return WindowsUninstallReport(restored, unresolved)
     }
 
     private fun requireWindows() {
@@ -159,3 +188,9 @@ data class WindowsSetupStats(val databaseBytes: Long, val objects: Long, val una
 
 /** Planned or verified changes to managed objects. */
 data class WindowsPruneReport(val restored: Long, val shared: Long)
+
+/**
+ * [restored] counts records resolved or explicitly discarded. A preview returns zero.
+ * [unresolved] counts records still saved. Call [WindowsSetup.pruneRecovery] when the originals are available.
+ */
+data class WindowsUninstallReport(val restored: Long, val unresolved: Long)

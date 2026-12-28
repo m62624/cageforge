@@ -126,7 +126,7 @@ host:
   asynchronous wait, termination and close.
 - `WindowsSetup.status()` is read-only. `verify()` can recover interrupted
   updates. It reports a missing installation without creating one.
-  Call `install()` or `uninstall()` explicitly. Installation can request UAC.
+  Call `install()` or `uninstall()` explicitly. Both can request UAC.
   Creating a runtime never installs components.
   Use `WindowsSetup.isSupported()` to check for Windows. On other systems,
   setup operations throw `UnsupportedPlatformException` before native loading.
@@ -148,6 +148,17 @@ errors throw `CageforgeWindowsSetupException`.
 Use `WindowsSetup.stats()` to list project IDs. Preview ACL cleanup with
 `WindowsSetup.prune(id, true)` or `WindowsSetup.pruneAll(true)`.
 Both return the restored and shared object counts. A preview changes no permissions.
+
+`WindowsSetup.uninstall()` removes all installed backends and returns a
+`WindowsUninstallReport`. Java exposes `getRestored()` and `getUnresolved()`.
+Kotlin exposes `restored` and `unresolved`. These count resolved and pending
+records. A removal failure throws `CageforgeWindowsSetupException`.
+
+`WindowsSetup.pruneRecovery()` retries [saved records](0016-windows-backend-implementation.md#saved-recovery-records)
+even if setup is `MISSING`. It keeps any new installation. In Java use
+`pruneRecovery(false, true)` to preview and `pruneRecovery(true, false)`
+to discard. Kotlin accepts `discard` and `dryRun`, both false by default.
+Discard permanently deletes the records without restoring permissions.
 
 For stale state, `verify()` and initialization errors carry the same hint in
 the message and the JSON report. Only a version mismatch suggests an explicit

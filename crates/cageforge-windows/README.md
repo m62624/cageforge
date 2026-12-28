@@ -153,7 +153,7 @@ Set `requested` to the same mode you pass to `WindowsBackendConfig::with_backend
 Set `uses_proxy` to `true` only for Proxy. The example checks the selected component.
 If it is missing, pass `--install` to this example only with the user's approval.
 An ACL installation creates two local accounts. MXC setup installs the proxy receiver
-and its firewall rule. Use [`uninstall()`](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup) only to remove the entire setup.
+and its firewall rule.
 
 ```rust,no_run
 use cageforge_windows::{
@@ -199,6 +199,15 @@ For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0
 Use `stats()` to list projects. Stop active sessions before cleanup.
 Preview with `prune(Some(id), true)`. Pass `false` to restore permissions.
 Use `prune(None, false)` to release all projects and keep the installation.
+
+To [remove all installed backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#setup-removal),
+call `let report = setup.uninstall()?;` or use `setup.uninstall_with_progress(callback)?`
+for progress. Offer a retry only when `report.unresolved > 0`. For example,
+a user can reconnect a drive or move a file back to its original location.
+Use `setup.prune_recovery(false, true)?` to count saved records and
+`setup.prune_recovery(false, false)?` to retry without removing a new setup.
+`setup.prune_recovery(true, false)?` permanently deletes the saved
+records without restoring permissions.
 
 Use `verify()` only when you want to allow recovery of interrupted state updates.
 Stop all commands and close the backends before you repeat `install`.

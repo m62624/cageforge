@@ -2,6 +2,9 @@
 
 //! Translation from CLI values to the existing Cageforge execution API.
 
+#[cfg(any(target_os = "windows", test))]
+mod uninstall;
+
 #[cfg(feature = "config")]
 use std::io::{self, IsTerminal, Write};
 #[cfg(feature = "config")]
@@ -752,21 +755,33 @@ fn execute_setup(
         SetupCommand::Prune {
             project,
             all,
+            recovery,
+            discard_recovery,
             dry_run,
-        } => {
-            // Keep full cleanup explicit even for programmatically built commands.
-            if all == project.is_some() {
-                writeln!(stdout, "Select --project ID or --all.")?;
-                return Ok(2);
+        } => match (project.as_deref(), all, recovery, discard_recovery) {
+            (None, false, true, false) | (None, false, false, true) => {
+                let report = setup.prune_recovery(discard_recovery, dry_run)?;
+                let text = uninstall::recovery_report(
+                    report.restored,
+                    report.unresolved,
+                    discard_recovery,
+                    dry_run,
+                    presentation.is_human(),
+                );
+                writeln!(stdout, "{text}")?;
             }
-            let report = setup.prune(project.as_deref(), dry_run)?;
-            let outcome = if dry_run { "Planned" } else { "Completed" };
-            writeln!(
-                stdout,
-                "{outcome}  restored {}  shared {}",
-                report.restored, report.shared
-            )?;
-        }
+            (Some(_), false, false, false) | (None, true, false, false) => {
+                let report = setup.prune(project.as_deref(), dry_run)?;
+                let outcome = if dry_run { "Planned" } else { "Completed" };
+                writeln!(
+                    stdout,
+                    "{outcome}  restored {}  shared {}",
+                    report.restored, report.shared
+                )?;
+            }
+            // Callers can construct a command without going through clap.
+            _ => return Err(CliError::InvalidOptions),
+        },
         SetupCommand::Status => match setup.status()? {
             cageforge::WindowsSetupStatus::Missing { marker_path } => {
                 writeln!(
@@ -811,25 +826,32 @@ fn execute_setup(
             }
         },
         SetupCommand::Uninstall { .. } => {
-            setup.uninstall()?;
-            report_uninstall_success(&mut stdout)?;
+            use std::io::IsTerminal as _;
+            let stderr = std::io::stderr();
+            let mut progress = uninstall::Progress::new(
+                presentation.is_human(),
+                std::io::stdout().is_terminal(),
+                stderr.is_terminal(),
+                stderr,
+            );
+            let result = setup.uninstall_with_progress(|event| {
+                if let Some(progress) = &mut progress {
+                    progress.update(event.completed, event.total, std::time::Instant::now());
+                }
+            });
+            if let Some(progress) = progress {
+                progress.finish();
+            }
+            let report = result?;
+            uninstall::report(
+                &mut stdout,
+                report.restored,
+                report.unresolved,
+                presentation.is_human(),
+            )?;
         }
     }
     Ok(0)
-}
-
-// A reader can disappear during a long cleanup. Only the final success
-// line is optional. Installation, verification and other I/O errors propagate.
-#[cfg(target_os = "windows")]
-fn report_uninstall_success(out: &mut impl std::io::Write) -> std::io::Result<()> {
-    match writeln!(
-        out,
-        "{}",
-        MessageStyle::Success.paint("Windows Cageforge setup was removed")
-    ) {
-        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-        result => result,
-    }
 }
 
 #[cfg(all(
@@ -936,26 +958,6 @@ mod tests {
         insta::assert_snapshot!("install_acl", setup_plan(Acl, false, names()));
         insta::assert_snapshot!("install_both", setup_plan(Both, false, names()));
         insta::assert_snapshot!("install_mxc", setup_plan(Mxc, true, None));
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn uninstall_success_ignores_only_a_closed_reader() {
-        struct FailedOutput(io::ErrorKind);
-
-        impl Write for FailedOutput {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-                Err(self.0.into())
-            }
-
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        report_uninstall_success(&mut FailedOutput(io::ErrorKind::BrokenPipe)).unwrap();
-        let error = report_uninstall_success(&mut FailedOutput(io::ErrorKind::PermissionDenied))
-            .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     }
 
     #[test]
