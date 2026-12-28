@@ -143,7 +143,8 @@ its program and arguments. A `CommandRequest` supplies its own settings.
 Each setter returns a new request. Reuse the same search across sessions.
 Each session checks its own permissions.
 
-`apply()` keeps the session open. It does not wait for commands to finish.
+`approve()` returns a grant. Only `session.apply(grant)` changes the rights
+of future commands. It keeps the session open and returns without waiting.
 A waiting script and any children it starts later keep the old rights.
 To use new rights, stop the service when safe and start it again with
 `session.command(search)`. Cageforge does not repeat failed work.
@@ -158,7 +159,17 @@ Set a separate limit with `PolicyCeiling.from_toml_file(owner_file, "owner")`
 and pass it as `ceiling=limits`. Inspect `limits.layers` to see which owner
 restricts each resource. Repeated `builder.ceiling(limits)` calls enforce all
 the limits together. A limit alone grants no access.
-Use `Access.DENY` to revoke a path or `DomainAccess.DENY` to close a destination.
+Use `Access.DENY` to revoke a path.
+
+With on-demand approval, you can request a destination missing from the
+profile's allowlist. This example starts offline, but the owner allows a
+request for `github.com:443`. If the initial profile explicitly denies the
+destination or the owner blocks it, `build()` fails before approval.
+
+If you close a port with `DomainAccess.DENY` and `apply()`, you can
+[reopen it](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access).
+Request `DomainAccess.ALLOW` for the same host and port, then get a fresh
+approval and apply the new grant.
 
 Use `ApprovalPersistence` in the policy to limit how long the host can
 remember a decision. Choose a `PermissionScope` for each approval.

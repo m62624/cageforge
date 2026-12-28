@@ -32,6 +32,10 @@ enum class DomainAccess {
     DENY,
 }
 
+/**
+ * PREFLIGHT requires command approval. ON_DEMAND requires approval for
+ * permission changes. PREFLIGHT_AND_ON_DEMAND enables both checks.
+ */
 enum class PermissionMode {
     DISABLED,
     PREFLIGHT,
@@ -73,6 +77,10 @@ class SandboxBuilder {
     /** Keep each ceiling open until build. The sandbox must satisfy all of them. */
     fun ceiling(limits: PolicyCeiling) = apply { this.limits.add(limits) }
 
+    /**
+     * An explicit DENY here blocks future approval. To let the session
+     * request a host later, leave it off the allowlist and use [PermissionMode.ON_DEMAND].
+     */
     fun net(
         domain: String,
         access: DomainAccess,
@@ -100,7 +108,7 @@ class SandboxBuilder {
         this.persistence = persistence
     }
 
-    /** Add one rule. A path is always a single value. */
+    /** Set access for one path. A DENY here cannot be lifted by [Session.apply]. */
     fun path(
         path: Path,
         access: Access,

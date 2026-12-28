@@ -40,7 +40,12 @@ class Session private constructor(runtime: Cageforge) : Closeable {
     /** Inspect the current version of the policy for future commands. */
     fun explain(): String = current().explain()
 
-    /** Prepare a request for future commands. The host must approve it before [apply]. */
+    /**
+     * Propose a change for future commands. With on-demand approval, you can
+     * request an unlisted destination even when the session is offline.
+     * [RequestBuilder.build] rejects requests that conflict with an explicit
+     * deny in the initial policy or exceed the owner's limits before approval.
+     */
     fun request(): RequestBuilder<SessionRequest> = RequestBuilder.session(current())
 
     /** Bind a fresh invocation with the supplied arguments and profile settings. */
@@ -53,7 +58,12 @@ class Session private constructor(runtime: Cageforge) : Closeable {
     fun command(request: CommandRequest): Command = current().command(request)
 
     /**
-     * Give future commands in this session the approved access.
+     * Apply an approved change to future commands in this session.
+     *
+     * If you closed `api.example.org:443` with [apply], request `DomainAccess.ALLOW`
+     * for the same host and port. Call [apply] with a fresh grant to reopen it.
+     * Approval alone leaves the port closed. The initial policy's explicit
+     * denies and the owner's limits still apply.
      *
      * This call keeps the session open. It does not wait for commands to exit.
      * A script waiting for a signal and any children it starts later keep

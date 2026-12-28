@@ -35,7 +35,7 @@ pub struct RequestBuilder<T> {
     reason: Option<String>,
 }
 
-/// Additional access for future commands of one open session.
+/// A proposed grant or restriction for future commands of one open session.
 ///
 /// Apply a [SessionGrant] with [Session::apply]. Restart an existing
 /// service from the updated session if it needs the new access.
@@ -93,7 +93,11 @@ impl GrantAuthority {
         Self
     }
 
-    /// Record the host decision for the selected lifetime. This does not launch a process.
+    /// Issue a grant after the host confirms the request.
+    ///
+    /// Approval alone starts no process and changes no permissions. Pass a
+    /// session grant to [Session::apply] or a launch grant to [LaunchRequest::run]
+    /// or [LaunchRequest::spawn]. A grant cannot override the owner's limits.
     pub fn approve<R: ApprovalRequest>(
         &self,
         request: &R,
@@ -115,6 +119,8 @@ impl<T> RequestBuilder<T> {
     }
 
     /// Request Read, ReadWrite or Deny for one file or directory.
+    /// A new approval can reverse a denial made through [Session::apply].
+    /// An initial deny on this path or a parent still blocks access.
     ///
     /// Relative paths require exactly one workspace root. If the sandbox
     /// has none or several, use an absolute path to avoid [`RunError::MissingBase`].
@@ -134,13 +140,20 @@ impl<T> RequestBuilder<T> {
         self
     }
 
-    /// Set a concrete domain rule. Omit the port to select every port.
+    /// Set access to a concrete host, such as `api.example.org:443`.
+    /// Omit the port to select every port.
+    ///
+    /// With on-demand approval, an offline session can request one destination.
+    /// An explicit deny in the initial policy blocks the request before approval.
+    /// To reopen a port closed by [Session::apply], request `DomainAccess::Allow`
+    /// for the same endpoint and apply a new grant.
     pub fn net(mut self, domain: impl Into<String>, access: crate::DomainAccess) -> Self {
         self.domains.push((domain.into(), access));
         self
     }
 
-    /// Request removal of IP access. Keep local IPC settings unchanged.
+    /// Close IP access and discard previous IP grants. Keep local IPC unchanged.
+    /// A later [Self::net] request opens only the approved destination.
     pub fn offline(mut self) -> Self {
         self.offline = true;
         self
@@ -154,12 +167,22 @@ impl<T> RequestBuilder<T> {
 }
 
 impl Session {
-    /// Ask for access for all future commands in this session.
+    /// Request a change for future commands in this session.
+    ///
+    /// Both granting and revoking access require on-demand approval.
+    /// Review the request, call [GrantAuthority::approve] with session scope,
+    /// then pass the grant to [Session::apply].
     pub fn request(&self) -> RequestBuilder<&Self> {
         RequestBuilder::new(self)
     }
 
     /// Apply an approved change to future commands in this session.
+    ///
+    /// [GrantAuthority::approve] alone leaves the session unchanged.
+    /// If a previous `apply` closed `api.example.org:443`, a fresh grant for
+    /// that endpoint can reopen it. A file or host denied at creation or
+    /// excluded by the owner fails request validation before approval.
+    /// See [changing access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access).
     ///
     /// The session stays open. This call does not wait for commands to exit.
     /// Create a new [Session::command] after this call succeeds.
@@ -212,7 +235,9 @@ impl LaunchPlan {
 }
 
 impl RequestBuilder<&Session> {
-    /// Resolve paths against the session base. Do not grant access.
+    /// Validate the requested changes against the session's initial denies
+    /// and owner limits before approval. Resolve paths against the session
+    /// base. This does not grant access.
     pub fn build(self) -> Result<SessionRequest, RunError> {
         let session = self.target;
         let base = session.policy();
@@ -427,7 +452,8 @@ impl SessionRequest {
             .ok_or(RunError::SessionClosed)?;
         scope.check_update(&self.0.base, &self.0.next)
     }
-    /// Session expansions last until shutdown. Timed session expansion is unsupported.
+    /// Session changes last until another approved change or shutdown.
+    /// A session grant cannot have a timed expiry.
     pub fn with_expiry(self, _expires_at: u64) -> Result<Self, RunError> {
         Err(RunError::ScopeMismatch)
     }

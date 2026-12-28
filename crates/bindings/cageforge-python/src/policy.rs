@@ -67,6 +67,7 @@ macro_rules! declarations {
         #[pymethods]
         impl $builder {
             /// Declare access to one path. A relative path uses the builder's base.
+            /// A DENY here also blocks future requests for its descendants.
             fn path(mut slf: PyRefMut<'_, Self>, path: PathBuf, access: Access) -> PyRefMut<'_, Self> {
                 slf.declarations.paths.push((path, access));
                 slf
@@ -79,6 +80,7 @@ macro_rules! declarations {
             }
 
             /// Declare a destination with an optional port and explicit access.
+            /// A DENY here cannot be lifted by a later session grant.
             fn net(mut slf: PyRefMut<'_, Self>, domain: String, access: DomainAccess) -> PyRefMut<'_, Self> {
                 slf.declarations.domains.push((domain, access.0));
                 slf
@@ -143,6 +145,8 @@ declarations!(
         slf.backend = backend;
         slf
     },
+    /// ON_DEMAND lets the host approve changes within the owner's limits.
+    /// Leave a destination off the allowlist to let the session request it later.
     /// Use ApprovalPersistence to limit how long the host can remember a decision.
     /// The approval timeout counts milliseconds from the first target fingerprint,
     /// including the review and the target recheck before approval.

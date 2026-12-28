@@ -246,8 +246,13 @@ See [how to look up and save a grant](https://github.com/m62624/cageforge/blob/m
 ### Requesting access for a command or a session
 
 Use an [on-demand profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
-to run commands within the policy and ask for additions. A host can approve
-a new command or extend one session. Existing processes keep their rights.
+to run commands within the policy and request changes. To let a host
+approve a destination later, leave it off the allowlist. An explicit
+`deny` in the profile or an owner restriction blocks approval.
+
+In a library, the host can [reopen a port](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
+closed by `session.apply()`. Review the new request, approve it and apply
+the fresh grant. Existing processes keep their rights.
 The CLI can request access for one command with `--request-read PATH`,
 `--request-read-write PATH` or `--request-net DOMAIN`.
 See [approval scopes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#binding-contract).

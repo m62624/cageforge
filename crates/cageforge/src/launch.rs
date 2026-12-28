@@ -919,6 +919,8 @@ impl SandboxBuilder {
     }
 
     /// Apply one rule to a file or directory. A deny also covers its descendants.
+    /// An initial deny cannot be lifted by [crate::Session::apply]. For a temporary
+    /// restriction, use [crate::Session::request] after starting the session.
     ///
     /// Relative paths use the host's working directory when [`Self::build`]
     /// runs. [`Self::current_dir`] changes only the child's working directory.
@@ -948,6 +950,8 @@ impl SandboxBuilder {
     }
 
     /// Set a rule on the restricted network. A deny never enables other hosts.
+    /// An explicit deny here blocks later approval. To keep a host closed
+    /// until approval, omit it from the allowlist and enable on-demand requests.
     pub fn net(mut self, domain: impl Into<String>, access: DomainAccess) -> Self {
         self.policy_configured = true;
         self.domains.push((domain.into(), access));
@@ -1041,6 +1045,8 @@ impl SandboxBuilder {
     }
 
     /// Select host approval. The default disables additional access.
+    /// On-demand modes allow [crate::Session::request] to propose changes within
+    /// the owner's limits. Explicit denies in the initial policy still apply.
     pub fn approval(mut self, mode: PermissionMode) -> Self {
         self.approval = self.approval.with_mode(mode);
         self

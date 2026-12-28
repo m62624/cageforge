@@ -182,13 +182,19 @@ try (var request = session.request().path(reports, Access.READ).build()) {
 }
 ```
 
-If the user declines, access stays unchanged. After approval, future
-commands in this session can read `reports`. Other sessions keep their own
-rules. `apply` keeps the session open and returns without waiting for
-commands to finish.
+`approve` returns a grant. Only `session.apply(grant)` gives future commands
+in this session access to `reports`. Other sessions keep their own rules.
+`apply` keeps the session open and returns without waiting for commands to finish.
 A waiting script and any children it starts later keep the original rights.
 To use new rights, stop the service when safe and start it again with
 `session.launch(argv)`. Cageforge does not repeat failed work.
+
+With on-demand approval you can request an unlisted destination even from
+an offline session. If the initial profile explicitly denies it or the
+owner's limits exclude it, `build()` fails before approval.
+If you denied `api.example.org:443` with `apply`, [reopen it](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
+with `session.request().net("api.example.org:443", DomainAccess.ALLOW).build()`.
+Review the new request, approve it and apply the fresh grant.
 
 Use `session.isIdle()` for a snapshot. `waitIdle(Duration)` keeps accepting
 commands and returns `false` on timeout. `close(Duration)` rejects new commands

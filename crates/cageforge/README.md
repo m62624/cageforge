@@ -208,8 +208,15 @@ See [what happens to a waiting script](https://github.com/m62624/cageforge/blob/
 
 For [one command](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_launch.rs), use `command.request()` and `PermissionScope::Launch`.
 
-You can [allow a server and revoke access](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs)
-without changing the proxy limits. Read them with `session.gateway()?`.
+### Can I reopen a port?
+
+With on-demand approval, even an offline session can request `api.example.org:443`.
+If you closed it with `apply()`, [request it again](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs)
+and apply a fresh grant. Approval alone leaves it closed.
+An [initial deny or owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
+that blocks the port makes `build()` fail before approval. The same distinction applies to files.
+
+Changing access preserves the proxy limits. Read them with `session.gateway()?`.
 Set timeouts in the [profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml)
 or [in Rust](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/embedded_gateway.rs) when you build the sandbox.
 

@@ -121,11 +121,12 @@ pub enum PlatformId {
 pub enum PermissionMode {
     /// Use only the statically resolved policy.
     Disabled,
-    /// Ask the trusted host before the first launch.
+    /// Require approval for each command unless a matching decision can be reused.
     Preflight,
-    /// Reserve host-mediated requests for a future relaunch operation.
+    /// Run commands within policy. Require approval to change access for a
+    /// command or session. Initial denies and owner limits still apply.
     OnDemand,
-    /// Use preflight and future host-mediated relaunch requests.
+    /// Require both command approval and approval for permission changes.
     PreflightAndOnDemand,
 }
 

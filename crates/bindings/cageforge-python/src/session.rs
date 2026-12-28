@@ -56,6 +56,9 @@ impl Session {
     }
 
     /// Review a policy change for future commands in this session.
+    ///
+    /// With on-demand approval, you can request an unlisted destination
+    /// even when the session starts offline. The owner's limits still apply.
     fn request(&self) -> PyResult<SessionBuilder> {
         SessionBuilder::new(&self.runtime)
     }
@@ -67,6 +70,11 @@ impl Session {
     }
 
     /// Apply one approved change to future commands in this session.
+    ///
+    /// Approval alone leaves the session unchanged. To reopen a port you
+    /// closed with `apply()`, request `DomainAccess.ALLOW` for the same
+    /// host and port, get a fresh approval and apply the new grant.
+    /// An initial deny or owner limit blocks the request at `build()`.
     ///
     /// This call keeps the session open. It does not wait for commands to exit.
     /// A script waiting for a signal and any children it starts later keep

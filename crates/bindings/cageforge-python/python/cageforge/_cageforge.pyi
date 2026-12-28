@@ -739,7 +739,8 @@ class LaunchBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> LaunchBuilder:
         r"""
-        Propose a concrete destination. Allow and Deny both require approval.
+        Request access to a host or a single port, such as `github.com:443`.
+        Omit the port to cover all ports. Both ALLOW and DENY require approval.
         """
     def offline(self) -> LaunchBuilder:
         r"""
@@ -752,6 +753,8 @@ class LaunchBuilder:
     def build(self) -> LaunchRequest:
         r"""
         Freeze the target and calculate the permission changes.
+        This fails before approval if the initial policy explicitly denies
+        the requested access or the owner's limits exclude it.
         """
 
 @typing.final
@@ -1139,6 +1142,7 @@ class PolicyCeilingBuilder:
     def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> PolicyCeilingBuilder:
         r"""
         Declare access to one path. A relative path uses the builder's base.
+        A DENY here also blocks future requests for its descendants.
         """
     def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> PolicyCeilingBuilder:
         r"""
@@ -1147,6 +1151,7 @@ class PolicyCeilingBuilder:
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> PolicyCeilingBuilder:
         r"""
         Declare a destination with an optional port and explicit access.
+        A DENY here cannot be lifted by a later session grant.
         """
     def offline(self) -> PolicyCeilingBuilder:
         r"""
@@ -1250,6 +1255,7 @@ class SandboxBuilder:
     def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> SandboxBuilder:
         r"""
         Declare access to one path. A relative path uses the builder's base.
+        A DENY here also blocks future requests for its descendants.
         """
     def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> SandboxBuilder:
         r"""
@@ -1258,6 +1264,7 @@ class SandboxBuilder:
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SandboxBuilder:
         r"""
         Declare a destination with an optional port and explicit access.
+        A DENY here cannot be lifted by a later session grant.
         """
     def offline(self) -> SandboxBuilder:
         r"""
@@ -1286,6 +1293,8 @@ class SandboxBuilder:
         """
     def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int] = None, persistence: typing.Optional[cageforge.ApprovalPersistence] = None) -> SandboxBuilder:
         r"""
+        ON_DEMAND lets the host approve changes within the owner's limits.
+        Leave a destination off the allowlist to let the session request it later.
         Use ApprovalPersistence to limit how long the host can remember a decision.
         The approval timeout counts milliseconds from the first target fingerprint,
         including the review and the target recheck before approval.
@@ -1387,6 +1396,9 @@ class Session:
     def request(self) -> SessionBuilder:
         r"""
         Review a policy change for future commands in this session.
+
+        With on-demand approval, you can request an unlisted destination
+        even when the session starts offline. The owner's limits still apply.
         """
     def command(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None) -> Command:
         r"""
@@ -1395,6 +1407,11 @@ class Session:
     def apply(self, grant: SessionGrant) -> None:
         r"""
         Apply one approved change to future commands in this session.
+
+        Approval alone leaves the session unchanged. To reopen a port you
+        closed with `apply()`, request `DomainAccess.ALLOW` for the same
+        host and port, get a fresh approval and apply the new grant.
+        An initial deny or owner limit blocks the request at `build()`.
 
         This call keeps the session open. It does not wait for commands to exit.
         A script waiting for a signal and any children it starts later keep
@@ -1448,7 +1465,8 @@ class SessionBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SessionBuilder:
         r"""
-        Propose a concrete destination. Allow and Deny both require approval.
+        Request access to a host or a single port, such as `github.com:443`.
+        Omit the port to cover all ports. Both ALLOW and DENY require approval.
         """
     def offline(self) -> SessionBuilder:
         r"""
@@ -1461,6 +1479,8 @@ class SessionBuilder:
     def build(self) -> SessionRequest:
         r"""
         Freeze the target and calculate the permission changes.
+        This fails before approval if the initial policy explicitly denies
+        the requested access or the owner's limits exclude it.
         """
 
 @typing.final

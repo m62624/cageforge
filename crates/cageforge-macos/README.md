@@ -71,8 +71,11 @@ The 30-second limit applies to each search.
 
 ### Change access during a session
 
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access),
 [`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
+A new grant can [reopen a port](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs) closed by `apply()`.
+Initial denies and owner limits still apply.
+
 A running script and any children it starts later keep their original Seatbelt profile.
 If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
 

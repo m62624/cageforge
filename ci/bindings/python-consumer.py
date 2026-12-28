@@ -113,7 +113,10 @@ def check_docs(stub: ast.Module) -> None:
         (cageforge.CommandRequest, ("timeout_ms",)),
         (cageforge.LaunchRequest, ("check",)),
         (cageforge.PolicyCeiling, ("intersect",)),
-        (cageforge.Session, ("apply", "is_idle", "wait_idle", "close", "shutdown")),
+        (cageforge.SandboxBuilder, ("path", "net", "approval")),
+        (cageforge.SessionBuilder, ("net", "build")),
+        (cageforge.LaunchBuilder, ("net", "build")),
+        (cageforge.Session, ("request", "apply", "is_idle", "wait_idle", "close", "shutdown")),
         (cageforge.WindowsSetup, ("maintenance", "update_maintenance")),
         (cageforge.WindowsMaintenanceSettings, ("with_enabled", "with_unused_days")),
     ):

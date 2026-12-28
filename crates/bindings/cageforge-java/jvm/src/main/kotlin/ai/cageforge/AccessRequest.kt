@@ -67,6 +67,12 @@ class RequestBuilder<T> private constructor(
         access: Access,
     ): RequestBuilder<T> = apply { values.forEach { path(it, access) } }
 
+    /**
+     * Request access to a host or a specific `host:port`. With on-demand approval,
+     * an unlisted destination can be requested even from an offline session.
+     * To reverse a session deny, request `DomainAccess.ALLOW` for the same
+     * destination, obtain a new grant and call [Session.apply].
+     */
     fun net(
         domain: String,
         access: DomainAccess,
@@ -76,11 +82,16 @@ class RequestBuilder<T> private constructor(
             domains.add(domain)
         }
 
+    /** Close IP access. A later allow opens only the newly approved destination. */
     fun offline(): RequestBuilder<T> = apply { disabled = true }
 
     /** Optional text for review. Omit it or pass null if no explanation is required. */
     fun reason(value: String?): RequestBuilder<T> = apply { text = value }
 
+    /**
+     * Prepare the request for review. This fails before approval if the requested
+     * access violates an explicit deny in the initial policy or an owner limit.
+     */
     fun build(): T {
         oneShot?.consumeOnce()
         return runtime.useNative {

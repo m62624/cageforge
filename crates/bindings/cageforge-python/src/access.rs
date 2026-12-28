@@ -147,7 +147,8 @@ macro_rules! request_builder {
                 slf
             }
 
-            /// Propose a concrete destination. Allow and Deny both require approval.
+            /// Request access to a host or a single port, such as `github.com:443`.
+            /// Omit the port to cover all ports. Both ALLOW and DENY require approval.
             fn net(
                 mut slf: PyRefMut<'_, Self>,
                 domain: String,
@@ -171,6 +172,8 @@ macro_rules! request_builder {
             }
 
             /// Freeze the target and calculate the permission changes.
+            /// This fails before approval if the initial policy explicitly denies
+            /// the requested access or the owner's limits exclude it.
             fn build(&self, py: Python<'_>) -> PyResult<$request> {
                 self.prepare(py).map(|inner| $request { inner })
             }

@@ -109,7 +109,11 @@ class DomainAccess(_StringOption):
 
 
 class PermissionMode(_StringOption):
-    """Choose when the trusted host must review a command or change."""
+    """Choose when the trusted host must review a command or change.
+
+    PREFLIGHT requires command approval. ON_DEMAND requires approval for
+    permission changes. PREFLIGHT_AND_ON_DEMAND enables both checks.
+    """
 
     DISABLED = "disabled"
     PREFLIGHT = "preflight"
@@ -269,6 +273,10 @@ class PermissionApprover:
         request: LaunchRequest | SessionRequest | PermissionRequest,
         scope: PermissionScope,
     ) -> LaunchGrant | SessionGrant | PermissionGrant:
+        """Return a grant after the host confirms the request.
+
+        For a session change, call session.apply(grant) to update future commands.
+        """
         if not isinstance(scope, PermissionScope):
             raise TypeError("Select a PermissionScope")
         if not isinstance(request, (LaunchRequest, SessionRequest, PermissionRequest)):
