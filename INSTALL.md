@@ -128,6 +128,23 @@ update, stop all sandboxed commands and run `cageforge-cli setup install`.
 Windows can ask for approval again. Updating the cache alone leaves the
 installed copies unchanged.
 
+The installer upgrades the ACL journal in place, including older JSON and
+SQLite installations. Keep the journal and any recovery files. You can
+upgrade without uninstalling first.
+
+### Automatic ACL cleanup
+
+With ACL or both backends installed, Cageforge restores unused permissions
+automatically. Run `cageforge-cli setup maintenance` to see your settings
+and the path to `maintenance.toml`. A repeat install keeps your changes.
+All apps and projects that use this ACL installation share those settings.
+
+Run `cageforge-cli setup stats` to check the database size and last cleanup.
+If cleanup is paused, correct the error shown by `cageforge-cli doctor`.
+The next check reads the file again. See [automatic ACL maintenance](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance)
+for the defaults and [CLI options](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#acl-maintenance)
+for changing them.
+
 ### Upgrade from 0.15.1 on Windows
 
 Run `cageforge-cli doctor` with the new CLI. If it reports a legacy ACL
@@ -227,7 +244,7 @@ account. Let `setup uninstall` remove these resources.
 
 | Location | Contents |
 | --- | --- |
-| `%ProgramData%\Cageforge\windows-sandbox\OWNER` | `setup.json`, the permissions journal (`capabilities.db` or older `capabilities.json`), `capabilities.lock`, recovery files and, for ACL, `credentials.json.dpapi`. |
+| `%ProgramData%\Cageforge\windows-sandbox\OWNER` | `setup.json`, the permissions journal (`capabilities.db` or older `capabilities.json`), `capabilities.lock`, recovery files and, for ACL, `credentials.json.dpapi` and `maintenance.toml`. |
 | `%ProgramData%\Cageforge\windows-sandbox\OWNER\bin` | Protected helper programs and `runner-manifest.json`. |
 | `%ProgramData%\Cageforge\Cageforge.KernelFile.SID.exe` | ACL trace service program. `SID` is your Windows account ID. |
 | `HKLM\SOFTWARE\Cageforge\WindowsSandbox\Owners\OWNER` | Setup records. The registry key can remain after removal. |

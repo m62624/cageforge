@@ -15,6 +15,10 @@ the Windows compatibility contract in 0016 for Windows-specific options.
   successful check into a grant.
 - Render typed library errors at the CLI boundary. Show a concise next action for the
   actual conflict. Keep CLI commands out of library exceptions. Do not expose secrets.
+- Use the same `WindowsSetup` as the bindings for ACL maintenance. Keep inspections
+  read-only, including when settings are missing or invalid. Leave migration,
+  scheduling and cleanup coordination to the backend. Apply only explicit edits
+  to the settings just read. Report a conflict instead of retrying over another edit.
 - Update help, the offline manual and examples together. Test exit codes, output
   streams, snapshots and real behavior for allowed, denied and unsupported cases. Cover
   user-visible warning controls.

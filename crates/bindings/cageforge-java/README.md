@@ -311,6 +311,35 @@ This keeps any new installation. Preview discarding the records with
 `WindowsSetup.pruneRecovery(true, true)`. Only use `pruneRecovery(true, false)`
 if the user accepts losing the records permanently. File permissions stay unchanged.
 
+## Change Windows ACL cleanup
+
+[Automatic cleanup](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance)
+covers every project and app that uses this Windows ACL installation.
+It works with ACL or Both. The CLI is optional. This example prepares
+a change without saving it.
+
+```java
+var current = WindowsSetup.maintenance();
+if (current.getIssue() != null) throw new IllegalStateException(current.getIssue());
+var settings = current.getSettings().withUnusedDays(14).withMaxDatabaseMib(1024);
+System.out.println(settings.getUnusedDays() + " " + settings.getMaxDatabaseMib());
+```
+
+In Kotlin, use the same methods and read the properties directly.
+
+```kotlin
+val current = WindowsSetup.maintenance()
+check(current.issue == null) { current.issue.orEmpty() }
+val settings = current.settings.withUnusedDays(14).withMaxDatabaseMib(1024)
+println("${settings.unusedDays} ${settings.maxDatabaseMib}")
+```
+
+Expect `14 1024`. Check `current.getPath()` (Kotlin `current.path`) and review
+the changes. Call `WindowsSetup.updateMaintenance(settings)` to save them.
+If another app changed the file, read the new settings before retrying.
+Use `withEnabled(false)` to turn off automatic cleanup. You can still
+preview manual cleanup with `WindowsSetup.pruneAll(true)`.
+
 ## Verify native helpers
 
 The [JAR](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#native-bridge-and-distribution) selects the JNI library and helpers for your system and processor.

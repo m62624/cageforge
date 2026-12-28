@@ -119,6 +119,23 @@ It is `None` for stale state, an installed component or a mode that needs
 no setup. Read `hint` for the next step if setup is stale. Selection and verification
 errors raise `CageforgeWindowsSetupError`. Both install and uninstall can request UAC.
 
+For [automatic cleanup](0016-windows-backend-implementation.md#automatic-acl-maintenance),
+call `WindowsSetup.maintenance()` on an ACL or Both installation. This read
+returns a `WindowsMaintenanceStatus` with the file `path`, `settings`,
+`uses_defaults`, `issue`, `last_cleanup_unix_seconds` and `deferred_records`.
+A missing file uses built-in values. If `issue` is present, cleanup pauses.
+Review the file before saving. The last cleanup time is `None` until the first cleanup.
+
+Each method on `WindowsMaintenanceSettings` returns a new copy. Use
+`with_enabled`, `with_check_interval_hours`, `with_unused_days`, `with_max_database_mib`,
+`with_target_database_mib` and `with_idle_seconds`. Pass the copy to
+`WindowsSetup.update_maintenance(settings)` to save it for all apps using
+that installation. The result is the new snapshot. The native backend
+checks the settings and revision together. A stale edit raises
+`CageforgeWindowsSetupError` with code `windows_setup_maintenance_conflict`.
+Read the latest snapshot and review the change before retrying.
+Other platforms raise `UnsupportedPlatformError` for Windows setup operations.
+
 Use `WindowsSetup.stats()` to get the database size, object count, unassigned
 flag and project list. Each project has an ID, root path and profile count.
 Preview ACL cleanup with `WindowsSetup.prune(project=project_id, dry_run=True)`

@@ -6,7 +6,7 @@ Select the engine once, before checking the policy.
 - **Run a command.** [First run](#first-run) · [Compatibility](#windows-backend-compatibility) · [Resolve a conflict](#resolve-a-conflict) · [Direct Rust use](#direct-rust-use)
 - **Manage setup.** [Select components](#windows-setup-selection) · [Upgrade ACL](#upgrade-an-older-acl-installation) · [Warnings](#windows-acl-warnings) · [Remove setup](#setup-removal) · [Session cleanup](#session-ownership-and-cleanup)
 - **Check a restriction.** [Requirements](#requirements) · [Processes](#launch-and-process-ownership) · [Files](#filesystem-transaction) · [Network](#network-lowering) · [Streams](#environment-and-standard-streams)
-- **Check a slow or failed launch.** [Diagnostics](#diagnostics-and-native-verification) · [First launch](#launch-and-recovery-costs) · [Repeated commands](#repeated-commands-on-windows) · [ACL journal](#acl-journal)
+- **Check a slow or failed launch.** [Diagnostics](#diagnostics-and-native-verification) · [First launch](#launch-and-recovery-costs) · [Repeated commands](#repeated-commands-on-windows) · [ACL journal](#acl-journal) · [Automatic cleanup](#automatic-acl-maintenance)
 
 ## Engine selection
 
@@ -412,6 +412,73 @@ its owner, DACL, single link and final path. Verify the version, SID namespace,
 unique identities, canonical keys and recovery evidence before use. Never
 replace an unreadable or invalid database with an empty installation.
 
+### Automatic ACL maintenance
+
+ACL and Both share one journal and one settings file per Windows owner and
+setup directory. MXC launches never open this journal. A project config
+cannot change these settings. CLI, Rust, Python and JVM clients all use
+the Windows backend, even on systems without the CLI.
+
+Run `cageforge-cli setup maintenance` to see the file and current values.
+Use `cageforge-cli setup maintenance --unused-days 14` to change one value.
+The file lives beside `capabilities.db`. The default path is
+`%ProgramData%\Cageforge\windows-sandbox\<OWNER>\maintenance.toml`.
+For a custom setup, use the path in `doctor` or `setup status`.
+
+| Setting under `[acl.cleanup]` | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | true | Allow automatic cleanup. Manual prune still works when off. |
+| `check_interval_hours` | 24 | Time between checks |
+| `unused_days` | 30 | Keep an unused policy this long under normal conditions. |
+| `max_database_mib` | 512 | Above this size, try the oldest unused policies first. |
+| `target_database_mib` | 384 | Stop size-based cleanup at this size. Set it below the limit. |
+| `idle_seconds` | 60 | Prefer a quiet period before cleanup. |
+
+Install adds the template if missing and preserves local edits. Missing
+settings use defaults. Invalid settings pause automatic cleanup. Read the
+issue and path in diagnostics. A settings update must check the revision,
+validate the complete result and replace the protected file atomically.
+Reload settings at the next check. Uninstall removes the verified file.
+
+On upgrade, finish any legacy JSON import and recover pending operations
+before updating the active SQLite schema in one transaction. Schema 2
+records policy use and the next check. Preserve all prior rights, identities
+and dependencies. Give migrated policies a full retention period from the
+upgrade, even under size pressure. Skip records without a known owner.
+Inspection never upgrades a journal. Leave saved recovery databases to
+[explicit recovery](#saved-recovery-records).
+
+Track use by filesystem policy. Keep working directory IDs for stats and
+manual prune. Multiple directories may share the same policy. Never infer
+permission from the directory. Pin the policy before handing off a launch
+and keep it for the whole process tree. A session keeps its current policies.
+After a policy change, existing processes retain their original pins.
+An open session permits cleanup of independent resources.
+
+An ACL session shares a sleeping worker with other sessions in the process.
+After a quiet period a OneShot can start a due check during its own lifetime.
+When the last client leaves, stop after the current safe step. A later ACL
+client can resume the work. Only one worker per installation may restore
+permissions across all processes. A launch takes priority over
+background work. Yield between safe units and commit verified changes
+before handing off the mutation lock. Reading stats or maintenance settings
+waits for a consistent checkpoint without restarting a directory scan.
+Do not use the uninstall lock to
+exclude launches. Manual operations take priority. Background work never
+requests elevation, installs a service or schedules a task.
+
+Age and size only select candidates. Prove ownership from the journal,
+then recheck the object and live DACL on the pinned handle. Preserve
+shared trustees, denials, parent dependencies and user changes. Record
+intent before writing and verify each result. On interruption use normal
+journal recovery. Defer uncertain work, including an offline volume or a
+new child that still inherits a managed grant from its parent. Keep shared
+entries when a running policy could depend on them.
+
+The size limit is soft. Keep evidence even above the limit. Reuse freed pages
+and retire unused descriptors during checkpoint. Report the last completed
+check and deferred records in `setup stats`.
+
 ### Setup removal
 
 `WindowsSetup::uninstall()` removes every installed backend for the owner.
@@ -806,8 +873,9 @@ For private Temp, the facade creates a directory for each Session or OneShot.
 It pins the embedded `cageforge-temp.exe` in that directory until cleanup.
 The adapter runs inside the same sandbox. It sets TEMP and TMP from the
 private TMPDIR and starts the command without an implicit shell.
-Use an explicit command interpreter for batch files. The adapter forwards
-the exit code. It returns 126 if it cannot start the command.
+For a direct `.bat` or `.cmd` launch, the adapter exits with code 126
+and prints a hint to stderr. Run `cmd.exe /d /c script.bat` instead.
+The adapter forwards the exit code. It returns 126 if it cannot start the command.
 Only the first MXC process can use Proxy. The adapter would own that route.
 Reject this combination before starting either process.
 The library reports the affected `filesystem.temp` field. The CLI and bindings
@@ -1055,7 +1123,9 @@ For a shared object remove only retired trustees. Reduce the group mask to
 the remaining grants. Check the pinned identity and descriptor before and
 after each change. Commit ownership changes only with the final checkpoint.
 Keep the journal on failure. To prune unassigned legacy ACLs, select
-all projects. Only [setup removal](#setup-removal) can defer a conflict.
+all projects. Manual pruning stops on a conflict. [Automatic cleanup](#automatic-acl-maintenance)
+can defer work in the active database. [Setup removal](#setup-removal) can
+save unresolved records for later recovery.
 
 For new databases and JSON imports, use SQLite FULL auto-vacuum to return
 free pages at commit. This does not select a project or change its permissions.
@@ -1153,9 +1223,9 @@ dependencies. Each object row references a positive, database-local descriptor
 ID. Require the full SHA-256 digest of the descriptor bytes and bind each
 path to its volume and file identity, descriptor ID and complete digest.
 An ID alone cannot establish a match. Keep only live references at checkpoint.
-Keep command history and file contents out of the database. Repeated commands
-with unchanged state leave the database untouched. Keep identity and
-descriptor evidence until the corresponding rights have actually been
+Keep command history and file contents out of the database. Coalesce
+activity updates across repeated commands. Keep unchanged ACL rows intact.
+Keep identity and descriptor evidence until the corresponding rights have been
 restored or their removal has been proven. Time and cache pressure cannot
 retire recovery records. The owner can explicitly [discard saved records](#saved-recovery-records)
 after removal.
@@ -1191,9 +1261,14 @@ a managed object, compare the file ID, exact path and entire current DACL
 directly in the unique index. Use the full native lookup on any difference.
 Use path hashes only to select candidate paths. Resolve matches with native
 component equality and verify live file identity and permissions. Ambiguous
-keys require full duplicate detection. Restore the complete mutable indexes
-before starting any write. No database lock may span backend construction
-and a later launch.
+keys require full duplicate detection.
+
+Keep the complete identity and path indexes during writes.
+Move each touched row into the mutable set by both keys. Consult both
+sets for ancestors, aliases and prior state. Match untouched rows against
+the validated compact index during read-back. Fall back to a full load
+when either index cannot be proved. No database lock may span backend
+construction and a later launch.
 
 A checkpoint read-back may compare rows directly with the validated state.
 Read the entire committed snapshot in one transaction. Check its header,

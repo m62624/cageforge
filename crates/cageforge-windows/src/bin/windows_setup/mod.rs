@@ -4,6 +4,8 @@ mod accounts;
 mod cleanup;
 mod credentials;
 mod firewall;
+#[path = "../../setup/maintenance/files.rs"]
+mod maintenance_files;
 mod pinned;
 mod profiles;
 mod read_access;
@@ -29,7 +31,11 @@ use windows_sys::Win32::Storage::FileSystem::{
 use zeroize::Zeroizing;
 
 use crate::capability_lock::{CapabilityLock, CapabilityLockError};
-use crate::capability_state::{self, CapabilityState, database::DatabaseError, storage::Files};
+use crate::capability_state::{
+    self, CapabilityState,
+    database::DatabaseError,
+    storage::{self, Files},
+};
 use crate::runner_installation::COMMAND_RUNNER_NAME;
 use crate::setup_protocol::SETUP_HELPER_NAME;
 use crate::setup_protocol::{SetupFailureCode, SetupOperation, SetupRequest, SetupStage};
@@ -132,6 +138,7 @@ fn install(
         "preparing protected state directory",
     );
     security::prepare_state_directory(&request.state_directory, &request.owner_sid)?;
+    let _directory = security::pin_state_directory(&request.state_directory, &request.owner_sid)?;
     let owner_setup_lease = registry::claim(request)?;
     cleanup::Checkpoint::allow_install(&owner_setup_lease)?;
     let (lifecycle_guard, mutation_guard) = acquire_install_lifecycle_guard(request)?;
@@ -164,6 +171,20 @@ fn install(
             WindowsSetupTarget::Both => "both",
         },
     )?;
+    if target.includes_acl() {
+        // Only create the missing template. A repeat never parses or
+        // overwrites user edits, including an invalid document.
+        let path = request.state_directory.join(maintenance_files::NAME);
+        let files = state_files(request, &path);
+        maintenance_files::discard_pending(&files).map_err(maintenance_failure)?;
+        if maintenance_files::open(&files, 0)
+            .map_err(maintenance_failure)?
+            .is_none()
+        {
+            maintenance_files::publish(&files, maintenance_files::TEMPLATE, None)
+                .map_err(maintenance_failure)?;
+        }
+    }
     match fs::remove_file(&marker_path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -366,7 +387,7 @@ fn prepare_capability_state(request: &SetupRequest) -> NativeSetupResult<()> {
     } else {
         Some(CapabilityState::fresh as fn() -> _)
     };
-    let (state, _file) = state_files(request, &path)
+    let (mut state, file) = state_files(request, &path)
         .open(fresh)
         .map_err(database_failure)?;
     if !state.setup_reconciliation_safe() {
@@ -377,7 +398,8 @@ fn prepare_capability_state(request: &SetupRequest) -> NativeSetupResult<()> {
             "refusing setup reconciliation while capability state contains an interrupted filesystem transaction",
         ));
     }
-    Ok(())
+    file.upgrade_maintenance(&mut state)
+        .map_err(database_failure)
 }
 
 fn acquire_install_lifecycle_guard(
@@ -502,7 +524,17 @@ fn database_failure(error: DatabaseError) -> NativeSetupFailure {
     NativeSetupFailure::new(SetupStage::CapabilityState, code, native, error.to_string())
 }
 
+fn maintenance_failure(error: DatabaseError) -> NativeSetupFailure {
+    let mut failure = database_failure(error);
+    failure.detail = format!(
+        "cannot verify or update protected maintenance.toml: {}",
+        failure.detail
+    );
+    failure
+}
+
 fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
+    let directory = security::pin_state_directory(&request.state_directory, &request.owner_sid)?;
     let owner_setup_lease = registry::claim(request)?;
     let lock_path = request
         .state_directory
@@ -558,7 +590,20 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     if !checkpoint.live() && backends.is_some() {
         return Err(database_failure(DatabaseError::Invalid));
     }
-    let removal = if backends.is_some_and(WindowsSetupTarget::includes_acl) {
+    let config_path = request.state_directory.join(maintenance_files::NAME);
+    let config_files = state_files(request, &config_path);
+    let has_acl = backends.is_some_and(WindowsSetupTarget::includes_acl);
+    let config = if has_acl {
+        maintenance_files::discard_pending(&config_files).map_err(maintenance_failure)?;
+        maintenance_files::open(
+            &config_files,
+            windows_sys::Win32::Storage::FileSystem::DELETE,
+        )
+        .map_err(maintenance_failure)?
+    } else {
+        None
+    };
+    let removal = if has_acl {
         // Keep the account SIDs and network controls intact if Windows
         // cannot unload a profile. The exclusive lease blocks new runners.
         Some(profiles::remove(&owner_setup_lease, request)?)
@@ -634,6 +679,13 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
                 .state_directory
                 .join(crate::setup_protocol::SETUP_BIN_DIR),
         )?;
+        // Retain the owner's edits if earlier teardown steps need a retry.
+        if let Some(file) = config {
+            config_files
+                .recheck(&config_path, &file)
+                .map_err(maintenance_failure)?;
+            storage::delete(&file).map_err(|error| maintenance_failure(error.into()))?;
+        }
         owner_setup_lease.forget_grant(INSTALLED_BACKENDS)?;
     }
     let retained = checkpoint.finish(request, &owner_setup_lease)?;
@@ -644,6 +696,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     }
     drop(uninstall_guard);
     drop(pinned_lock);
+    drop(directory);
     if !retained {
         remove_empty_directory(&request.state_directory)?;
     }

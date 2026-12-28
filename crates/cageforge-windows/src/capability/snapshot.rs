@@ -51,12 +51,14 @@ pub(crate) struct SessionCache(Mutex<Weak<CacheKey>>);
 #[derive(Default)]
 pub(crate) struct AclIndex {
     rows: Vec<IndexedObject>,
+    promoted: usize,
     decoded: AtomicUsize,
     paths: String,
     descriptors: Vec<Descriptors>,
     by_path: Vec<(u64, usize)>,
     salt: RandomState,
     image: Option<DatabaseImage>,
+    pub(super) maintenance: Option<database::Maintenance>,
     proof: Option<((u32, u32, u32), [u8; 32])>,
 }
 
@@ -68,6 +70,7 @@ enum DatabaseImage {
 }
 
 struct IndexedObject {
+    promoted: bool,
     identity: PersistedFileIdentity,
     descriptor: usize,
     path: Range<usize>,
@@ -87,6 +90,7 @@ impl LaunchSnapshot {
         let mut proof = Sha256::new();
         let (image, count) = database::read_header(&tx, Some(&mut proof))?;
         let header = image.state;
+        let maintenance = image.maintenance;
         // Pending transitions need both mutable indexes for validation.
         if image.active.is_some()
             || image.migration.is_some()
@@ -100,7 +104,10 @@ impl LaunchSnapshot {
         }
         header.validate_metadata()?;
         let image = session.then(|| DatabaseImage::capture(db)).flatten();
-        let mut index = AclIndex::default();
+        let mut index = AclIndex {
+            maintenance,
+            ..AclIndex::default()
+        };
         // Grow from validated rows only. The header count is untrusted.
         index.descriptors = database::visit_objects(
             &tx,
@@ -114,6 +121,7 @@ impl LaunchSnapshot {
                 let start = index.paths.len();
                 index.paths.push_str(text);
                 index.rows.push(IndexedObject {
+                    promoted: false,
                     identity,
                     descriptor,
                     path: start..index.paths.len(),
@@ -156,6 +164,9 @@ impl LaunchSnapshot {
         {
             return Ok(None);
         }
+        // Never reuse usage timestamps from a prior launch. The maintenance
+        // row is checked by read_header independently of the ACL digest.
+        self.index.maintenance = image.maintenance;
         // Only a session can recycle this index. Bind a byte-for-byte image
         // to a successful logical recheck, including the header and all rows.
         if session
@@ -183,6 +194,7 @@ impl LaunchSnapshot {
 
     pub(crate) fn recycle(header: CapabilityState, mut index: AclIndex) -> Option<Self> {
         let (file, digest) = index.proof.take()?;
+        index.maintenance = None;
         Some(Self {
             file,
             digest,
@@ -280,12 +292,16 @@ impl AclIndex {
         self.proof
     }
 
+    fn decoded_bytes(value: &ManagedAclObject) -> usize {
+        size_of::<ManagedAclObject>() + value.path.capacity() + 32
+    }
+
     fn object(&self, pos: usize) -> &ManagedAclObject {
         let row = &self.rows[pos];
         row.value.get_or_init(|| {
             let value = Box::new(row.decode(&self.paths, &self.descriptors));
-            let bytes = size_of::<ManagedAclObject>() + value.path.capacity() + 32;
-            self.decoded.fetch_add(bytes, Ordering::Relaxed);
+            self.decoded
+                .fetch_add(Self::decoded_bytes(&value), Ordering::Relaxed);
             value
         })
     }
@@ -294,6 +310,7 @@ impl AclIndex {
         self.rows
             .binary_search_by_key(&id.key(), |row| row.identity.key())
             .ok()
+            .filter(|&pos| !self.rows[pos].promoted)
     }
 
     // Uniqueness was checked for both identities and native paths at load.
@@ -322,29 +339,92 @@ impl AclIndex {
             .by_path
             .binary_search_by_key(&hash, |&(candidate, _)| candidate)
             .ok()?;
-        let object = self.object(self.by_path[pos].1);
+        let pos = self.by_path[pos].1;
+        if self.rows[pos].promoted {
+            return None;
+        }
+        let object = self.object(pos);
         (&managed_acl_key(object) == key).then_some(object)
     }
 
+    pub(super) fn records(
+        &self,
+    ) -> impl Iterator<Item = (&PersistedFileIdentity, &Path, usize, &Descriptors)> {
+        self.rows.iter().filter(|row| !row.promoted).map(|row| {
+            (
+                &row.identity,
+                Path::new(&self.paths[row.path.clone()]),
+                row.descriptor,
+                &self.descriptors[row.descriptor],
+            )
+        })
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.rows.len() - self.promoted
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.len() == self.promoted
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = &ManagedAclObject> {
-        (0..self.rows.len()).map(|pos| self.object(pos))
+        (0..self.rows.len())
+            .filter(|&pos| !self.rows[pos].promoted)
+            .map(|pos| self.object(pos))
     }
 
-    pub(crate) fn expand(self) -> Result<ManagedAcls> {
-        let mut full = ManagedAcls::default();
-        full.identities.reserve(self.rows.len());
-        for mut row in self.rows {
-            let object = match row.value.take() {
-                Some(object) => *object,
-                None => row.decode(&self.paths, &self.descriptors),
+    // Transfer a row only if both keys agree. A stale path or alias must
+    // fail before the intent or any native write, just like a full load.
+    pub(super) fn promote(
+        &mut self,
+        full: &mut ManagedAcls,
+        path: &Path,
+        id: &PersistedFileIdentity,
+    ) -> Result<()> {
+        let key = NativePathKey::new(path);
+        if let Some(pos) = self.position(id) {
+            // Reuse the decoded allocation if a previous lookup needed it.
+            // The compact bytes stay authoritative until both keys agree.
+            let row = &mut self.rows[pos];
+            let object = if let Some(value) = row.value.take() {
+                *self.decoded.get_mut() -= Self::decoded_bytes(&value);
+                *value
+            } else {
+                row.decode(&self.paths, &self.descriptors)
             };
-            full.insert_decoded(Arc::new(managed_acl_key(&object)), object)?;
+            if managed_acl_key(&object) != key {
+                return Err(super::state::CapabilityStateError::DuplicateAclObject.into());
+            }
+            full.insert_decoded(Arc::new(key), object)?;
+            row.promoted = true;
+            self.promoted += 1;
+        } else if self.find(&key).is_some() {
+            return Err(super::state::CapabilityStateError::DuplicateAclObject.into());
         }
-        Ok(full)
+        Ok(())
+    }
+
+    pub(super) fn checkpoint(
+        &self,
+        db: &ProtectedDatabase,
+        state: &mut CapabilityState,
+    ) -> Result<[u8; 32]> {
+        let mut rows = self.rows.iter().filter(|row| !row.promoted).map(|row| {
+            (
+                &row.identity,
+                Path::new(&self.paths[row.path.clone()]),
+                &self.descriptors[row.descriptor],
+            )
+        });
+        db.checkpoint_overlay(
+            state,
+            None,
+            Some(database::UntouchedRows {
+                count: (self.rows.len() - self.promoted) as u64,
+                rows: &mut rows,
+            }),
+        )
     }
 }
 
@@ -510,6 +590,7 @@ mod tests {
         index.paths.push_str(r"C:\data");
         index.descriptors.push((empty.clone(), empty, None));
         index.rows.push(IndexedObject {
+            promoted: false,
             identity: id.clone(),
             descriptor: 0,
             path: 0..index.paths.len(),
@@ -542,6 +623,23 @@ mod tests {
         assert!(snapshot.index.rows[0].value.get().is_none());
         assert_eq!(snapshot.index.identity(&id), Some(&checked));
         assert_eq!(snapshot.fit(limit - 1), None);
+
+        let mut full = ManagedAcls::default();
+        let index = &mut snapshot.index;
+        // A rejected alias cannot consume the record. A successful handoff
+        // must not retain a second decoded path in the compact index.
+        assert!(
+            index
+                .promote(&mut full, Path::new(r"C:\other"), &id)
+                .is_err()
+        );
+        assert!(full.is_empty());
+        assert_eq!(index.identity(&id), Some(&checked));
+        index.promote(&mut full, exact, &id).unwrap();
+        assert_eq!(full.paths.values().next(), Some(&checked));
+        assert!(index.is_empty());
+        assert!(index.rows[0].value.get().is_none());
+        assert_eq!(index.decoded.load(Ordering::Relaxed), 0);
     }
 
     #[test]

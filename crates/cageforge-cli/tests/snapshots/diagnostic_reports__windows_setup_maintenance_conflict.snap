@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_maintenance_conflict] Another edit changed the ACL maintenance settings. Read them again and retry.
+  stage: prepare backend
+  platform: windows
+  operation: update_maintenance_settings
+  decision source: unknown
+
+JSON:
+{
+  "category": "setup",
+  "code": "windows_setup_maintenance_conflict",
+  "decision_source": "unknown",
+  "message": "Another edit changed the ACL maintenance settings. Read them again and retry.",
+  "operation": "update_maintenance_settings",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "prepare"
+}

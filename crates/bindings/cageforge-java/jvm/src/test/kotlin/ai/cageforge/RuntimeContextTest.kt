@@ -69,6 +69,46 @@ class RuntimeContextTest {
     }
 
     @Test
+    fun windowsMaintenanceUsesImmutableSettingsAndCheckedFields() {
+        val path = Path.of(System.getProperty("java.io.tmpdir"), "maintenance.toml")
+        val fields = arrayOf(path.toString(), "true", "", "", "0", "opaque", "true", "24", "30", "512", "384", "60")
+        val status = WindowsMaintenanceSettings.decode(fields)
+        assertEquals(path, status.path)
+        assertEquals(true, status.usesDefaults)
+        assertEquals(null, status.issue)
+        assertEquals(null, status.lastCleanupUnixSeconds)
+        assertEquals(0L, status.deferredRecords)
+        val original = status.settings
+        val copy =
+            original.withEnabled(false).withCheckIntervalHours(12).withUnusedDays(14)
+                .withMaxDatabaseMib(1024).withTargetDatabaseMib(768).withIdleSeconds(90)
+        assertEquals(true, original.enabled)
+        assertEquals(30L, original.unusedDays)
+        assertEquals(false, copy.enabled)
+        assertEquals(12L, copy.checkIntervalHours)
+        assertEquals(14L, copy.unusedDays)
+        assertEquals(1024L, copy.maxDatabaseMib)
+        assertEquals(768L, copy.targetDatabaseMib)
+        assertEquals(90L, copy.idleSeconds)
+        if (!WindowsSetup.isSupported()) {
+            assertFailsWith<UnsupportedPlatformException> { WindowsSetup.updateMaintenance(copy) }
+        }
+        fields[1] = "false"
+        fields[2] = "Invalid setting"
+        fields[3] = "1700000000"
+        fields[4] = "42"
+        val paused = WindowsMaintenanceSettings.decode(fields)
+        assertEquals("Invalid setting", paused.issue)
+        assertEquals(1_700_000_000L, paused.lastCleanupUnixSeconds)
+        assertEquals(42L, paused.deferredRecords)
+        for ((index, invalid) in listOf(0 to "relative", 1 to "yes", 3 to "-1", 4 to "x", 6 to "1", 7 to "4294967296")) {
+            val bad = fields.copyOf().apply { this[index] = invalid }
+            assertFailsWith<CageforgeWindowsSetupException> { WindowsMaintenanceSettings.decode(bad) }
+        }
+        assertFailsWith<CageforgeWindowsSetupException> { WindowsMaintenanceSettings.decode(emptyArray()) }
+    }
+
+    @Test
     fun windowsSetupIsTypedAndNonDestructiveOnNonWindows() {
         if (WindowsSetup.isSupported()) return
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.install() }
@@ -80,6 +120,7 @@ class RuntimeContextTest {
             assertFailsWith<UnsupportedPlatformException> { WindowsSetup.status(backend, usesProxy = true) }
         }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.verify() }
+        assertFailsWith<UnsupportedPlatformException> { WindowsSetup.maintenance() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.uninstall() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.pruneRecovery() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.pruneRecovery(discard = true, dryRun = true) }

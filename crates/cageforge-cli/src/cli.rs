@@ -147,6 +147,10 @@ pub struct DoctorArgs {
     #[cfg(target_os = "windows")]
     #[arg(long,value_parser=["auto","mxc","acl"])]
     pub windows_backend: Option<String>,
+    /// Use the absolute parent of the owner's setup directory.
+    #[cfg(target_os = "windows")]
+    #[arg(long, value_name = "PATH")]
+    pub state_dir: Option<PathBuf>,
 }
 
 /// Exportable TOML templates.
@@ -273,10 +277,28 @@ pub enum SetupCommand {
         helpers_dir: Option<PathBuf>,
     },
     /// Check setup without elevation or recovery. Read the state even on success.
-    #[command(after_help = format!("Usage: {CLI_NAME} setup status"))]
-    Status,
-    /// List project IDs and show the size of the permissions database.
-    Stats,
+    #[command(after_help = format!("For ACL settings, use {CLI_NAME} setup maintenance."))]
+    Status {
+        /// Use the absolute parent of the owner's setup directory.
+        #[arg(long, value_name = "PATH")]
+        state_dir: Option<PathBuf>,
+    },
+    /// Show project IDs, database size and automatic ACL cleanup status.
+    Stats {
+        /// Use the absolute parent of the owner's setup directory.
+        #[arg(long, value_name = "PATH")]
+        state_dir: Option<PathBuf>,
+    },
+    /// Show or change automatic ACL cleanup for all projects in this installation.
+    #[command(after_help = format!("Omit the settings to read the current values.\nExample: {CLI_NAME} setup maintenance --unused-days 14"))]
+    Maintenance {
+        /// Use the absolute parent of the owner's setup directory.
+        #[arg(long, value_name = "PATH")]
+        state_dir: Option<PathBuf>,
+        /// Change only the settings supplied by the user.
+        #[command(flatten)]
+        edits: MaintenanceArgs,
+    },
     /// Clean up project permissions or saved recovery records. Keep the current setup.
     #[command(group(clap::ArgGroup::new("selection")
         .args(["project", "all", "recovery", "discard_recovery"]).required(true)),
@@ -305,6 +327,32 @@ pub enum SetupCommand {
         #[arg(long, value_name = "PATH")]
         helpers_dir: Option<PathBuf>,
     },
+}
+
+/// Changes to the current user's Windows ACL maintenance settings.
+///
+/// With no changes, read the settings without writing the file.
+#[cfg(target_os = "windows")]
+#[derive(Debug, Default, Eq, PartialEq, clap::Args)]
+pub struct MaintenanceArgs {
+    /// Turn automatic cleanup on or off. Manual pruning stays available.
+    #[arg(long, action = clap::ArgAction::Set, value_name = "BOOL")]
+    pub enabled: Option<bool>,
+    /// Hours between checks for unused permissions.
+    #[arg(long, value_name = "HOURS")]
+    pub check_interval_hours: Option<u32>,
+    /// Days to keep unused permissions.
+    #[arg(long, value_name = "DAYS")]
+    pub unused_days: Option<u32>,
+    /// Start size-based cleanup above this soft limit.
+    #[arg(long, value_name = "MIB")]
+    pub max_database_mib: Option<u32>,
+    /// Aim for this size below the database limit.
+    #[arg(long, value_name = "MIB")]
+    pub target_database_mib: Option<u32>,
+    /// Prefer cleanup after this many idle seconds.
+    #[arg(long, value_name = "SECONDS")]
+    pub idle_seconds: Option<u32>,
 }
 
 /// Arguments for one sandbox instance.

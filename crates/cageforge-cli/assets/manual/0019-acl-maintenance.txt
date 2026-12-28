@@ -1,0 +1,25 @@
+Run {cli} setup maintenance to see the settings and the path to
+maintenance.toml. They apply to all projects and applications that use this
+Windows ACL installation. A missing file uses the defaults. If cleanup is
+paused, fix the reported error in the file before changing a setting. The
+next check reads your changes.
+
+If your application uses a custom state directory, pass --state-dir PATH to
+doctor, setup status, setup stats or setup maintenance. Use the same
+absolute directory as the application. Cageforge adds the owner key. This
+option applies only to that invocation.
+
+Use {cli} setup maintenance --unused-days 14 to set the age
+threshold to 14 days. The size limit can trigger cleanup sooner. To change
+both thresholds together, use
+{cli} setup maintenance --max-database-mib 1024 --target-database-mib 768.
+The target must be below the limit. The command saves only the settings you
+specify. If another application edits the file first, review the new values
+and try again.
+
+Set the time between checks with --check-interval-hours. Set the preferred
+quiet period with --idle-seconds. Use whole numbers. Use --enabled false to
+disable automatic cleanup and --enabled true to enable it again. Manual
+cleanup with setup prune remains available. Run {cli} setup stats to
+see project IDs, the database size, the last cleanup time in UTC and the
+number of deferred records.

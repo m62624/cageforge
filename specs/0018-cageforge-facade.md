@@ -33,6 +33,16 @@ On Windows, the facade reexports `WindowsSetup`, `WindowsUninstallReport`
 and `WindowsUninstallProgress`. Follow the same [setup removal](0016-windows-backend-implementation.md#setup-removal)
 rules as the native crate.
 
+The facade also reexports `WindowsMaintenanceStatus` and
+`WindowsMaintenanceSettings`. Call `WindowsSetup::maintenance` to inspect
+[automatic ACL maintenance](0016-windows-backend-implementation.md#automatic-acl-maintenance)
+for this Windows user and installation. All projects and clients share the
+settings. A sandbox profile cannot override them. Check `issue()` before
+editing. If the file is invalid, cleanup pauses and `settings()` provides
+defaults for repair. Clone the settings, change the fields you need and pass
+the result to `WindowsSetup::update_maintenance`. On `MaintenanceConflict`,
+read the latest settings and review the change again.
+
 ## One command or a reusable policy
 
 `SandboxBuilder::build` creates an immutable `Sandbox`. Start a `Session` with

@@ -1,0 +1,22 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[windows_setup_maintenance_invalid] Check the fields, units and database thresholds in maintenance.toml.
+  stage: load configuration
+  platform: windows
+  operation: validate_maintenance_settings
+  decision source: unknown
+
+JSON:
+{
+  "category": "configuration",
+  "code": "windows_setup_maintenance_invalid",
+  "decision_source": "unknown",
+  "message": "Check the fields, units and database thresholds in maintenance.toml.",
+  "operation": "validate_maintenance_settings",
+  "platform": "windows",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}

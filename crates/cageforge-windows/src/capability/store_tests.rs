@@ -3,6 +3,8 @@
 //! Private persistence boundaries. These fixtures leave a journal at exact
 //! commit boundaries that cannot be chosen through the public launch API.
 
+#[path = "maintenance_tests.rs"]
+mod maintenance;
 #[path = "snapshot_tests.rs"]
 mod snapshots;
 

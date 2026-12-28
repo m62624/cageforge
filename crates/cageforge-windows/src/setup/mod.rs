@@ -2,6 +2,7 @@
 
 //! Versioned elevated-setup discovery and read-back.
 
+pub(crate) mod maintenance;
 pub(crate) mod pinned;
 pub(crate) mod protocol;
 pub(crate) mod state;
@@ -9,6 +10,7 @@ pub(crate) mod state_path;
 mod uninstall;
 pub(crate) mod verification;
 
+pub use maintenance::{WindowsMaintenanceSettings, WindowsMaintenanceStatus};
 pub use uninstall::{WindowsUninstallProgress, WindowsUninstallReport};
 
 use std::fs::{self, OpenOptions};
@@ -317,9 +319,17 @@ impl WindowsSetup {
         Ok((details, state, bytes))
     }
 
+    fn summary(&self) -> Result<crate::capability::store::JournalSummary, WindowsSetupError> {
+        let mut report = None;
+        self.verify_inner(Verification::Summary(&mut report))?;
+        report.ok_or_else(|| WindowsSetupError::ProjectCleanup {
+            source: Box::new(CapabilityStateStoreError::ReadBackMismatch),
+        })
+    }
+
     /// Inspect the journal without migrating it or repairing the installation.
     pub fn stats(&self) -> Result<WindowsSetupStats, WindowsSetupError> {
-        let (_, state, database_bytes) = self.inventory()?;
+        let state = self.summary()?;
         let mut projects = std::collections::BTreeMap::new();
         for project in state.projects {
             let id = crate::filesystem::acl::project_id(&project.identity);
@@ -334,8 +344,8 @@ impl WindowsSetup {
             entry.root = project.root;
         }
         Ok(WindowsSetupStats {
-            database_bytes,
-            objects: state.acl_objects.paths.len(),
+            database_bytes: state.database_bytes,
+            objects: state.objects,
             projects: projects.into_values().collect(),
             unassigned: state.unassigned,
         })
@@ -415,6 +425,15 @@ impl WindowsSetup {
                 marker_path,
                 reason: WindowsSetupStaleReason::AccountIdentity,
             });
+        }
+        if !has_acl && matches!(mode, Verification::Summary(_)) {
+            verification::paths::verify_open_protected_dacl(
+                marker_file,
+                &marker_path,
+                &owner_sid,
+                false,
+            )?;
+            return Err(WindowsSetupError::BackendMissing { backend: "acl" });
         }
         let legacy = marker.backends.is_none();
         let details = marker.into_details(state_directory)?;

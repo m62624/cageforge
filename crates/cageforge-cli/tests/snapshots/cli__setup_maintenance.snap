@@ -1,0 +1,26 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: help
+---
+Show or change automatic ACL cleanup for all projects in this installation
+
+Usage: cageforge-cli setup maintenance [OPTIONS]
+
+Options:
+      --diagnostic-format <FORMAT>    Report as human or json [default: human]
+      --state-dir <PATH>              Use the absolute parent of the owner's setup directory
+      --diagnostic-trace[=<MODE>]     Trace failures (compact) or all events (full)
+      --enabled <BOOL>                Turn automatic cleanup on or off. Manual pruning stays available [possible values: true, false]
+      --check-interval-hours <HOURS>  Hours between checks for unused permissions
+      --diagnostic-file <PATH>        Write reports to a new file instead of stderr
+      --diagnostic-log <PATH>         Append live events as JSON Lines
+      --unused-days <DAYS>            Days to keep unused permissions
+      --color <COLOR>                 Color (auto, always or never) [default: auto]
+      --max-database-mib <MIB>        Start size-based cleanup above this soft limit
+      --acl-warning <MODE>            Legacy Windows ACL warning (auto, always or never) [default: auto]
+      --target-database-mib <MIB>     Aim for this size below the database limit
+      --idle-seconds <SECONDS>        Prefer cleanup after this many idle seconds
+  -h, --help                          Print help
+
+Omit the settings to read the current values.
+Example: cageforge-cli setup maintenance --unused-days 14

@@ -409,7 +409,7 @@ fn private_temp_is_local_to_one_mxc_session() {
     check_private_temp(WindowsBackendMode::Mxc);
 }
 
-pub(super) fn check_private_temp(mode: WindowsBackendMode) {
+fn private_temp_builder(mode: WindowsBackendMode) -> cageforge::SandboxBuilder {
     let mut builder = Sandbox::builder()
         .temp(cageforge::Temp::Private)
         .windows_os_pipes()
@@ -417,7 +417,48 @@ pub(super) fn check_private_temp(mode: WindowsBackendMode) {
     if mode == WindowsBackendMode::Mxc {
         builder = builder.windows_os_sockets();
     }
-    let sandbox = builder.build().unwrap();
+    builder
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn private_temp_requires_explicit_cmd_for_batch_files() {
+    check_private_temp_batch_files(WindowsBackendMode::Mxc);
+}
+
+pub(super) fn check_private_temp_batch_files(mode: WindowsBackendMode) {
+    let project = Project::new();
+    let scripts = ["script.bat", "script.cmd"];
+    for script in scripts {
+        fs::write(project.root.join(script), b"@echo batch-ran\r\n").unwrap();
+    }
+    let session = private_temp_builder(mode)
+        .current_dir(&project.root)
+        .path(&project.root, cageforge::Access::Read)
+        .build()
+        .unwrap()
+        .start()
+        .unwrap();
+    for script in scripts {
+        let direct = session.command(project.root.join(script)).output().unwrap();
+        assert_eq!(direct.status.code(), Some(126), "{direct:?}");
+        assert!(direct.stdout.is_empty(), "{direct:?}");
+        assert_eq!(
+            String::from_utf8(direct.stderr).unwrap().trim(),
+            "To run a .bat or .cmd file, use cmd.exe /d /c script.bat"
+        );
+        assert_read(
+            session
+                .command(system_tool("cmd.exe"))
+                .args(["/d", "/c", script]),
+            "batch-ran",
+        );
+    }
+    session.shutdown().unwrap();
+}
+
+pub(super) fn check_private_temp(mode: WindowsBackendMode) {
+    let sandbox = private_temp_builder(mode).build().unwrap();
     let directory = |session: &Session| {
         let output = session
             .command(system_tool("cmd.exe"))

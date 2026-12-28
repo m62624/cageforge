@@ -39,6 +39,8 @@ from cageforge import (
     Session,
     StdioMode,
     Temp,
+    WindowsMaintenanceSettings,
+    WindowsMaintenanceStatus,
     WindowsSetup,
     WindowsUninstallReport,
     wait_for_async,
@@ -344,6 +346,68 @@ print("setup verified")
     assert result.returncode == 0, result.stderr
     assert b"setup verified" in result.stdout
     assert b"Windows fatal exception" not in result.stderr
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") != "1",
+    reason="Only edit settings on the dedicated Windows runner",
+)
+def test_windows_maintenance_rejects_invalid_and_stale_edits() -> None:
+    ensure_windows_setup()
+    current = WindowsSetup.maintenance()
+    assert isinstance(current, WindowsMaintenanceStatus)
+    assert current.path.is_absolute() and current.path.name == "maintenance.toml"
+    assert current.path.is_file() and not current.uses_defaults and current.issue is None
+    assert current.deferred_records >= 0
+    assert current.last_cleanup_unix_seconds is None or current.last_cleanup_unix_seconds >= 0
+    original = current.settings
+    assert isinstance(original, WindowsMaintenanceSettings)
+    assert not hasattr(original, "revision") and "unused_days=30" in repr(original)
+    assert original.enabled and (original.check_interval_hours, original.unused_days) == (24, 30)
+    assert (original.max_database_mib, original.target_database_mib, original.idle_seconds) == (
+        512, 384, 60,
+    )
+    with pytest.raises(OverflowError):
+        original.with_idle_seconds(2**32)
+    with pytest.raises(OverflowError):
+        original.with_unused_days(-1)
+    with pytest.raises(CageforgeWindowsSetupError) as invalid:
+        WindowsSetup.update_maintenance(original.with_target_database_mib(512))
+    assert invalid.value.code == "windows_setup_maintenance_invalid"
+    assert invalid.value.diagnostic_json is not None
+    assert json.loads(invalid.value.diagnostic_json)["code"] == invalid.value.code
+    proposal = (
+        original.with_enabled(False)
+        .with_check_interval_hours(12)
+        .with_unused_days(14)
+        .with_max_database_mib(1024)
+        .with_target_database_mib(768)
+        .with_idle_seconds(90)
+    )
+    assert original.enabled and original.unused_days == 30
+    saved = WindowsSetup.update_maintenance(proposal)
+    assert saved.path == current.path and not saved.uses_defaults and saved.issue is None
+    with pytest.raises(CageforgeWindowsSetupError) as conflict:
+        WindowsSetup.update_maintenance(original.with_unused_days(2))
+    assert conflict.value.code == "windows_setup_maintenance_conflict"
+    assert conflict.value.diagnostic_json is not None
+    assert json.loads(conflict.value.diagnostic_json)["code"] == conflict.value.code
+    for snapshot in (saved, WindowsSetup.maintenance()):
+        settings = snapshot.settings
+        assert not settings.enabled
+        assert (settings.check_interval_hours, settings.unused_days) == (12, 14)
+        assert (settings.max_database_mib, settings.target_database_mib) == (1024, 768)
+        assert settings.idle_seconds == 90
+    assert WindowsSetup.prune(all=True, dry_run=True)[1] == 0
+    restored = WindowsSetup.update_maintenance(
+        saved.settings.with_enabled(True)
+        .with_check_interval_hours(24)
+        .with_unused_days(30)
+        .with_max_database_mib(512)
+        .with_target_database_mib(384)
+        .with_idle_seconds(60)
+    )
+    assert repr(restored.settings) == repr(original)
 
 
 def test_custom_permission_identity_is_bound_to_grant(tmp_path: Path) -> None:

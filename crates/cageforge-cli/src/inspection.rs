@@ -206,8 +206,7 @@ mod host {
 mod host {
     use super::{CliError, MessageStyle, native_config};
     use cageforge::{
-        Cageforge, GatewayConfig, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupConfig,
-        WindowsSetupDetails,
+        Cageforge, GatewayConfig, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupDetails,
     };
     use std::io::Write;
 
@@ -225,6 +224,7 @@ mod host {
         human: bool,
         mode: cageforge::WindowsBackendMode,
         has_globs: bool,
+        state_dir: Option<&std::path::Path>,
     ) -> Result<(), CliError> {
         writeln!(out, "Requested backend: {mode:?}")?;
         let support = WindowsBackend::probe_mxc_support();
@@ -246,13 +246,14 @@ mod host {
         }
         // An installed pair can work without a local cache. Inspect both,
         // without opening a launch backend or running journal recovery.
-        let setup = WindowsSetup::new(WindowsSetupConfig::new())
+        let installation = WindowsSetup::new(crate::maintenance::setup_config(state_dir)?);
+        let setup = installation
             .status()
             .and_then(WindowsSetupDetails::try_from);
         let offer_mxc = matches!(selected, Ok(cageforge::WindowsBackendMode::Mxc)) && !has_globs;
         if let Err(cageforge::WindowsSetupError::LegacyAcl) = &setup {
             writeln!(out, "Windows setup: legacy ACL installation")?;
-            if human {
+            if human && state_dir.is_none() {
                 writeln!(
                     out,
                     "{}",
@@ -281,7 +282,7 @@ mod host {
         use cageforge::WindowsSetupError;
         match &setup {
             Ok(details) => {
-                writeln!(out, "Installed backends: {:?}", details.backends())?;
+                crate::maintenance::installed(out, &installation, details.backends())?;
                 writeln!(
                     out,
                     "Windows setup and pinned runner resources: {}",
@@ -815,6 +816,7 @@ pub(crate) fn doctor(
             .entries()
             .iter()
             .any(|rule| matches!(rule.target(), FilesystemTarget::Glob(_))),
+        args.state_dir.as_deref(),
     )?;
     writeln!(
         out,

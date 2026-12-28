@@ -16,6 +16,12 @@ fn private_temp_is_local_to_one_acl_session() {
     super::windows_mxc::check_private_temp(WindowsBackendMode::Acl);
 }
 
+#[test]
+#[ignore = "requires Windows with completed ACL setup"]
+fn private_temp_requires_explicit_cmd_for_batch_files() {
+    super::windows_mxc::check_private_temp_batch_files(WindowsBackendMode::Acl);
+}
+
 // The origin accepts one request per API and backend. Keep the wait bounded
 // so a failed launch cannot strand the test in accept().
 fn serve(listener: TcpListener, expected: usize) {

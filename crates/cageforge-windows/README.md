@@ -52,6 +52,33 @@ Expect `Missing` on a fresh machine. `Ready` lists installed components.
 For `Stale`, inspect the reason before you change the installation.
 If the selected component is missing, follow [Windows setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup).
 
+## Check ACL maintenance
+
+ACL and Both share [automatic cleanup](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance)
+across all projects for the same Windows user and installation. MXC launches
+skip it. On an ACL installation, read the settings without changing them.
+
+```rust,no_run
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    use cageforge_windows::{WindowsSetup, WindowsSetupConfig};
+
+    let setup = WindowsSetup::new(WindowsSetupConfig::new());
+    let status = setup.maintenance()?;
+    let enabled = status.settings().enabled() && status.issue().is_none();
+    println!("ACL maintenance {}", if enabled { "enabled" } else { "disabled" });
+    assert!(status.path().is_absolute());
+    if let Some(issue) = status.issue() {
+        println!("{issue}");
+    }
+    Ok(())
+}
+```
+
+Use `status.path()` to locate `maintenance.toml`. To change the retention period, pass
+`status.settings().clone().with_unused_days(14)` to
+`setup.update_maintenance()`. If another app saved changes, read the
+settings again before applying your edit.
+
 ## Run a session
 
 Run `cargo add cageforge` for `Session` and `OneShot`.

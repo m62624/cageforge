@@ -66,6 +66,12 @@ public final class Main {
             }
         }
         try {
+            WindowsSetup.maintenance();
+            throw new AssertionError("maintenance accepted missing Windows setup");
+        } catch (CageforgeWindowsSetupException expected) {
+            assertMissingSetupHint(expected);
+        }
+        try {
             WindowsSetup.verify();
             throw new AssertionError("verification accepted missing Windows setup");
         } catch (CageforgeWindowsSetupException expected) {
@@ -364,6 +370,7 @@ public final class Main {
                     }
                 }
                 WindowsSetup.verify();
+                if (cleanupWindowsSetup) RuntimeContract.checkMaintenance();
             }
             String nativeTarget = Cageforge.nativeTarget();
             if (nativeTarget.startsWith("linux-")) {

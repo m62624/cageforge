@@ -85,6 +85,27 @@ impl BackendDiagnostic for WindowsSetupError {
                 "setup",
                 "Stop active sandboxes and call setup.install_for(WindowsSetupTarget::Mxc).",
             ),
+            Self::MaintenanceFile { .. } => windows_report(
+                "windows_setup_maintenance_file",
+                Category::Setup,
+                Stage::Prepare,
+                "access_maintenance_settings",
+                "The protected ACL maintenance file could not be verified or updated.",
+            ),
+            Self::MaintenanceConflict => windows_report(
+                "windows_setup_maintenance_conflict",
+                Category::Setup,
+                Stage::Prepare,
+                "update_maintenance_settings",
+                "Another edit changed the ACL maintenance settings. Read them again and retry.",
+            ),
+            Self::MaintenanceInvalid { .. } => windows_report(
+                "windows_setup_maintenance_invalid",
+                Category::Configuration,
+                Stage::ConfigLoad,
+                "validate_maintenance_settings",
+                "Check the fields, units and database thresholds in maintenance.toml.",
+            ),
             Self::Missing { .. } => windows_report(
                 "windows_setup_missing",
                 Category::Setup,

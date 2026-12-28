@@ -170,6 +170,29 @@ def discover(output: Path | None = None) -> list[Case]:
         "ready",
         lambda body: body + '\nfun main() { showSetup(); println("ready") }\n',
     )
+    save(
+        JAVA,
+        "Change Windows ACL cleanup",
+        "ReadmeMaintenance",
+        "maintenance",
+        "14 1024",
+        lambda body: (
+            "import ai.cageforge.WindowsSetup;\npublic class ReadmeMaintenance {\n"
+            "    public static void main(String[] args) {\n"
+            + textwrap.indent(body, "        ") + "    }\n}\n"
+        ),
+    )
+    save(
+        KOTLIN,
+        "Change Windows ACL cleanup",
+        "Maintenance",
+        "maintenance",
+        "14 1024",
+        lambda body: (
+            "import ai.cageforge.WindowsSetup\nfun main() {\n"
+            + textwrap.indent(body, "    ") + "}\n"
+        ),
+    )
     matches = "2:ready\n3:done"
     save(JAVA, "Run a profile from Java", "Search", "read", matches)
     save(
@@ -302,7 +325,7 @@ def expected_report(
                 "status": "passed",
             }
             for case in sorted(cases, key=lambda case: case.operation)
-            if case.language == language and (case.operation != "setup" or windows)
+            if case.language == language and (case.operation not in {"setup", "maintenance"} or windows)
         ],
         "runtime": [
             {

@@ -17,6 +17,52 @@ use super::module_native_directory;
 #[cfg(target_os = "windows")]
 use crate::error::{setup_check_error, setup_error};
 
+/// Read-only snapshot of this user's Windows ACL maintenance.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+pub struct WindowsMaintenanceStatus {
+    /// Absolute path of the installation's maintenance.toml.
+    pub path: PathBuf,
+    /// The current settings, or built-in values when the file is absent or invalid.
+    pub settings: WindowsMaintenanceSettings,
+    /// True if the settings file is absent.
+    pub uses_defaults: bool,
+    /// The reason automatic cleanup is paused, if the settings are invalid.
+    pub issue: Option<String>,
+    /// Last completed cleanup in Unix seconds, or None before the first cleanup.
+    pub last_cleanup_unix_seconds: Option<u64>,
+    /// Number of records left for a later cleanup.
+    pub deferred_records: u64,
+}
+
+/// Immutable settings shared by all applications using this Windows ACL installation.
+/// Start with WindowsSetup.maintenance().settings. Each with_* method returns a new copy.
+#[gen_stub_pyclass]
+#[pyclass(frozen, from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone)]
+pub struct WindowsMaintenanceSettings {
+    #[cfg(target_os = "windows")]
+    revision: String,
+    /// Whether automatic cleanup is enabled. Manual prune remains available.
+    #[pyo3(get)]
+    enabled: bool,
+    /// Hours between scheduled checks.
+    #[pyo3(get)]
+    check_interval_hours: u32,
+    /// Days to retain unused permissions.
+    #[pyo3(get)]
+    unused_days: u32,
+    /// Soft limit for the ACL database in MiB.
+    #[pyo3(get)]
+    max_database_mib: u32,
+    /// Size goal in MiB, below max_database_mib.
+    #[pyo3(get)]
+    target_database_mib: u32,
+    /// Preferred quiet time in seconds before cleanup.
+    #[pyo3(get)]
+    idle_seconds: u32,
+}
+
 /// Read-only snapshot for the requested Windows backend and network mode.
 #[gen_stub_pyclass]
 #[pyclass(frozen, get_all, module = "cageforge._cageforge")]
@@ -56,6 +102,106 @@ enum WindowsSetupOperation {
     InstallAcl,
     InstallBoth,
     Verify,
+}
+
+#[cfg(target_os = "windows")]
+impl From<cageforge::WindowsMaintenanceStatus> for WindowsMaintenanceStatus {
+    fn from(status: cageforge::WindowsMaintenanceStatus) -> Self {
+        let settings = status.settings();
+        Self {
+            path: status.path().to_path_buf(),
+            settings: WindowsMaintenanceSettings {
+                revision: settings.revision().to_owned(),
+                enabled: settings.enabled(),
+                check_interval_hours: settings.check_interval_hours(),
+                unused_days: settings.unused_days(),
+                max_database_mib: settings.max_database_mib(),
+                target_database_mib: settings.target_database_mib(),
+                idle_seconds: settings.idle_seconds(),
+            },
+            uses_defaults: status.uses_defaults(),
+            issue: status.issue().map(str::to_owned),
+            last_cleanup_unix_seconds: status.last_cleanup_unix_seconds(),
+            deferred_records: status.deferred_records(),
+        }
+    }
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl WindowsMaintenanceSettings {
+    /// Toggle automatic cleanup for the whole installation.
+    fn with_enabled(&self, enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..self.clone()
+        }
+    }
+
+    /// Set the interval between checks, in hours.
+    fn with_check_interval_hours(&self, hours: u32) -> Self {
+        Self {
+            check_interval_hours: hours,
+            ..self.clone()
+        }
+    }
+
+    /// Set the retention period for unused permissions, in days.
+    fn with_unused_days(&self, days: u32) -> Self {
+        Self {
+            unused_days: days,
+            ..self.clone()
+        }
+    }
+
+    /// Start size-based cleanup above this many MiB.
+    fn with_max_database_mib(&self, mib: u32) -> Self {
+        Self {
+            max_database_mib: mib,
+            ..self.clone()
+        }
+    }
+
+    /// Set the cleanup goal in MiB. Choose a value below the limit.
+    fn with_target_database_mib(&self, mib: u32) -> Self {
+        Self {
+            target_database_mib: mib,
+            ..self.clone()
+        }
+    }
+
+    /// Prefer cleanup after this many quiet seconds.
+    fn with_idle_seconds(&self, seconds: u32) -> Self {
+        Self {
+            idle_seconds: seconds,
+            ..self.clone()
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "WindowsMaintenanceSettings(enabled={}, check_interval_hours={}, unused_days={}, max_database_mib={}, target_database_mib={}, idle_seconds={})",
+            if self.enabled { "True" } else { "False" },
+            self.check_interval_hours,
+            self.unused_days,
+            self.max_database_mib,
+            self.target_database_mib,
+            self.idle_seconds
+        )
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl From<WindowsMaintenanceSettings> for cageforge::WindowsMaintenanceSettings {
+    fn from(settings: WindowsMaintenanceSettings) -> Self {
+        Self::from_revision(&settings.revision)
+            .with_enabled(settings.enabled)
+            .with_check_interval_hours(settings.check_interval_hours)
+            .with_unused_days(settings.unused_days)
+            .with_max_database_mib(settings.max_database_mib)
+            .with_target_database_mib(settings.target_database_mib)
+            .with_idle_seconds(settings.idle_seconds)
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -141,6 +287,24 @@ impl WindowsSetup {
     #[staticmethod]
     fn verify(py: Python<'_>) -> PyResult<()> {
         windows_setup_call(py, WindowsSetupOperation::Verify)
+    }
+
+    /// Read automatic ACL cleanup settings without changing the installation.
+    /// Check issue before editing. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance
+    #[staticmethod]
+    fn maintenance(py: Python<'_>) -> PyResult<WindowsMaintenanceStatus> {
+        windows_maintenance(py, None)
+    }
+
+    /// Atomically update ACL cleanup for every project in this installation.
+    /// Pass a copy of maintenance().settings. If another application has edited
+    /// the file, read it again and review the changes before retrying.
+    #[staticmethod]
+    fn update_maintenance(
+        py: Python<'_>,
+        settings: WindowsMaintenanceSettings,
+    ) -> PyResult<WindowsMaintenanceStatus> {
+        windows_maintenance(py, Some(settings))
     }
 
     /// Return the database size, object count, legacy flag and project IDs with paths.
@@ -245,6 +409,29 @@ impl WindowsSetup {
                 "Windows setup is available only on Windows",
             ))
         }
+    }
+}
+
+fn windows_maintenance(
+    py: Python<'_>,
+    settings: Option<WindowsMaintenanceSettings>,
+) -> PyResult<WindowsMaintenanceStatus> {
+    #[cfg(target_os = "windows")]
+    {
+        let setup = windows_setup(&module_native_directory(py)?)?;
+        py.detach(move || match settings {
+            Some(settings) => setup.update_maintenance(settings.into()),
+            None => setup.maintenance(),
+        })
+        .map(Into::into)
+        .map_err(setup_check_error)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (py, settings);
+        Err(UnsupportedPlatformError::new_err(
+            "Windows setup is available only on Windows",
+        ))
     }
 }
 

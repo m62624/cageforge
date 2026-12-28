@@ -21,6 +21,8 @@ pub(crate) enum Action {
     Uninstall,
     #[cfg(target_os = "windows")]
     Recovery,
+    #[cfg(target_os = "windows")]
+    CustomState,
 }
 
 impl Action {
@@ -43,6 +45,8 @@ impl Action {
                 ..
             } => Self::Prepare,
             #[cfg(target_os = "windows")]
+            Command::Doctor(args) if args.state_dir.is_some() => Self::CustomState,
+            #[cfg(target_os = "windows")]
             Command::Setup(setup) => match setup {
                 crate::SetupCommand::Install {
                     helpers_dir: Some(_),
@@ -58,8 +62,16 @@ impl Action {
                     discard_recovery: true,
                     ..
                 } => Self::Recovery,
-                crate::SetupCommand::Status
-                | crate::SetupCommand::Stats
+                crate::SetupCommand::Status { state_dir: Some(_) }
+                | crate::SetupCommand::Stats { state_dir: Some(_) }
+                | crate::SetupCommand::Maintenance {
+                    state_dir: Some(_), ..
+                } => Self::CustomState,
+                crate::SetupCommand::Status { state_dir: None }
+                | crate::SetupCommand::Stats { state_dir: None }
+                | crate::SetupCommand::Maintenance {
+                    state_dir: None, ..
+                }
                 | crate::SetupCommand::Prune { .. } => Self::Default,
             },
             _ => Self::Default,
@@ -189,8 +201,29 @@ impl Action {
         command: Option<&str>,
     ) -> Option<String> {
         use WindowsSetupError as E;
+        let review = if matches!(self, Self::CustomState) {
+            "setup maintenance --state-dir PATH"
+        } else {
+            "setup maintenance"
+        };
         match error {
+            E::Missing { .. }
+            | E::LegacyAcl
+            | E::BackendMissing { .. }
+            | E::VersionMismatch { .. }
+            | E::NativeHelpers(_)
+                if matches!(self, Self::CustomState) =>
+            {
+                report.hint = None;
+                Some("Check --state-dir and use the application that installed this copy to update it.".into())
+            }
             E::LegacyAcl => Some(legacy_setup_hint(false)),
+            E::MaintenanceInvalid { detail } => Some(format!(
+                "{detail}\nReview the current settings with {CLI_NAME} {review}."
+            )),
+            E::MaintenanceConflict => Some(format!(
+                "Run {CLI_NAME} {review} before repeating your edit."
+            )),
             E::StateDecode { .. }
             | E::Verification(WindowsSetupVerificationError::CapabilityStateInvalid { .. }) => {
                 Some(format!(

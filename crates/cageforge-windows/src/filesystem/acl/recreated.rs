@@ -387,7 +387,7 @@ fn clean_replacement(
 }
 
 #[allow(unsafe_code)]
-fn single_link(file: &ValidatedPath) -> bool {
+pub(super) fn single_link(file: &ValidatedPath) -> bool {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the validated handle and output buffer live through the call.
     unsafe {

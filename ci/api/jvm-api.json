@@ -958,6 +958,37 @@
       "WindowsSetupTarget.values"
     ]
   },
+  "windows.setup.maintenance": {
+    "types": [
+      "WindowsMaintenanceSettings",
+      "WindowsMaintenanceSettings.Companion",
+      "WindowsMaintenanceStatus"
+    ],
+    "exports": [
+      "WindowsMaintenanceSettings.Companion",
+      "WindowsMaintenanceSettings.getCheckIntervalHours",
+      "WindowsMaintenanceSettings.getEnabled",
+      "WindowsMaintenanceSettings.getIdleSeconds",
+      "WindowsMaintenanceSettings.getMaxDatabaseMib",
+      "WindowsMaintenanceSettings.getTargetDatabaseMib",
+      "WindowsMaintenanceSettings.getUnusedDays",
+      "WindowsMaintenanceSettings.withCheckIntervalHours",
+      "WindowsMaintenanceSettings.withEnabled",
+      "WindowsMaintenanceSettings.withIdleSeconds",
+      "WindowsMaintenanceSettings.withMaxDatabaseMib",
+      "WindowsMaintenanceSettings.withTargetDatabaseMib",
+      "WindowsMaintenanceSettings.withUnusedDays",
+      "WindowsMaintenanceStatus.WindowsMaintenanceStatus",
+      "WindowsMaintenanceStatus.getDeferredRecords",
+      "WindowsMaintenanceStatus.getIssue",
+      "WindowsMaintenanceStatus.getLastCleanupUnixSeconds",
+      "WindowsMaintenanceStatus.getPath",
+      "WindowsMaintenanceStatus.getSettings",
+      "WindowsMaintenanceStatus.getUsesDefaults",
+      "WindowsSetup.maintenance",
+      "WindowsSetup.updateMaintenance"
+    ]
+  },
   "windows.setup.install": {
     "types": [],
     "exports": [

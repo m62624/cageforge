@@ -375,6 +375,7 @@ dependencies = [
  "tempfile",
  "terminal_size",
  "thiserror",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -574,6 +575,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "toml_edit",
  "windows",
  "windows-sys 0.61.2",
  "zeroize",
@@ -3271,6 +3273,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

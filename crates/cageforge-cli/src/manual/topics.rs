@@ -84,6 +84,12 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "WINDOWS",
         include_str!("../../assets/manual/0016-first-run.txt"),
     ),
+    // 0019 - ACL maintenance
+    #[cfg(target_os = "windows")]
+    (
+        "ACL MAINTENANCE",
+        include_str!("../../assets/manual/0019-acl-maintenance.txt"),
+    ),
     // 0023 - Linux sockets
     #[cfg(target_os = "linux")]
     (

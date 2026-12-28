@@ -48,6 +48,9 @@ BLOCKS = {
     ],
     "Run one command from TOML": [Scenario("builder", ("2:ready",))],
     "Manage a process": [Scenario("stream", ("2:ready",))],
+    "Change Windows ACL cleanup": [
+        Scenario("windows-maintenance", ("14 1024",), windows_only=True)
+    ],
     "Check Windows setup": [
         Scenario(
             "windows-setup",

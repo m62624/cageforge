@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! File lifecycle under byte zero of the protected capability lock.
+//! Protected files shared by the installer and runtime. Byte zero controls
+//! SQLite mutations. The same handle checks apply to settings under byte five.
 //! Setup and the runtime use their own descriptor verifiers on these exact handles.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 
@@ -16,8 +18,8 @@ use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, DELETE, FILE_ATTRIBUTE_NORMAL,
     FILE_DISPOSITION_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
-    GetFileInformationByHandle, MOVEFILE_WRITE_THROUGH, MoveFileExW, READ_CONTROL,
+    FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_READ, FILE_SHARE_WRITE, FileDispositionInfo,
+    FileRenameInfo, GetFileInformationByHandle, MOVEFILE_WRITE_THROUGH, MoveFileExW, READ_CONTROL,
     SetFileInformationByHandle,
 };
 
@@ -147,7 +149,7 @@ impl Files<'_> {
         Ok(db)
     }
 
-    fn recheck(&self, path: &Path, file: &File) -> Result<()> {
+    pub(crate) fn recheck(&self, path: &Path, file: &File) -> Result<()> {
         setup_pinned_file::verify_open_path(path, file.as_raw_handle() as _, false)?;
         self.check(path, file)
     }
@@ -173,16 +175,22 @@ impl Files<'_> {
 
     #[allow(dead_code)] // Elevated setup always uses a mutating open.
     pub(crate) fn inspect(&self) -> Result<CapabilityState> {
+        self.inspect_with_maintenance().map(|(state, _)| state)
+    }
+
+    pub(crate) fn inspect_with_maintenance(
+        &self,
+    ) -> Result<(CapabilityState, Option<super::database::Maintenance>)> {
         if !exists(self.path)? {
             let file = self.open_file(&self.path.with_extension("json"), 0)?;
-            return Ok(CapabilityState::decode(&read_all(file)?)?);
+            return Ok((CapabilityState::decode(&read_all(file)?)?, None));
         }
         let mut snapshot = self.database(self.path, true, false)?.read()?;
         if let Some(seed) = snapshot.active {
             let wal = self.open_file(&self.path.with_extension("intent"), 0)?;
             snapshot.state.replay_log(seed, &read_all(wal)?)?;
         }
-        Ok(snapshot.state)
+        Ok((snapshot.state, snapshot.maintenance))
     }
 
     /// Only elevated installation without a setup marker supplies a constructor.
@@ -367,7 +375,7 @@ impl Files<'_> {
         Ok(())
     }
 
-    fn remove_if_present(&self, path: &Path) -> Result<()> {
+    pub(crate) fn remove_if_present(&self, path: &Path) -> Result<()> {
         if exists(path)? {
             delete(&self.open_file(path, DELETE)?)?;
         }
@@ -500,6 +508,36 @@ fn publish(staged: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Rename a verified, single-link handle in the pinned directory. Only
+// settings updates replace an existing file. A recovery archive never does.
+#[allow(unsafe_code)]
+pub(crate) fn rename(file: &File, path: &Path, replace: bool) -> io::Result<()> {
+    let name: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let bytes = size_of_val(name.as_slice());
+    let length = size_of::<FILE_RENAME_INFO>() + bytes;
+    let mut buffer = vec![0usize; length.div_ceil(size_of::<usize>())];
+    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+    unsafe {
+        (*info).Anonymous.ReplaceIfExists = replace;
+        (*info).FileNameLength = bytes.try_into().map_err(io::Error::other)?;
+        std::ptr::copy_nonoverlapping(
+            name.as_ptr(),
+            (&raw mut (*info).FileName).cast::<u16>(),
+            name.len(),
+        );
+        if SetFileInformationByHandle(
+            file.as_raw_handle() as _,
+            FileRenameInfo,
+            info.cast(),
+            length.try_into().map_err(io::Error::other)?,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 #[allow(unsafe_code)]
 pub(crate) fn delete(file: &File) -> io::Result<()> {
     let info = FILE_DISPOSITION_INFO { DeleteFile: true };
@@ -518,7 +556,7 @@ pub(crate) fn delete(file: &File) -> io::Result<()> {
 }
 
 #[allow(unsafe_code)]
-fn single_link_identity(file: &File) -> Result<(u32, u32, u32)> {
+pub(crate) fn single_link_identity(file: &File) -> Result<(u32, u32, u32)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &raw mut info) } == 0 {
         return Err(io::Error::last_os_error().into());

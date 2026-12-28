@@ -169,6 +169,11 @@ class EvidenceTests(unittest.TestCase):
                 examples = {row["operation"] for row in report["examples"]}
                 self.assertIn("stream", examples)
                 self.assertEqual("windows-setup" in examples, report["os"] == "windows")
+                self.assertEqual("windows-maintenance" in examples, report["os"] == "windows")
+            elif path.name.startswith(("java-native-", "kotlin-native-")):
+                report = json.loads(path.read_bytes())
+                examples = {row["operation"] for row in report["examples"]}
+                self.assertEqual("maintenance" in examples, report["os"] == "windows")
 
     def test_missing_stale_skipped_or_changed(self):
         for name, path, replacement in (

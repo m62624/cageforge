@@ -1,5 +1,6 @@
 # These resources are embedded verbatim. Keep their bytes independent of checkout OS.
 crates/cageforge-config/examples/**/*.toml text eol=lf
+crates/cageforge-windows/examples/maintenance.toml text eol=lf
 crates/cageforge/examples/**/*.rs text eol=lf
 # Native evidence verifies these files across Windows and Unix checkouts.
 ci/api/** text eol=lf

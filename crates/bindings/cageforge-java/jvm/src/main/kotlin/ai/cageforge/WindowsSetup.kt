@@ -73,6 +73,27 @@ object WindowsSetup {
         NativeBridge.nativeWindowsVerify(NativeLoader.load().toString())
     }
 
+    /**
+     * Read this installation's [automatic ACL cleanup settings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance).
+     * Check [WindowsMaintenanceStatus.issue] before editing.
+     */
+    @JvmStatic
+    fun maintenance(): WindowsMaintenanceStatus {
+        requireWindows()
+        return WindowsMaintenanceSettings.decode(NativeBridge.nativeWindowsMaintenance(NativeLoader.load().toString()))
+    }
+
+    /**
+     * Atomically update ACL cleanup for all projects in this installation.
+     * Pass a copy of the settings from [maintenance]. If another application
+     * changed the file, read the new settings and review them before retrying.
+     */
+    @JvmStatic
+    fun updateMaintenance(settings: WindowsMaintenanceSettings): WindowsMaintenanceStatus {
+        requireWindows()
+        return settings.update(NativeLoader.load().toString())
+    }
+
     /** Read the persistent project list without changing permissions. */
     @JvmStatic
     fun stats(): WindowsSetupStats {

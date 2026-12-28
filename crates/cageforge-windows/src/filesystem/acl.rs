@@ -46,6 +46,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use crate::ValidatedPathError;
+use crate::capability::maintenance::PolicyUse;
 use crate::capability::state::{
     CapabilityRole, CapabilityStateError, ManagedAclObject, ManagedAclParent, PersistedDacl,
     PersistedFileIdentity,
@@ -138,6 +139,7 @@ struct PreparedAclEntry {
 }
 
 pub(crate) struct FilesystemAclEnforcement {
+    pub(crate) usage: Arc<PolicyUse>,
     authorities: FilesystemAuthorities,
     retained_paths: Vec<ValidatedPath>,
 }
@@ -1066,6 +1068,8 @@ impl FilesystemAclEnforcement {
         session: bool,
         cache: Option<&TreeCache>,
     ) -> Result<(Self, bool), FilesystemAclError> {
+        let usage =
+            PolicyUse::acquire(&mut state, filesystem.profile_sha256(), group_sid, session)?;
         recover_pending_acl_mutation(&mut state)?;
         recover_pending_inherited_acl_release(&mut state)?;
         let materialized = MaterializedMissingPaths::apply(filesystem, &mut state)?;
@@ -1101,11 +1105,13 @@ impl FilesystemAclEnforcement {
         retained_paths.extend(materialized.retained_paths);
         let warm_after_checkpoint = large_read_root && state.has_writes();
         let proof = state.finish_observed()?;
+        usage.launch_ready();
         if let (Some(cache), Some(watch), Some(proof)) = (cache, watch, proof) {
             cache.publish(watch, proof);
         }
         Ok((
             Self {
+                usage,
                 authorities,
                 retained_paths,
             },
@@ -1134,6 +1140,7 @@ impl FilesystemAclEnforcement {
 
     pub(crate) fn release(self) {
         let Self {
+            usage: _,
             authorities,
             retained_paths,
         } = self;

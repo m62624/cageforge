@@ -65,6 +65,8 @@ __all__ = [
     "SessionGrant",
     "SessionRequest",
     "UnsupportedPlatformError",
+    "WindowsMaintenanceSettings",
+    "WindowsMaintenanceStatus",
     "WindowsSetup",
     "WindowsSetupStatus",
     "WindowsUninstallReport",
@@ -1344,6 +1346,104 @@ class UnsupportedPlatformError(CageforgeError):
     ...
 
 @typing.final
+class WindowsMaintenanceSettings:
+    r"""
+    Immutable settings shared by all applications using this Windows ACL installation.
+    Start with WindowsSetup.maintenance().settings. Each with_* method returns a new copy.
+    """
+    @property
+    def enabled(self) -> builtins.bool:
+        r"""
+        Whether automatic cleanup is enabled. Manual prune remains available.
+        """
+    @property
+    def check_interval_hours(self) -> builtins.int:
+        r"""
+        Hours between scheduled checks.
+        """
+    @property
+    def unused_days(self) -> builtins.int:
+        r"""
+        Days to retain unused permissions.
+        """
+    @property
+    def max_database_mib(self) -> builtins.int:
+        r"""
+        Soft limit for the ACL database in MiB.
+        """
+    @property
+    def target_database_mib(self) -> builtins.int:
+        r"""
+        Size goal in MiB, below max_database_mib.
+        """
+    @property
+    def idle_seconds(self) -> builtins.int:
+        r"""
+        Preferred quiet time in seconds before cleanup.
+        """
+    def with_enabled(self, enabled: builtins.bool) -> WindowsMaintenanceSettings:
+        r"""
+        Toggle automatic cleanup for the whole installation.
+        """
+    def with_check_interval_hours(self, hours: builtins.int) -> WindowsMaintenanceSettings:
+        r"""
+        Set the interval between checks, in hours.
+        """
+    def with_unused_days(self, days: builtins.int) -> WindowsMaintenanceSettings:
+        r"""
+        Set the retention period for unused permissions, in days.
+        """
+    def with_max_database_mib(self, mib: builtins.int) -> WindowsMaintenanceSettings:
+        r"""
+        Start size-based cleanup above this many MiB.
+        """
+    def with_target_database_mib(self, mib: builtins.int) -> WindowsMaintenanceSettings:
+        r"""
+        Set the cleanup goal in MiB. Choose a value below the limit.
+        """
+    def with_idle_seconds(self, seconds: builtins.int) -> WindowsMaintenanceSettings:
+        r"""
+        Prefer cleanup after this many quiet seconds.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
+class WindowsMaintenanceStatus:
+    r"""
+    Read-only snapshot of this user's Windows ACL maintenance.
+    """
+    @property
+    def path(self) -> pathlib.Path:
+        r"""
+        Absolute path of the installation's maintenance.toml.
+        """
+    @property
+    def settings(self) -> WindowsMaintenanceSettings:
+        r"""
+        The current settings, or built-in values when the file is absent or invalid.
+        """
+    @property
+    def uses_defaults(self) -> builtins.bool:
+        r"""
+        True if the settings file is absent.
+        """
+    @property
+    def issue(self) -> typing.Optional[builtins.str]:
+        r"""
+        The reason automatic cleanup is paused, if the settings are invalid.
+        """
+    @property
+    def last_cleanup_unix_seconds(self) -> typing.Optional[builtins.int]:
+        r"""
+        Last completed cleanup in Unix seconds, or None before the first cleanup.
+        """
+    @property
+    def deferred_records(self) -> builtins.int:
+        r"""
+        Number of records left for a later cleanup.
+        """
+
+@typing.final
 class WindowsSetup:
     r"""
     Explicit Windows setup operations, matching the JVM binding.
@@ -1370,6 +1470,19 @@ class WindowsSetup:
     def verify() -> None:
         r"""
         Requires a ready setup and allows recovery of interrupted state updates.
+        """
+    @staticmethod
+    def maintenance() -> WindowsMaintenanceStatus:
+        r"""
+        Read automatic ACL cleanup settings without changing the installation.
+        Check issue before editing. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance
+        """
+    @staticmethod
+    def update_maintenance(settings: WindowsMaintenanceSettings) -> WindowsMaintenanceStatus:
+        r"""
+        Atomically update ACL cleanup for every project in this installation.
+        Pass a copy of maintenance().settings. If another application has edited
+        the file, read it again and review the changes before retrying.
         """
     @staticmethod
     def stats() -> tuple[builtins.int, builtins.int, builtins.bool, builtins.list[tuple[builtins.str, pathlib.Path, builtins.int]]]:

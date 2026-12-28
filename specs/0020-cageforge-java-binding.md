@@ -145,6 +145,23 @@ It is `null` for stale state, an installed component or a mode that needs
 no setup. Read `hint` for the next step if setup is stale. Selection and verification
 errors throw `CageforgeWindowsSetupException`.
 
+For [automatic cleanup](0016-windows-backend-implementation.md#automatic-acl-maintenance),
+call `WindowsSetup.maintenance()` on an ACL or Both installation. This read
+returns a `WindowsMaintenanceStatus` with the file `path`, `settings`,
+`usesDefaults`, `issue`, `lastCleanupUnixSeconds` and `deferredRecords`.
+Java uses getters such as `getSettings()`. A missing file uses built-in
+values. If `issue` is present, cleanup pauses. Review the file before saving.
+The last cleanup time is null until the first cleanup.
+
+Each method on `WindowsMaintenanceSettings` returns a new copy. Use
+`withEnabled`, `withCheckIntervalHours`, `withUnusedDays`, `withMaxDatabaseMib`,
+`withTargetDatabaseMib` and `withIdleSeconds`. Pass the copy to
+`WindowsSetup.updateMaintenance(settings)` to save it for all apps using
+that installation. The result is the new snapshot. The native backend
+checks the settings and revision together. A stale edit throws
+`CageforgeWindowsSetupException` with code `windows_setup_maintenance_conflict`.
+Read the latest snapshot and review the change before retrying.
+
 Use `WindowsSetup.stats()` to list project IDs. Preview ACL cleanup with
 `WindowsSetup.prune(id, true)` or `WindowsSetup.pruneAll(true)`.
 Both return the restored and shared object counts. A preview changes no permissions.

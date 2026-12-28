@@ -229,6 +229,11 @@ fn proxy_directory_listing_tracks_grants_with_an_open_reader() {
 }
 
 #[test]
+fn direct_session_allows_cleanup_and_reuse_of_an_independent_project() {
+    maintenance::check_session_cleanup(NetworkPolicy::unrestricted());
+}
+
+#[test]
 fn direct_independent_read_trees_preserve_live_commands() {
     package_reads::check_read_trees(NetworkPolicy::unrestricted());
 }

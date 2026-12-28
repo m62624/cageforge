@@ -24,6 +24,12 @@ fn windows_setup_reports_have_named_snapshots_and_typed_parity() {
         S::CurrentUserSid { source: io() }, E::Setup, CliError::Windows, CliError::WindowsSetup);
     report_case!("windows", "windows_setup_missing", "windows_setup_missing", (Category::Setup, Stage::Prepare), "verify_setup", "The required Windows setup is missing.", "";
         S::Missing { path: path() }, E::Setup, CliError::Windows, CliError::WindowsSetup);
+    report_case!("windows", "windows_setup_maintenance_file", "windows_setup_maintenance_file", (Category::Setup, Stage::Prepare), "access_maintenance_settings", "The protected ACL maintenance file could not be verified or updated.", "io";
+        S::MaintenanceFile { path: path(), source: io() }, E::Setup, CliError::Windows, CliError::WindowsSetup);
+    report_case!("windows", "windows_setup_maintenance_conflict", "windows_setup_maintenance_conflict", (Category::Setup, Stage::Prepare), "update_maintenance_settings", "Another edit changed the ACL maintenance settings. Read them again and retry.", "";
+        S::MaintenanceConflict, E::Setup, CliError::Windows, CliError::WindowsSetup);
+    report_case!("windows", "windows_setup_maintenance_invalid", "windows_setup_maintenance_invalid", (Category::Configuration, Stage::ConfigLoad), "validate_maintenance_settings", "Check the fields, units and database thresholds in maintenance.toml.", "";
+        S::MaintenanceInvalid { detail: secret.to_owned() }, E::Setup, CliError::Windows, CliError::WindowsSetup);
     report_case!("windows", "windows_setup_state_read", "windows_setup_state_read", (Category::Setup, Stage::Prepare), "read_setup", "The Windows setup state could not be read.", "io";
         S::StateRead { path: path(), source: io() }, E::Setup, CliError::Windows, CliError::WindowsSetup);
     report_case!("windows", "windows_setup_state_path_unsafe", "windows_setup_state_path_unsafe", (Category::Setup, Stage::Prepare), "verify_setup", "The Windows setup state failed path validation.", "";

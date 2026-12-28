@@ -8,6 +8,7 @@ import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeLaunchException;
 import ai.cageforge.CageforgeProcessException;
+import ai.cageforge.CageforgeWindowsSetupException;
 import ai.cageforge.Diagnostic;
 import ai.cageforge.Output;
 import ai.cageforge.PermissionApprover;
@@ -75,6 +76,53 @@ final class RuntimeContract {
             Files.deleteIfExists(file);
             Files.delete(root);
         }
+    }
+
+    // Only called for the installation created by this consumer.
+    static void checkMaintenance() {
+        var current = WindowsSetup.maintenance();
+        var original = current.getSettings();
+        if (!current.getPath().isAbsolute() || !Files.isRegularFile(current.getPath())
+                || !"maintenance.toml".equals(current.getPath().getFileName().toString())
+                || current.getUsesDefaults() || current.getIssue() != null || current.getDeferredRecords() < 0
+                || !original.getEnabled() || original.getCheckIntervalHours() != 24 || original.getUnusedDays() != 30
+                || original.getMaxDatabaseMib() != 512 || original.getTargetDatabaseMib() != 384
+                || original.getIdleSeconds() != 60) {
+            throw new AssertionError("unexpected ACL maintenance defaults");
+        }
+        try {
+            WindowsSetup.updateMaintenance(original.withTargetDatabaseMib(512));
+            throw new AssertionError("invalid cleanup thresholds accepted");
+        } catch (CageforgeWindowsSetupException failure) {
+            checkedReport(failure, "windows_setup_maintenance_invalid");
+        }
+        for (long invalid : List.of(-1L, 4_294_967_296L)) {
+            try {
+                WindowsSetup.updateMaintenance(original.withIdleSeconds(invalid));
+                throw new AssertionError("integer conversion lost precision");
+            } catch (CageforgeWindowsSetupException expected) {
+                if (!expected.getMessage().contains("idleSeconds")) throw expected;
+            }
+        }
+        var updated = WindowsSetup.updateMaintenance(original.withEnabled(false).withCheckIntervalHours(12)
+                .withUnusedDays(14).withMaxDatabaseMib(1024).withTargetDatabaseMib(768).withIdleSeconds(90));
+        try {
+            WindowsSetup.updateMaintenance(original.withUnusedDays(2));
+            throw new AssertionError("a stale edit replaced newer settings");
+        } catch (CageforgeWindowsSetupException failure) {
+            checkedReport(failure, "windows_setup_maintenance_conflict");
+        }
+        for (var status : List.of(updated, WindowsSetup.maintenance())) {
+            var saved = status.getSettings();
+            if (!status.getPath().equals(current.getPath()) || status.getIssue() != null || saved.getEnabled()
+                    || saved.getCheckIntervalHours() != 12 || saved.getUnusedDays() != 14
+                    || saved.getMaxDatabaseMib() != 1024 || saved.getTargetDatabaseMib() != 768
+                    || saved.getIdleSeconds() != 90 || original.getUnusedDays() != 30) {
+                throw new AssertionError("Windows settings did not round trip");
+            }
+        }
+        WindowsSetup.updateMaintenance(updated.getSettings().withEnabled(true).withCheckIntervalHours(24)
+                .withUnusedDays(30).withMaxDatabaseMib(512).withTargetDatabaseMib(384).withIdleSeconds(60));
     }
 
     static Path binary(String[] args) throws Exception {

@@ -132,6 +132,14 @@ A running service and any children it starts later keep their original rights.
 This also applies when a grant removes access. A policy change does not undo
 previous writes. Other processes can still read data copied to paths they can access.
 
+On Windows ACL, [automatic maintenance](0016-windows-backend-implementation.md#automatic-acl-maintenance)
+must keep the session's current policy even when the session is idle.
+Protect a new policy before handing it to a command. After `apply` succeeds,
+keep the old policy for every process tree that still uses it, including
+children started later. A one-time grant needs the same protection until its
+tree exits. Cleanup may retire unrelated policies while the session is open.
+It must preserve shared permissions and denies used by any live policy.
+
 See [which process starts the next command](0018-cageforge-facade.md#session-lifetime)
 for a script that waits during `apply`, or [CLI approval](0019-cageforge-cli.md#approval)
 for a single invocation.
