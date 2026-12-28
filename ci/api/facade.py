@@ -71,6 +71,10 @@ def run(binaries, root):
             verify(exe, root, expected="Read 1: passed\nRead 2: passed")
         elif name == "one_shot":
             verify(exe, root, expected="Session: report readable\nOneShot: read denied")
+        elif name == "network" and os.name == "nt":
+            for backend in ("acl", "mxc"):
+                print(f"Running network with {backend}", flush=True)
+                verify(exe, root, [backend])
         elif name == "permission_launch":
             verify(exe, root, expected="Before approval: read denied\n"
                    "Approved command: report readable\nNext command: read denied")

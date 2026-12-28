@@ -663,6 +663,7 @@ mod tests {
         pause: Option<Arc<Barrier>>,
         fail_first: bool,
         on_drop: Option<Arc<Barrier>>,
+        supports_proxy: bool,
     }
 
     struct Running {
@@ -708,9 +709,10 @@ mod tests {
             _: &PathResolutionContext,
         ) -> Result<(), SandboxExecutionError> {
             self.pause_admission();
-            if request
-                .required_capabilities()
-                .supports(crate::BackendCapability::NetworkResolvedTargets)
+            if !self.supports_proxy
+                && request
+                    .required_capabilities()
+                    .supports(crate::BackendCapability::NetworkResolvedTargets)
             {
                 return Err(SandboxExecutionError::Prepare {
                     source: Box::new(std::io::Error::other("fixture has no proxy")),
@@ -782,6 +784,14 @@ mod tests {
     }
 
     fn fixture(fail_first: bool, pause: Option<Arc<Barrier>>) -> (Session, Arc<AtomicUsize>) {
+        session_fixture(fail_first, pause, false)
+    }
+
+    fn session_fixture(
+        fail_first: bool,
+        pause: Option<Arc<Barrier>>,
+        supports_proxy: bool,
+    ) -> (Session, Arc<AtomicUsize>) {
         let kills = Arc::new(AtomicUsize::default());
         let backend = TestBackend {
             identity: BackendIdentity::new(),
@@ -789,6 +799,7 @@ mod tests {
             fail_first,
             pause,
             on_drop: None,
+            supports_proxy,
         };
         (
             Session {
@@ -816,6 +827,7 @@ mod tests {
             pause: None,
             fail_first: false,
             on_drop: Some(sync.clone()),
+            supports_proxy: false,
         };
         let scope = &session.scope;
         scope.lock().children.push(Active {
@@ -891,6 +903,132 @@ mod tests {
         );
     }
 
+    #[test]
+    fn session_network_changes_respect_ports_owner_and_offline_reset() {
+        use crate::{
+            Access, DomainAccess, FilesystemDecision, GrantAuthority,
+            NetworkDecision::{Allow, Deny},
+            NetworkRoute, PermissionMode, PermissionScope, PolicyCeiling,
+        };
+        let (mut session, _) = session_fixture(false, None, true);
+        let project = tempfile::tempdir().unwrap();
+        let owner = PolicyCeiling::builder()
+            .net("*.example.org:443", DomainAccess::Allow)
+            .net("api.example.org:8443", DomainAccess::Allow)
+            .net("blocked.example.org", DomainAccess::Deny)
+            .build()
+            .unwrap();
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .ceiling(&owner)
+            .path(project.path(), Access::Read)
+            .net("*.example.org:443", DomainAccess::Allow)
+            .net("api.example.org:8443", DomainAccess::Allow)
+            .net("private.example.org", DomainAccess::Deny)
+            .build()
+            .unwrap();
+
+        let host = GrantAuthority::new();
+        let apply = |request: crate::SessionRequest| {
+            request.check().unwrap();
+            let grant = host.approve(&request, PermissionScope::Session).unwrap();
+            session.apply(grant).unwrap();
+        };
+        let verify = |route, api, alternate, peer| {
+            let plan = session.command("client").plan().unwrap();
+            assert_eq!(plan.gateway(), session.sandbox.gateway());
+            assert_eq!(plan.network_route(), route);
+            let policy = plan.effective_policy().unwrap();
+            for (endpoint, expected) in [
+                ("api.example.org:443", api),
+                ("api.example.org:8443", alternate),
+                ("peer.example.org:443", peer),
+                ("api.example.org:80", Deny),
+                ("example.org:443", Deny),
+                ("private.example.org:443", Deny),
+                ("blocked.example.org:443", Deny),
+            ] {
+                assert_eq!(
+                    policy.network().decision_for_domain(endpoint).unwrap(),
+                    expected,
+                    "{endpoint}"
+                );
+            }
+            assert_eq!(
+                plan.policy()
+                    .filesystem()
+                    .access_for_path(project.path(), plan.context())
+                    .unwrap(),
+                FilesystemDecision::Read
+            );
+        };
+        let change = |endpoint: &str, access| session.request().net(endpoint, access).build();
+        let already_denied = |endpoint: &str| {
+            let result = change(endpoint, DomainAccess::Deny);
+            assert!(
+                matches!(result, Err(RunError::AccessConflict)),
+                "{endpoint}"
+            );
+        };
+        verify(NetworkRoute::Proxy, Allow, Allow, Allow);
+        for pattern in ["*.example.org:443", "api.example.org:443-444"] {
+            let result = change(pattern, DomainAccess::Deny);
+            assert!(matches!(result, Err(RunError::Policy(_))), "{pattern}");
+        }
+        for endpoint in [
+            "elsewhere.test",
+            "example.org",
+            "private.example.org",
+            "blocked.example.org",
+            "api.example.org:80",
+        ] {
+            already_denied(endpoint);
+        }
+        let close = change("api.example.org:443", DomainAccess::Deny).unwrap();
+        assert!(matches!(
+            host.approve(&close, PermissionScope::Launch),
+            Err(RunError::ScopeMismatch)
+        ));
+        let grant = host.approve(&close, PermissionScope::Session).unwrap();
+        // Approval alone cannot affect a running session.
+        verify(NetworkRoute::Proxy, Allow, Allow, Allow);
+        session.apply(grant).unwrap();
+        assert!(matches!(close.check(), Err(RunError::StaleRequest)));
+        verify(NetworkRoute::Proxy, Deny, Allow, Allow);
+        already_denied("api.example.org:443");
+        apply(change("api.example.org:443", DomainAccess::Allow).unwrap());
+        verify(NetworkRoute::Proxy, Allow, Allow, Allow);
+        apply(change("api.example.org", DomainAccess::Deny).unwrap());
+        verify(NetworkRoute::Proxy, Deny, Deny, Allow);
+        already_denied("api.example.org");
+        apply(change("peer.example.org", DomainAccess::Deny).unwrap());
+        verify(NetworkRoute::Proxy, Deny, Deny, Deny);
+        already_denied("peer.example.org");
+        apply(session.request().offline().build().unwrap());
+        verify(NetworkRoute::Offline, Deny, Deny, Deny);
+        already_denied("api.example.org");
+        for endpoint in [
+            "api.example.org",
+            "api.example.org:80",
+            "example.org:443",
+            "blocked.example.org:443",
+        ] {
+            let result = change(endpoint, DomainAccess::Allow);
+            let Err(RunError::CeilingExceeded { field }) = result else {
+                panic!("owner should block {endpoint}");
+            };
+            assert_eq!(field, "network.domains");
+        }
+        assert!(matches!(
+            change("private.example.org:443", DomainAccess::Allow),
+            Err(RunError::AccessConflict)
+        ));
+        verify(NetworkRoute::Offline, Deny, Deny, Deny);
+        apply(change("api.example.org:443", DomainAccess::Allow).unwrap());
+        verify(NetworkRoute::Proxy, Allow, Deny, Deny);
+        session.shutdown().unwrap();
+    }
+
     #[cfg(feature = "config")]
     #[test]
     fn direct_client_cannot_publish_part_of_a_mixed_proxy_change() {
@@ -910,6 +1048,7 @@ mod tests {
             domain_mode = "enabled"
             local_network_access = "allow"
             unix_socket_mode = "enabled"
+            gateway.dns_timeout_ms = 1234
             [profiles.client.platforms.windows.local_ipc]
             windows_named_pipe_mode = "os_policy"
         "#,
@@ -919,13 +1058,16 @@ mod tests {
         .unwrap();
         session.sandbox = Sandbox::from_profile(&profile, data.path(), None).unwrap();
         let before = session.explain().unwrap();
-        let change = session
-            .request()
-            .path(data.path(), Access::Read)
-            .path(extra.path(), Access::Read)
-            .net("service.test:443", DomainAccess::Deny)
-            .build()
-            .unwrap();
+        let propose = |session: &Session| {
+            session
+                .request()
+                .path(data.path(), Access::Read)
+                .path(extra.path(), Access::Read)
+                .net("service.test:443", DomainAccess::Deny)
+                .build()
+                .unwrap()
+        };
+        let change = propose(&session);
         assert_eq!(change.current_route(), NetworkRoute::Direct);
         assert_eq!(change.proposed_route(), NetworkRoute::Proxy);
         assert_eq!(change.additional().filesystem().len(), 1);
@@ -939,6 +1081,22 @@ mod tests {
         assert_eq!(session.explain().unwrap(), before);
         assert!(session.policy().same_version(&session.sandbox));
         session.shutdown().unwrap();
+
+        let (mut compatible, _) = session_fixture(false, None, true);
+        compatible.sandbox = session.sandbox.clone();
+        let change = propose(&compatible);
+        let grant = GrantAuthority::new()
+            .approve(&change, PermissionScope::Session)
+            .unwrap();
+        compatible.apply(grant).unwrap();
+        let plan = compatible.command("client").plan().unwrap();
+        assert_eq!(plan.network_route(), NetworkRoute::Proxy);
+        assert_eq!(plan.gateway(), profile.network_gateway());
+        assert_eq!(
+            plan.policy().network().unix_socket_mode(),
+            crate::UnixSocketMode::Enabled
+        );
+        compatible.shutdown().unwrap();
     }
 
     #[test]

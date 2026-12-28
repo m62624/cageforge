@@ -147,6 +147,158 @@ fn invocation_options_do_not_move_the_permissions_base_or_change_defaults() {
 }
 
 #[test]
+fn nested_file_and_network_limits_intersect_independently() {
+    use cageforge::{DomainMode, compose};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let nested = root.join("nested");
+    let paths = [root.join("neighbor"), nested.join("file")];
+    let modes = [
+        None,
+        Some(Access::Deny),
+        Some(Access::Read),
+        Some(Access::ReadWrite),
+    ];
+    let networks = [
+        (NetworkPolicy::disabled(), [false, false]),
+        (NetworkPolicy::unrestricted(), [true, true]),
+        (
+            NetworkPolicy::enabled()
+                .with_domain_mode(DomainMode::Restricted)
+                .with_domain("*.example.org:443", DomainAccess::Allow)
+                .unwrap()
+                .with_domain("private.example.org", DomainAccess::Deny)
+                .unwrap(),
+            [true, false],
+        ),
+    ];
+    let mut layers = Vec::new();
+    for outer in modes {
+        for inner in modes {
+            let rules = [(root, outer), (nested.as_path(), inner)]
+                .into_iter()
+                .filter_map(|(path, mode)| {
+                    mode.map(|access| {
+                        FilesystemRule::new(PathSelector::absolute(path).unwrap(), access)
+                    })
+                });
+            let parent = outer.unwrap_or(Access::Deny);
+            let child = if outer == Some(Access::Deny) {
+                Access::Deny
+            } else {
+                inner.unwrap_or(parent)
+            };
+            for (network, domains) in &networks {
+                let policy = SandboxPolicy::new(
+                    FilesystemPolicy::restricted(rules.clone()),
+                    network.clone(),
+                );
+                layers.push((policy, [parent, child], *domains));
+            }
+        }
+    }
+    let env = EnvironmentSpec::inherit_core();
+    let context = PathResolutionContext::new();
+    for (owner, limits, hosts) in &layers {
+        let ceiling = PolicyCeiling::new(owner.clone(), env.clone());
+        for (request, rights, destinations) in &layers {
+            let effective = compose(CompositionRequest::new(request, &env, &ceiling)).unwrap();
+            let paths_context = effective.path_context(&context).unwrap();
+            for (index, path) in paths.iter().enumerate() {
+                let access = effective
+                    .filesystem()
+                    .access_for_path(path, &paths_context)
+                    .unwrap();
+                assert_eq!(
+                    access.as_access_mode(),
+                    Some(rights[index].most_restrictive(limits[index])),
+                    "{path:?} request={rights:?}, owner={limits:?}"
+                );
+            }
+            for (index, host) in ["api.example.org:443", "private.example.org:443"]
+                .iter()
+                .enumerate()
+            {
+                let expected = if hosts[index] && destinations[index] {
+                    NetworkDecision::Allow
+                } else {
+                    NetworkDecision::Deny
+                };
+                assert_eq!(
+                    effective.network().decision_for_domain(host).unwrap(),
+                    expected,
+                    "{host} request={destinations:?}, owner={hosts:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn only_effective_port_intersections_can_be_revoked_by_host() {
+    use cageforge::PermissionChange;
+
+    let owner = PolicyCeiling::builder()
+        .net("*.example.org:440-445", DomainAccess::Allow)
+        .net("*.example.org:440-443", DomainAccess::Deny)
+        .net("[::1]:65535", DomainAccess::Allow)
+        .build()
+        .unwrap();
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::OnDemand)
+        .ceiling(&owner)
+        .net("overlap.example.org:442-444", DomainAccess::Allow)
+        .net("masked.example.org:440-443", DomainAccess::Allow)
+        .net("disjoint.example.org:446-450", DomainAccess::Allow)
+        .net("[::1]:65534-65535", DomainAccess::Allow)
+        .build()
+        .unwrap();
+    let deny = |host: &str| {
+        sandbox
+            .command("client")
+            .request()
+            .net(host, DomainAccess::Deny)
+            .build()
+    };
+    for (name, endpoint) in [
+        ("overlap.example.org", "overlap.example.org:444"),
+        ("::1", "[::1]:65535"),
+    ] {
+        let request = deny(name).unwrap();
+        assert!(matches!(
+            request.changes(),
+            [PermissionChange::Domain {
+                before: DomainAccess::Allow,
+                after: DomainAccess::Deny,
+                ..
+            }]
+        ));
+        assert!(request.additional().network().is_empty());
+        assert_eq!(request.revoked().network()[0].endpoint(), name);
+        assert_eq!(
+            request
+                .proposed_policy()
+                .network()
+                .decision_for_domain(endpoint)
+                .unwrap(),
+            NetworkDecision::Deny
+        );
+    }
+    for name in [
+        "masked.example.org",
+        "disjoint.example.org",
+        "overlap.example.org:443",
+        "[::1]:65534",
+    ] {
+        assert!(
+            matches!(deny(name), Err(RunError::AccessConflict)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn adding_read_access_to_a_parent_keeps_the_writable_child() {
     let root = tempfile::tempdir().unwrap();
     let child = root.path().join("build");

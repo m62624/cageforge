@@ -111,11 +111,30 @@ existing deadline or set a time limit on a session change.
 
 Use `path(path, access)` to set Read, ReadWrite or Deny. Use
 `net(destination, access)` for Allow or Deny. A destination without a
-port covers every port. A deny for a single port leaves other ports
-unchanged. A direct network cannot filter domains. Show the change to
-Proxy and check the backend before approval. Never change the engine.
+port covers every port. A host-wide deny revokes access if any port is
+allowed across all layers, including grants from wildcards or port ranges.
+Reject a repeated deny when no port remains open. A deny for a single port
+leaves other ports unchanged. A direct network cannot filter domains.
+Show the change to Proxy and check the backend before approval.
+Never change the engine.
 Use `offline()` to close IP access. A later allow opens only its destination.
 Keep local IPC separate.
+
+With on-demand approval, the initial policy determines which requests
+can reach the host. The same rules apply to files and network destinations.
+
+| Why is `api.example.org:443` blocked? | Can the host approve access? |
+| --- | --- |
+| The session started offline or the allowlist omits this port. | Yes, if the owner permits it. Request this endpoint. |
+| An earlier `apply` closed this port. | Yes. Request the same endpoint again and apply a fresh grant. |
+| The initial profile explicitly denies the host or port. | No. The request fails at `build()`. |
+| An owner limit excludes it. | No. The request fails at `build()`. |
+
+Approval alone leaves the port closed. In the [network example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs),
+the proxy still returns 403 after `approve`. New commands reach the
+service after `apply`. Gateway timeouts and limits stay unchanged.
+The selected backend must support the resulting policy. On Windows,
+check [Proxy and Unix socket requirements](0016-windows-backend-implementation.md#windows-backend-compatibility).
 
 Review additions and revocations together. A reduction requires on-demand
 approval too. A session request must change access. A command without

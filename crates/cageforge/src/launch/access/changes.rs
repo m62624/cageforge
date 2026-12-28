@@ -4,7 +4,7 @@
 //! change set is editable. The initial denies and owner layers are immutable.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -112,24 +112,18 @@ impl<T> RequestBuilder<T> {
                 }
                 continue;
             }
-            let before = domain_access(
+            let mut before = domain_access(
                 base.0
                     .effective
                     .network()
                     .decision_for_domain(&domain)
                     .map_err(RuntimeInputError::from)?,
             )?;
-            if before == after
-                && !(after == DomainAccess::Deny
-                    && base.0.policy.network().domains().iter().any(|rule| {
-                        rule.access() == DomainAccess::Allow
-                            && rule
-                                .pattern()
-                                .strip_prefix(&domain)
-                                .is_some_and(|suffix| suffix.starts_with(':'))
-                    }))
-            {
-                return Err(RunError::AccessConflict);
+            if before == after {
+                if after != DomainAccess::Deny || !has_allowed_port(base, &domain)? {
+                    return Err(RunError::AccessConflict);
+                }
+                before = DomainAccess::Allow;
             }
             entries.push(PermissionChange::Domain {
                 domain,
@@ -139,6 +133,50 @@ impl<T> RequestBuilder<T> {
         }
         Changes::new(entries, base)
     }
+}
+
+// A portless query deliberately ignores port-specific grants. For a
+// whole-host revocation, check one port in every interval where a rule
+// can change the effective decision, including the owner's restrictions.
+fn has_allowed_port(base: &Sandbox, domain: &str) -> Result<bool, RunError> {
+    let host = if domain.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{domain}]")
+    } else if domain.contains(':') {
+        return Ok(false); // Already checked this exact endpoint.
+    } else {
+        domain.to_owned()
+    };
+    let network = base.0.effective.network();
+    let mut ports = BTreeSet::from([0u16]);
+    for layer in network.lowering().layers() {
+        for rule in layer.domains() {
+            // The canonical form brackets IPv6 only when a port is present.
+            let Some((name, range)) = rule.pattern().rsplit_once(':') else {
+                continue;
+            };
+            if name.contains(':') && !name.ends_with(']') {
+                continue;
+            }
+            let (first, last) = range.split_once('-').unwrap_or((range, range));
+            ports.insert(first.parse().map_err(|_| RunError::AccessConflict)?);
+            if let Some(next) = last
+                .parse::<u16>()
+                .map_err(|_| RunError::AccessConflict)?
+                .checked_add(1)
+            {
+                ports.insert(next);
+            }
+        }
+    }
+    for port in ports {
+        let decision = network
+            .decision_for_domain(&format!("{host}:{port}"))
+            .map_err(RuntimeInputError::from)?;
+        if domain_access(decision)? == DomainAccess::Allow {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Changes {
