@@ -288,10 +288,11 @@ runnable profiles on each host. The Linux service stress case uses the
 bundled feature. The config-only binary has no bundled service fixture.
 
 A `pin/vX.Y.Z` tag selects the source commit. The release workflow records
-that commit and the versioned candidate commit. Full CI and the final tag
-use the recorded candidate SHA. The registry jobs wait for the CLI, Python
-and JVM builds. After all publications and the GitHub release succeed, the
-workflow opens a version-sync PR for manual squash merge.
+that commit and the versioned candidate commit. Full CI, CLI packages, Python
+and JVM builds use the same candidate SHA. Create the final tag only after
+all checks pass. Verify the draft assets and registry inputs before starting
+any of the three independent publications. Once all three succeed, publish the
+GitHub release and open a version-sync PR for manual squash merge.
 
 If `main` advanced, the workflow applies only the workspace version update
 to the new base. That combination requires full CI. An equal or newer
@@ -329,8 +330,8 @@ work does not bump workspace or protocol versions; release preparation owns
 deliberate version changes.
 
 The [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) builds the
-same local and global artifacts on packaging PRs and release tags. PR builds
-wait for the selected lint and test jobs. Only the [tagged release
+same local and global artifacts on packaging PRs and release candidates.
+Builds wait for the selected common and native checks. Only the [tagged release
 workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/bin-release.yml) may publish. Before publishing, verify the
 downloaded files against the original plan, per-artifact checksums and
 `sha256.sum`.

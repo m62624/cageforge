@@ -79,9 +79,9 @@ The Cargo workspace version is the single release version for
 Cargo package version. The Python project name and import package are both
 `cageforge`; the internal Cargo package remains `cageforge-python`.
 
-The release workflow builds the sdist and all wheels from the tested release
-tag. It must reject a missing or inconsistent version rather than introducing
-a Python-only fallback. The wheel and sdist metadata therefore identify the
+The release workflow builds the sdist and all wheels from the exact candidate
+commit that receives the final tag after validation. Reject a missing or
+inconsistent version. The wheel and sdist metadata therefore identify the
 same version as the workspace release.
 
 ## Native resource layout

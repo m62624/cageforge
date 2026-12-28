@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise PR routing against real Git diffs without scheduling runners."""
+from itertools import combinations
 import json
 import os
 import subprocess
@@ -39,8 +40,9 @@ def check_route(repo, paths, expected, labels="", event="pull_request"):
     env = dict(os.environ, EVENT_NAME=event,
                GITHUB_REF="refs/heads/main" if event == "push" else "refs/pull/1/merge",
                BASE_SHA=base, HEAD_SHA=git(repo, "rev-parse", "HEAD"),
-               FORCE_FULL="false", MANUAL_SANDBOX="none", PR_LABELS=json.dumps(labels.split()), GH_TOKEN="",
-               GITHUB_STEP_SUMMARY="", GITHUB_OUTPUT=str(report))
+               FORCE_FULL="false", RELEASE_TAG="", MANUAL_SANDBOX="none",
+               PR_LABELS=json.dumps(labels.split()), GH_TOKEN="", GITHUB_STEP_SUMMARY="",
+               GITHUB_OUTPUT=str(report))
     subprocess.run([sys.executable, CLASSIFIER], cwd=repo, env=env, check=True)
     outputs = dict(line.split("=", 1) for line in report.read_text().splitlines())
     selected = {key for key, value in outputs.items() if value == "true"}
@@ -73,6 +75,7 @@ def main():
                         "crates/bindings/AGENTS.md", "crates/cageforge-windows/AGENTS.md"]
         for event in ("pull_request", "push"):
             check_route(repo, instructions, set(), event=event)
+            check_route(repo, [*instructions, *changes.PROJECT_NOTES], set(), event=event)
         check_route(repo, [*instructions, CLI + "src/main.rs"], {"cli_only"})
         check_route(repo, [*instructions, "crates/cageforge/src/lib.rs"], FULL)
         check_route(repo, [*instructions, "ci/bindings/binding-process-fixture.rs"], FULL)
@@ -94,6 +97,9 @@ def main():
                      "specs/0009-config-model.md", "ci/api/capabilities.toml", "ci/bindings/jvm-examples.py"):
             check_route(repo, [path], FULL)
         check_route(repo, ["INSTALL.md", CLI + "src/lib.rs"], FULL)
+        check_route(repo, [CLI + "src/lib.rs", "crates/cageforge-windows/src/lib.rs"],
+                    {"cli_only", "common_components", "cli_build", "windows_sandbox"} | BINDINGS)
+        check_route(repo, [*changes.PROJECT_NOTES, "crates/cageforge-windows/src/lib.rs"], FULL, event="push")
         check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL | {"cli_packages"})
         check_route(repo, [CLI + "wix/main.wxs"], {"cli_only", "cli_packages"})
         check_route(repo, ["ci/dist/check-dist.py"], FULL | {"cli_packages"})
@@ -134,6 +140,12 @@ class Selection(unittest.TestCase):
                 self.assertTrue(row["share"])
             targets = result["cli_matrix"]["include"]
             self.assertEqual(len(targets), 2 * len(systems))
+            self.assertEqual(
+                {row["target"]: row["helper_host"] for row in targets if row["helper_host"]},
+                {triple: name for triple, name in (
+                    ("x86_64-unknown-linux-gnu", "Linux"), ("x86_64-pc-windows-msvc", "Windows")
+                ) if name.lower() in systems},
+            )
             for system, suffix in (("linux", "unknown-linux-gnu"), ("windows", "pc-windows-msvc"),
                                    ("macos", "apple-darwin")):
                 for arch in ("aarch64", "x86_64"):
@@ -147,6 +159,48 @@ class Selection(unittest.TestCase):
                         "native-linux-offline-unix", "native-linux-arm64", "linux-bwrap-resources"):
                 self.assertEqual(job in jobs, "linux" in systems)
         self.assertEqual(changes.pull_request({"crates/cageforge-bwrap/src/lib.rs"}).native, {"linux"})
+
+    def test_mixed_cli_keeps_one_suite_per_system(self):
+        hosted = {"windows": "windows-2025", "macos": "macos-latest"}
+        for n in range(len(changes.ALL) + 1):
+            for selection in combinations(sorted(changes.ALL), n):
+                systems = set(selection)
+                paths = {f"crates/cageforge-{s}/src/lib.rs" for s in systems}
+                plan = changes.pull_request(paths | {CLI + "src/lib.rs"})
+                with self.subTest(systems=systems):
+                    for group in (plan.native, plan.common, plan.python, plan.java, plan.cli):
+                        self.assertEqual(group, systems)
+                    result = plan.outputs()
+                    self.assertEqual("cli-linux" in result["required"], "linux" not in systems)
+                    runners = [row["runner"] for row in result["cli_hosted_matrix"]["include"]]
+                    self.assertEqual("cli-hosted" in result["required"], bool(runners))
+                    self.assertCountEqual(runners, [hosted[s] for s in hosted.keys() - systems])
+
+    def test_explicit_native_suite_alone_cannot_replace_the_cli_or_produce_helpers(self):
+        with patch.object(changes, "changed_paths", return_value={CLI + "src/main.rs"}):
+            plan = changes.select(dict(EVENT_NAME="pull_request", BASE_SHA="1", HEAD_SHA="2",
+                                       PR_LABELS='["sandbox-linux","sandbox-windows"]'))
+        result = plan.outputs()
+        self.assertIn("cli-linux", result["required"])
+        self.assertIn({"runner": "windows-2025"}, result["cli_hosted_matrix"]["include"])
+        self.assertFalse(any(row["helper_host"] for row in result["cli_matrix"]["include"]))
+
+    def test_platform_contracts_and_probes_select_their_consumers(self):
+        for system, contract in (
+            ("linux", "0014-linux-backend-implementation"),
+            ("macos", "0017-macos-backend-implementation"),
+            ("windows", "0016-windows-backend-implementation"),
+        ):
+            plan = changes.pull_request({f"specs/{contract}.md", CLI + "src/main.rs"})
+            self.assertEqual(plan.native, {system})
+        for path, system in changes.PLATFORM_INPUTS.items():
+            with self.subTest(path=path):
+                self.assertTrue((CLASSIFIER.parents[2] / path).is_file())
+                native = changes.pull_request({f"crates/cageforge-{system}/src/lib.rs"})
+                self.assertEqual(changes.pull_request({path}).outputs(), native.outputs())
+                self.assertEqual(changes.pull_request({path, "Cargo.lock"}).native, changes.ALL)
+        for path in ("specs/0016-new-contract.md", "ci/native/another-probe.py"):
+            self.assertEqual(changes.pull_request({path}).native, changes.ALL)
 
     def test_binding_pr_and_mixed_inputs(self):
         java = "crates/bindings/cageforge-java/src/lib.rs"
@@ -219,6 +273,15 @@ class Selection(unittest.TestCase):
         plan = changes.select(dict(EVENT_NAME="workflow_dispatch", MANUAL_SCOPE="python"))
         self.assertEqual(plan.python, changes.ALL)
         self.assertTrue({"python-binding", "python-linux-qemu"} <= set(plan.outputs()["required"]))
+
+    def test_tagged_packages_require_full_validation(self):
+        env = dict(EVENT_NAME="workflow_call", RELEASE_TAG="v1.2.3")
+        with self.assertRaisesRegex(ValueError, "full CI"):
+            changes.select(env)
+        plan = changes.select({**env, "FORCE_FULL": "true"})
+        self.assertIn("cli-packages", plan.outputs()["required"])
+        for group in (plan.common, plan.native, plan.java, plan.python, plan.cli):
+            self.assertEqual(group, changes.ALL)
 
     def test_renames_and_deletions_include_old_owner(self):
         with tempfile.TemporaryDirectory() as directory:

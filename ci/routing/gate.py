@@ -53,9 +53,9 @@ def verify_selection(required, outputs):
     if not (plan.java | plan.python) <= plan.common:
         raise ValueError("Missing common helper build for selected bindings")
     expected = plan.outputs()
-    for name in ("common", "java", "python", "cli"):
+    for name in ("common", "java", "python", "cli", "cli_hosted"):
         key = name + "_matrix"
-        if json.loads(outputs[key]) != expected[key]:
+        if json.loads(outputs.get(key, "null")) != expected[key]:
             raise ValueError(f"Incomplete or inconsistent CI matrix: {name}")
     for key in ("common_components", "java_binding", "python_binding", "cli_build"):
         if flag(key) != expected[key]:
@@ -66,11 +66,19 @@ def verify_selection(required, outputs):
         raise ValueError("CI matrix differs from the classified selection")
 
 
-def check_jobs(required, needs):
+def check_jobs(required, needs, release_tag=""):
     verify(required, {job: data.get("result") for job, data in needs.items()})
-    verify_selection(required, needs["changes"].get("outputs", {}))
+    outputs = needs["changes"].get("outputs", {})
+    verify_selection(required, outputs)
+    suites = ["windows", "consumer"]
+    if release_tag:
+        release = changes.Plan(packages=True)
+        release.full("full", "Release validation")
+        if outputs["matrix_digest"] != release.outputs()["matrix_digest"]:
+            raise ValueError("Release requires full CI and all package checks")
+        suites.extend(("jvm", "python"))
     if "cli-packages" in required:
-        for suite in ("windows", "consumer"):
+        for suite in suites:
             if needs["cli-packages"].get("outputs", {}).get(suite) != "success":
                 raise ValueError(f"Missing package verification: {suite}")
 
@@ -79,7 +87,7 @@ if __name__ == "__main__":
     required = json.loads(os.environ["REQUIRED"])
     needs = json.loads(os.environ["NEEDS"])
     try:
-        check_jobs(required, needs)
+        check_jobs(required, needs, os.getenv("RELEASE_TAG"))
     except ValueError as error:
         raise SystemExit(str(error)) from None
     print("All selected checks passed.")

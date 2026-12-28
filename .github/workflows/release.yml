@@ -1,8 +1,8 @@
 name: Release
 
 # Push an explicit pin/vX.Y.Z tag to start the release. The workflow prepares
-# and tests an RC branch, creates the final tag only after the gates pass,
-# builds all artifacts, publishes the packages and GitHub release, then
+# and tests the RC and its packages before tagging the verified commit.
+# It publishes the packages and GitHub release, then
 # opens a version-sync PR for manual merge.
 on:
   push:
@@ -50,7 +50,12 @@ jobs:
             echo "rc_branch=rc/v$version"
           } >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
+      # Only main seeds the workspace tools. Keep cargo install below
+      # to resolve the current cargo-edit version on hits and misses.
       - uses: Swatinem/rust-cache@v2
+        with: &read-workspace-tools
+          shared-key: workspace-tools
+          save-if: 'false'
       - name: Prepare and push the release candidate branch
         id: candidate
         shell: bash
@@ -95,6 +100,7 @@ jobs:
       # A release must validate every native backend and every CLI target.
       # Release-branch version changes must never select a partial PR scope.
       full: true
+      release_tag: ${{ needs.prepare.outputs.tag }}
 
   tag:
     name: Create release tag
@@ -105,6 +111,15 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.rc_sha }}
           fetch-depth: 0
+      - name: Check the tested commit and the planned version
+        env:
+          TESTED_SHA: ${{ needs.tests.outputs.tested_sha }}
+          PLAN: ${{ needs.tests.outputs.plan }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$TESTED_SHA" = "$(git rev-parse HEAD)"
+          test "$(jq -er '.announcement_tag' <<< "$PLAN")" = "$TAG"
       - name: Tag the tested RC commit
         shell: bash
         env:
@@ -121,35 +136,52 @@ jobs:
           fi
 
   dist:
-    name: Build and publish CLI artifacts
-    needs: [prepare, tag]
+    name: Stage the verified CLI release
+    needs: [prepare, tests, tag]
     permissions:
       contents: write
     uses: ./.github/workflows/bin-release.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
+      plan: ${{ needs.tests.outputs.plan }}
     secrets: inherit
 
-  jvm:
-    name: Build JVM artifact
+  ready:
+    name: Verify all registry inputs
     needs: [prepare, tests, tag, dist]
-    uses: ./.github/workflows/jvm-release.yml
-    with:
-      tag: ${{ needs.prepare.outputs.tag }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.rc_sha }}
+          persist-credentials: false
+      - name: Require the verified draft and complete package inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ needs.dist.outputs.draft }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$DRAFT" = success
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+            python3 ci/release/registry_inputs.py "$VERSION"
 
   publish-jvm:
     name: Publish JVM package to Maven Central
     # Registry publication jobs share the complete tested-artifact gate and
     # then run independently. Publication across registries is not atomic, so
     # final release publication remains gated on all registry jobs succeeding.
-    needs: [prepare, tests, dist, jvm, python]
+    needs: [prepare, ready]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.rc_sha }}
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -198,16 +230,9 @@ jobs:
             --header "Authorization: Bearer $auth" \
             "https://ossrh-staging-api.central.sonatype.com/manual/upload/defaultRepository/$MAVEN_CENTRAL_NAMESPACE?publishing_type=automatic"
 
-  python:
-    name: Build Python artifacts
-    needs: [prepare, tests, tag, dist]
-    uses: ./.github/workflows/python-release.yml
-    with:
-      tag: ${{ needs.prepare.outputs.tag }}
-
   publish-python:
     name: Publish Python package to PyPI (trusted publishing)
-    needs: [prepare, tests, dist, jvm, python]
+    needs: [prepare, ready]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -230,14 +255,14 @@ jobs:
 
   release-notes:
     name: Create draft GitHub release
-    needs: [prepare, dist, jvm, publish-jvm, python, publish-python, publish-crates]
+    needs: [prepare, dist, publish-jvm, publish-python, publish-crates]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.rc_sha }}
           fetch-depth: 0
       - name: Generate notes and create the draft release
         env:
@@ -273,7 +298,7 @@ jobs:
   publish-release:
     # The sync verifier matches this successful job to the exact tested commit.
     name: Publish completed GitHub release (${{ needs.prepare.outputs.rc_sha }})
-    needs: [prepare, dist, jvm, publish-jvm, python, publish-python, release-notes, publish-crates]
+    needs: [prepare, dist, publish-jvm, publish-python, release-notes, publish-crates]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -290,7 +315,7 @@ jobs:
 
   publish-crates:
     name: Publish workspace crates
-    needs: [prepare, tests, dist, jvm, python]
+    needs: [prepare, ready]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -298,7 +323,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.tag }}
+          ref: ${{ needs.prepare.outputs.rc_sha }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Bubblewrap crate verification dependencies
         run: |
@@ -317,7 +342,6 @@ jobs:
         run: |
           python3 ci/dist/prepare-native-helpers.py --stage-all target/native-helpers
           python3 ci/dist/check-helper-packages.py --compare target/verified-registry
-          cargo publish --workspace --dry-run --locked --allow-dirty
       - name: Authenticate with crates.io trusted publishing
         id: auth
         uses: rust-lang/crates-io-auth-action@v1
@@ -355,6 +379,9 @@ jobs:
           echo "Version sync for $main: $plan"
       - uses: dtolnay/rust-toolchain@stable
         if: steps.plan.outputs.mode == 'refresh'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.plan.outputs.mode == 'refresh'
+        with: *read-workspace-tools
       - name: Apply the release version to the newer base
         if: steps.plan.outputs.mode == 'refresh'
         env:

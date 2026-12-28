@@ -55,6 +55,25 @@ class BubblewrapResources(unittest.TestCase):
         (helpers / "commit").write_text("test")
         assets = native.bubblewrap_assets(target)
         assets.mkdir(parents=True)
+        # The CLI and both bindings may share this bundle across CI jobs.
+        # Reject a wrong or damaged download before staging any resources.
+        for path, bad, error in (
+            (helpers / "commit", b"other", "commit"),
+            (helpers / "manifest.json", json.dumps(pins | {"version": "0.9"}).encode(), "manifest"),
+            (helpers / "manifest.json", json.dumps(pins | {"target": "other"}).encode(), "manifest"),
+            (helpers / "cageforge-linux-helper", binary[:20] + b"changed", "manifest"),
+            (archive, archive.read_bytes() + b"\n", "manifest"),
+        ):
+            with self.subTest(resource=path.name, error=error):
+                original = path.read_bytes()
+                path.write_bytes(bad)
+                try:
+                    with self.assertRaisesRegex(SystemExit, error):
+                        native.stage(target, helpers, "1.0", "test")
+                finally:
+                    path.write_bytes(original)
+                self.assertFalse((assets / "bwrap").exists())
+                self.assertFalse((root / "crates/cageforge-linux/native-assets" / target).exists())
         native.stage(target, helpers, "1.0", "test")
         self.assertEqual((assets / checksum.name).read_bytes(), expected)
 

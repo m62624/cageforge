@@ -2,9 +2,12 @@ name: JVM release artifact
 
 on:
   workflow_call:
+    outputs:
+      checked:
+        value: ${{ jobs.native.outputs.uploaded == 'success' && jobs.assemble.outputs.uploaded == 'success' && 'success' || 'incomplete' }}
     inputs:
-      tag:
-        description: Tested release tag to build
+      ref:
+        description: Versioned release candidate commit
         required: true
         type: string
 
@@ -13,6 +16,8 @@ permissions:
 
 jobs:
   native:
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     name: "JVM native resource (${{ matrix.resource }})"
     strategy:
       fail-fast: false
@@ -43,12 +48,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust_target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.runner }}-${{ matrix.rust_target }}
+          cache-bin: 'false'
+          save-if: 'false'
       - name: Install Linux Bubblewrap build dependencies
         if: startsWith(matrix.resource, 'linux-')
         run: |
@@ -79,6 +88,7 @@ jobs:
       - name: Stage the verified JVM resources
         run: python3 ci/dist/stage_binding.py java --target "${{ matrix.rust_target }}" --helpers helpers
       - name: Upload target resources
+        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: cageforge-java-native-${{ matrix.resource }}
@@ -86,13 +96,15 @@ jobs:
           if-no-files-found: error
 
   assemble:
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     name: Assemble JVM artifact
     needs: native
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
@@ -147,6 +159,7 @@ jobs:
           mkdir -p build/maven-publish
           cp -a build/libs build/publications build/native build/maven-publish/
       - name: Upload the Maven publication build
+        id: upload
         uses: actions/upload-artifact@v7
         with:
           name: cageforge-java-maven-build-${{ steps.version.outputs.version }}

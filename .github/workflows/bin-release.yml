@@ -9,35 +9,38 @@ permissions:
 
 on:
   workflow_call:
+    outputs:
+      draft:
+        description: Result of checking uploaded draft assets
+        value: ${{ jobs.host.outputs.draft }}
     inputs:
+      plan:
+        required: true
+        type: string
       tag:
         required: true
         type: string
 
 jobs:
-  packages:
-    uses: ./.github/workflows/cli-packages.yml
-    with:
-      tag: ${{ inputs.tag }}
-
   host:
     permissions:
       contents: write
-    needs: [packages, publish-homebrew-formula]
+    needs: publish-homebrew-formula
     if: >-
-      always() && github.event_name == 'push' && inputs.tag != '' &&
-      needs.packages.result == 'success' && needs.packages.outputs.windows == 'success' &&
-      needs.packages.outputs.consumer == 'success' &&
-      (needs.publish-homebrew-formula.result == 'success' || needs.publish-homebrew-formula.result == 'skipped')
+      !cancelled() && github.event_name == 'push' && inputs.tag != '' &&
+      github.ref == format('refs/tags/pin/{0}', inputs.tag) &&
+      (needs.publish-homebrew-formula.result == 'success' ||
+       (needs.publish-homebrew-formula.result == 'skipped' &&
+        fromJSON(inputs.plan).announcement_is_prerelease && !fromJSON(inputs.plan).publish_prereleases))
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     runs-on: "ubuntu-22.04"
     outputs:
-      val: ${{ steps.host.outputs.manifest }}
+      draft: ${{ steps.draft.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
           submodules: recursive
       - name: Fetch the planner's dist archive
@@ -64,7 +67,7 @@ jobs:
       - name: "Upload dist-manifest.json"
         uses: actions/upload-artifact@v7
         with:
-          # Overwrite the previous copy
+          overwrite: true
           name: artifacts-dist-manifest
           path: dist-manifest.json
       # Create a GitHub Release while uploading all files to it
@@ -86,7 +89,11 @@ jobs:
           ANNOUNCEMENT_TITLE: "${{ fromJson(steps.host.outputs.manifest).announcement_title }}"
           ANNOUNCEMENT_BODY: "${{ fromJson(steps.host.outputs.manifest).announcement_github_body }}"
         run: |
-          # Write and read notes from a file to avoid quoting breaking things
+          # A retry can find the draft from the same run. Never replace its
+          # files. The next step must still verify every asset and digest.
+          if gh release view "${{ inputs.tag }}" --json isDraft >/dev/null 2>&1; then
+            exit 0
+          fi
           echo "$ANNOUNCEMENT_BODY" > $RUNNER_TEMP/notes.txt
 
           # Keep the release private until the outer workflow has prepended the
@@ -95,6 +102,7 @@ jobs:
           gh release create "${{ inputs.tag }}" --draft --target "$(git rev-parse HEAD)" $PRERELEASE_FLAG --title "$ANNOUNCEMENT_TITLE" --notes-file "$RUNNER_TEMP/notes.txt" artifacts/*
 
       - name: Verify the GitHub draft before registry publication
+        id: draft
         env:
           TAG: ${{ inputs.tag }}
         run: |
@@ -108,18 +116,16 @@ jobs:
           exit 1
 
   publish-homebrew-formula:
-    needs: packages
     runs-on: "ubuntu-22.04"
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      PLAN: ${{ needs.packages.outputs.plan }}
+      PLAN: ${{ inputs.plan }}
       GITHUB_USER: "github-actions[bot]"
       GITHUB_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
     if: >-
       github.event_name == 'push' && inputs.tag != '' &&
-      needs.packages.result == 'success' && needs.packages.outputs.windows == 'success' &&
-      needs.packages.outputs.consumer == 'success' &&
-      (!fromJson(needs.packages.outputs.plan).announcement_is_prerelease || fromJson(needs.packages.outputs.plan).publish_prereleases)
+      github.ref == format('refs/tags/pin/{0}', inputs.tag) &&
+      (!fromJSON(inputs.plan).announcement_is_prerelease || fromJSON(inputs.plan).publish_prereleases)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -154,25 +160,8 @@ jobs:
             ruby -c "Formula/${filename}"
             grep -Fq 'cageforge-cli.1' "Formula/${filename}"
             git add "Formula/${filename}"
-            git commit -m "${name} ${version}"
+            if ! git diff --cached --quiet; then
+              git commit -m "${name} ${version}"
+            fi
           done
           git push
-
-  announce:
-    needs:
-      - packages
-      - host
-      - publish-homebrew-formula
-    # use "always() && ..." to allow us to wait for all publish jobs while
-    # still allowing individual publish jobs to skip themselves (for prereleases).
-    # "host" however must run to completion, no skipping allowed!
-    if: ${{ always() && needs.host.result == 'success' && (needs.publish-homebrew-formula.result == 'skipped' || needs.publish-homebrew-formula.result == 'success') }}
-    runs-on: "ubuntu-22.04"
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.sha }}
-          persist-credentials: false
-          submodules: recursive
