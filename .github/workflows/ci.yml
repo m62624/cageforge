@@ -156,6 +156,7 @@ jobs:
           "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
           "$RUNNER_TEMP/release-metadata/bin/python" ci/release/check-release-metadata.py
           "$RUNNER_TEMP/release-metadata/bin/python" ci/release/test-release-sync.py
+          "$RUNNER_TEMP/release-metadata/bin/python" ci/routing/test-warm-cache.py
 
   cli-linux:
     name: CLI (Linux)

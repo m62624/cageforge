@@ -115,8 +115,12 @@ jobs:
           fi
       # Restore helper dependencies only on matching CI hosts. Build
       # Ubuntu 22.04 and native Windows ARM64 with their own toolchains.
+      - uses: dtolnay/rust-toolchain@stable
+        if: &shared-release-host runner.os != 'Linux' && matrix.runner != 'windows-11-arm'
+        with:
+          targets: ${{ matrix.targets[0] }}
       - uses: Swatinem/rust-cache@v2
-        if: runner.os != 'Linux' && matrix.runner != 'windows-11-arm'
+        if: *shared-release-host
         with:
           shared-key: release-${{ matrix.runner }}-${{ matrix.targets[0] }}
           cache-bin: 'false'

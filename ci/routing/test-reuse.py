@@ -11,6 +11,7 @@ from unittest.mock import patch
 import changes
 import gate
 import reuse
+import warm_cache
 
 
 class Reuse(unittest.TestCase):
@@ -74,6 +75,15 @@ class Reuse(unittest.TestCase):
 
     def test_deleted_branch_and_identical_squash(self):
         self.assertEqual(changes.select(self.env).outputs()["required"], ["changes"])
+
+    def test_dependency_merge_warms_only_when_evidence_replaces_main_jobs(self):
+        self.responses["actions/workflows/release.yml/runs?per_page=100"] = {"workflow_runs": []}
+        env = dict(self.env, PLATFORM="all")
+        with patch.object(changes, "changed_paths", return_value={"Cargo.lock"}):
+            self.assertEqual(warm_cache.plan(env), list(warm_cache.rows("all")))
+            self.evidence["conclusion"] = "abandoned"
+            self.full()
+            self.assertEqual(warm_cache.plan(env), [])
 
     def test_merge_commit_requires_the_verified_head_as_second_parent(self):
         for parent in (self.head, self.merged):

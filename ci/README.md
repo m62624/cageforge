@@ -54,6 +54,7 @@ python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
+python3 ci/routing/test-warm-cache.py
 python3 ci/release/check-release-metadata.py
 python3 ci/release/test-release-sync.py
 bash ci/release/check-release-workflows.sh
@@ -173,8 +174,13 @@ The verifier also checks both parents of the test merge and the resulting trees.
 A changed base, CI edits or missing evidence require another run.
 [Version synchronization](https://github.com/m62624/cageforge/blob/main/ci/release/release-sync.py) has separate checks.
 
-Only runs on `main` save shared Rust dependency caches. To warm them, run
-`scope=full` on `main`. Cross builds use separate keys for each target.
+Only `main` saves shared Rust dependencies. When a merge changes Cargo inputs
+and reuses PR results, [Warm Rust caches](https://github.com/m62624/cageforge/blob/main/.github/workflows/warm-cache.yml)
+checks each host and target independently. It also runs on Mondays and Thursdays.
+To check one platform, run the workflow on `main` and select its name.
+
+On an exact hit, the warm job skips the cache download and the build. On a miss,
+Cargo reuses compatible dependencies. Releases never wait for this workflow.
 Linux and Windows x64 CLI checks can use the tested host helpers from the
 same run. Staging checks the commit, target, version and file digests.
 

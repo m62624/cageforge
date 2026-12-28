@@ -44,9 +44,13 @@ def check_caches(workflows):
                     continue
                 options = step["with"]
                 writer = options["save-if"]
-                if writer != "false" and (workflow != "ci" or
-                        "github.ref == 'refs/heads/main' && !inputs.ref" not in writer):
-                    raise ValueError(f"Unexpected Rust cache writer: {workflow}/{name}")
+                if writer != "false":
+                    main = "github.ref == 'refs/heads/main'"
+                    normal = workflow == "ci" and f"{main} && !inputs.ref" in writer
+                    warm = (workflow == "warm-cache" and name == "warm" and step.get("id") == "restore"
+                            and writer == "${{ " + main + " }}")
+                    if not (normal or warm):
+                        raise ValueError(f"Unexpected Rust cache writer: {workflow}/{name}")
                 if name in ("cli-build", "native", "wheel", "build-local-artifacts"):
                     key = options["shared-key"]
                     if "matrix.runner" not in key or "target" not in key:
@@ -59,7 +63,7 @@ def check_caches(workflows):
 def check_packages():
     targets = TARGETS
     workflows = {name: load_yaml(f".github/workflows/{name}.yml")["jobs"] for name in
-                 ("ci", "cli-packages", "bin-release", "release", "jvm-release", "python-release")}
+                 ("ci", "cli-packages", "bin-release", "release", "jvm-release", "python-release", "warm-cache")}
     check_caches(workflows)
     ci = workflows["ci"]
     check_python_wheels(workflows["python-release"]["wheel"]["steps"])
