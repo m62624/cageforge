@@ -406,8 +406,7 @@ impl AuthorizedLaunch {
         }
         if let Some(scope) = &self.plan.session {
             let scope = scope.upgrade().ok_or(RunError::SessionClosed)?;
-            scope.ensure_open()?;
-            return Ok(scope.launch_bound(
+            return scope.launch_bound(
                 self.request(),
                 self.context(),
                 journal,
@@ -416,7 +415,7 @@ impl AuthorizedLaunch {
                     .as_ref()
                     .and_then(LaunchGrant::expanded_context)
                     .is_some(),
-            )?);
+            );
         }
         if let Some(backend) = packaged {
             return Ok(crate::launch_with_journal(

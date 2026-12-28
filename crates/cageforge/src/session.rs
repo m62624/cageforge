@@ -164,6 +164,20 @@ impl Drop for Admission<'_> {
     }
 }
 
+impl State {
+    fn check_admission(&self, base: Option<&Sandbox>) -> Result<(), RunError> {
+        if self.closing {
+            return Err(RunError::SessionClosed);
+        }
+        if let (Some(required), Some(current)) = (base, &self.policy)
+            && !required.same_version(current)
+        {
+            return Err(RunError::StaleRequest);
+        }
+        Ok(())
+    }
+}
+
 impl BackendSession {
     /// Start a session on the selected backend. Hold no database writer.
     pub fn start(backend: Arc<dyn Backend>) -> Result<Self, SandboxExecutionError> {
@@ -192,22 +206,11 @@ impl BackendSession {
     }
 
     pub(crate) fn ensure_open(&self) -> Result<(), RunError> {
-        if self.lock().closing {
-            Err(RunError::SessionClosed)
-        } else {
-            Ok(())
-        }
+        self.lock().check_admission(None)
     }
 
     pub(crate) fn check_version(&self, base: &Sandbox) -> Result<(), RunError> {
-        let state = self.lock();
-        if state.closing {
-            return Err(RunError::SessionClosed);
-        }
-        if state.policy.as_ref().is_some_and(|p| !p.same_version(base)) {
-            return Err(RunError::StaleRequest);
-        }
-        Ok(())
+        self.lock().check_admission(Some(base))
     }
 
     // Remember an exact preflight for this version only. Never store an
@@ -220,12 +223,7 @@ impl BackendSession {
     ) -> Result<(), RunError> {
         const LIMIT: usize = 256;
         let mut state = self.lock();
-        if state.closing {
-            return Err(RunError::SessionClosed);
-        }
-        if state.policy.as_ref().is_some_and(|p| !p.same_version(base)) {
-            return Err(RunError::StaleRequest);
-        }
+        state.check_admission(Some(base))?;
         state.approvals.retain(|(id, _)| *id != key);
         if state.approvals.len() == LIMIT {
             state.approvals.pop_front();
@@ -234,12 +232,18 @@ impl BackendSession {
         Ok(())
     }
 
-    pub(crate) fn remembered(&self, key: crate::GrantId, now: u64) -> bool {
+    pub(crate) fn remembered(
+        &self,
+        base: &Sandbox,
+        key: crate::GrantId,
+        now: u64,
+    ) -> Result<bool, RunError> {
         let mut state = self.lock();
+        state.check_admission(Some(base))?;
         state
             .approvals
             .retain(|(_, expiry)| expiry.is_none_or(|time| time > now));
-        !state.closing && state.approvals.iter().any(|(id, _)| *id == key)
+        Ok(state.approvals.iter().any(|(id, _)| *id == key))
     }
 
     pub(crate) fn check_update(&self, base: &Sandbox, updated: &Sandbox) -> Result<(), RunError> {
@@ -259,12 +263,7 @@ impl BackendSession {
         let _admission;
         let resources = {
             let mut state = self.lock();
-            if state.closing {
-                return Err(RunError::SessionClosed);
-            }
-            if state.policy.as_ref().is_some_and(|p| !p.same_version(base)) {
-                return Err(RunError::StaleRequest);
-            }
+            state.check_admission(Some(base))?;
             let resources = state.resources.clone().ok_or(RunError::SessionClosed)?;
             state.pending += 1;
             _admission = Admission(&self.state, &self.changed);
@@ -285,13 +284,10 @@ impl BackendSession {
         updated: Sandbox,
         check: impl Fn() -> Result<(), RunError>,
     ) -> Result<(), RunError> {
-        self.check_version(base)?;
         let _admission;
         let prior = {
             let mut state = self.lock();
-            if state.closing {
-                return Err(RunError::SessionClosed);
-            }
+            state.check_admission(Some(base))?;
             let prior = state.resources.clone().ok_or(RunError::SessionClosed)?;
             state.pending += 1;
             _admission = Admission(&self.state, &self.changed);
@@ -308,14 +304,11 @@ impl BackendSession {
         updated.check_publication(environment.backend.as_ref(), &environment.temp)?;
         check()?;
         let mut state = self.lock();
-        if state.closing {
-            return Err(RunError::SessionClosed);
-        }
+        state.check_admission(Some(base))?;
         if !state
             .resources
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, &prior))
-            || state.policy.as_ref().is_some_and(|p| !p.same_version(base))
         {
             return Err(RunError::StaleRequest);
         }
@@ -334,7 +327,14 @@ impl BackendSession {
         context: &PathResolutionContext,
         journal: Option<TraceJournal>,
     ) -> Result<Child, SandboxExecutionError> {
+        // Only the low-level backend interface requires an execution error.
         self.launch_bound(request, context, journal, None, false)
+            .map_err(|error| match error {
+                RunError::Execution(source) => source,
+                other => SandboxExecutionError::Spawn {
+                    source: Box::new(other),
+                },
+            })
     }
 
     pub(crate) fn launch_bound(
@@ -344,20 +344,10 @@ impl BackendSession {
         journal: Option<TraceJournal>,
         policy: Option<&Sandbox>,
         isolated: bool,
-    ) -> Result<Child, SandboxExecutionError> {
+    ) -> Result<Child, RunError> {
         let mut state = self.lock();
-        if state.closing {
-            return Err(SandboxExecutionError::Spawn {
-                source: Box::new(RunError::SessionClosed),
-            });
-        }
-        if let (Some(required), Some(current)) = (policy, &state.policy)
-            && !required.same_version(current)
-        {
-            return Err(SandboxExecutionError::Spawn {
-                source: Box::new(RunError::StaleRequest),
-            });
-        }
+        // Check and reserve under one lock, before any backend call.
+        state.check_admission(policy)?;
         state.pending += 1;
         let _admission = Admission(&self.state, &self.changed);
         let environment = Arc::clone(state.resources.as_ref().expect("open session"));
@@ -1111,6 +1101,7 @@ mod tests {
             host.approve(&expanded, PermissionScope::Session),
             Err(RunError::ScopeMismatch)
         ));
+        let delayed = command().plan().unwrap();
         let all = session
             .request()
             .path(extra.path(), Access::Read)
@@ -1119,7 +1110,22 @@ mod tests {
         session
             .apply(host.approve(&all, PermissionScope::Session).unwrap())
             .unwrap();
-        assert!(command().spawn().is_err());
+        assert!(matches!(
+            delayed.into_authorized(),
+            Err(RunError::StaleRequest)
+        ));
+        assert!(matches!(
+            command().spawn(),
+            Err(RunError::Approval(
+                crate::PreflightAccessError::GrantRequired
+            ))
+        ));
+        let abandoned = command().plan().unwrap();
+        drop(session);
+        assert!(matches!(
+            abandoned.into_authorized(),
+            Err(RunError::SessionClosed)
+        ));
     }
 
     #[test]
@@ -1177,6 +1183,67 @@ mod tests {
         session.shutdown().unwrap();
         assert!(session.is_idle().unwrap());
         assert_eq!(kills.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_queued_launch_reports_the_session_decision_before_spawning() {
+        use crate::{Access, GrantAuthority, PermissionMode, PermissionScope};
+
+        let (mut session, kills) = fixture(false, None);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .build()
+            .unwrap();
+        let queue = || {
+            session
+                .command("tool")
+                .plan()
+                .unwrap()
+                .into_authorized()
+                .unwrap()
+        };
+        let stale = queue();
+        let dir = tempfile::tempdir().unwrap();
+        let change = session
+            .request()
+            .path(dir.path(), Access::Read)
+            .build()
+            .unwrap();
+        let grant = GrantAuthority::new()
+            .approve(&change, PermissionScope::Session)
+            .unwrap();
+        session.apply(grant).unwrap();
+
+        let closed = queue();
+        let stale_error = stale.launch().err().expect("superseded policy");
+        assert!(
+            matches!(stale_error, RunError::StaleRequest),
+            "{stale_error:?}"
+        );
+        assert_eq!(
+            stale_error.approval_diagnostic().unwrap().code,
+            "approval_stale_request"
+        );
+
+        // Place shutdown after the caller's last check. Test admission itself
+        // so an earlier check in launch() cannot mask a wrapped spawn error.
+        let base = session.policy();
+        session.scope.check_version(&base).unwrap();
+        session.shutdown().unwrap();
+        let closed_error = session
+            .scope
+            .launch_bound(closed.request(), closed.context(), None, Some(&base), false)
+            .err()
+            .expect("closed session");
+        assert!(
+            matches!(closed_error, RunError::SessionClosed),
+            "{closed_error:?}"
+        );
+        assert_eq!(
+            closed_error.approval_diagnostic().unwrap().code,
+            "session_closed"
+        );
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
     }
 
     #[test]

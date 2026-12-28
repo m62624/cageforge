@@ -73,6 +73,7 @@ pub(super) fn check() {
     let host = GrantAuthority::new();
     let mut waiting = parent(&session);
     let pending = read().plan().unwrap();
+    let superseded = pending.clone().into_authorized().unwrap();
     let once = read()
         .stdin(cageforge::StdioMode::Null)
         .request()
@@ -91,6 +92,7 @@ pub(super) fn check() {
     session
         .apply(host.approve(&request, PermissionScope::Session).unwrap())
         .unwrap();
+    assert!(matches!(superseded.launch(), Err(RunError::StaleRequest)));
     assert!(pending.request().path(&file, Access::Read).build().is_err());
     assert_eq!(read().output().unwrap().stdout, b"approved");
     #[cfg(target_os = "macos")]
@@ -109,10 +111,21 @@ pub(super) fn check() {
     let independent = || sibling.command("/bin/cat").arg(&file).output().unwrap();
     assert!(!independent().status.success());
 
+    // Queue both launches before closing only the session with the waiting parent.
+    let queued = read().plan().unwrap().into_authorized().unwrap();
+    let unaffected = sibling
+        .command("/bin/cat")
+        .arg(&control)
+        .arg(&file)
+        .plan()
+        .unwrap()
+        .into_authorized()
+        .unwrap();
     assert!(matches!(
         session.close(Duration::ZERO),
         Err(RunError::CloseTimeout)
     ));
+    assert!(matches!(queued.launch(), Err(RunError::SessionClosed)));
     assert!(matches!(read().spawn(), Err(RunError::SessionClosed)));
     waiting.stdin().unwrap().write_all(b"go\n").unwrap();
     // No call to wait before close. The session must observe native completion.
@@ -128,7 +141,11 @@ pub(super) fn check() {
     session.close(Duration::ZERO).unwrap();
 
     assert!(sibling.wait_idle(Duration::from_secs(30)).unwrap());
-    assert!(!independent().status.success());
+    let mut reader = unaffected.launch().unwrap();
+    let mut data = Vec::new();
+    reader.stdout().unwrap().read_to_end(&mut data).unwrap();
+    assert!(!reader.wait().unwrap().success());
+    assert_eq!(data, b"control");
     let mut interrupted = parent(&sibling);
     sibling.shutdown().unwrap();
     assert_eq!(
@@ -150,7 +167,14 @@ pub(super) fn check() {
     orphan.stdout().unwrap().read_to_string(&mut text).unwrap();
     assert!(orphan.wait().unwrap().success());
     assert_eq!(text, "done");
+    let idle = last
+        .command("/bin/echo")
+        .plan()
+        .unwrap()
+        .into_authorized()
+        .unwrap();
     last.shutdown().unwrap();
+    assert!(matches!(idle.launch(), Err(RunError::SessionClosed)));
 }
 
 fn review_pending_commands() {

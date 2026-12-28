@@ -156,6 +156,12 @@ compares a waiting reader with a new command after a change.
 | `close(timeout)` | Wait for completion. On timeout, report `CloseTimeout` and let active commands continue. | No, even after a timeout |
 | `shutdown()` | Terminate the remaining process trees and confirm cleanup. | No |
 
+Check the session and its policy together when admitting a launch. A command
+prepared before `close` or `shutdown` returns `session_closed` if closing started
+before admission. On an open session, a command prepared under a superseded
+policy returns `approval_stale_request`. Both decisions precede native process
+creation and leave other sessions unaffected.
+
 After a close timeout, retry `close` or call `shutdown`. An idle result is a
 snapshot. Never close a session because of a pause, an empty PID list or a
 missing trace event. Keep resources until pending launches, policy updates

@@ -765,12 +765,12 @@ impl LaunchGrant {
 
 impl LaunchPlan {
     pub(super) fn remembered_preflight(&self) -> Result<bool, RunError> {
-        let Some(owner) = self.session.as_ref().and_then(Weak::upgrade) else {
+        let Some(owner) = &self.session else {
             return Ok(false);
         };
-        owner.check_version(&self.runtime)?;
+        let owner = owner.upgrade().ok_or(RunError::SessionClosed)?;
         let review = LaunchRequest::new(self.clone(), Changes::default(), None)?;
-        Ok(owner.remembered(review.request.grant_id(), now()))
+        owner.remembered(&self.runtime, review.request.grant_id(), now())
     }
 }
 
