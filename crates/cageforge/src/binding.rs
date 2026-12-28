@@ -5,7 +5,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 use crate::{
@@ -16,16 +16,28 @@ use crate::{
 
 #[derive(Clone)]
 pub struct Runtime {
-    backend: Arc<Package>,
-    sandbox: Sandbox,
-    scope: Option<Arc<Session>>,
+    owner: Owner,
     pub source: ProfileSourceContext,
+}
+
+#[derive(Clone)]
+enum Owner {
+    Sandbox(Sandbox, Arc<Package>),
+    Session(Arc<Session>),
 }
 
 pub struct Request {
     pub source: ProfileSourceContext,
     target: Target,
-    backend: Arc<Package>,
+    backend: RequestBackend,
+}
+
+// A managed reference can survive explicit close, including in an exception
+// traceback. Only an unused independent launch still needs the package pins.
+#[derive(Clone)]
+enum RequestBackend {
+    OneShot(Arc<Mutex<Option<Arc<Package>>>>),
+    Session(Weak<crate::BackendSession>),
 }
 
 // Defer selection for a preflight profile until the first authorized launch
@@ -136,30 +148,34 @@ impl Runtime {
             backend.get()?;
         }
         Ok(Self {
-            backend,
-            sandbox,
-            scope: None,
+            owner: Owner::Sandbox(sandbox, backend),
             source: profile.source_context().clone(),
         })
     }
 
     pub fn start(&self) -> Result<Self, RunError> {
-        let scope = self.sandbox.start_on(self.backend.get()?.clone())?;
+        let Owner::Sandbox(sandbox, package) = &self.owner else {
+            return Err(RunError::ScopeMismatch);
+        };
+        let session = sandbox.start_on(package.get()?.clone())?;
         Ok(Self {
-            scope: Some(Arc::new(scope)),
-            ..self.clone()
+            owner: Owner::Session(Arc::new(session)),
+            source: self.source.clone(),
         })
     }
 
     pub fn session(&self) -> Result<&Session, RunError> {
-        self.scope.as_deref().ok_or(RunError::SessionClosed)
+        match &self.owner {
+            Owner::Session(session) => Ok(session),
+            Owner::Sandbox(..) => Err(RunError::SessionClosed),
+        }
     }
 
     pub fn plan(&self, options: CommandOptions) -> Result<LaunchPlan, RunError> {
         let argv = options.argv.into_iter().map(Into::into).collect();
-        let plan = match &self.scope {
-            Some(s) => s.plan(argv)?,
-            None => self.sandbox.plan(argv)?.once(),
+        let plan = match &self.owner {
+            Owner::Session(s) => s.plan(argv)?,
+            Owner::Sandbox(s, _) => s.plan(argv)?.once(),
         };
         plan.configure(crate::launch::Options {
             cwd: options.cwd,
@@ -178,14 +194,17 @@ impl Runtime {
     }
 
     pub fn explain(&self) -> Result<String, RunError> {
-        match &self.scope {
-            Some(s) => s.explain(),
-            None => self.sandbox.explain(),
+        match &self.owner {
+            Owner::Session(s) => s.explain(),
+            Owner::Sandbox(s, _) => s.explain(),
         }
     }
 
     pub fn check(&self, plan: &LaunchPlan) -> Result<(), RunError> {
-        plan.check_on(self.backend.get()?.as_ref())
+        match &self.owner {
+            Owner::Sandbox(_, package) => plan.check_on(package.get()?.as_ref()),
+            Owner::Session(s) => s.scope.with_backend(|backend| plan.check_on(backend)),
+        }
     }
 
     pub fn output(
@@ -211,8 +230,20 @@ impl Runtime {
         plan: LaunchPlan,
         journal: Option<TraceJournal>,
     ) -> Result<Child, RunError> {
-        plan.into_authorized()?
-            .launch_on(Some(self.backend.get()?.as_ref()), journal)
+        if let Owner::Session(s) = &self.owner
+            && !plan
+                .session
+                .as_ref()
+                .is_some_and(|owner| owner.ptr_eq(&Arc::downgrade(&s.scope)))
+        {
+            return Err(RunError::ScopeMismatch);
+        }
+        let launch = plan.into_authorized()?;
+        let backend = match &self.owner {
+            Owner::Sandbox(_, package) => Some(package.get()?.as_ref()),
+            Owner::Session(_) => None,
+        };
+        launch.launch_on(backend, journal)
     }
 
     // None means future commands. An empty argv selects the profile command.
@@ -226,7 +257,12 @@ impl Runtime {
         Ok(Request {
             source: self.source.clone(),
             target,
-            backend: self.backend.clone(),
+            backend: match &self.owner {
+                Owner::Sandbox(_, package) => {
+                    RequestBackend::OneShot(Arc::new(Mutex::new(Some(package.clone()))))
+                }
+                Owner::Session(s) => RequestBackend::Session(Arc::downgrade(&s.scope)),
+            },
         })
     }
 
@@ -274,7 +310,20 @@ impl Request {
 
     pub fn check(&self) -> Result<(), RunError> {
         match &self.target {
-            Target::Launch(r) => r.check_on(self.backend.get()?.as_ref()),
+            Target::Launch(r) => match &self.backend {
+                RequestBackend::Session(session) => session
+                    .upgrade()
+                    .ok_or(RunError::SessionClosed)?
+                    .with_backend(|backend| r.check_on(backend)),
+                RequestBackend::OneShot(slot) => {
+                    let package = slot
+                        .lock()
+                        .map_err(|_| RunError::GrantUsed)?
+                        .clone()
+                        .ok_or(RunError::GrantUsed)?;
+                    r.check_on(package.get()?.as_ref())
+                }
+            },
             Target::Session(r) => r.check(),
         }
     }
@@ -407,22 +456,48 @@ impl Request {
         *grant.0.lock().map_err(|_| RunError::GrantUsed)? = Some(decision);
         result
     }
-    pub fn spawn(&self, grant: &Grant, journal: Option<TraceJournal>) -> Result<Child, RunError> {
+    // Consume the independent package lease with its matching decision, even
+    // when opening a journal or validating streams failed before native entry.
+    // A foreign decision must never invalidate an unrelated request.
+    fn take_launch(&self, grant: &Grant) -> Result<(LaunchGrant, Option<Arc<Package>>), RunError> {
         let request = self.command()?;
         let Decision::Launch(g) = grant.take()? else {
             return Err(RunError::ScopeMismatch);
         };
-        request
-            .authorize(g)?
-            .launch_on(Some(self.backend.get()?.as_ref()), journal)
+        if !request.owns_grant(&g) {
+            return Err(RunError::ForeignGrant);
+        }
+        let package = match &self.backend {
+            RequestBackend::Session(_) => None,
+            RequestBackend::OneShot(slot) => Some(
+                slot.lock()
+                    .map_err(|_| RunError::GrantUsed)?
+                    .take()
+                    .ok_or(RunError::GrantUsed)?,
+            ),
+        };
+        Ok((g, package))
     }
+
+    pub fn discard_launch(&self, grant: &Grant) -> Result<(), RunError> {
+        drop(self.take_launch(grant)?);
+        Ok(())
+    }
+
+    pub fn spawn(&self, grant: &Grant, journal: Option<TraceJournal>) -> Result<Child, RunError> {
+        let (decision, package) = self.take_launch(grant)?;
+        let launch = self.command()?.authorize(decision)?;
+        let backend = package.as_ref().map(|p| p.get()).transpose()?;
+        launch.launch_on(backend.map(Arc::as_ref), journal)
+    }
+
     pub fn run(
         &self,
         grant: &Grant,
         journal: Option<TraceJournal>,
     ) -> Result<crate::Output, RunError> {
         if self.command()?.command().stdio() != crate::StdioSpec::captured() {
-            grant.discard()?;
+            self.discard_launch(grant)?;
             return Err(RunError::IncompatibleStreams);
         }
         crate::launch::capture_output(self.spawn(grant, journal)?)
@@ -430,11 +505,6 @@ impl Request {
 }
 
 impl Grant {
-    pub fn discard(&self) -> Result<(), RunError> {
-        drop(self.take()?);
-        Ok(())
-    }
-
     pub fn launch_expiry(&self) -> Result<Option<u64>, RunError> {
         self.with_launch(LaunchGrant::expires_at)
     }

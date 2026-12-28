@@ -281,12 +281,13 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckRequest<'a>(
 fn grant_journal(
     env: &mut Env<'_>,
     log: JString<'_>,
+    request: &Request,
     grant: &Grant,
 ) -> Result<Option<cageforge::TraceJournal>, BindingError> {
     match open_journal(env, log) {
         Ok(journal) => Ok(journal),
         Err(error) => {
-            grant.discard().map_err(runtime_error)?;
+            request.discard_launch(grant).map_err(runtime_error)?;
             Err(error)
         }
     }
@@ -304,7 +305,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeSpawn<'a>(
         let r = review(id)?;
         let grant = decision(grant)?;
         let child = r
-            .spawn(&grant, grant_journal(env, log, &grant)?)
+            .spawn(&grant, grant_journal(env, log, &r, &grant)?)
             .map_err(|e| launch_error(&r, e))?;
         CHILDREN.insert(ChildState::new(child))
     })
@@ -322,7 +323,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeRun<'a>(
         let r = review(id)?;
         let grant = decision(grant)?;
         let output = r
-            .run(&grant, grant_journal(env, log, &grant)?)
+            .run(&grant, grant_journal(env, log, &r, &grant)?)
             .map_err(|e| launch_error(&r, e))?;
         command::java_output(env, output)
     })

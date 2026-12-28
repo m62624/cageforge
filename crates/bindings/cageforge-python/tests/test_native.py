@@ -93,7 +93,7 @@ def require_linux_guest() -> None:
 
 
 @pytest.fixture(scope="module", autouse=True)
-def remove_test_installation() -> Iterator[None]:
+def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     # Only the dedicated Windows consumer runner starts with no setup.
     if sys.platform != "win32" or os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") != "1":
         yield
@@ -102,6 +102,31 @@ def remove_test_installation() -> Iterator[None]:
     yield
     if WindowsSetup.status().state == "missing":
         return
+    # Keep real references alive through uninstall, as a traceback can do.
+    # Neither a closed session nor a spent OneShot may still pin the runner.
+    project = tmp_path_factory.mktemp("retained")
+    host = PermissionApprover()
+    with Cageforge.from_toml(smoke_toml(), context=runtime_context(project)) as runtime:
+        session = runtime.start()
+        failed = runtime.command().request().build()
+        retry = host.approve(failed, PermissionScope.LAUNCH)
+        with pytest.raises(CageforgeStreamError):
+            failed.spawn(host.approve(failed, PermissionScope.LAUNCH), diagnostic_log=project)
+        review = session.command().request().build()
+        cmd = runtime.one_shot().command()
+        original = cmd.request().build()
+        timed = original.with_expiry(int(time.time()) + 60)
+        grant = host.approve(timed, PermissionScope.LAUNCH)
+        alias = host.approve(original, PermissionScope.LAUNCH)
+    with session:
+        review.check()
+    with pytest.raises(CageforgeError):
+        review.check()
+    with timed.spawn(grant) as child:
+        assert child.wait().exit_code == 0
+    for spent, decision in ((failed, retry), (original, alias)):
+        with pytest.raises(CageforgePermissionError, match="approval_grant_used"):
+            spent.spawn(decision)
     _, objects, _, _ = WindowsSetup.stats()
     preview = WindowsSetup.prune_recovery(dry_run=True)
     assert preview.restored == 0 and preview.unresolved == 0
@@ -109,6 +134,7 @@ def remove_test_installation() -> Iterator[None]:
     assert WindowsSetup.status().state == "ready"
     assert WindowsSetup.stats()[1] == objects
     report = WindowsSetup.uninstall()
+    assert review.argv() == original.argv() == timed.argv()
     assert isinstance(report, WindowsUninstallReport)
     assert report.restored >= 0 and report.unresolved >= 0
     assert report.restored + report.unresolved >= objects

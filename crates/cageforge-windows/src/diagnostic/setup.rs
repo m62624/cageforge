@@ -310,7 +310,7 @@ impl BackendDiagnostic for WindowsSetupError {
                 Category::Cleanup,
                 Stage::Cleanup,
                 UNINSTALL_SETUP,
-                "The Windows setup cannot be removed while workloads are active.",
+                "Close open Cageforge runtimes and sessions and wait for their commands to finish before removing Windows setup.",
             ),
             Self::OwnerSetupConflict { .. } => windows_report(
                 "windows_setup_owner_setup_conflict",

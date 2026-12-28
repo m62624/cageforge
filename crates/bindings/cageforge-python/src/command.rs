@@ -36,7 +36,16 @@ use crate::{
 pub(super) struct Command {
     owner: Cageforge,
     options: CommandOptions,
-    once: Option<Arc<AtomicBool>>,
+    admission: Admission,
+}
+
+#[derive(Clone)]
+pub(super) enum Admission {
+    Session,
+    Single(Arc<AtomicBool>),
+    // A detached OneShot owns a separate runtime slot. Taking it consumes
+    // all command aliases and releases the slot even on a failed launch.
+    OneShot,
 }
 
 /// First MiB of each stream and the final native process result.
@@ -47,7 +56,11 @@ pub(super) struct Output {
 }
 
 impl Command {
-    pub(super) fn new(owner: &Cageforge, argv: Option<Vec<String>>, once: bool) -> PyResult<Self> {
+    pub(super) fn new(
+        owner: &Cageforge,
+        argv: Option<Vec<String>>,
+        admission: Admission,
+    ) -> PyResult<Self> {
         snapshot(owner)?;
         Ok(Self {
             owner: Cageforge {
@@ -57,19 +70,25 @@ impl Command {
                 argv: argv.unwrap_or_default(),
                 ..Default::default()
             },
-            once: once.then(|| Arc::new(AtomicBool::new(false))),
+            admission,
         })
     }
 
     pub(super) fn take(&self) -> PyResult<(Arc<RuntimeState>, CommandOptions)> {
-        if self
-            .once
-            .as_ref()
-            .is_some_and(|used| used.swap(true, Ordering::AcqRel))
-        {
-            return Err(launch_error("one-shot already used"));
-        }
-        Ok((snapshot(&self.owner)?, self.options.clone()))
+        let owner = match &self.admission {
+            Admission::OneShot => self
+                .owner
+                .state
+                .lock()
+                .map_err(|_| launch_error("runtime unavailable"))?
+                .take()
+                .ok_or_else(|| launch_error("one-shot already used"))?,
+            Admission::Single(used) if used.swap(true, Ordering::AcqRel) => {
+                return Err(launch_error("one-shot already used"));
+            }
+            _ => snapshot(&self.owner)?,
+        };
+        Ok((owner, self.options.clone()))
     }
 
     fn execute<T: Send>(
@@ -160,17 +179,15 @@ impl Command {
                 state: self.owner.state.clone(),
             },
             options: self.options.clone(),
-            once: self.once.clone(),
+            admission: self.admission.clone(),
         }))
     }
 
     /// Validate a command without starting it or granting permission.
     fn check(&self, py: Python<'_>) -> PyResult<()> {
         let owner = snapshot(&self.owner)?;
-        if self
-            .once
-            .as_ref()
-            .is_some_and(|used| used.load(Ordering::Acquire))
+        if let Admission::Single(used) = &self.admission
+            && used.load(Ordering::Acquire)
         {
             return Err(launch_error("one-shot already used"));
         }

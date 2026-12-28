@@ -735,7 +735,7 @@ impl Cageforge {
     /// Configure one independent command. Omit argv to use the profile command.
     #[pyo3(signature=(argv=None))]
     fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
-        Command::new(self, argv, true)
+        Command::new(self, argv, command::Admission::Single(Arc::default()))
     }
 
     /// Releases the runtime handle. Existing process objects remain owned by

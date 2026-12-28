@@ -12,7 +12,7 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 use super::{Cageforge, RuntimeState, SandboxProcess};
 use crate::{
     access::{SessionBuilder, SessionGrant, runtime_error},
-    command::Command,
+    command::{Admission, Command},
     error::launch_error,
     options::Integer,
 };
@@ -56,7 +56,7 @@ impl Session {
     /// Configure a command. An omitted argv selects the profile command.
     #[pyo3(signature=(argv=None))]
     fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
-        Command::new(&self.runtime, argv, false)
+        Command::new(&self.runtime, argv, Admission::Session)
     }
 
     /// Apply one approved change to future commands in this session.
@@ -172,7 +172,7 @@ impl OneShot {
     /// Select the only command for this independent run.
     #[pyo3(signature=(argv=None))]
     fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
-        Command::new(&self.consume()?, argv, true)
+        Command::new(&self.consume()?, argv, Admission::OneShot)
     }
 }
 

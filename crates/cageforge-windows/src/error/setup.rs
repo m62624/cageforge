@@ -279,8 +279,8 @@ pub enum WindowsSetupError {
     /// UAC elevation was cancelled.
     #[error("Windows elevated setup was cancelled by the user")]
     ElevationCanceled,
-    /// At least one live child still depends on the installed setup boundary.
-    #[error("cannot uninstall Windows setup while a sandbox child is active")]
+    /// A backend, session or child still uses the installed resources.
+    #[error("cannot uninstall Windows setup while a backend, session or child is active")]
     ActiveSandboxes,
     /// Another state directory already owns this user's global setup objects.
     #[error("Windows setup for this user is already bound to another state directory: {detail}")]

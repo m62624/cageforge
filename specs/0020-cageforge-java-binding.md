@@ -166,6 +166,10 @@ Use `WindowsSetup.stats()` to list project IDs. Preview ACL cleanup with
 `WindowsSetup.prune(id, true)` or `WindowsSetup.pruneAll(true)`.
 Both return the restored and shared object counts. A preview changes no permissions.
 
+Close the runtime and its sessions before uninstalling.
+Closed sessions and consumed launch requests release their native resources
+even if the application keeps the objects for review.
+
 `WindowsSetup.uninstall()` removes all installed backends and returns a
 `WindowsUninstallReport`. Java exposes `getRestored()` and `getUnresolved()`.
 Kotlin exposes `restored` and `unresolved`. These count resolved and pending

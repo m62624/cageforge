@@ -141,6 +141,10 @@ flag and project list. Each project has an ID, root path and profile count.
 Preview ACL cleanup with `WindowsSetup.prune(project=project_id, dry_run=True)`
 or `WindowsSetup.prune(all=True, dry_run=True)`. A preview changes no permissions.
 
+Exit the runtime and session context managers before uninstalling.
+Closed sessions and consumed launch requests release their native resources
+even if the application keeps the objects for review.
+
 `WindowsSetup.uninstall()` removes all installed backends and returns a
 `WindowsUninstallReport`. Its `restored` and `unresolved` fields count
 resolved and pending records. A removal failure raises `CageforgeWindowsSetupError`.

@@ -20,10 +20,11 @@ mod wfp;
 use std::fs::{self, File};
 use std::mem::size_of;
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_LOCK_VIOLATION, GetLastError,
+    ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_LOCK_VIOLATION,
+    ERROR_PATH_NOT_FOUND, ERROR_SHARING_VIOLATION, GetLastError,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
@@ -36,7 +37,7 @@ use crate::capability_state::{
     database::DatabaseError,
     storage::{self, Files},
 };
-use crate::runner_installation::COMMAND_RUNNER_NAME;
+use crate::runner_installation::{COMMAND_RUNNER_NAME, RUNNER_MANIFEST_NAME};
 use crate::setup_protocol::SETUP_HELPER_NAME;
 use crate::setup_protocol::{SetupFailureCode, SetupOperation, SetupRequest, SetupStage};
 use crate::setup_state::{
@@ -533,6 +534,50 @@ fn maintenance_failure(error: DatabaseError) -> NativeSetupFailure {
     failure
 }
 
+// A verified backend pins both files even between commands. Reserve deletion
+// before touching users or network rules and keep the same handles until removal.
+fn reserve_runner_files(bin: &Path) -> NativeSetupResult<Vec<(File, PathBuf)>> {
+    let mut files = Vec::new();
+    for name in [COMMAND_RUNNER_NAME, RUNNER_MANIFEST_NAME] {
+        let path = bin.join(name);
+        let file = match pinned::open_for_cleanup(&path) {
+            Ok(file) => file,
+            // An interrupted uninstall may already have removed either file.
+            Err(crate::SetupPinnedFileError::Open {
+                code: ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND,
+                ..
+            }) => continue,
+            Err(error) => {
+                let native = match &error {
+                    crate::SetupPinnedFileError::Open { code, .. } => Some(*code),
+                    _ => None,
+                };
+                let code = if native == Some(ERROR_SHARING_VIOLATION) {
+                    SetupFailureCode::ActiveSandboxes
+                } else {
+                    SetupFailureCode::Cleanup
+                };
+                return Err(NativeSetupFailure::new(
+                    SetupStage::Uninstall,
+                    code,
+                    native,
+                    error.to_string(),
+                ));
+            }
+        };
+        if !file.metadata().is_ok_and(|m| m.is_file()) {
+            return Err(NativeSetupFailure::new(
+                SetupStage::Uninstall,
+                SetupFailureCode::Cleanup,
+                None,
+                format!("expected a protected runner file at {path:?}"),
+            ));
+        }
+        files.push((file, path));
+    }
+    Ok(files)
+}
+
 fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     let directory = security::pin_state_directory(&request.state_directory, &request.owner_sid)?;
     let owner_setup_lease = registry::claim(request)?;
@@ -590,6 +635,14 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     if !checkpoint.live() && backends.is_some() {
         return Err(database_failure(DatabaseError::Invalid));
     }
+    let bin = request
+        .state_directory
+        .join(crate::setup_protocol::SETUP_BIN_DIR);
+    let runner_files = if checkpoint.live() {
+        reserve_runner_files(&bin)?
+    } else {
+        Vec::new()
+    };
     let config_path = request.state_directory.join(maintenance_files::NAME);
     let config_files = state_files(request, &config_path);
     let has_acl = backends.is_some_and(WindowsSetupTarget::includes_acl);
@@ -644,18 +697,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
             request
                 .state_directory
                 .join(crate::setup_protocol::CREDENTIALS_FILE),
-            request
-                .state_directory
-                .join(crate::setup_protocol::SETUP_BIN_DIR)
-                .join(SETUP_HELPER_NAME),
-            request
-                .state_directory
-                .join(crate::setup_protocol::SETUP_BIN_DIR)
-                .join(COMMAND_RUNNER_NAME),
-            request
-                .state_directory
-                .join(crate::setup_protocol::SETUP_BIN_DIR)
-                .join(crate::runner_installation::RUNNER_MANIFEST_NAME),
+            bin.join(SETUP_HELPER_NAME),
         ] {
             match fs::remove_file(&path) {
                 Ok(()) => {}
@@ -674,11 +716,10 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
     // Keep the lock and the machine binding until all setup files are gone.
     // A retry after retiring the database must not see a live backend.
     if checkpoint.live() {
-        remove_empty_directory(
-            &request
-                .state_directory
-                .join(crate::setup_protocol::SETUP_BIN_DIR),
-        )?;
+        for (file, path) in runner_files {
+            delete_pinned_setup_file(&file, &path)?;
+        }
+        remove_empty_directory(&bin)?;
         // Retain the owner's edits if earlier teardown steps need a retry.
         if let Some(file) = config {
             config_files
@@ -742,7 +783,7 @@ fn delete_pinned_setup_file(path: &File, expected_path: &std::path::Path) -> Nat
             SetupStage::Uninstall,
             SetupFailureCode::Cleanup,
             Some(unsafe { GetLastError() }),
-            format!("failed to delete pinned setup lock file {expected_path:?}"),
+            format!("failed to delete pinned setup file {expected_path:?}"),
         ));
     }
     Ok(())

@@ -520,6 +520,11 @@ waiting, lock mutations and verify the caller's database digest and cleanup
 state. A live child or changed checkpoint blocks removal. The helper never
 opens project paths to change permissions.
 
+Before removing profiles, accounts or network rules, reserve deletion of
+the installed runner and its manifest. An idle backend can still hold them
+open. Return `windows_setup_active_sandboxes` while either file is in use.
+Close the runtime and retry. Delete through the reserved handles.
+
 Check both local users against the machine's saved account SIDs before
 removing either profile. For early installations without saved SIDs or
 a backend record, require the machine's owner binding, the managed group,
