@@ -115,12 +115,15 @@ impl<T> RequestBuilder<T> {
     }
 
     /// Request Read, ReadWrite or Deny for one file or directory.
+    ///
+    /// Relative paths require exactly one workspace root. If the sandbox
+    /// has none or several, use an absolute path to avoid [`RunError::MissingBase`].
     pub fn path(mut self, path: impl AsRef<Path>, access: Access) -> Self {
         self.paths.push((path.as_ref().to_owned(), access));
         self
     }
 
-    /// Request the same access to each listed path.
+    /// Request the same access for each path using the rules of [`Self::path`].
     pub fn paths(
         mut self,
         paths: impl IntoIterator<Item = impl AsRef<Path>>,

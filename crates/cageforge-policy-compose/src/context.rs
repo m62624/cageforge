@@ -33,7 +33,8 @@ impl EffectivePathContext {
         Self { context, identity }
     }
 
-    /// Returns the workspace roots permitted by the composed result.
+    /// Returns the bases used to resolve workspace selectors.
+    /// Use [`crate::EffectiveFilesystemPolicy::access_for_path`] to check access.
     pub fn workspace_roots(&self) -> &[PathBuf] {
         self.context.workspace_roots()
     }

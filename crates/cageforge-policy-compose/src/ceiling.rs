@@ -294,7 +294,8 @@ impl PolicyCeiling {
         Ok(())
     }
 
-    /// Limit the caller's workspace selectors to absolute scopes.
+    /// Limit workspace roots to these absolute directories and their descendants.
+    /// This sets no filesystem permissions and does not constrain absolute selectors.
     pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
     where
         I: IntoIterator<Item = P>,

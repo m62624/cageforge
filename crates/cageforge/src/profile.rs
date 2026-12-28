@@ -59,7 +59,7 @@ impl ProfileFile {
     }
 
     /// Use a host-supplied absolute base instead of the file directory.
-    /// This affects only paths in this document.
+    /// The base resolves relative paths in this document and grants no access by itself.
     pub fn with_base(mut self, base: impl AsRef<Path>) -> Result<Self, RunError> {
         let path = base.as_ref();
         // Validate a native filesystem path, including Windows drive prefixes.

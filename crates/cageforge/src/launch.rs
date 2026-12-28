@@ -758,6 +758,7 @@ impl Sandbox {
     }
 
     /// Resolves a trusted profile, preserving the approval requirement until launch.
+    /// `cwd` provides the base for relative paths and grants no access by itself.
     #[cfg(feature = "config")]
     pub fn from_profile(
         profile: &ResolvedProfile,
@@ -919,13 +920,16 @@ impl SandboxBuilder {
     }
 
     /// Apply one rule to a file or directory. A deny also covers its descendants.
+    ///
+    /// Relative paths use the host's working directory when [`Self::build`]
+    /// runs. [`Self::current_dir`] changes only the child's working directory.
     pub fn path(mut self, path: impl AsRef<Path>, access: Access) -> Self {
         self.policy_configured = true;
         self.paths.push((path.as_ref().to_owned(), access));
         self
     }
 
-    /// Apply the same access to each path in a collection.
+    /// Apply [`Self::path`] to each file or directory in a collection.
     pub fn paths(
         mut self,
         paths: impl IntoIterator<Item = impl AsRef<Path>>,

@@ -110,7 +110,8 @@ impl<'a> CompositionRequest<'a> {
         self.external_owner.as_ref()
     }
 
-    /// Limits the request to the supplied, runtime-resolved workspace roots.
+    /// Sets the absolute bases for workspace selectors. This grants no access.
+    /// [`crate::compose`] rejects a requested root outside the owner's limit.
     pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
     where
         I: IntoIterator<Item = P>,
@@ -171,12 +172,10 @@ impl EffectiveSandbox {
         &self.environment
     }
 
-    /// Returns the effective workspace-root restriction.
+    /// Returns the workspace roots explicitly selected by the request.
     ///
-    /// `None` means that composition did not add a workspace-root limit and a
-    /// supplied runtime context may retain its existing roots. `Some(&[])`
-    /// means that the effective request deliberately contains no workspace
-    /// roots.
+    /// With `None`, [`Self::path_context`] uses the runtime roots within the
+    /// owner's limit. With `Some(&[])`, it uses no workspace roots.
     pub fn workspace_roots(&self) -> Option<&[PathBuf]> {
         self.workspace_roots.as_deref()
     }
@@ -191,9 +190,9 @@ impl EffectiveSandbox {
 
     /// Creates a runtime path context constrained by the effective roots.
     ///
-    /// Non-workspace runtime paths are copied from `base`. When the effective
-    /// result contains a root restriction, the base workspace roots are
-    /// replaced by that restriction; otherwise they are retained unchanged.
+    /// Explicit workspace roots replace those in `base`. Otherwise, only
+    /// roots from `base` within [`Self::workspace_root_limit`] are retained.
+    /// Other runtime paths are copied from `base`.
     pub fn path_context(
         &self,
         base: &PathResolutionContext,
