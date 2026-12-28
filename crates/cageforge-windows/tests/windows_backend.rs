@@ -3772,8 +3772,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 assert!(child.wait().unwrap().success());
                 assert_eq!(fs::read(&output).unwrap(), expected);
                 drop(child);
-                let bytes = fs::read(&checkpoint).unwrap();
-                let managed = checkpoint::clean_object_count(&checkpoint);
+                let snapshot = checkpoint::walk(&checkpoint);
                 // Process totals include setup traffic. Checkpoint size is measured separately.
                 writeln!(
                     io::stderr().lock(),
@@ -3788,16 +3787,13 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                     after.ReadTransferCount - before.ReadTransferCount,
                     after.WriteTransferCount - before.WriteTransferCount,
                     after.OtherOperationCount - before.OtherOperationCount,
-                    bytes.len(),
-                    managed,
+                    snapshot.bytes.len(),
+                    snapshot.count(),
                     after.WriteOperationCount - before.WriteOperationCount,
                     cpu_after - cpu_before,
                 )
                 .unwrap();
-                (
-                    bytes,
-                    fs::metadata(&checkpoint).unwrap().modified().unwrap(),
-                )
+                snapshot
             };
             // The authority digest includes absence of protected targets. Creating
             // them changes the next plan, even when the declarations are identical.
@@ -3811,12 +3807,18 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                     fs::create_dir(path).unwrap();
                 }
             }
-            let first = launch("first", "job.log", b"ready\r\n");
+            let mut first = launch("first", "job.log", b"ready\r\n");
+            if files == 100 {
+                checkpoint::age_activity(&checkpoint);
+                let aged = checkpoint::walk(&checkpoint);
+                assert!(aged.managed == first.managed);
+                first = aged;
+            }
             let repeated = launch("repeat", "job.log", b"ready\r\n");
-            assert!(
-                first == repeated,
-                "unchanged walk rewrote the managed checkpoint at {files} files"
-            );
+            repeated.assert_unchanged(&first);
+            if files == 100 {
+                assert!(repeated.last_activity() > first.last_activity());
+            }
             if files == 0 {
                 // Files created after the boundary inherit its ACL. Exercise the
                 // batch and the long-name fallback without timing assertions.
@@ -3827,7 +3829,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 let between = "later-401-Café-Пример.txt";
                 fs::write(root.join(between), b"between\r\n").unwrap();
                 let inherited = launch("inherited", "later-512.txt", b"inherited\r\n");
-                assert!(launch("fallback", "long~name.txt", b"fallback\r\n") == inherited);
+                launch("fallback", "long~name.txt", b"fallback\r\n").assert_unchanged(&inherited);
 
                 // A single deeper file precedes the long run of direct
                 // children in plan order, including both repairs below.
@@ -3835,7 +3837,8 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 fs::create_dir(&nested).unwrap();
                 fs::write(nested.join("one.txt"), b"one\r\n").unwrap();
                 let with_nested = launch("nested", r"z\one.txt", b"one\r\n");
-                assert!(launch("after_nested", "later-512.txt", b"inherited\r\n") == with_nested);
+                launch("after_nested", "later-512.txt", b"inherited\r\n")
+                    .assert_unchanged(&with_nested);
 
                 // A separate managed ancestor must supply the inherited
                 // permissions for each file in this deeper sibling batch.
@@ -3846,7 +3849,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 }
                 let leaf = r"z\Café-Пример\leaf-127.txt";
                 let deep_state = launch("nested_batch", leaf, b"deep\r\n");
-                assert!(launch("repeat_nested_batch", leaf, b"deep\r\n") == deep_state);
+                launch("repeat_nested_batch", leaf, b"deep\r\n").assert_unchanged(&deep_state);
                 // Mix serial and batched subdirectories in the same plan.
                 for n in [7, 8, 9] {
                     let group = nested.join(format!("group-{n}"));
@@ -3857,7 +3860,7 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                 }
                 let short = r"z\group-8\7.txt";
                 let short_state = launch("short_groups", short, b"short\r\n");
-                assert!(launch("repeat_short_groups", short, b"short\r\n") == short_state);
+                launch("repeat_short_groups", short, b"short\r\n").assert_unchanged(&short_state);
 
                 // Interrupt a short nested batch and a long direct group.
                 // A retry must preserve all three repairs and their originals.
@@ -3883,26 +3886,29 @@ fn repeated_acl_walk_preserves_the_checkpoint_and_child_access() {
                     originals.push((file.clone(), volume_dacl::Snapshot::read(&file)));
                 }
                 let repaired = launch("repair", private[0], b"later-205-private.txt\r\n");
-                assert!(repaired != inherited);
-                assert!(repaired != with_nested);
-                assert!(repaired != short_state);
-                assert!(launch("resume", private[1], b"later-870-private.txt\r\n") == repaired);
+                assert!(repaired.managed != inherited.managed);
+                assert!(repaired.managed != with_nested.managed);
+                assert!(repaired.managed != short_state.managed);
+                launch("resume", private[1], b"later-870-private.txt\r\n")
+                    .assert_unchanged(&repaired);
                 let expected = format!("{}\r\n", private[2]);
-                assert!(launch("nested_repair", private[2], expected.as_bytes()) == repaired);
+                launch("nested_repair", private[2], expected.as_bytes())
+                    .assert_unchanged(&repaired);
                 // The interrupted batch also contained an inherited Unicode
                 // sibling between repairs. Its read must not rewrite state.
-                assert!(launch("between", between, b"between\r\n") == repaired);
-                assert!(launch("after_repair", "long~name.txt", b"fallback\r\n") == repaired);
+                launch("between", between, b"between\r\n").assert_unchanged(&repaired);
+                launch("after_repair", "long~name.txt", b"fallback\r\n")
+                    .assert_unchanged(&repaired);
             }
             if files == 1000 {
                 for _ in 0..2 {
-                    assert!(launch("repeat", "job.log", b"ready\r\n") == first);
+                    launch("repeat", "job.log", b"ready\r\n").assert_unchanged(&first);
                 }
                 fs::write(&input, b"changed\r\n").unwrap();
-                assert!(launch("content", "job.log", b"changed\r\n") == first);
+                launch("content", "job.log", b"changed\r\n").assert_unchanged(&first);
                 fs::write(root.join("added.log"), b"added\r\n").unwrap();
                 let changed = launch("added", "added.log", b"added\r\n");
-                assert!(launch("after_add", "added.log", b"added\r\n") == changed);
+                launch("after_add", "added.log", b"added\r\n").assert_unchanged(&changed);
             }
         }
     });

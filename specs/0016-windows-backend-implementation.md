@@ -1231,7 +1231,10 @@ ID. Require the full SHA-256 digest of the descriptor bytes and bind each
 path to its volume and file identity, descriptor ID and complete digest.
 An ID alone cannot establish a match. Keep only live references at checkpoint.
 Keep command history and file contents out of the database. Coalesce
-activity updates across repeated commands. Keep unchanged ACL rows intact.
+activity updates across repeated commands. An activity refresh can change
+the SQLite file without changing the installation, ACL or descriptor rows.
+When neither the managed state nor the maintenance record changes, a repeat
+launch leaves the database file untouched.
 Keep identity and descriptor evidence until the corresponding rights have been
 restored or their removal has been proven. Time and cache pressure cannot
 retire recovery records. The owner can explicitly [discard saved records](#saved-recovery-records)
