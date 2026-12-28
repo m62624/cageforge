@@ -24,11 +24,14 @@ fn builder_stages_original_bwrap_binary() {
 
     assert_upstream_version(&binary);
     assert!(
-        fs::metadata(binary)
+        fs::metadata(&binary)
             .expect("staged bwrap metadata")
             .is_file()
     );
-    assert!(directory.path().join("bwrap.sha256").is_file());
+    assert_eq!(
+        fs::read(directory.path().join("bwrap.sha256")).expect("read staged digest"),
+        digest(&fs::read(binary).expect("read staged executable")).as_bytes()
+    );
 }
 
 #[cfg(all(feature = "embedded", target_os = "linux"))]
@@ -36,13 +39,7 @@ fn builder_stages_original_bwrap_binary() {
 fn embedded_bubblewrap_matches_its_digest_and_version() {
     use std::os::unix::fs::PermissionsExt;
 
-    use sha2::{Digest, Sha256};
-
-    let digest = Sha256::digest(cageforge_bwrap::bundled_bubblewrap());
-    let actual = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let actual = digest(cageforge_bwrap::bundled_bubblewrap());
 
     assert_eq!(actual, cageforge_bwrap::bundled_bubblewrap_sha256());
     assert_eq!(&cageforge_bwrap::bundled_bubblewrap()[..4], b"\x7fELF");
@@ -51,6 +48,16 @@ fn embedded_bubblewrap_matches_its_digest_and_version() {
     fs::write(&binary, cageforge_bwrap::bundled_bubblewrap()).expect("stage embedded bwrap");
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).expect("make bwrap executable");
     assert_upstream_version(&binary);
+}
+
+#[cfg(any(feature = "build-from-source", feature = "embedded"))]
+fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(any(feature = "build-from-source", feature = "embedded"))]

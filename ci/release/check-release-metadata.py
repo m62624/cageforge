@@ -102,7 +102,8 @@ def check_packages():
     for workflow, job, key in [("jvm-release", "native", "rust_target"),
                                ("python-release", "wheel", "target")]:
         binding = workflows[workflow][job]
-        expected = bundle_name("${{ matrix." + key + " }}")
+        matrix_target = "${{ matrix." + key + " }}"
+        expected = bundle_name(matrix_target)
         if expected not in artifacts(binding, "download"):
             raise ValueError(f"{workflow} must download {expected}")
         rows = matrix(binding)
@@ -110,11 +111,23 @@ def check_packages():
             raise ValueError(f"Incomplete helper coverage in {workflow}")
         for row in rows:
             target = row[key]
-            system, binaries = targets[target]
             if row["resource"] != resource_name(target):
                 raise ValueError(f"Wrong resource for {target}: {row['resource']}")
-            if job == "native" and system != "windows" and row["helper"] != binaries[0]:
-                raise ValueError(f"Wrong JVM helper for {target}")
+
+        # A second staging path can silently change bytes after verification.
+        language = "java" if workflow == "jvm-release" else "python"
+        command = f"python3 ci/dist/stage_binding.py {language}"
+        if not any(step.get("run", "").partition(">>")[0].strip() == command
+                   for step in ci[language + "-binding"]["steps"]):
+            raise ValueError(f"Use the shared {language} stager in CI")
+        steps = binding["steps"]
+        upload = next(i for i, step in enumerate(steps)
+                      if step.get("uses", "").startswith("actions/upload-artifact@"))
+        staging = f'{command} --target "{matrix_target}" --helpers helpers'
+        if not any(step.get("run", "").partition(">>")[0].strip() == staging for step in steps[:upload]):
+            raise ValueError(f"Use the shared {language} stager before upload in {workflow}")
+        if language == "java" and steps[upload]["with"]["path"] != "crates/bindings/cageforge-java/jvm/build/native":
+            raise ValueError("Upload the JVM resources prepared by the shared binding stager")
 
     for job in [builders["build-global-artifacts"], builders["verify-packages"],
                 workflows["release"]["publish-crates"]]:

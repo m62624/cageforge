@@ -39,5 +39,11 @@ pub fn bundled_bubblewrap() -> &'static [u8] {
 /// Returns the expected SHA-256 digest for the embedded executable.
 #[cfg(all(target_os = "linux", feature = "embedded"))]
 pub fn bundled_bubblewrap_sha256() -> &'static str {
-    embedded::DIGEST.trim()
+    const {
+        assert!(
+            embedded::DIGEST.len() == 64,
+            "bwrap.sha256 must contain exactly 64 bytes"
+        )
+    }
+    embedded::DIGEST
 }

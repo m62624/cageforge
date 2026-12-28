@@ -65,15 +65,23 @@ def verify_linux_embedding(target, name, executable, helper, bwrap):
         require(copies == 1, f"{target} {name} contains {copies} copies of {resource}, expected one")
 
 
+def bubblewrap_payload(directory):
+    binary = (directory / "bwrap").read_bytes()
+    path = directory / "bwrap.sha256"
+    checksum = path.read_bytes()
+    require(checksum == digest(binary).encode("ascii"),
+            f"{path} must match bwrap exactly (64 lowercase hex bytes, got {len(checksum)} bytes)")
+    return {"bwrap": binary, "bwrap.sha256": checksum}
+
+
 def payload(target, directory):
     system, binaries = TARGETS[target]
-    executables = [*binaries, "bwrap"] if system == "linux" else binaries
-    files = {name: (directory / name).read_bytes() for name in executables}
+    files = {name: (directory / name).read_bytes() for name in binaries}
     for name, data in files.items():
         verify_architecture(target, name, data)
     if system == "linux":
-        files["bwrap.sha256"] = (directory / "bwrap.sha256").read_bytes().strip()
-        require(digest(files["bwrap"]).encode() == files["bwrap.sha256"], "Bubblewrap digest")
+        files.update(bubblewrap_payload(directory))
+        verify_architecture(target, "bwrap", files["bwrap"])
     return files
 
 
@@ -114,7 +122,7 @@ def stage(target, bundle, release, commit, *, restore_resources=True):
         assets = bubblewrap_assets(target)
         (assets / "bwrap").write_bytes(files["bwrap"])
         (assets / "bwrap").chmod(0o755)
-        (assets / "bwrap.sha256").write_bytes(files["bwrap.sha256"] + b"\n")
+        (assets / "bwrap.sha256").write_bytes(files["bwrap.sha256"])
     dest = ROOT / "crates" / ("cageforge-" + system) / "native-assets" / target
     dest.mkdir(parents=True, exist_ok=True)
     for name in [*binaries, "manifest.json"]:

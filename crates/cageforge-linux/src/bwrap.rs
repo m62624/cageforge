@@ -135,7 +135,7 @@ pub(crate) fn materialize_bundled_resource() -> Result<tempfile::TempDir, LinuxB
             source,
         }
     })?;
-    fs::write(resource.path().join("bwrap.sha256"), format!("{digest}\n")).map_err(|source| {
+    fs::write(resource.path().join("bwrap.sha256"), digest).map_err(|source| {
         LinuxBackendError::BundledBubblewrapMaterialization {
             operation: "writing the embedded executable digest",
             source,

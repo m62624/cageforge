@@ -61,7 +61,7 @@ fn main() {
         }
     };
     let digest_path = output.with_file_name("bwrap.sha256");
-    if let Err(error) = std::fs::write(&digest_path, format!("{digest}\n")) {
+    if let Err(error) = std::fs::write(&digest_path, digest) {
         eprintln!("failed to write {}: {error}", digest_path.display());
         std::process::exit(1);
     }

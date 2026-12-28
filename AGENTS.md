@@ -112,6 +112,10 @@
   indexes with the tools in `ci/README.md`.
 - Keep specifications in dependency order. Update references when a file or heading
   changes. Keep temporary evidence in the change review.
+- Keep each Cageforge `bwrap.sha256` file exactly 64 lowercase ASCII hex bytes.
+  Never trim it or append a line ending. Use `ci/dist/stage_binding.py` in CI and
+  release builds. Test the helper archive, JAR and wheel against the same bytes.
+  Run `python3 ci/dist/test-binding-resources.py` before pushing changes to packaging.
 - Use conventional commits. Leave workspace release versions, dependency pins for
   workspace crates and matching lock entries to release CI. Only the authorized
   `pin/vX.Y.Z` workflow prepares a release. Never publish or create release tags to

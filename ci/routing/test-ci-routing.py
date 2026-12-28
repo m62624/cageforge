@@ -78,6 +78,9 @@ def main():
         check_route(repo, [*instructions, "ci/bindings/binding-process-fixture.rs"], FULL)
         check_route(repo, [RELEASE_NOTES, ".github/workflows/labeler.yml"],
                     {"release_metadata_changed"})
+        for name, binding in (("jvm", "java_binding"), ("python", "python_binding")):
+            check_route(repo, [f".github/workflows/{name}-release.yml"],
+                        {"common_components", binding, "release_metadata_changed"})
         check_route(repo, [CLI + "README.md"], {"cli_only", "windows_sandbox", "cli_build"},
                     labels="sandbox-windows")
         for backend in ("linux", "macos", "windows"):

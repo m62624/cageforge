@@ -30,7 +30,7 @@ use cageforge_bwrap::{bundled_bubblewrap, bundled_bubblewrap_sha256};
 fn main() {
     let data = bundled_bubblewrap();
     println!("{} bytes", data.len());
-    println!("SHA-256 {}", bundled_bubblewrap_sha256().trim());
+    println!("SHA-256 {}", bundled_bubblewrap_sha256());
 }
 ```
 

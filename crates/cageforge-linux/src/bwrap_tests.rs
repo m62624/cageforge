@@ -243,7 +243,7 @@ fn bundled_bubblewrap_requires_a_matching_digest_manifest() {
     fs::write(&binary, b"trusted fixture").expect("write fixture");
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("set executable mode");
     let digest = super::sha256_file(&binary).expect("hash fixture");
-    fs::write(temporary.path().join("bwrap.sha256"), format!("{digest}\n"))
+    fs::write(temporary.path().join("bwrap.sha256"), digest.as_bytes())
         .expect("write digest manifest");
 
     verify_bundled_digest(&binary).expect("matching digest should pass");
@@ -277,6 +277,10 @@ fn bundled_feature_materializes_a_private_verified_resource() {
     assert!(binary.is_file());
     verify_bundled_digest(&binary).expect("verify materialized Bubblewrap");
     assert_eq!(
+        fs::read(resource.path().join("bwrap.sha256")).expect("read materialized digest"),
+        cageforge_bwrap::bundled_bubblewrap_sha256().as_bytes()
+    );
+    assert_eq!(
         fs::metadata(resource.path())
             .expect("resource metadata")
             .permissions()
@@ -293,7 +297,7 @@ fn pinned_bubblewrap_keeps_the_validated_file_after_path_replacement() {
     fs::write(&binary, b"trusted fixture").expect("write fixture");
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("set executable mode");
     let digest = super::sha256_file(&binary).expect("hash fixture");
-    fs::write(temporary.path().join("bwrap.sha256"), format!("{digest}\n"))
+    fs::write(temporary.path().join("bwrap.sha256"), digest.as_bytes())
         .expect("write digest manifest");
 
     let selected_file = File::open(&binary).expect("open selected executable");
@@ -320,7 +324,7 @@ fn pinned_bubblewrap_keeps_an_immutable_snapshot_after_in_place_mutation() {
     fs::write(&binary, b"trusted fixture").expect("write fixture");
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("set executable mode");
     let digest = super::sha256_file(&binary).expect("hash fixture");
-    fs::write(temporary.path().join("bwrap.sha256"), format!("{digest}\n"))
+    fs::write(temporary.path().join("bwrap.sha256"), digest.as_bytes())
         .expect("write digest manifest");
 
     let selected_file = File::open(&binary).expect("open selected executable");
@@ -346,7 +350,7 @@ fn pinned_bubblewrap_snapshot_uses_a_read_only_launch_descriptor() {
     fs::write(&binary, b"trusted fixture").expect("write fixture");
     fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("set executable mode");
     let digest = super::sha256_file(&binary).expect("hash fixture");
-    fs::write(temporary.path().join("bwrap.sha256"), format!("{digest}\n"))
+    fs::write(temporary.path().join("bwrap.sha256"), digest.as_bytes())
         .expect("write digest manifest");
 
     let selected_file = File::open(&binary).expect("open selected executable");

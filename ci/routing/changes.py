@@ -125,6 +125,8 @@ def pull_request(paths):
             plan.metadata = True
             plan.reasons.add("Release notes or label rules")
             continue
+        if path in (".github/workflows/jvm-release.yml", ".github/workflows/python-release.yml"):
+            plan.metadata = True
         if path in PROJECT_NOTES:
             plan.reasons.add("Project documentation")
             continue

@@ -52,7 +52,11 @@ selects one release-generated executable using `cfg(target_arch)`:
 - `x86_64` uses `assets/linux-x86_64/bwrap`;
 - `aarch64` uses `assets/linux-aarch64/bwrap`.
 
-Each asset has a sibling `bwrap.sha256` manifest. The assets are produced by
+Each asset has a sibling `bwrap.sha256` manifest. It contains exactly 64
+lowercase ASCII hex bytes with no spaces or line ending. The helper archive,
+JAR and Python wheels must preserve these bytes.
+
+The assets are produced by
 the source-builder mode on matching native Linux runners, checked for the
 expected ELF architecture and digest, and included in the published package.
 The Linux backend enables this mode through its single public

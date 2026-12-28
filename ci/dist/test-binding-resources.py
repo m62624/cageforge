@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check the wheel layout for both CPython ABIs without a native build."""
+"""Check JVM and Python package resources without a native build."""
+import hashlib
+import json
 from pathlib import Path
 from runpy import run_path
 from tempfile import TemporaryDirectory
@@ -8,7 +10,9 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import native
-from targets import PYTHON_VERSIONS, TARGETS, python_build_versions, resource_name
+import stage_binding
+from targets import (ARCHES, JVM_LIBRARIES, PYTHON_VERSIONS, TARGETS, archive_name,
+                     python_build_versions, resource_name)
 
 audit = run_path(str(Path(__file__).with_name("check-binding-resources.py")))
 regular = "cp" + PYTHON_VERSIONS["abi3"].replace(".", "") + "-abi3"
@@ -16,10 +20,78 @@ free_abi = PYTHON_VERSIONS["free_threaded"].replace(".", "")
 free = f"cp{free_abi[:-1]}-cp{free_abi}"
 
 
-def write_wheel(path, files):
+def write_package(path, files):
     with ZipFile(path, "w") as archive:
         for name, data in files.items():
             archive.writestr(name, data)
+
+
+class BubblewrapResources(unittest.TestCase):
+    def test_helper_archive_and_bindings_preserve_the_exact_digest(self):
+        for arch in ARCHES:
+            target = f"{arch}-unknown-linux-gnu"
+            source = native.bubblewrap_assets(target)
+            with self.subTest(target=target), TemporaryDirectory() as folder:
+                root = Path(folder)
+                with patch.object(native, "ROOT", root), patch.object(stage_binding, "ROOT", root):
+                    self.check_target(root, target, source)
+
+    def check_target(self, root, target, source):
+        helpers = root / "helpers"
+        helpers.mkdir()
+        binary = (source / "bwrap").read_bytes()
+        expected = hashlib.sha256(binary).hexdigest().encode("ascii")
+        self.assertEqual((source / "bwrap.sha256").read_bytes(), expected)
+        # Only the ELF header is inspected for the fixture helper and JNI library.
+        (helpers / "cageforge-linux-helper").write_bytes(binary[:20] + b"helper")
+        (helpers / "bwrap").write_bytes(binary)
+        checksum = helpers / "bwrap.sha256"
+        checksum.write_bytes(expected)
+        files = native.payload(target, helpers)
+        archive = helpers / archive_name(target)
+        native.write_archive(archive, files)
+        pins = native.manifest(target, "1.0", files, archive)
+        (helpers / "manifest.json").write_text(json.dumps(pins))
+        (helpers / "commit").write_text("test")
+        assets = native.bubblewrap_assets(target)
+        assets.mkdir(parents=True)
+        native.stage(target, helpers, "1.0", "test")
+        self.assertEqual((assets / checksum.name).read_bytes(), expected)
+
+        build = root / "target" / target / "release"
+        build.mkdir(parents=True)
+        (build / JVM_LIBRARIES["linux"]).write_bytes(binary[:20] + b"jni")
+        licenses = root / "crates/cageforge-bwrap/licenses"
+        licenses.mkdir()
+        (licenses / "bubblewrap-COPYING").touch()
+        bindings = root / "crates/bindings"
+        stage_binding.package(target, "python", helpers, build)
+        wheel_dir = bindings / "cageforge-python/python/cageforge/native" / resource_name(target)
+        self.assertEqual((wheel_dir / checksum.name).read_bytes(), expected)
+        stage_binding.package(target, "java", helpers, build)
+        jar_dir = bindings / "cageforge-java/jvm/build/native"
+        members = {p.relative_to(jar_dir).as_posix(): p.read_bytes()
+                   for p in jar_dir.rglob("*") if p.is_file()}
+        entry = f"META-INF/native/{resource_name(target)}/{checksum.name}"
+        self.assertEqual(members[entry], expected)
+        jar = root / "test.jar"
+        write_package(jar, members)
+        audit["check"](jar, helpers, target)
+
+        for bad in (expected[:-1], expected + b"\n", expected + b"\r\n",
+                    expected + b" ", b"\xef\xbb\xbf" + expected, b"0" * 64):
+            with self.subTest(bad=bad):
+                checksum.write_bytes(bad)
+                with self.assertRaisesRegex(SystemExit, "bwrap.sha256"):
+                    native.payload(target, helpers)
+                checksum.write_bytes(expected)
+                (assets / checksum.name).write_bytes(bad)
+                for language in ("python", "java"):
+                    with self.assertRaisesRegex(SystemExit, "bwrap.sha256"):
+                        stage_binding.package(target, language, helpers, build)
+                write_package(jar, members | {entry: bad})
+                with self.assertRaisesRegex(SystemExit, "changed .*bwrap.sha256"):
+                    audit["check"](jar, helpers, target)
 
 
 class WheelLayout(unittest.TestCase):
@@ -80,17 +152,17 @@ class WheelLayout(unittest.TestCase):
                 for tags, suffix in ((regular, "pyd"), (free, f"cp{free_abi}-{platform}.pyd")):
                     wheel = root / f"cageforge-1.0-{tags}-{platform}.whl"
                     contents = files | sources | {f"cageforge/_cageforge.{suffix}": header}
-                    write_wheel(wheel, contents)
+                    write_package(wheel, contents)
                     audit["check"](wheel, root, target)
                     with patch.object(native, "ROOT", root):
                         with self.assertRaisesRegex(SystemExit, "missing checkout source"):
                             audit["check"](wheel, root, target)
                     for name, data in sources.items():
                         with self.subTest(wheel=wheel.name, member=name):
-                            write_wheel(wheel, {k: v for k, v in contents.items() if k != name})
+                            write_package(wheel, {k: v for k, v in contents.items() if k != name})
                             with self.assertRaisesRegex(SystemExit, "missing wheel members"):
                                 audit["check"](wheel, root, target)
-                            write_wheel(wheel, contents | {name: data + b"# stale\r\n"})
+                            write_package(wheel, contents | {name: data + b"# stale\r\n"})
                             with self.assertRaisesRegex(SystemExit, "changed " + name):
                                 audit["check"](wheel, root, target)
 

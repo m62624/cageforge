@@ -86,7 +86,7 @@ jobs:
           output_dir="$RUNNER_TEMP/bwrap-check"
           mkdir -p "$output_dir"
           cargo run --locked --release -p cageforge-bwrap -- --output "$output_dir/bwrap"
-          (cd "$output_dir" && echo "$(cat bwrap.sha256)  bwrap" | sha256sum -c -)
+          (cd "$output_dir" && printf '%s' "$(sha256sum bwrap | cut -d ' ' -f1)" | cmp - bwrap.sha256)
       - name: Verify the staged Bubblewrap resource
         if: startsWith(matrix.resource, 'linux-')
         run: |
@@ -96,9 +96,7 @@ jobs:
           resource="crates/cageforge-bwrap/assets/linux-$arch/bwrap"
           test -x "$resource"
           readelf -h "$resource" | grep -F "${{ matrix.expected_machine }}"
-          expected=$(tr -d '[:space:]' < "$resource.sha256")
-          actual=$(sha256sum "$resource" | awk '{print $1}')
-          test "$actual" = "$expected"
+          printf '%s' "$(sha256sum "$resource" | cut -d ' ' -f1)" | cmp - "$resource.sha256"
       - uses: actions/download-artifact@v8
         with:
           name: helpers-${{ matrix.target }}
