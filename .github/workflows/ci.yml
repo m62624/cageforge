@@ -23,7 +23,18 @@ on:
         type: choice
         options: [none, linux, macos, windows, all]
   workflow_call:
+    outputs:
+      plan:
+        description: Distribution plan for the verified candidate
+        value: ${{ jobs.cli-packages.outputs.plan }}
+      tested_sha:
+        description: Revision accepted by both checks in CI passed
+        value: ${{ jobs.ci-pass.outputs.tested_sha }}
     inputs:
+      release_tag:
+        description: Planned tag for the versioned release candidate
+        type: string
+        default: ''
       ref:
         description: Ref to check for release validation
         required: false
@@ -60,6 +71,7 @@ jobs:
       java_matrix: ${{ steps.classify.outputs.java_matrix }}
       python_version: ${{ steps.classify.outputs.python_version }}
       python_matrix: ${{ steps.classify.outputs.python_matrix }}
+      cli_hosted_matrix: ${{ steps.classify.outputs.cli_hosted_matrix }}
       cli_matrix: ${{ steps.classify.outputs.cli_matrix }}
       build_catalog: ${{ steps.artifacts.outputs.catalog }}
       cli_only: ${{ steps.classify.outputs.cli_only }}
@@ -95,6 +107,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           MANUAL_SCOPE: ${{ inputs.scope }}
           MANUAL_SANDBOX: ${{ inputs.sandbox }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           FORCE_FULL: ${{ inputs.full || false }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name || fromJSON('[]')) }}
         run: python3 ci/routing/changes.py
@@ -143,11 +156,12 @@ jobs:
           "$RUNNER_TEMP/release-metadata/bin/pip" -q install PyYAML==6.0.3
           "$RUNNER_TEMP/release-metadata/bin/python" ci/release/check-release-metadata.py
           "$RUNNER_TEMP/release-metadata/bin/python" ci/release/test-release-sync.py
+          "$RUNNER_TEMP/release-metadata/bin/python" ci/routing/test-warm-cache.py
 
   cli-linux:
     name: CLI (Linux)
     needs: changes
-    if: needs.changes.outputs.cli_only == 'true'
+    if: contains(fromJSON(needs.changes.outputs.required), 'cli-linux')
     uses: m62624/cageforge/.github/workflows/native-linux-vm.yml@main
     with:
       cli_only: true
@@ -157,18 +171,28 @@ jobs:
   cli-hosted:
     name: CLI (${{ matrix.runner }})
     needs: changes
-    if: needs.changes.outputs.cli_only == 'true'
+    if: contains(fromJSON(needs.changes.outputs.required), 'cli-hosted')
     strategy:
       fail-fast: false
-      matrix:
-        runner: [macos-latest, windows-2025]
+      matrix: ${{ fromJSON(needs.changes.outputs.cli_hosted_matrix) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - &windows-test-profile
+        name: Keep Windows test builds small
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"
+          echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
+      - &read-host-tests
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: common-components
+          save-if: 'false'
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ needs.changes.outputs.python_version }}
@@ -203,6 +227,11 @@ jobs:
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          # PR merge refs and release pins can read main. Their own caches
+          # cannot warm the next release. A manual full run on main can.
+          shared-key: workspace-tools
+          save-if: &save-on-main ${{ github.ref == 'refs/heads/main' && !inputs.ref }}
       - name: Check the compiled public API and runtime inventory
         run: |
           rustup toolchain install nightly-2026-11-29 --profile minimal \
@@ -257,12 +286,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - name: Keep Windows test builds small
-        if: runner.os == 'Windows'
-        run: |
-          echo "CARGO_PROFILE_DEV_DEBUG=0" >> "$GITHUB_ENV"
-          echo "CARGO_PROFILE_TEST_DEBUG=0" >> "$GITHUB_ENV"
+      - *windows-test-profile
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: common-components
+          save-if: *save-on-main
       - name: Install Bubblewrap package verification dependencies
         if: matrix.target == 'Linux'
         run: |
@@ -316,14 +344,14 @@ jobs:
           cargo test -p cageforge-network-proxy --all-features --all-targets
           cargo test -p cageforge-cli --no-default-features --lib --test cli
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
-      - name: Share tested helpers with binding checks
+      - name: Share tested helpers with binding and CLI checks
         if: matrix.share
         uses: actions/upload-artifact@v7
         with:
           name: ci-helpers-${{ matrix.target }}
           path: target/native-helpers/
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
       - name: Upload API evidence
         if: matrix.target == 'Linux'
         uses: actions/upload-artifact@v7
@@ -340,7 +368,7 @@ jobs:
     # selected Rust component or native backend is still being validated.
     # Narrow plans skip unselected jobs. A job that never gets a runner can
     # report abandoned on the first attempt and cancelled on a rerun.
-    needs: &binding-needs
+    needs: &native-checks
       [changes, workspace, cli-linux, cli-hosted, common-components,
        native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace,
        native-macos, native-windows, windows-psec-setup, windows-psec-backend, windows-psec-integration,
@@ -376,6 +404,10 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          # JNI builds host release dependencies without Python ABI state.
+          shared-key: host-bindings-${{ matrix.runner }}
+          save-if: *save-on-main
       - name: Install Linux Bubblewrap verification dependencies
         if: matrix.target == 'Linux'
         run: |
@@ -491,7 +523,7 @@ jobs:
 
   python-binding:
     name: "Cageforge Python binding (${{ matrix.target }}, ${{ matrix.python }})"
-    needs: *binding-needs
+    needs: *native-checks
     if: >-
       ${{ !cancelled() && needs.changes.outputs.python_binding == 'true' &&
           (needs.changes.outputs.windows_sandbox == 'false' ||
@@ -525,7 +557,8 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          key: python-${{ matrix.python }}
+          shared-key: host-bindings-${{ matrix.runner }}
+          save-if: 'false'
       - name: Install Linux Bubblewrap verification dependencies
         if: matrix.target == 'Linux'
         run: |
@@ -779,11 +812,8 @@ jobs:
 
   cli-build:
     name: "Cageforge CLI cross-build (${{ matrix.target }})"
-    needs: &cli-needs
-      [changes, workspace, cli-linux, cli-hosted, common-components,
-       native-linux, native-linux-offline-unix, native-linux-arm64, linux-bwrap-resources, linux-arm64-trace,
-       native-macos, native-windows, windows-psec-setup, windows-psec-backend, windows-psec-integration,
-       coverage-portable, java-binding, java-linux-qemu, python-binding, python-linux-qemu]
+    # These builds consume the native checks, independently of the binding tests.
+    needs: *native-checks
     if: >-
       ${{ !cancelled() && needs.changes.outputs.cli_build == 'true' &&
           (needs.changes.outputs.windows_sandbox == 'false' ||
@@ -816,10 +846,34 @@ jobs:
           mkdir -p "$RUNNER_TEMP/zig"
           tar -xf "$archive" --strip-components=1 -C "$RUNNER_TEMP/zig"
           echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+        env:
+          ZIG_DIGEST: ${{ matrix.zig && fromJSON(needs.changes.outputs.build_catalog).zig_x86_64_linux.sha256 || '' }}
+        with:
+          # rust-cache keys the host. Cross compilation also needs the target.
+          shared-key: release-${{ matrix.runner }}-${{ matrix.target }}
+          env-vars: ZIG_DIGEST
+          cache-bin: ${{ matrix.zig }}
+          save-if: *save-on-main
       - name: Install cargo-zigbuild for ARM64 Linux cross-build
         if: matrix.zig
         run: cargo install cargo-zigbuild --locked
-      - uses: Swatinem/rust-cache@v2
+      - name: Download the tested helpers for a matching CLI host
+        if: matrix.helper_host != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ci-helpers-${{ matrix.helper_host }}
+          path: target/native-helpers
+      - name: Verify and stage the tested CLI helpers
+        if: matrix.helper_host != ''
+        run: |
+          python3 ci/dist/prepare-native-helpers.py --target "${{ matrix.target }}" \
+            --stage "target/native-helpers/helpers-${{ matrix.target }}"
+      - name: Build helpers for the other CLI targets
+        if: matrix.helper_host == ''
+        run: |
+          python3 ci/dist/prepare-native-helpers.py --target "${{ matrix.target }}" \
+            --builder "${{ matrix.zig && 'zigbuild' || 'build' }}"
       - name: Build CLI for the selected target
         run: |
           set -euo pipefail
@@ -827,15 +881,16 @@ jobs:
           if [[ "${{ matrix.zig }}" == true ]]; then
             build=(cargo zigbuild --locked --release -p cageforge-cli --target "${{ matrix.target }}" --no-default-features --features "${{ matrix.feature }}")
           fi
-          python3 ci/dist/prepare-native-helpers.py --target "${{ matrix.target }}" \
-            --builder "${{ matrix.zig && 'zigbuild' || 'build' }}"
           "${build[@]}"
 
   cli-packages:
     name: CLI packages
-    needs: *cli-needs
+    needs: *native-checks
     if: >-
-      ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.cli_packages == 'true' &&
+      ${{ !cancelled() && needs.changes.outputs.cli_packages == 'true' &&
+          (github.event_name == 'pull_request' ||
+           (inputs.full && inputs.ref != '' && inputs.release_tag != '' &&
+            github.ref == format('refs/tags/pin/{0}', inputs.release_tag))) &&
           (needs.changes.outputs.windows_sandbox == 'false' ||
            (needs.native-windows.result == 'success' && needs.windows-psec-setup.result == 'success' &&
             needs.windows-psec-backend.result == 'success' && needs.windows-psec-integration.result == 'success')) &&
@@ -843,6 +898,9 @@ jobs:
           !contains(needs.*.result, 'cancelled') &&
           !contains(needs.*.result, 'abandoned') }}
     uses: ./.github/workflows/cli-packages.yml
+    with:
+      ref: ${{ inputs.ref || github.sha }}
+      tag: ${{ inputs.release_tag || '' }}
 
   native-linux:
     name: Linux sandbox (QEMU/KVM)
@@ -880,6 +938,8 @@ jobs:
         with:
           targets: aarch64-unknown-linux-gnu
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: *save-on-main
       - name: Cross-check Linux ARM64 backend surfaces
         run: |
           set -euo pipefail
@@ -934,6 +994,8 @@ jobs:
               'crates/cageforge-bwrap/vendor/bubblewrap/**'
             ) }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: *save-on-main
       - name: Install native Bubblewrap build dependencies
         if: steps.bwrap-cache.outputs.cache-hit != 'true'
         run: |
@@ -1011,6 +1073,12 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # This is the native Linux ARM64 release helper build. The CLI
+          # cross check builds for this target with Zig on an x64 runner.
+          shared-key: release-ubuntu-24.04-arm-aarch64-unknown-linux-gnu
+          cache-bin: 'false'
+          save-if: *save-on-main
       - uses: actions/download-artifact@v8
         with:
           name: trace-guest-bwrap-arm64
@@ -1044,7 +1112,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@v2
+      - *read-host-tests
       - name: Probe macOS lifecycle ownership prerequisites
         timeout-minutes: 2
         shell: bash
@@ -1203,12 +1271,17 @@ jobs:
           # Leave space for Windows to load the test accounts' profiles.
           "CARGO_HOME=$(Join-Path $env:RUNNER_TEMP 'cargo-home')" >> $env:GITHUB_ENV
       # Keep static release dependencies separate from the smaller test jobs.
-      # The two smaller jobs share one cache. Only the bundled job writes it.
+      # The bundled job writes the small cache. Windows 11 setup writes
+      # the full cache for all three PSEC jobs without any PyO3 state.
       - &windows-cache
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ env.FEATURE_MODE == 'all-features' && 'full' || 'backend' }}
-          save-if: ${{ env.FEATURE_MODE != 'no-default-features' }}
+          shared-key: windows-${{ env.WINDOWS_SUITE }}-${{ env.FEATURE_MODE == 'all-features' && 'full' || 'backend' }}
+          save-if: >-
+            ${{ github.ref == 'refs/heads/main' && !inputs.ref &&
+                (env.FEATURE_MODE == 'bundled-helpers' ||
+                 (env.FEATURE_MODE == 'all-features' &&
+                  (env.WINDOWS_SUITE == 'server' || github.job == 'windows-psec-setup'))) }}
       - &windows-helpers
         name: Prepare Windows helpers
         if: env.FEATURE_MODE == 'all-features'
@@ -1497,6 +1570,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: *save-on-main
       # Pin the installer action so the coverage toolchain remains reproducible
       # and does not turn a routine CI run into a cargo install build.
       - uses: taiki-e/install-action@v2.90.11
@@ -1542,6 +1617,8 @@ jobs:
 
   ci-pass:
     name: CI passed
+    outputs:
+      tested_sha: ${{ steps.evidence.outputs.tested_sha }}
     if: ${{ always() }}
     needs:
       [changes, workspace, cli-linux, cli-hosted, common-components,
@@ -1559,6 +1636,7 @@ jobs:
       # the merge ref and the source branch have been deleted.
       - name: Verify selected jobs (${{ github.event.pull_request.number || 0 }}@${{ github.sha }})
         env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
           REQUIRED: ${{ needs.changes.outputs.required }}
           NEEDS: ${{ toJSON(needs) }}
         run: python3 ci/routing/gate.py
@@ -1587,8 +1665,11 @@ jobs:
           pattern: api-evidence-*
           path: ${{ runner.temp }}/api-evidence
       - name: Verify API evidence
+        id: evidence
         env:
           SELECTION: ${{ toJSON(needs.changes.outputs) }}
           LINUX_HEAD: ${{ github.event.pull_request.head.sha || '' }}
           LINUX_REPORT: ${{ needs.native-linux.outputs.evidence }}
-        run: python3 ci/api/verify.py "$RUNNER_TEMP/api-evidence"
+        run: |
+          python3 ci/api/verify.py "$RUNNER_TEMP/api-evidence"
+          echo "tested_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"

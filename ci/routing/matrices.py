@@ -26,6 +26,12 @@ def hosts(systems, consumers):
             for key, (name, runner) in HOSTS.items() if key in systems]
 
 
+def cli_hosts(systems):
+    # Linux always uses the separate trusted VM workflow.
+    return [{"runner": runner} for key, (_, runner) in HOSTS.items()
+            if key in systems and key != "linux"]
+
+
 def bindings(systems):
     return [{"target": name, "runner": runner, "backend": BINDING_MACHINES[runner][1],
              "feature_args": "--features linux-bundled-bubblewrap" if key == "linux" else ""}
@@ -37,15 +43,19 @@ def python_bindings(systems):
             for host in bindings(systems) for variant, version in PYTHON_VERSIONS.items()]
 
 
-def builds(systems):
+def builds(systems, common_hosts):
+    shared = {(host["runner"], host["target"]) for host in common_hosts if host["share"]}
     rows = []
     for target, (system, _) in TARGETS.items():
         if system not in systems:
             continue
-        runner = HOSTS[system][1]
+        name, runner = HOSTS[system]
         if system == "macos":
             runner = "macos-26-intel" if target.startswith("x86_64-") else "macos-26"
+        # Cross builds need their own helper even on the same runner.
+        reuse = (runner, name) in shared and BINDING_MACHINES[runner][0] == target
         rows.append(dict(target=target, runner=runner,
+                         helper_host=name if reuse else "",
                          feature="linux-bundled-bubblewrap" if system == "linux" else "config",
                          zig=system == "linux" and target.startswith("aarch64-")))
     return rows

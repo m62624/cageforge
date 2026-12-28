@@ -17,6 +17,7 @@ SHARED = {"cageforge", "cageforge-config", "cageforge-backend-api", "cageforge-c
           "cageforge-network-proxy", "cageforge-path", "cageforge-policy", "cageforge-policy-compose",
           "cageforge-permissions"}
 CATALOG = "ci/artifacts.toml"
+CLI_MANIFEST = "crates/cageforge-cli/Cargo.toml"
 # Published API examples live in the guides, crate READMEs, rustdoc and
 # configuration files. Classify the whole document, including deleted blocks.
 GUIDES = {"README.md", "INSTALL.md", "ci/README.md"}
@@ -25,10 +26,24 @@ PROJECT_NOTES = {
     "specs/0002-source-provenance-and-file-headers.md",
     "specs/0004-upstream-review-tool.md",
 }
+# Exact paths only. Shared contracts and new checks retain the full matrix.
+PLATFORM_INPUTS = {
+    "specs/0014-linux-backend-implementation.md": "linux",
+    "specs/0015-bundled-bubblewrap.md": "linux",
+    "specs/0016-windows-backend-implementation.md": "windows",
+    "specs/0017-macos-backend-implementation.md": "macos",
+    "specs/0024-macos-executable-runtime-roots.md": "macos",
+    "ci/cli/windows-file-audit-fixture.ps1": "windows",
+    "ci/cli/windows-setup.py": "windows",
+    "ci/native/macos-denial-probe.py": "macos",
+    "ci/native/macos-lifecycle-probe.rs": "macos",
+    "ci/native/test-windows-backend.ps1": "windows",
+    "ci/vm/run-arm64-trace-vm.sh": "linux",
+}
 PACKAGING = (
     ".github/workflows/bin-release.yml", ".github/workflows/cli-packages.yml",
     "ci/dist/*", "crates/cageforge-backend-api/src/helpers*", "crates/cageforge-*/src/helpers.rs",
-    "crates/cageforge-*/build.rs", "crates/cageforge-cli/Cargo.toml", "crates/cageforge-cli/wix/*",
+    "crates/cageforge-*/build.rs", CLI_MANIFEST, "crates/cageforge-cli/wix/*",
     "dist-workspace.toml", "Cargo.toml", "crates/cageforge-bwrap/assets/*",
     "crates/cageforge-*/src/bin/cageforge-*.rs", "crates/cageforge-*/Cargo.toml",
     ".github/workflows/release.yml", "ci/release/check-release-*",
@@ -62,8 +77,14 @@ class Plan:
         required = {"changes"}
         if self.common:
             required.update(("workspace", "common-components"))
-        if self.cli_only:
-            required.update(("cli-linux", "cli-hosted"))
+        # The full native and common suites together cover the CLI. A label
+        # can request a native suite alone, which still needs the CLI checks.
+        compact = ALL - (self.native & self.common) if self.cli_only else set()
+        hosted = matrices.cli_hosts(compact)
+        if "linux" in compact:
+            required.add("cli-linux")
+        if hosted:
+            required.add("cli-hosted")
         if self.cli:
             required.add("cli-build")
         if self.packages:
@@ -80,6 +101,7 @@ class Plan:
                 required.add(name + "-binding")
             if "linux" in systems:
                 required.add(name + "-linux-qemu")
+        common_hosts = matrices.hosts(self.common, self.java | self.python)
         outputs = {
             "mode": self.mode, "required": sorted(required),
             "common_components": bool(self.common), "cli_only": self.cli_only,
@@ -87,11 +109,12 @@ class Plan:
             "java_binding": bool(self.java), "python_binding": bool(self.python),
             "artifact_catalog_changed": self.catalog, "release_metadata_changed": self.metadata,
             **{system + "_sandbox": system in self.native for system in ALL},
-            "common_matrix": {"include": matrices.hosts(self.common, self.java | self.python)},
+            "common_matrix": {"include": common_hosts},
             "java_matrix": {"include": matrices.bindings(self.java)},
             "python_version": matrices.CI_PYTHON_VERSION,
             "python_matrix": {"include": matrices.python_bindings(self.python)},
-            "cli_matrix": {"include": matrices.builds(self.cli)},
+            "cli_matrix": {"include": matrices.builds(self.cli, common_hosts)},
+            "cli_hosted_matrix": {"include": hosted},
         }
         # A missing host can disappear from the jobs API without changing its
         # matrix job's aggregate result or the common helper selection.
@@ -130,24 +153,23 @@ def pull_request(paths):
         if path in PROJECT_NOTES:
             plan.reasons.add("Project documentation")
             continue
-        if path in GUIDES or path.startswith(("specs/", "ci/api/", "ci/bindings/")):
-            other = True
-            plan.full("shared", "API contracts, examples or cross-language checks")
-            continue
         if path.startswith("crates/cageforge-cli/"):
             cli = True
             plan.reasons.add("CLI")
-            if path == "crates/cageforge-cli/Cargo.toml":
+            if path == CLI_MANIFEST:
                 plan.cli.update(ALL)
             continue
         other = True
         root, _, rest = path.partition("/")
         package, _, file = rest.partition("/") if root == "crates" else ("", "", "")
-        if package in NATIVE:
-            plan.native.add(NATIVE[package])
-            plan.java.add(NATIVE[package])
-            plan.python.add(NATIVE[package])
-            plan.reasons.add(package)
+        system = NATIVE.get(package) or PLATFORM_INPUTS.get(path)
+        if system:
+            plan.native.add(system)
+            plan.java.add(system)
+            plan.python.add(system)
+            plan.reasons.add(package or path)
+        elif path in GUIDES or path.startswith(("specs/", "ci/api/", "ci/bindings/")):
+            plan.full("shared", "API contracts, examples or cross-language checks")
         elif package in SHARED and file == "README.md":
             plan.full("shared", "Shared Rust examples and doctests")
         elif path.startswith("crates/bindings/cageforge-java/") or path == ".github/workflows/jvm-release.yml":
@@ -169,12 +191,13 @@ def pull_request(paths):
                       else "Unclassified input")
             if path == ".github/workflows/release.yml":
                 plan.metadata = True
-    if cli and other:
+    if other and CLI_MANIFEST in paths:
         plan.native.update(ALL)
-        plan.reasons.add("CLI mixed with implementation changes")
-    elif cli:
+        plan.reasons.add("CLI manifest mixed with implementation changes")
+    elif cli and plan.native != ALL:
         plan.cli_only = True
-        plan.mode = "cli-only"
+        if not other:
+            plan.mode = "cli-only"
     if not paths:
         plan.full("shared", "Empty comparison")
     plan.common.update(plan.native)
@@ -206,8 +229,11 @@ def select(env):
     if manual != "none":
         forced.update(ALL if manual == "all" else {manual})
     plan = Plan()
+    if env.get("RELEASE_TAG") and env.get("FORCE_FULL") != "true":
+        raise ValueError("Tagged package builds require full CI")
     if env.get("FORCE_FULL") == "true" or scope == "full":
         plan.full("full", "Release or explicit full validation")
+        plan.packages = bool(env.get("RELEASE_TAG"))
         return plan
     if event == "workflow_dispatch":
         plan.common.update(ALL)
@@ -232,7 +258,7 @@ def select(env):
                 and reuse.lookup(reuse.published_version, base, head, env.get("GITHUB_SHA", ""), branch)):
             return Plan(mode="release-sync", reasons={"Published release already passed full CI"})
         if main:
-            if paths and not forced and all(map(instructions, paths)):
+            if paths and not forced and all(instructions(p) or p in PROJECT_NOTES for p in paths):
                 return pull_request(paths)
             if paths == {CATALOG}:
                 return Plan(mode="artifact-catalog", catalog=True, reasons={"Validate artifact catalog"})
@@ -274,6 +300,11 @@ def main():
                 names = [f"{row['target']} {row['python']}" if 'python' in row else row['target']
                          for row in rows]
                 print(f"| {key} | {', '.join(names) or '—'} |", file=stream)
+            if plan.cli_only:
+                runners = [row["runner"] for row in outputs["cli_hosted_matrix"]["include"]]
+                if "cli-linux" in outputs["required"]:
+                    runners.append("Linux VM")
+                print(f"| CLI tests | {', '.join(runners) or 'covered by native checks'} |", file=stream)
             print("\nRequired jobs including the classifier and any native checks\n", file=stream)
             print(", ".join(outputs["required"]), file=stream)
 

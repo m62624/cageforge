@@ -32,9 +32,10 @@ def successful_merge_run(repo, pr):
             or run["path"] != ".github/workflows/ci.yml" or run["event"] != "pull_request"
             or run["head_sha"] != head or run["head_branch"] != pr["head"]["ref"]
             or run["status"] != "completed" or run["conclusion"] != "success"
-            or run["run_attempt"] != 1 or not run["updated_at"] or run["updated_at"] > pr["merged_at"]):
+            or run["run_attempt"] < 1 or not run["updated_at"] or run["updated_at"] > pr["merged_at"]):
         return None
-    # Use a single attempt. Reject partial reruns and truncated job lists.
+    # GitHub carries successful rows into a retry. Only accept the complete
+    # final snapshot for this run, with a fresh gate on the same commit.
     report = api(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100")
     jobs = report["jobs"]
     if len(jobs) != report["total_count"] or any(
@@ -46,6 +47,12 @@ def successful_merge_run(repo, pr):
     gate, = (job for job in jobs if job["name"] == "CI passed")
     if gate["conclusion"] != "success":
         return None
+    if run["run_attempt"] > 1:
+        if (not run["run_started_at"] or not gate["started_at"]
+                or gate["started_at"] < run["run_started_at"]
+                or any(job["run_id"] != run["id"] or job["head_sha"] != head
+                       or job["run_attempt"] != run["run_attempt"] for job in jobs)):
+            return None
     # Aggregate green results also occur when a required evidence step is
     # skipped. The gate verifies the selected matrix and its native artifacts.
     evidence, = (s for s in gate["steps"] if s["name"] == "Verify API evidence")
@@ -61,8 +68,8 @@ def successful_merge_run(repo, pr):
 
 
 def verified_pr(base, merged):
-    # A multi-commit push or a different parent is outside the squash path.
-    if git("show", "-s", "--format=%P", merged) != base:
+    parents = git("show", "-s", "--format=%P", merged).split()
+    if len(parents) not in (1, 2) or parents[0] != base:
         return None
     repo = os.environ["GITHUB_REPOSITORY"]
     pr, = api(f"commits/{merged}/pulls")
@@ -72,6 +79,8 @@ def verified_pr(base, merged):
             or pr["head"]["ref"].startswith("rc/v")):
         return None
     head = pr["head"]["sha"]
+    if len(parents) == 2 and parents[1] != head:
+        return None
     evidence = successful_merge_run(repo, pr)
     if not evidence:
         return None

@@ -36,17 +36,71 @@ def check_python_wheels(steps):
     raise ValueError("Verify both Python wheels before uploading them")
 
 
+def check_caches(workflows):
+    for workflow, jobs in workflows.items():
+        for name, job in jobs.items():
+            for step in job.get("steps", []):
+                if not step.get("uses", "").startswith("Swatinem/rust-cache@"):
+                    continue
+                options = step["with"]
+                writer = options["save-if"]
+                if writer != "false":
+                    main = "github.ref == 'refs/heads/main'"
+                    normal = workflow == "ci" and f"{main} && !inputs.ref" in writer
+                    warm = (workflow == "warm-cache" and name == "warm" and step.get("id") == "restore"
+                            and writer == "${{ " + main + " }}")
+                    if not (normal or warm):
+                        raise ValueError(f"Unexpected Rust cache writer: {workflow}/{name}")
+                if name in ("cli-build", "native", "wheel", "build-local-artifacts"):
+                    key = options["shared-key"]
+                    if "matrix.runner" not in key or "target" not in key:
+                        raise ValueError(f"Missing host or target in Rust cache: {workflow}/{name}")
+                if name in WINDOWS_PSEC and ("github.job == 'windows-psec-setup'" not in writer
+                                             or "env.FEATURE_MODE" not in options["shared-key"]):
+                    raise ValueError("Only the PSEC setup job should save the full PSEC cache")
+
+
 def check_packages():
     targets = TARGETS
     workflows = {name: load_yaml(f".github/workflows/{name}.yml")["jobs"] for name in
-                 ("ci", "cli-packages", "bin-release", "release", "jvm-release", "python-release")}
+                 ("ci", "cli-packages", "bin-release", "release", "jvm-release", "python-release", "warm-cache")}
+    check_caches(workflows)
     ci = workflows["ci"]
     check_python_wheels(workflows["python-release"]["wheel"]["steps"])
     builders = workflows["cli-packages"]
-    if (ci["cli-packages"]["uses"] != workflows["bin-release"]["packages"]["uses"]
-            or set(ci["cli-packages"]["needs"]) != set(ci["cli-build"]["needs"])
-            or "cli-packages" not in ci["ci-pass"]["needs"]):
-        raise ValueError("Installer checks must follow the same tests as CLI builds and gate CI")
+    # CLI, bindings and package builds can overlap only after the selected
+    # checks pass. Their results all belong to the same final gate.
+    expected = set(ci) - {"ci-pass", "java-binding", "python-binding", "cli-build", "cli-packages",
+                          "java-linux-qemu", "python-linux-qemu"}
+    for job in ("java-binding", "python-binding", "cli-build", "cli-packages"):
+        if set(ci[job]["needs"]) != expected:
+            raise ValueError(f"{job} must depend directly on the native and common checks")
+    if (ci["cli-packages"]["uses"] != "./.github/workflows/cli-packages.yml"
+            or ci["cli-packages"]["with"]["ref"] != "${{ inputs.ref || github.sha }}"
+            or ci["cli-packages"]["with"]["tag"] != "${{ inputs.release_tag || '' }}"):
+        raise ValueError("Package the same revision as CI")
+    for job in ("jvm", "python"):
+        binding = builders[job]
+        if (binding["needs"] != "build-local-artifacts" or binding["if"] != "inputs.tag != ''"
+                or binding["uses"] != f"./.github/workflows/{job}-release.yml"
+                or binding["with"] != {"ref": "${{ inputs.ref }}"}):
+            raise ValueError(f"{job} must consume the candidate helper bundles")
+        for child in workflows[job + "-release"].values():
+            checkout, = (s for s in child["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+            if checkout["with"]["ref"] != "${{ inputs.ref }}":
+                raise ValueError(f"Wrong revision in {job}")
+    for language in ("java", "python"):
+        if set(ci[language + "-linux-qemu"]["needs"]) != {"changes", language + "-binding"}:
+            raise ValueError(f"Missing Linux consumer dependency for {language}")
+
+    dry_run, = (step for step in builders["verify-packages"]["steps"]
+                if "cargo publish --workspace --dry-run --locked" in step.get("run", ""))
+    if dry_run.get("if") != "inputs.tag != ''" or dry_run.get("continue-on-error"):
+        raise ValueError("Cargo publication checks must block the full release")
+    for job in ("changes", "ci-pass"):
+        if not any(s.get("env", {}).get("RELEASE_TAG") == "${{ inputs.release_tag }}"
+                   for s in ci[job]["steps"]):
+            raise ValueError(f"Release selection missing from {job}")
 
     # A download must select the files produced for that exact target.
     def artifacts(job, action):
@@ -65,7 +119,7 @@ def check_packages():
     if sorted(row["target"] for row in matrix(builders["verify-windows"])) != sorted(windows):
         raise ValueError("Windows installation tests must cover both MSI targets")
     full = select({"EVENT_NAME": "workflow_call", "FORCE_FULL": "true"}).outputs()
-    for job, key in [("cli-build", "cli"), ("common-components", "common"),
+    for job, key in [("cli-build", "cli"), ("cli-hosted", "cli_hosted"), ("common-components", "common"),
                      ("java-binding", "java"), ("python-binding", "python")]:
         output = key + "_matrix"
         if (ci[job]["strategy"]["matrix"] != "${{ fromJSON(needs.changes.outputs." + output + ") }}"
@@ -89,6 +143,15 @@ def check_packages():
                 raise ValueError(f"{job} must stop after a dependency reports {status}")
     if set(full["required"]) != ci.keys() - {"ci-pass", "cli-packages", "cli-linux", "cli-hosted", "coverage-portable"}:
         raise ValueError("Required release jobs missing from CI")
+    cli = ci["cli-build"]
+    download, = (step for step in cli["steps"] if step.get("uses", "").startswith("actions/download-artifact@"))
+    stage, build = (step for step in cli["steps"] if "prepare-native-helpers.py" in step.get("run", ""))
+    if (download["with"]["name"] != "ci-helpers-${{ matrix.helper_host }}"
+            or download["if"] != "matrix.helper_host != ''" or stage["if"] != download["if"]
+            or '--stage "target/native-helpers/helpers-${{ matrix.target }}"' not in stage["run"]
+            or build["if"] != "matrix.helper_host == ''" or "--builder" not in build["run"]):
+        raise ValueError("Stage only the expected helper bundle or build the matching target")
+
     shared = "ci-helpers-${{ matrix.target }}"
     if shared not in artifacts(ci["common-components"], "upload"):
         raise ValueError("Missing tested host helper bundle")

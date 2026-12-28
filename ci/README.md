@@ -54,6 +54,10 @@ python3 ci/cli/cli-manual.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
+python3 ci/routing/test-warm-cache.py
+python3 ci/release/check-release-metadata.py
+python3 ci/release/test-release-sync.py
+bash ci/release/check-release-workflows.sh
 python3 ci/dist/test-binding-resources.py
 python3 ci/api/contract.py
 python3 ci/bindings/jvm-examples.py --discover
@@ -143,11 +147,12 @@ Rerunning only **CI passed** checks the previous results again.
 
 | Change | Checks |
 | --- | --- |
-| Native backend or Bubblewrap | Affected systems, their binding tests and CLI builds |
+| Native backend, its platform specification or Bubblewrap | Affected systems, their binding tests and CLI builds |
+| Native backend and CLI source | The same checks, plus CLI tests on the other systems |
 | Shared code, Cargo.lock or unclassified files | All systems |
 | CLI only | CLI tests on all systems. Its manifest also selects builds and packages. |
 | Python or JVM only | The selected binding on all systems. JVM changes also select native tests. |
-| Shared crate README, root README, installation guide, CI README or API specification | All systems, including binding consumers |
+| Shared crate README, root README, installation guide, CI README or shared API specification | All systems, including binding consumers |
 | API inventory, shared binding fixtures, configuration schema or examples | All systems, including binding consumers |
 | Native, CLI or binding README and examples | Same checks as their crate |
 | Only `AGENTS.md`, project charter, provenance or upstream review notes | Repository links and the offline manual |
@@ -161,20 +166,34 @@ For all checks, use **Run workflow** with `scope=full`.
 
 ## Main and releases
 
-For a squash merge, the [verifier](https://github.com/m62624/cageforge/blob/main/ci/routing/reuse.py)
+For a squash or two-parent merge, the [verifier](https://github.com/m62624/cageforge/blob/main/ci/routing/reuse.py)
 checks the last run for the PR. Both **Verify selected jobs** and
 **Verify API evidence** must have succeeded in that run's gate.
-It also checks both parents of the test merge and the resulting trees.
+On a retry, the final attempt must include the completed job list and a new gate.
+The verifier also checks both parents of the test merge and the resulting trees.
 A changed base, CI edits or missing evidence require another run.
 [Version synchronization](https://github.com/m62624/cageforge/blob/main/ci/release/release-sync.py) has separate checks.
 
-The release workflow tests each version candidate in full.
-The [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) builds six native bundles.
-It checks the manifest, installers, checksums and standalone Rust applications.
-Each application runs the Session and OneShot examples from the packaged
-README for its operating system and checks the output.
-Python and JVM use those release bundles.
-Before publication, CI compares the Cargo packages with the tested registry.
+Only `main` saves shared Rust dependencies. When a merge changes Cargo inputs
+and reuses PR results, [Warm Rust caches](https://github.com/m62624/cageforge/blob/main/.github/workflows/warm-cache.yml)
+checks each host and target independently. It also runs on Mondays and Thursdays.
+To check one platform, run the workflow on `main` and select its name.
+
+On an exact hit, the warm job skips the cache download and the build. On a miss,
+Cargo reuses compatible dependencies. Releases never wait for this workflow.
+Linux and Windows x64 CLI checks can use the tested host helpers from the
+same run. Staging checks the commit, target, version and file digests.
+
+Each release candidate runs full CI. After the native checks, the binding
+tests, CLI cross builds and [packaging workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/cli-packages.yml) run in parallel.
+The JAR and wheels use the six new helper bundles while CI checks the installers,
+checksums, Cargo packages and standalone Rust applications. Each application runs
+the Session and OneShot examples from its packaged README and checks the output.
+
+The [release workflow](https://github.com/m62624/cageforge/blob/main/.github/workflows/release.yml) tags the verified commit.
+**Verify all registry inputs** requires the verified GitHub draft and the
+complete package inventory. Then crates.io, Maven Central and PyPI publish
+independently. The GitHub release stays private until all three succeed.
 
 ## Find a check
 

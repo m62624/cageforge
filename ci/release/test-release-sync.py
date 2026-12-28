@@ -11,6 +11,8 @@ from pathlib import Path
 
 import yaml
 
+import registry_inputs
+
 ROOT = Path(__file__).resolve().parents[2]
 JOBS = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
 LANES = {"common_components", "linux_sandbox", "windows_sandbox", "macos_sandbox",
@@ -235,14 +237,86 @@ else:
         self.shell(step("tag", "Tag the tested RC commit"))
         self.assertEqual(self.git("rev-parse", "v1.1.0^{commit}"), self.rc)
 
+    def test_tag_rejects_missing_evidence_or_wrong_revision(self):
+        script = step("tag", "Check the tested commit and the planned version")
+        plan = json.dumps({"announcement_tag": self.env["TAG"]})
+        self.shell(script, TESTED_SHA=self.rc, PLAN=plan)
+        for sha, data in ((self.base, plan), ("", plan), (self.rc, ""),
+                          (self.rc, '{"announcement_tag":"v1.2.0"}')):
+            with self.subTest(sha=sha, data=data):
+                result = subprocess.run(["bash", "-c", script], cwd=self.repo,
+                                        env=dict(self.env, TESTED_SHA=sha, PLAN=data))
+                self.assertNotEqual(result.returncode, 0)
+
     def test_workflow_pins_validation_and_waits_for_publication(self):
         ref = "${{ needs.prepare.outputs.rc_sha }}"
-        self.assertEqual(JOBS["tests"]["with"], {"ref": ref, "full": True})
+        self.assertEqual(JOBS["tests"]["with"], {
+            "ref": ref, "full": True, "release_tag": "${{ needs.prepare.outputs.tag }}",
+        })
         self.assertEqual(JOBS["tag"]["steps"][0]["with"]["ref"], ref)
         self.assertEqual(JOBS["sync"]["needs"], ["prepare", "publish-release"])
         self.assertIn("publish-crates", JOBS["publish-release"]["needs"])
         self.assertIn("publish-python", JOBS["publish-release"]["needs"])
         self.assertIn("publish-jvm", JOBS["publish-release"]["needs"])
+
+
+class Publication(unittest.TestCase):
+    def test_release_has_one_barrier_and_three_independent_publishers(self):
+        registries = {"publish-crates", "publish-jvm", "publish-python"}
+        # Default job conditions require success. An always() here could
+        # bypass a failed check or start publication after cancellation.
+        for name, expected in {
+            "tests": {"prepare"}, "tag": {"prepare", "tests"},
+            "dist": {"prepare", "tests", "tag"}, "ready": {"prepare", "tests", "tag", "dist"},
+            **{name: {"prepare", "ready"} for name in registries},
+        }.items():
+            job = JOBS[name]
+            needs = job["needs"]
+            self.assertEqual(set(needs if isinstance(needs, list) else [needs]), expected, name)
+            self.assertNotIn("if", job, name)
+            self.assertNotIn("continue-on-error", job, name)
+        for name in ("release-notes", "publish-release"):
+            self.assertTrue(registries <= set(JOBS[name]["needs"]))
+            self.assertNotIn("if", JOBS[name])
+
+    def test_complete_artifact_set_and_verified_draft(self):
+        version = "1.2.3"
+        names = ["tested-cargo-registry", "cageforge-python-sdist", "cageforge-java-1.2.3",
+                 "cageforge-java-maven-build-1.2.3", "api-evidence-config"]
+        for target in registry_inputs.TARGETS:
+            names.extend(["helpers-" + target, "cageforge-python-wheel-" + registry_inputs.resource_name(target)])
+
+        def artifact(name, identifier, size=10, expired=False):
+            return dict(name=name, id=identifier, size_in_bytes=size, expired=expired)
+
+        items = [artifact(name, i) for i, name in enumerate(names)]
+        pages = [{"artifacts": items[:5]}, {"artifacts": items[5:]}]
+        registry_inputs.verify(version, pages)
+        for name in set(names) - {"api-evidence-config"}:
+            missing = [{"artifacts": [item for item in items if item["name"] != name]}]
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                registry_inputs.verify(version, missing)
+        for name in ("helpers-unknown", "cageforge-python-wheel-unknown"):
+            with self.assertRaises(ValueError):
+                registry_inputs.verify(version, [*pages, {"artifacts": [artifact(name, 101)]}])
+        with self.assertRaises(ValueError):
+            registry_inputs.verify("1.2.4", pages)
+        for bad in (artifact(names[0], 100, size=0), artifact(names[0], 100, expired=True)):
+            with self.assertRaises(ValueError):
+                registry_inputs.verify(version, [{"artifacts": [bad]}, *pages])
+            registry_inputs.verify(version, [*pages, {"artifacts": [artifact(names[0], 101), bad]}])
+
+        # Exercise the actual gate with a local stand-in for the artifact API.
+        command = step("ready", "Require the verified draft and complete package inventory")
+        env = dict(os.environ, VERSION=version, GITHUB_REPOSITORY="owner/repo", GITHUB_RUN_ID="1",
+                   INVENTORY=json.dumps(pages))
+        stub = 'gh() { printf "%s\\n" "$INVENTORY"; return "$STATUS"; }\n'
+        for draft, status in [("success", "0"), ("", "0"), ("skipped", "0"), ("failure", "0"),
+                              ("cancelled", "0"), ("success", "1")]:
+            with self.subTest(draft=draft, status=status):
+                result = subprocess.run(["bash", "-c", stub + command], cwd=ROOT,
+                                        env=dict(env, DRAFT=draft, STATUS=status))
+                self.assertEqual(result.returncode == 0, draft == "success" and status == "0")
 
 
 if __name__ == "__main__":

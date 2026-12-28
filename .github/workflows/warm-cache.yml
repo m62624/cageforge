@@ -1,0 +1,95 @@
+name: Warm Rust caches
+
+on:
+  push:
+    branches: [main]
+    paths: ['**/Cargo.toml', Cargo.lock, '.cargo/config*', 'rust-toolchain*']
+  schedule:
+    # Cover toolchain changes, evictions and hosts that missed a main run.
+    - cron: '23 3 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to warm
+        type: choice
+        options: [all, linux, macos, windows]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: python3 ci/routing/warm_cache.py
+
+  warm:
+    needs: plan
+    if: needs.plan.outputs.matrix != ''
+    name: Warm ${{ matrix.key }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    concurrency:
+      group: warm-${{ matrix.key }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - id: lookup
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.key }}
+          cache-bin: ${{ matrix.target == '' }}
+          lookup-only: 'true'
+          save-if: 'false'
+      # A prefix match can still supply compatible dependencies. Another
+      # main job can also finish saving the exact key between these steps.
+      - id: restore
+        if: steps.lookup.outputs.cache-hit == 'false'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.key }}
+          cache-bin: ${{ matrix.target == '' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build missing dependencies
+        if: steps.restore.outputs.cache-hit == 'false'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          set -euo pipefail
+          args=(-p cageforge-java)
+          if [[ -n "$FEATURE" ]]; then
+            args=(-p cageforge-cli --features "$FEATURE")
+          fi
+          if [[ -n "$TARGET" ]]; then
+            args+=(--target "$TARGET")
+          fi
+          cargo build --locked --release --lib --no-default-features "${args[@]}"

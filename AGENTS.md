@@ -89,6 +89,8 @@
 
 ## Code, tests and release
 
+- For changes under `.github/workflows/` or `ci/`, follow
+  [the CI instructions](https://github.com/m62624/cageforge/blob/main/ci/AGENTS.md).
 - Group related imports. Declare Rust types before implementations, with composites
   before their component types. Keep implementation order consistent. Group private
   helpers by responsibility. Preserve macro scope, documentation and public behavior

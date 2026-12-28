@@ -3,7 +3,7 @@
 # Copyright 2022-2024, axodotdev
 # SPDX-License-Identifier: MIT or Apache-2.0
 #
-# Test the same local and global artifacts on packaging PRs and tagged releases.
+# Build from the checked-out PR or candidate SHA. This workflow cannot publish.
 name: CLI packages
 permissions:
   contents: read
@@ -11,19 +11,26 @@ permissions:
 on:
   workflow_call:
     inputs:
+      ref:
+        description: Exact merge or release candidate commit
+        required: true
+        type: string
       tag:
         type: string
         default: ''
     outputs:
       plan:
         value: ${{ jobs.plan.outputs.val }}
+      jvm:
+        value: ${{ jobs.jvm.outputs.checked }}
+      python:
+        value: ${{ jobs.python.outputs.checked }}
       windows:
         value: ${{ jobs.verify-windows.outputs.checked }}
       consumer:
         value: ${{ jobs.verify-consumer.outputs.checked }}
 
 jobs:
-  # Run 'dist plan' (or host) to determine what tasks we need to do
   plan:
     runs-on: "ubuntu-22.04"
     outputs:
@@ -34,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
           submodules: recursive
       - name: Install dist
@@ -49,9 +56,12 @@ jobs:
       - id: plan
         env:
           TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ inputs.ref }}
         run: |
           if [[ -n "$TAG" ]]; then
-            dist host --steps=create --tag="$TAG" --output-format=json > plan-dist-manifest.json
+            test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+            dist plan --tag="$TAG" --output-format=json > plan-dist-manifest.json
+            test "$(jq -er '.announcement_tag' plan-dist-manifest.json)" = "$TAG"
           else
             dist plan --output-format=json > plan-dist-manifest.json
           fi
@@ -72,7 +82,7 @@ jobs:
       - plan
     strategy:
       fail-fast: false
-      # Target platforms/runners are computed by dist in create-release.
+      # The dist plan selects the target platforms and runners.
       # Each member of the matrix has the following arguments:
       #
       # - runner: the github runner
@@ -93,7 +103,7 @@ jobs:
           git config --global core.longpaths true
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
           submodules: recursive
       - name: Install Rust non-interactively if not already installed
@@ -103,6 +113,18 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
+      # Restore helper dependencies only on matching CI hosts. Build
+      # Ubuntu 22.04 and native Windows ARM64 with their own toolchains.
+      - uses: dtolnay/rust-toolchain@stable
+        if: &shared-release-host runner.os != 'Linux' && matrix.runner != 'windows-11-arm'
+        with:
+          targets: ${{ matrix.targets[0] }}
+      - uses: Swatinem/rust-cache@v2
+        if: *shared-release-host
+        with:
+          shared-key: release-${{ matrix.runner }}-${{ matrix.targets[0] }}
+          cache-bin: 'false'
+          save-if: 'false'
       - uses: actions/setup-python@v7
         if: runner.os == 'Windows'
         with:
@@ -186,6 +208,22 @@ jobs:
             ${{ steps.cargo-dist.outputs.paths }}
             ${{ env.BUILD_MANIFEST_NAME }}
 
+  # Both bindings need the six helper bundles. The installers and Rust
+  # consumers can be checked at the same time. PRs use the CI binding tests.
+  jvm:
+    if: inputs.tag != ''
+    needs: build-local-artifacts
+    uses: ./.github/workflows/jvm-release.yml
+    with:
+      ref: ${{ inputs.ref }}
+
+  python:
+    if: inputs.tag != ''
+    needs: build-local-artifacts
+    uses: ./.github/workflows/python-release.yml
+    with:
+      ref: ${{ inputs.ref }}
+
   # Build and package all the platform-agnostic(ish) things
   build-global-artifacts:
     needs:
@@ -198,7 +236,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
           submodules: recursive
       - name: Fetch the planner's dist archive
@@ -251,7 +289,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
@@ -276,6 +314,15 @@ jobs:
           path: target/package/tmp-registry/
           if-no-files-found: error
 
+      # Use the actual candidate version while the other packages build.
+      # No registry may publish if this dry run fails.
+      - name: Check the versioned Cargo publication
+        if: inputs.tag != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends build-essential pkg-config libcap-dev
+          cargo publish --workspace --dry-run --locked --allow-dirty
+
   verify-consumer:
     name: >-
       Test embedded helpers (${{ contains(matrix.host, '-apple-') && 'macOS' ||
@@ -291,7 +338,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v7
@@ -332,7 +379,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:

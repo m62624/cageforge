@@ -11,6 +11,7 @@ from unittest.mock import patch
 import changes
 import gate
 import reuse
+import warm_cache
 
 
 class Reuse(unittest.TestCase):
@@ -74,6 +75,44 @@ class Reuse(unittest.TestCase):
 
     def test_deleted_branch_and_identical_squash(self):
         self.assertEqual(changes.select(self.env).outputs()["required"], ["changes"])
+
+    def test_dependency_merge_warms_only_when_evidence_replaces_main_jobs(self):
+        self.responses["actions/workflows/release.yml/runs?per_page=100"] = {"workflow_runs": []}
+        env = dict(self.env, PLATFORM="all")
+        with patch.object(changes, "changed_paths", return_value={"Cargo.lock"}):
+            self.assertEqual(warm_cache.plan(env), list(warm_cache.rows("all")))
+            self.evidence["conclusion"] = "abandoned"
+            self.full()
+            self.assertEqual(warm_cache.plan(env), [])
+
+    def test_merge_commit_requires_the_verified_head_as_second_parent(self):
+        for parent in (self.head, self.merged):
+            merge = reuse.git("commit-tree", self.head + "^{tree}", "-p", self.base, "-p", parent,
+                              "-m", "merge after review")
+            self.responses[f"commits/{merge}/pulls"] = [self.pr]
+            self.pr["merge_commit_sha"] = merge
+            self.env["HEAD_SHA"] = merge
+            if parent == self.head:
+                self.assertEqual(changes.select(self.env).mode, "pr-reuse")
+            else:
+                self.full()
+
+    def test_retry_requires_the_final_snapshot_and_a_fresh_gate(self):
+        self.run.update(run_attempt=3, run_started_at="2026-01-01T09:50:00Z")
+        for job in self.jobs:
+            job.update(run_attempt=3, run_id=42, head_sha=self.head)
+        self.jobs[-1]["started_at"] = "2026-01-01T09:55:00Z"
+        report = dict(total_count=2, jobs=self.jobs)
+        self.responses["actions/runs/42/attempts/3/jobs?per_page=100"] = report
+        self.assertEqual(changes.select(self.env).mode, "pr-reuse")
+        for row, field, invalid in (
+            (self.jobs[0], "run_id", 43), (self.jobs[0], "run_attempt", 2),
+            (self.jobs[0], "head_sha", self.base), (report, "total_count", 3),
+            (self.jobs[-1], "started_at", "2026-01-01T09:45:00Z"),
+            (self.evidence, "conclusion", "skipped"),
+        ):
+            with self.subTest(field=field), patch.dict(row, {field: invalid}):
+                self.full()
 
     def test_direct_push_and_missing_api(self):
         self.responses[f"commits/{self.merged}/pulls"] = []
@@ -167,6 +206,20 @@ class Gate(unittest.TestCase):
             with self.subTest(job=job), self.assertRaisesRegex(ValueError, job):
                 gate.check_jobs(list(selected), selected)
 
+    def test_mixed_cli_requires_remaining_hosts_and_vm(self):
+        needs = self.completed(changes.pull_request({
+            "crates/cageforge-cli/src/main.rs", "crates/cageforge-windows/src/lib.rs",
+        }))
+        gate.check_jobs(list(needs), needs)
+        for job in ("cli-linux", "cli-hosted", *changes.WINDOWS_PSEC):
+            with patch.dict(needs[job], result="skipped"), self.assertRaisesRegex(ValueError, job):
+                gate.check_jobs(list(needs), needs)
+        outputs = needs["changes"]["outputs"]
+        for hosts in ([], [{"runner": "windows-2025"}]):
+            with patch.dict(outputs, cli_hosted_matrix=json.dumps({"include": hosts})):
+                with self.assertRaisesRegex(ValueError, "cli_hosted"):
+                    gate.check_jobs(list(needs), needs)
+
     def test_psec_jobs_are_required_together_only_for_windows(self):
         plan = changes.select({"EVENT_NAME": "workflow_dispatch", "MANUAL_SANDBOX": "windows"})
         required = plan.outputs()["required"]
@@ -220,6 +273,23 @@ class Gate(unittest.TestCase):
         for suite in outputs:
             with patch.dict(outputs, {suite: "skipped"}), self.assertRaises(ValueError):
                 gate.check_jobs(list(needs), needs)
+
+    def test_release_requires_full_selection_and_each_package_result(self):
+        tag = "v1.2.3"
+        env = dict(EVENT_NAME="workflow_call", FORCE_FULL="true")
+        for plan in (changes.select(env), changes.pull_request({changes.CLI_MANIFEST})):
+            needs = self.completed(plan)
+            with self.assertRaisesRegex(ValueError, "Release requires full CI"):
+                gate.check_jobs(list(needs), needs, tag)
+        needs = self.completed(changes.select({**env, "RELEASE_TAG": tag}))
+        outputs = dict.fromkeys(("windows", "consumer", "jvm", "python"), "success")
+        needs["cli-packages"]["outputs"] = outputs
+        gate.check_jobs(list(needs), needs, tag)
+        for suite in outputs:
+            for status in ("skipped", "abandoned", "failure", "cancelled", ""):
+                with self.subTest(suite=suite, status=status), patch.dict(outputs, {suite: status}):
+                    with self.assertRaisesRegex(ValueError, suite):
+                        gate.check_jobs(list(needs), needs, tag)
 
     def test_all_required_jobs_must_run(self):
         required = changes.select({"EVENT_NAME": "workflow_call", "FORCE_FULL": "true"}).outputs()["required"]

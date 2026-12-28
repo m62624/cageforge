@@ -11,6 +11,9 @@ python3 ci/dist/test-install-dist.py
 # Check the matrix cargo-dist will hand to Actions, including its build host.
 plan=$(dist plan --output-format=json)
 python3 ci/dist/check-dist.py --plan /dev/stdin <<<"$plan"
+# Plan the candidate before its Git tag exists, exactly as the release does.
+tag=$(jq -er '.announcement_tag' <<<"$plan")
+dist plan --tag="$tag" --output-format=json | python3 ci/dist/check-dist.py --plan /dev/stdin
 # Simulated dist builds skip the custom Windows archive writer.
 python3 ci/dist/test-windows-dist.py <<<"$plan"
 jq --exit-status '
@@ -132,7 +135,7 @@ grep -F -- 'pypa/gh-action-pypi-publish@release/v1' <<<"$publish_block" >/dev/nu
 grep -F -- 'packages-dir: dist' <<<"$publish_block" >/dev/null
 grep -F -- 'skip-existing: true' <<<"$publish_block" >/dev/null
 
-registry_needs='needs: [prepare, tests, dist, jvm, python]'
+registry_needs='needs: [prepare, ready]'
 for job in publish-jvm publish-python publish-crates; do
     block="$(awk -v job="$job" '
         $0 == "  " job ":" { inside=1; print; next }
