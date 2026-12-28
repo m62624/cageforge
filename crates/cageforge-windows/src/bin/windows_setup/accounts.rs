@@ -12,9 +12,10 @@ use windows_sys::Win32::NetworkManagement::NetManagement::{
     LG_INCLUDE_INDIRECT, LOCALGROUP_INFO_1, LOCALGROUP_MEMBERS_INFO_3, LOCALGROUP_USERS_INFO_0,
     MAX_PREFERRED_LENGTH, NERR_GroupExists, NERR_GroupNotFound, NERR_Success, NERR_UserExists,
     NERR_UserNotFound, NetApiBufferFree, NetLocalGroupAdd, NetLocalGroupAddMembers,
-    NetLocalGroupDel, NetUserAdd, NetUserDel, NetUserGetInfo, NetUserGetLocalGroups,
-    NetUserSetInfo, UF_ACCOUNTDISABLE, UF_DONT_EXPIRE_PASSWD, UF_LOCKOUT, UF_NORMAL_ACCOUNT,
-    UF_SCRIPT, USER_INFO_1, USER_INFO_23, USER_INFO_1003, USER_INFO_1008, USER_PRIV_USER,
+    NetLocalGroupDel, NetLocalGroupGetInfo, NetUserAdd, NetUserDel, NetUserGetInfo,
+    NetUserGetLocalGroups, NetUserSetInfo, UF_ACCOUNTDISABLE, UF_DONT_EXPIRE_PASSWD, UF_LOCKOUT,
+    UF_NORMAL_ACCOUNT, UF_SCRIPT, USER_INFO_1, USER_INFO_23, USER_INFO_1003, USER_INFO_1008,
+    USER_PRIV_USER,
 };
 use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW};
 use windows_sys::Win32::Security::{LookupAccountNameW, LookupAccountSidW, SID_NAME_USE};
@@ -31,13 +32,32 @@ use crate::net_api_strings::{
     net_api_array_len, net_api_buffer_size, net_api_struct_fits, net_api_wide_string,
 };
 
-use super::{NativeSetupFailure, NativeSetupResult, ProvisionedAccounts};
+use super::{
+    NativeSetupFailure, NativeSetupResult, ProvisionedAccounts, registry::OwnerSetupLease,
+};
 
 const MANAGED_GROUP_COMMENT: &str = "Cageforge Windows sandbox identities (managed)";
+
+pub(super) struct Removal {
+    pub(super) users: [Option<String>; 2],
+    pub(super) group: Option<String>,
+}
 
 struct NetApiBuffer(*mut u8);
 
 struct LocalSid(*mut c_void);
+
+impl Removal {
+    pub(super) fn inspect(names: &ManagedAccountNames) -> NativeSetupResult<Self> {
+        Ok(Self {
+            users: [
+                local_user_sid(&names.offline)?,
+                local_user_sid(&names.online)?,
+            ],
+            group: managed_group_sid(&names.group)?,
+        })
+    }
+}
 
 #[allow(unsafe_code)]
 impl Drop for NetApiBuffer {
@@ -61,9 +81,26 @@ impl Drop for LocalSid {
     }
 }
 
-pub(super) fn provision(request: &SetupRequest) -> NativeSetupResult<ProvisionedAccounts> {
+pub(super) fn provision(
+    request: &SetupRequest,
+    lease: &OwnerSetupLease,
+) -> NativeSetupResult<ProvisionedAccounts> {
     let names = ManagedAccountNames::for_owner(&request.owner_sid);
-    ensure_group(&names.group)?;
+    let created = ensure_group(&names.group)?;
+    let group_sid = account_sid(&names.group, SetupStage::ManagedGroup)?;
+    let saved = lease.group_sid()?;
+    // The pre-install check binds an existing group before the old marker
+    // is removed. Do not adopt a different group that appeared meanwhile.
+    if created && saved.is_none() {
+        lease.record_group_sid(&group_sid)?;
+    } else if saved.as_ref() != Some(&group_sid) {
+        return Err(NativeSetupFailure::new(
+            SetupStage::ManagedGroup,
+            SetupFailureCode::GroupCreate,
+            None,
+            "managed group identity changed during setup",
+        ));
+    }
 
     let offline_password = random_password(SetupStage::OfflineAccount)?;
     let online_password = random_password(SetupStage::OnlineAccount)?;
@@ -81,7 +118,6 @@ pub(super) fn provision(request: &SetupRequest) -> NativeSetupResult<Provisioned
 
     let offline_sid = account_sid(&names.offline, SetupStage::OfflineAccount)?;
     let online_sid = account_sid(&names.online, SetupStage::OnlineAccount)?;
-    let group_sid = account_sid(&names.group, SetupStage::ManagedGroup)?;
     verify_account(&names.offline, &group_sid, SetupStage::OfflineAccount)?;
     verify_account(&names.online, &group_sid, SetupStage::OnlineAccount)?;
     Ok(ProvisionedAccounts {
@@ -128,10 +164,71 @@ pub(super) fn local_user_sid(name: &str) -> NativeSetupResult<Option<String>> {
     sid_to_string(sid, SetupStage::Uninstall).map(Some)
 }
 
+fn removal_failure(detail: &'static str, code: Option<u32>) -> NativeSetupFailure {
+    NativeSetupFailure::new(
+        SetupStage::Uninstall,
+        SetupFailureCode::Cleanup,
+        code,
+        detail,
+    )
+}
+
 #[allow(unsafe_code)]
-pub(super) fn remove(request: &SetupRequest) -> NativeSetupResult<()> {
+fn managed_group_sid(name: &str) -> NativeSetupResult<Option<String>> {
+    let mut buffer = std::ptr::null_mut();
+    let status =
+        unsafe { NetLocalGroupGetInfo(std::ptr::null(), wide(name).as_ptr(), 1, &mut buffer) };
+    if status == NERR_GroupNotFound {
+        return Ok(None);
+    }
+    let fail = |code| removal_failure("cannot verify local sandbox group", code);
+    if status != NERR_Success {
+        return Err(fail(Some(status)));
+    }
+    let buffer = NetApiBuffer(buffer);
+    let bytes = net_api_buffer_size(buffer.0).map_err(|code| fail(Some(code)))?;
+    if !net_api_struct_fits::<LOCALGROUP_INFO_1>(buffer.0, bytes) {
+        return Err(fail(None));
+    }
+    let info = unsafe { &*buffer.0.cast::<LOCALGROUP_INFO_1>() };
+    let comment =
+        net_api_wide_string(buffer.0, info.lgrpi1_comment).map_err(|code| fail(Some(code)))?;
+    if comment.as_deref() != Some(MANAGED_GROUP_COMMENT) {
+        return Err(fail(None));
+    }
+    account_sid(name, SetupStage::Uninstall).map(Some)
+}
+
+/// Early installers bound the owner directory but did not record per-user
+/// SIDs in HKLM. Require the machine-managed group and LSA policy as well.
+pub(super) fn verify_unrecorded(
+    name: &str,
+    sid: &str,
+    group: Option<&str>,
+) -> NativeSetupResult<()> {
+    let group = group.ok_or_else(|| removal_failure("missing managed sandbox group", None))?;
+    verify_account(name, group, SetupStage::Uninstall)?;
+    super::rights::verify_existing(sid)
+}
+
+#[allow(unsafe_code)]
+pub(super) fn remove(request: &SetupRequest, removal: &Removal) -> NativeSetupResult<()> {
     let names = ManagedAccountNames::for_owner(&request.owner_sid);
-    for account in [&names.offline, &names.online] {
+    // NetAPI accepts names only. Recheck local SAM identities immediately
+    // before each call, including on retries after a partial uninstall.
+    for (account, expected) in [&names.offline, &names.online]
+        .into_iter()
+        .zip(&removal.users)
+    {
+        let Some(current) = local_user_sid(account)? else {
+            continue;
+        };
+        if expected.as_ref() != Some(&current) {
+            return Err(removal_failure(
+                "sandbox account changed during cleanup",
+                None,
+            ));
+        }
         let account_wide = wide(account);
         let status = unsafe { NetUserDel(std::ptr::null(), account_wide.as_ptr()) };
         if status != NERR_Success && status != NERR_UserNotFound {
@@ -142,6 +239,15 @@ pub(super) fn remove(request: &SetupRequest) -> NativeSetupResult<()> {
                 format!("failed to remove sandbox user {account:?}"),
             ));
         }
+    }
+    let Some(current) = managed_group_sid(&names.group)? else {
+        return Ok(());
+    };
+    if removal.group.as_ref() != Some(&current) {
+        return Err(removal_failure(
+            "sandbox group changed during cleanup",
+            None,
+        ));
     }
     let group_wide = wide(&names.group);
     let status = unsafe { NetLocalGroupDel(std::ptr::null(), group_wide.as_ptr()) };
@@ -157,7 +263,7 @@ pub(super) fn remove(request: &SetupRequest) -> NativeSetupResult<()> {
 }
 
 #[allow(unsafe_code)]
-fn verify_account(
+pub(super) fn verify_account(
     account: &str,
     managed_group_sid: &str,
     stage: SetupStage,
@@ -329,7 +435,7 @@ fn verify_account(
 }
 
 #[allow(unsafe_code)]
-fn ensure_group(name: &str) -> NativeSetupResult<()> {
+fn ensure_group(name: &str) -> NativeSetupResult<bool> {
     let name_wide = wide(name);
     let comment_wide = wide(MANAGED_GROUP_COMMENT);
     let mut parameter_error = 0u32;
@@ -346,7 +452,7 @@ fn ensure_group(name: &str) -> NativeSetupResult<()> {
         )
     };
     if status == NERR_Success || status == ERROR_ALIAS_EXISTS || status == NERR_GroupExists {
-        return Ok(());
+        return Ok(status == NERR_Success);
     }
     Err(NativeSetupFailure::new(
         SetupStage::ManagedGroup,

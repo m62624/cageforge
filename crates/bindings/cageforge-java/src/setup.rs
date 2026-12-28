@@ -157,35 +157,70 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsVerify<'calle
     });
 }
 
-/// Removes the Windows elevated boundary.
+/// Remove setup and return the restored and unresolved permission counts.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUninstall<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
-) {
+) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
-        #[cfg(not(target_os = "windows"))]
-        let _ = env;
         #[cfg(target_os = "windows")]
         {
             let directory = path(
                 java_string(env, native_directory, "native resource directory")?,
                 "native resource directory",
             )?;
-            windows_setup(&directory)?
+            let report = windows_setup(&directory)?
                 .uninstall()
                 .map_err(windows_setup_error)?;
-            Ok(())
+            java_string_array(
+                env,
+                [report.restored.to_string(), report.unresolved.to_string()],
+            )
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = native_directory;
-            Err::<(), _>(BindingError::from(
+            let _ = (env, native_directory);
+            Err(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
         }
-    });
+    })
+}
+
+/// Operate only on archived permission records. Leave active setup in place.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPruneRecovery<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    native_directory: JString<'caller>,
+    discard: jni::sys::jboolean,
+    dry_run: jni::sys::jboolean,
+) -> jobjectArray {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
+        #[cfg(target_os = "windows")]
+        {
+            let directory = path(
+                java_string(env, native_directory, "native resource directory")?,
+                "native resource directory",
+            )?;
+            let report = windows_setup(&directory)?
+                .prune_recovery(discard, dry_run)
+                .map_err(windows_setup_error)?;
+            java_string_array(
+                env,
+                [report.restored.to_string(), report.unresolved.to_string()],
+            )
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (env, native_directory, discard, dry_run);
+            Err(BindingError::from(
+                "Windows setup is available only on Windows".to_string(),
+            ))
+        }
+    })
 }
 
 /// Read database totals and project metadata. Keep paths as separate JVM strings.

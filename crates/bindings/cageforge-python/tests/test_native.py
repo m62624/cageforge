@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -39,6 +40,7 @@ from cageforge import (
     StdioMode,
     Temp,
     WindowsSetup,
+    WindowsUninstallReport,
     wait_for_async,
 )
 
@@ -86,6 +88,34 @@ def toml_for_argv(argv: list[str]) -> str:
 def require_linux_guest() -> None:
     if sys.platform == "linux" and not os.environ.get("CAGEFORGE_PYTHON_NATIVE_SMOKE"):
         pytest.skip("Linux native consumer runs in the dedicated QEMU guest")
+
+
+@pytest.fixture(scope="module", autouse=True)
+def remove_test_installation() -> Iterator[None]:
+    # Only the dedicated Windows consumer runner starts with no setup.
+    if sys.platform != "win32" or os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") != "1":
+        yield
+        return
+    assert WindowsSetup.status().state == "missing"
+    yield
+    if WindowsSetup.status().state == "missing":
+        return
+    _, objects, _, _ = WindowsSetup.stats()
+    preview = WindowsSetup.prune_recovery(dry_run=True)
+    assert preview.restored == 0 and preview.unresolved == 0
+    assert WindowsSetup.prune_recovery().unresolved == 0
+    assert WindowsSetup.status().state == "ready"
+    assert WindowsSetup.stats()[1] == objects
+    report = WindowsSetup.uninstall()
+    assert isinstance(report, WindowsUninstallReport)
+    assert report.restored >= 0 and report.unresolved >= 0
+    assert report.restored + report.unresolved >= objects
+    assert WindowsSetup.status().state == "missing"
+    pending = WindowsSetup.prune_recovery(discard=True, dry_run=True)
+    assert pending.restored == 0 and pending.unresolved == report.unresolved
+    retry = WindowsSetup.prune_recovery()
+    assert retry.restored + retry.unresolved == report.unresolved
+    assert WindowsSetup.uninstall().unresolved <= retry.unresolved
 
 
 def ensure_windows_setup() -> None:

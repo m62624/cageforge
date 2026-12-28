@@ -6,7 +6,10 @@ pub(crate) mod pinned;
 pub(crate) mod protocol;
 pub(crate) mod state;
 pub(crate) mod state_path;
+mod uninstall;
 pub(crate) mod verification;
+
+pub use uninstall::{WindowsUninstallProgress, WindowsUninstallReport};
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -529,11 +532,14 @@ impl WindowsSetup {
                 return Err(stale_error(reason));
             }
         }
-        self.run_helper(match target {
-            WindowsSetupTarget::Mxc => SetupOperation::InstallMxc,
-            WindowsSetupTarget::Acl => SetupOperation::InstallAcl,
-            WindowsSetupTarget::Both => SetupOperation::Install,
-        })?;
+        self.run_helper(
+            match target {
+                WindowsSetupTarget::Mxc => SetupOperation::InstallMxc,
+                WindowsSetupTarget::Acl => SetupOperation::InstallAcl,
+                WindowsSetupTarget::Both => SetupOperation::Install,
+            },
+            None,
+        )?;
         let details = self.verify()?;
         if target.includes_acl() && !details.backends.includes_acl() {
             return Err(WindowsSetupError::BackendMissing { backend: "acl" });
@@ -542,64 +548,6 @@ impl WindowsSetup {
             return Err(WindowsSetupError::BackendMissing { backend: "mxc" });
         }
         Ok(details)
-    }
-
-    /// Explicitly removes only the owner-scoped Cageforge setup objects.
-    ///
-    /// Call this after dropping every [`crate::WindowsBackend`] created from
-    /// this setup and waiting for or dropping every [`crate::WindowsChild`].
-    /// Backends pin the installed runner and manifest handles for their whole
-    /// lifetime, so Windows correctly refuses to remove those files while a
-    /// backend remains alive.
-    ///
-    /// Windows removes the local profiles of the verified ACL accounts,
-    /// including their settings. Stop active sandboxes before retrying a busy profile.
-    /// A missing state directory succeeds. Removal leaves the application
-    /// files and user cache in place. Keep a trusted source pair available
-    /// until this operation finishes.
-    ///
-    /// Cleanup refuses to recursively delete unknown state. Unexpected files
-    /// therefore produce a typed helper failure instead of widening deletion.
-    pub fn uninstall(&self) -> Result<(), WindowsSetupError> {
-        let owner_sid = crate::win::current_user_sid()
-            .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
-        let state_directory = self.state_directory_for(&owner_sid)?;
-        let uninstall_guard = match fs::symlink_metadata(&state_directory) {
-            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(source) => {
-                return Err(WindowsSetupError::StateRead {
-                    path: state_directory,
-                    source,
-                });
-            }
-            Ok(_) => {
-                let store = CapabilityStateStore::new(&state_directory, &owner_sid);
-                let guard = store
-                    .acquire_uninstall_guard()
-                    .map_err(|source| match source {
-                        CapabilityStateStoreError::ActiveChildren => {
-                            WindowsSetupError::ActiveSandboxes
-                        }
-                        source => WindowsSetupError::UninstallCoordination {
-                            source: Box::new(source),
-                        },
-                    })?;
-                FilesystemAclEnforcement::cleanup_persistent(&store).map_err(|source| {
-                    WindowsSetupError::UninstallFilesystemCleanup {
-                        source: Box::new(source),
-                    }
-                })?;
-                guard
-            }
-        };
-        uninstall_guard.release();
-        self.run_helper(SetupOperation::Uninstall)?;
-        match self.status()? {
-            WindowsSetupStatus::Missing { .. } => Ok(()),
-            WindowsSetupStatus::Stale { .. } | WindowsSetupStatus::Ready(_) => {
-                Err(WindowsSetupError::HelperExitMismatch { exit_code: 0 })
-            }
-        }
     }
 
     fn check_pair(&self, setup: &str, runner: &str) -> Result<(), WindowsSetupError> {
@@ -621,7 +569,11 @@ impl WindowsSetup {
         Ok(())
     }
 
-    fn run_helper(&self, operation: SetupOperation) -> Result<(), WindowsSetupError> {
+    fn run_helper(
+        &self,
+        operation: SetupOperation,
+        cleanup: Option<protocol::CleanupProof>,
+    ) -> Result<(), WindowsSetupError> {
         let owner_sid = crate::win::current_user_sid()
             .map_err(|source| WindowsSetupError::CurrentUserSid { source })?;
         let state_directory = self.state_directory_for(&owner_sid)?;
@@ -652,6 +604,7 @@ impl WindowsSetup {
         let request = SetupRequest {
             version: SETUP_PROTOCOL_VERSION,
             operation,
+            cleanup,
             owner_sid,
             state_directory,
             setup_helper_sha256: helper_sha256,

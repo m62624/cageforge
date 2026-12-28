@@ -41,18 +41,24 @@ repeat can request administrator approval again. You can change the source
 pair without uninstalling first. Replacing files in the cache alone leaves
 the protected copies unchanged.
 
-To remove the sandbox resources, stop children and close applications that
-still hold a backend. Run {cli} setup uninstall before removing the
-CLI. This removes the protected copies, accounts and rules. It also removes
-the Windows profiles used by this ACL installation, including their local
-settings. MXC alone creates no ACL users. If the state directory is already
-absent, removal succeeds.
+To remove all installed backends, stop sandboxes and run
+{cli} setup uninstall. This removes the protected helpers and
+firewall rules. For ACL it also removes the sandbox accounts, their Windows
+profiles and settings, the local group and the trace service.
 
-For a full removal, run setup uninstall first. Next use helpers remove --yes
-for the current cache. Finally uninstall the MSI to remove its three
-executables, delete the three files installed by PowerShell or ZIP, or use
-cargo uninstall {cli} for a Cargo installation. Removing the program
-files alone leaves the protected installation intact.
+If cleanup records remain, setup was removed. Retry with
+{cli} setup prune --recovery when the original files are available.
+This keeps any new setup. To permanently delete only the saved records, use
+{cli} setup prune --discard-recovery. Discarding records leaves
+permissions unchanged and prevents further retries. Add --dry-run to either
+command to count records first. On error, keep the CLI and permissions
+journal.
+
+To clear the current cache, run {cli} helpers remove --yes. Finally
+uninstall the MSI to remove its three executables, delete the three files
+installed by PowerShell or ZIP, or use cargo uninstall {cli} for a
+Cargo installation. Removing the program files alone leaves the protected
+installation intact.
 
 With ACL, Direct and Proxy require a compatible process security environment
 (PSEC). If the host reports windows_psec_unavailable, choose a compatible

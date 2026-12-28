@@ -793,6 +793,79 @@ impl CapabilityStateStore {
         }
     }
 
+    /// Retired journals share the lifecycle lock, but never the live cache or namespace.
+    pub(crate) fn retired(&self, path: PathBuf) -> Self {
+        Self {
+            cache: Arc::default(),
+            state_path: path,
+            lock_path: self.lock_path.clone(),
+            owner_sid: self.owner_sid.clone(),
+        }
+    }
+
+    pub(crate) fn uninstall_digest(&self) -> Result<[u8; 32], CapabilityStateStoreError> {
+        let _lock = self.lock()?;
+        let files = self.files();
+        // Do not let a stale legacy source become authoritative again
+        // after the primary checkpoint has been moved out of the way.
+        files.require_settled_files()?;
+        let db = files
+            .clean_database()?
+            .ok_or(database::DatabaseError::Invalid)?;
+        Ok(db.cleanup_digest()?)
+    }
+
+    fn check_retired_path(&self, group: Option<&str>) -> Result<(), CapabilityStateStoreError> {
+        if self.state_path.parent() != self.lock_path.parent()
+            || storage::retired_group(&self.state_path)? != group
+        {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn inspect_retired(
+        &self,
+        group: Option<&str>,
+    ) -> Result<usize, CapabilityStateStoreError> {
+        self.check_retired_path(group)?;
+        let _lock = self.lock()?;
+        let (count, _) = self.files().read_retired(group)?;
+        Ok(count)
+    }
+
+    pub(crate) fn discard_retired(
+        &self,
+        group: Option<&str>,
+        only_empty: bool,
+    ) -> Result<usize, CapabilityStateStoreError> {
+        self.check_retired_path(group)?;
+        let _lock = self.lock()?;
+        let files = self.files();
+        let (count, db) = files.read_retired(group)?;
+        if only_empty && count != 0 {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        let digest = db.cleanup_digest()?;
+        drop(db);
+        let pinned = files.retire_handle(digest)?;
+        storage::delete(&pinned).map_err(database::DatabaseError::Io)?;
+        Ok(count)
+    }
+
+    pub(crate) fn verify_retired(
+        &self,
+        group: Option<&str>,
+    ) -> Result<(), CapabilityStateStoreError> {
+        self.check_retired_path(group)?;
+        let _lock = self.lock()?;
+        let (state, _db) = self.files().open(None)?;
+        if self.state_path.file_name() != Some(std::ffi::OsStr::new(&state.retired_name(group)?)) {
+            return Err(CapabilityStateStoreError::ReadBackMismatch);
+        }
+        Ok(())
+    }
+
     /// Decode under the same lock as a writer, leaving all recovery artifacts in place.
     pub(crate) fn inspect(&self) -> Result<(CapabilityState, u64), CapabilityStateStoreError> {
         let _lock = self.lock()?;

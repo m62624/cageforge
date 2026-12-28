@@ -8,6 +8,7 @@ use std::path::Path;
 use cageforge_path::NativePathKey;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
 
+use super::cleanup::Cleanup;
 use super::entries::dacl_is_strictly_inherited;
 use super::{
     AclRestoreBlocker, AclRestoreOutcome, FilesystemAclError, SecurityDescriptor,
@@ -71,15 +72,10 @@ pub(super) fn recover_pending_inherited_acl_release(
     Ok(())
 }
 
-pub(super) fn restore_managed_acls(
-    state: &mut CapabilityStateSession<'_>,
-) -> Result<(), FilesystemAclError> {
-    restore_selected(state, |_| true)
-}
-
 pub(super) fn restore_selected(
     state: &mut CapabilityStateSession<'_>,
     include: impl Fn(&PersistedFileIdentity) -> bool,
+    cleanup: &mut Cleanup<'_>,
 ) -> Result<(), FilesystemAclError> {
     let mut ready = Vec::new();
     // A normal directory restore propagates its ACL to unprotected children.
@@ -90,7 +86,10 @@ pub(super) fn restore_selected(
         .managed_acl_objects()
         .filter(|object| include(object.identity()))
     {
-        if let Some(parent) = object.restore_parent()
+        // Uninstall must inspect a waiting child before its parent can
+        // propagate permissions to an unrelated replacement.
+        if !cleanup.is_uninstall()
+            && let Some(parent) = object.restore_parent()
             && state.managed_identity(parent.identity()).is_some()
         {
             waiting
@@ -113,40 +112,57 @@ pub(super) fn restore_selected(
         let mut restored = false;
         blockers.clear();
         for object in ready {
-            let outcome = match ValidatedPath::open_for_acl(object.path()) {
-                Ok(path) if object.restore_parent().is_some() => {
-                    restore_inherited_managed_acl(state, &object, path)?
-                }
-                Ok(path) => restore_managed_acl(state, &object, path, &mut non_recursive)?,
-                Err(ValidatedPathError::Open {
-                    code: ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND,
-                    ..
-                }) if ntfs::confirmed_deleted(&object) => {
-                    state.retire_deleted_acl(&object)?;
-                    AclRestoreOutcome::Restored
-                }
-                Err(error) => return Err(error.into()),
-            };
-            match outcome {
-                AclRestoreOutcome::Restored => {
+            if cleanup.blocked(object.path()) {
+                cleanup.advance();
+                continue;
+            }
+            match restore_one(state, &object, &mut non_recursive, cleanup) {
+                Ok(AclRestoreOutcome::Restored) => {
+                    cleanup.advance();
                     restored = true;
                     if let Some(children) = waiting.remove(object.identity()) {
                         deferred.extend(children);
                     }
                 }
-                AclRestoreOutcome::WaitForParent(parent) => {
+                Ok(AclRestoreOutcome::WaitForParent(parent)) => {
                     waiting.entry(parent).or_default().push(object);
                 }
-                AclRestoreOutcome::Deferred { blocker } => {
-                    deferred.push(object);
-                    blockers.push(blocker);
+                Ok(AclRestoreOutcome::Deferred { blocker }) => {
+                    // A verified rollback can still need a later round
+                    // after an ancestor is restored. Only a protected
+                    // child can safely wait for propagation to finish.
+                    if cleanup.is_uninstall() && !object.current().is_protected() {
+                        cleanup.retain(object.path());
+                        cleanup.advance();
+                    } else {
+                        deferred.push(object);
+                        if !cleanup.is_uninstall() {
+                            blockers.push(blocker);
+                        }
+                    }
                 }
+                Err(error) if cleanup.can_retain(state, &error) => {
+                    cleanup.retain(object.path());
+                    cleanup.advance();
+                }
+                Err(error) => return Err(error),
             }
         }
         if !restored {
+            for object in deferred {
+                cleanup.retain(object.path());
+                cleanup.advance();
+            }
             break;
         }
         ready = deferred;
+    }
+    if cleanup.is_uninstall() {
+        for object in waiting.into_values().flatten() {
+            cleanup.retain(object.path());
+            cleanup.advance();
+        }
+        return Ok(());
     }
     if !waiting.is_empty() || !blockers.is_empty() {
         for object in waiting.into_values().flatten() {
@@ -162,6 +178,28 @@ pub(super) fn restore_selected(
         return Err(FilesystemAclError::AclRestoreDependency { blockers });
     }
     Ok(())
+}
+
+fn restore_one(
+    state: &mut CapabilityStateSession<'_>,
+    object: &ManagedAclObject,
+    non_recursive: &mut HashSet<PersistedFileIdentity>,
+    cleanup: &Cleanup<'_>,
+) -> Result<AclRestoreOutcome, FilesystemAclError> {
+    match ValidatedPath::open_for_acl(object.path()) {
+        Ok(path) if object.restore_parent().is_some() => {
+            restore_inherited_managed_acl(state, object, path)
+        }
+        Ok(path) => restore_managed_acl(state, object, path, non_recursive, cleanup),
+        Err(ValidatedPathError::Open {
+            code: ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND,
+            ..
+        }) if ntfs::confirmed_deleted(object) => {
+            state.retire_deleted_acl(object)?;
+            Ok(AclRestoreOutcome::Restored)
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn restore_inherited_managed_acl(
@@ -187,6 +225,9 @@ fn restore_inherited_managed_acl(
             actual: dacl_fingerprint(&current),
         }
         .into());
+    }
+    if state.managed_identity(parent.identity()).is_some() {
+        return Ok(AclRestoreOutcome::WaitForParent(parent.identity().clone()));
     }
     state.begin_inherited_acl_release(object.path(), &identity)?;
     if let Err(error) = apply_persisted_dacl(&path, object.original()) {
@@ -281,10 +322,18 @@ fn restore_managed_acl(
     object: &ManagedAclObject,
     path: ValidatedPath,
     non_recursive: &mut HashSet<PersistedFileIdentity>,
+    cleanup: &Cleanup<'_>,
 ) -> Result<AclRestoreOutcome, FilesystemAclError> {
     let identity = persisted_identity(&path);
     if &identity != object.identity() {
-        return recreated::recover_replacement(state, object, &path, &identity, non_recursive);
+        return recreated::recover_replacement(
+            state,
+            object,
+            &path,
+            &identity,
+            non_recursive,
+            cleanup,
+        );
     }
     let current = SecurityDescriptor::read(&path)?.snapshot(&path)?;
     if &current != object.current() {
@@ -306,7 +355,7 @@ fn restore_managed_acl(
     }
     let isolated = non_recursive.contains(&identity);
     let apply = if isolated {
-        recreated::verify_independent_children(state, object, &path)?;
+        recreated::verify_independent_children(state, object, &path, cleanup.group())?;
         recreated::apply_directory_only
     } else {
         apply_persisted_dacl
@@ -320,7 +369,7 @@ fn restore_managed_acl(
     apply(&path, object.original())?;
     let read_back = SecurityDescriptor::read(&path)?.snapshot(&path)?;
     let children = if isolated {
-        recreated::verify_independent_children(state, object, &path)
+        recreated::verify_independent_children(state, object, &path, cleanup.group())
     } else {
         Ok(())
     };

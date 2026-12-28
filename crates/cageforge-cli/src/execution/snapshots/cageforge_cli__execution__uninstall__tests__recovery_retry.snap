@@ -1,0 +1,11 @@
+---
+source: crates/cageforge-cli/src/execution/uninstall.rs
+expression: "render(18, 2, false, false)"
+---
+  Cleanup records resolved  18
+  Cleanup records pending   2
+Retry when the original files are available
+  cageforge-cli setup prune --recovery
+Preview discarding the saved records
+  cageforge-cli setup prune --discard-recovery --dry-run
+Discarding leaves permissions unchanged and permanently prevents recovery.

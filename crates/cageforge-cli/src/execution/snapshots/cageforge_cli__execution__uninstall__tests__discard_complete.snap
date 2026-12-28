@@ -1,0 +1,6 @@
+---
+source: crates/cageforge-cli/src/execution/uninstall.rs
+expression: "render(2, 0, true, false)"
+---
+Recovery records discarded  2
+Discarding records is permanent. It does not restore permissions or change project files.

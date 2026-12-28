@@ -488,3 +488,168 @@ fn valid_template_bytes_and_matching_row_ids_do_not_replace_the_original_binding
     assert!(store.validate_primary().is_err());
     assert!(store.verify().is_err());
 }
+
+// Mimic the helper's final rename. A newly retired DB has no sidecar.
+fn archive(store: &CapabilityStateStore, group: Option<&str>) -> CapabilityStateStore {
+    let (state, _) = store.inspect().unwrap();
+    let path = store
+        .state_path
+        .with_file_name(state.retired_name(group).unwrap());
+    fs::remove_file(store.state_path.with_extension("db-journal")).unwrap();
+    fs::rename(&store.state_path, &path).unwrap();
+    store.retired(path)
+}
+
+#[test]
+fn archive_inspection_is_read_only_and_discard_is_limited_to_the_verified_archive() {
+    let (dir, store) = test_store();
+    let group = Some("S-1-5-21-1-2-3-1004");
+    let id = PersistedFileIdentity::new(1, [2; 16]);
+    let mut state = store.begin().unwrap();
+    state
+        .begin_acl_mutation(
+            r"C:\work\file".into(),
+            id.clone(),
+            empty(false),
+            empty(true),
+        )
+        .unwrap();
+    state.resolve_acl_mutation(&id, &empty(true)).unwrap();
+    let user = tempfile::tempdir().unwrap();
+    let directory = user.path().canonicalize().unwrap();
+    let marker = directory.join(".cageforge-materialized-path");
+    fs::write(&marker, [7; 32]).unwrap();
+    state
+        .begin_materialization(
+            directory.clone(),
+            empty(true),
+            marker.clone(),
+            empty(true),
+            [7; 32],
+        )
+        .unwrap();
+    state
+        .resolve_materialization(Some(MaterializationEvidence::new(
+            PersistedFileIdentity::new(1, [3; 16]),
+            empty(true),
+            PersistedFileIdentity::new(1, [4; 16]),
+            empty(true),
+            [7; 32],
+        )))
+        .unwrap();
+    state.begin_materialization_removal(&directory).unwrap();
+    state.finish().unwrap();
+    let saved = archive(&store, group);
+    let path = &saved.state_path;
+    let before = fs::read(path).unwrap();
+    // One managed ACL and one materialized directory, including its
+    // already verified marker removal intent. Never count the intent twice.
+    assert_eq!(saved.inspect_retired(group).unwrap(), 2);
+    assert!(saved.discard_retired(None, false).is_err());
+    assert!(saved.discard_retired(group, true).is_err());
+    assert!(!path.with_extension("db-journal").exists());
+    assert_eq!(fs::read(path).unwrap(), before);
+
+    // A new install in the same directory is a different journal.
+    legacy(&store, LEGACY);
+    store.verify().unwrap();
+    let live = fs::read(&store.state_path).unwrap();
+    store.uninstall_digest().unwrap();
+    let stale = legacy(&store, LEGACY);
+    assert!(store.uninstall_digest().is_err());
+    assert_eq!(fs::read(&stale).unwrap(), LEGACY);
+    fs::remove_file(stale).unwrap();
+    assert!(store.inspect_retired(group).is_err());
+    assert!(store.discard_retired(group, false).is_err());
+    let foreign = dir.path().join("unrelated");
+    fs::create_dir(&foreign).unwrap();
+    let relocated = foreign.join(path.file_name().unwrap());
+    fs::rename(path, &relocated).unwrap();
+    assert!(
+        store
+            .retired(relocated.clone())
+            .discard_retired(group, false)
+            .is_err()
+    );
+    fs::rename(&relocated, path).unwrap();
+
+    let alias = dir.path().join("alias");
+    fs::hard_link(path, &alias).unwrap();
+    assert!(saved.inspect_retired(group).is_err());
+    assert!(saved.discard_retired(group, false).is_err());
+    fs::remove_file(alias).unwrap();
+    let mut digest = saved
+        .files()
+        .read_retired(group)
+        .unwrap()
+        .1
+        .cleanup_digest()
+        .unwrap();
+    digest[0] ^= 1;
+    assert!(saved.files().retire_handle(digest).is_err());
+    assert_eq!(fs::read(path).unwrap(), before);
+    assert_eq!(saved.discard_retired(group, false).unwrap(), 2);
+    assert_eq!(fs::read(&marker).unwrap(), [7; 32]);
+    assert!(!path.exists());
+    assert_eq!(fs::read(&store.state_path).unwrap(), live);
+    store.verify().unwrap();
+}
+
+#[test]
+fn archive_discard_rejects_wrong_names_and_outstanding_writes() {
+    let (_dir, store) = test_store();
+    let saved = archive(&store, None);
+    let path = &saved.state_path;
+    let before = fs::read(path).unwrap();
+    let wrong = path.with_file_name(format!("recovery-none.{}.db", "0".repeat(64)));
+    fs::rename(path, &wrong).unwrap();
+    assert!(
+        store
+            .retired(wrong.clone())
+            .discard_retired(None, false)
+            .is_err()
+    );
+    fs::rename(wrong, path).unwrap();
+
+    for suffix in ["intent", "db.next", "db-journal", "db-wal", "db-shm"] {
+        let sidecar = path.with_extension(suffix);
+        saved
+            .files()
+            .create(&sidecar)
+            .unwrap()
+            .write_all(b"pending")
+            .unwrap();
+        assert!(saved.inspect_retired(None).is_err());
+        assert!(saved.discard_retired(None, false).is_err());
+        assert_eq!(fs::read(&sidecar).unwrap(), b"pending");
+        assert_eq!(fs::read(path).unwrap(), before);
+        fs::remove_file(sidecar).unwrap();
+    }
+    saved.verify_retired(None).unwrap();
+    let rollback = path.with_extension("db-journal");
+    assert!(rollback.is_file());
+    assert_eq!(saved.inspect_retired(None).unwrap(), 0);
+    assert_eq!(saved.discard_retired(None, true).unwrap(), 0);
+    assert!(!path.exists());
+    assert!(!rollback.exists());
+}
+
+#[test]
+fn archive_discard_never_resolves_an_interrupted_acl_mutation() {
+    let (_dir, store) = test_store();
+    let mut session = store.begin().unwrap();
+    session
+        .begin_acl_mutation(
+            r"C:\work\file".into(),
+            PersistedFileIdentity::new(1, [2; 16]),
+            empty(false),
+            empty(true),
+        )
+        .unwrap();
+    session.finish().unwrap();
+    let saved = archive(&store, None);
+    let before = fs::read(&saved.state_path).unwrap();
+    assert!(saved.inspect_retired(None).is_err());
+    assert!(saved.discard_retired(None, false).is_err());
+    assert_eq!(fs::read(&saved.state_path).unwrap(), before);
+}

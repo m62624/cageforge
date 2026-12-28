@@ -117,12 +117,21 @@ only for Proxy. ACL always sets `requires_setup`. MXC sets it only for Proxy.
 `install_target` is `acl` or `mxc` when the required component is missing.
 It is `None` for stale state, an installed component or a mode that needs
 no setup. Read `hint` for the next step if setup is stale. Selection and verification
-errors raise `CageforgeWindowsSetupError`. Only an explicit install can request UAC.
+errors raise `CageforgeWindowsSetupError`. Both install and uninstall can request UAC.
 
 Use `WindowsSetup.stats()` to get the database size, object count, unassigned
 flag and project list. Each project has an ID, root path and profile count.
 Preview ACL cleanup with `WindowsSetup.prune(project=project_id, dry_run=True)`
 or `WindowsSetup.prune(all=True, dry_run=True)`. A preview changes no permissions.
+
+`WindowsSetup.uninstall()` removes all installed backends and returns a
+`WindowsUninstallReport`. Its `restored` and `unresolved` fields count
+resolved and pending records. A removal failure raises `CageforgeWindowsSetupError`.
+
+`WindowsSetup.prune_recovery()` retries [saved records](0016-windows-backend-implementation.md#saved-recovery-records)
+even if setup is `missing`. It keeps any new installation. Use `dry_run=True`
+to preview either action. Use `discard=True` to permanently delete the
+records without restoring permissions.
 
 For stale state, `verify()` and initialization errors carry the same hint in
 the message and the JSON report. Only a version mismatch suggests an explicit

@@ -9,6 +9,7 @@ use std::mem::{offset_of, size_of};
 
 use windows_sys::Win32::Security::{ACCESS_ALLOWED_ACE, ACL};
 
+use super::cleanup::Cleanup;
 use super::recovery::{recover_pending_acl_mutation, recover_pending_inherited_acl_release};
 use super::{
     ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, FilesystemAclEnforcement, FilesystemAclError,
@@ -235,7 +236,11 @@ impl FilesystemAclEnforcement {
                 for (object, after) in plan.shared {
                     reduce(&mut state, &object, after)?;
                 }
-                recovery::restore_selected(&mut state, |identity| plan.restore.contains(identity))?;
+                recovery::restore_selected(
+                    &mut state,
+                    |identity| plan.restore.contains(identity),
+                    &mut Cleanup::Prune(group),
+                )?;
                 state.forget_projects(Some(key))?;
                 state.finish()?;
                 return Ok(counts);
@@ -243,7 +248,7 @@ impl FilesystemAclEnforcement {
         }
         drop(image);
         if !dry_run {
-            Self::cleanup_persistent(store)?;
+            Cleanup::Prune(group).run(store)?;
         }
         Ok((count, 0))
     }

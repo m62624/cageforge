@@ -733,12 +733,18 @@
     "kind": "platform",
     "rust": [
       "cageforge_windows::WindowsSetup.uninstall",
-      "cageforge_windows::WindowsSetup.prune"
+      "cageforge_windows::WindowsSetup.uninstall_with_progress",
+      "cageforge_windows::WindowsUninstallProgress",
+      "cageforge_windows::WindowsUninstallReport",
+      "WindowsUninstallProgress",
+      "WindowsUninstallReport",
+      "cageforge_windows::WindowsSetup.prune",
+      "cageforge_windows::WindowsSetup.prune_recovery"
     ],
-    "inputs": "installation or selected project",
-    "default": "all installed backends for uninstall",
-    "result": "cleanup outcome",
-    "errors": "busy or incomplete cleanup",
+    "inputs": "installation, selected projects or saved recovery records with discard and dry-run options",
+    "default": "remove all backends on uninstall, retry saved records on recovery",
+    "result": "processed and pending cleanup counts or a project cleanup report",
+    "errors": "busy, invalid recovery state or incomplete setup removal",
     "test": "windows_installation",
     "targets": [
       "windows-acl",

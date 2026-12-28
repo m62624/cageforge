@@ -22,7 +22,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::{
-    CapabilityState, CapabilityStateError,
+    CAPABILITY_STATE_NAME, CapabilityState, CapabilityStateError,
     database::{DatabaseError, Migration},
     journal,
 };
@@ -67,6 +67,108 @@ impl Files<'_> {
             return Ok(Some(db));
         }
         Ok(None)
+    }
+
+    // An archive is published by renaming the checkpoint, without a
+    // rollback file. Inspect it like an unpublished read-only checkpoint
+    // until the first retry creates its own protected rollback sidecar.
+    pub(crate) fn read_retired(&self, group: Option<&str>) -> Result<(usize, ProtectedDatabase)> {
+        if retired_group(self.path)? != group {
+            return Err(DatabaseError::Invalid);
+        }
+        self.require_settled_files()?;
+        let no_rollback = !exists(&self.path.with_extension("db-journal"))?;
+        let db = self.database(self.path, true, no_rollback)?;
+        if let Some(rollback) = &db._rollback
+            && rollback.metadata()?.len() != 0
+        {
+            return Err(DatabaseError::Invalid);
+        }
+        let image = db.read()?;
+        let state = image.state;
+        let name = state.retired_name(group)?;
+        if self.path.file_name() != Some(std::ffi::OsStr::new(&name))
+            || image.active.is_some()
+            || image.migration.is_some()
+            || !state.named_pipe_acls.is_empty()
+            || state.pending_acl_mutation.is_some()
+            || state.pending_inherited_acl_release.is_some()
+            || state.pending_materialization.is_some()
+        {
+            return Err(DatabaseError::Invalid);
+        }
+        // A validated pending removal points at a materialized object
+        // already counted here. Discard never executes that operation.
+        self.recheck(self.path, &db.file)?;
+        self.require_settled_files()?;
+        let journal = self.path.with_extension("db-journal");
+        if let Some(rollback) = &db._rollback {
+            self.recheck(&journal, rollback)?;
+        } else if exists(&journal)? {
+            return Err(DatabaseError::Invalid);
+        }
+        Ok((
+            state.acl_objects.paths.len() + state.materialized_objects.len(),
+            db,
+        ))
+    }
+
+    // The caller holds the mutation lock and has validated this checkpoint.
+    // Reopen it for deletion, then repeat the digest and ownership checks
+    // on the same handle that will be passed to rename or delete.
+    pub(crate) fn retire_handle(&self, digest: [u8; 32]) -> Result<File> {
+        let live = self.path.file_name() == Some(std::ffi::OsStr::new(CAPABILITY_STATE_NAME));
+        if !live {
+            retired_group(self.path)?;
+        }
+        self.require_settled_files()?;
+        let db = self.open_file(self.path, DELETE)?;
+        if cleanup_digest(&db)? != digest {
+            return Err(DatabaseError::Invalid);
+        }
+        let journal = self.path.with_extension("db-journal");
+        let rollback = if live || exists(&journal)? {
+            let file = self.open_file(&journal, DELETE)?;
+            if file.metadata()?.len() != 0 {
+                return Err(DatabaseError::Invalid);
+            }
+            Some(file)
+        } else {
+            None
+        };
+        self.require_settled_files()?;
+        self.recheck(self.path, &db)?;
+        if let Some(file) = rollback {
+            self.recheck(&journal, &file)?;
+            delete(&file)?;
+        } else if exists(&journal)? {
+            return Err(DatabaseError::Invalid);
+        }
+        Ok(db)
+    }
+
+    fn recheck(&self, path: &Path, file: &File) -> Result<()> {
+        setup_pinned_file::verify_open_path(path, file.as_raw_handle() as _, false)?;
+        self.check(path, file)
+    }
+
+    // No replay, migration, SQLite recovery or sidecar creation during
+    // inspection or discard. An interrupted write requires normal recovery.
+    pub(crate) fn require_settled_files(&self) -> Result<()> {
+        for extension in [
+            "intent",
+            "db.next",
+            "db-wal",
+            "db-shm",
+            "json",
+            "json.backup",
+            "json.next",
+        ] {
+            if exists(&self.path.with_extension(extension))? {
+                return Err(DatabaseError::Invalid);
+            }
+        }
+        Ok(())
     }
 
     #[allow(dead_code)] // Elevated setup always uses a mutating open.
@@ -247,7 +349,7 @@ impl Files<'_> {
         })
     }
 
-    fn open_file(&self, path: &Path, extra: u32) -> Result<File> {
+    pub(crate) fn open_file(&self, path: &Path, extra: u32) -> Result<File> {
         let file = setup_pinned_file::open_with_options(
             path,
             FILE_GENERIC_READ | READ_CONTROL | extra,
@@ -318,19 +420,12 @@ impl ProtectedDatabase {
     /// Read through the verified handle only, under the SQLite transaction.
     /// A short, failed or inconsistent read cannot confirm an image.
     #[allow(dead_code)] // Elevated setup never reuses launch snapshots.
-    pub(crate) fn visit_image(&self, mut visit: impl FnMut(&[u8]) -> bool) -> Option<()> {
-        use std::os::windows::fs::FileExt;
-        let length = self.file.metadata().ok()?.len();
-        let mut buffer = vec![0u8; 256 * 1024];
-        let mut offset = 0;
-        while offset < length {
-            let n = self.file.seek_read(&mut buffer, offset).ok()?;
-            if n == 0 || !visit(&buffer[..n]) {
-                return None;
-            }
-            offset += n as u64;
-        }
-        (offset == length && self.file.metadata().ok()?.len() == length).then_some(())
+    pub(crate) fn visit_image(&self, visit: impl FnMut(&[u8]) -> bool) -> Option<()> {
+        visit_image(&self.file, visit)
+    }
+
+    pub(crate) fn cleanup_digest(&self) -> Result<[u8; 32]> {
+        cleanup_digest(&self.file)
     }
 
     #[allow(dead_code)] // Only the runtime reopens launch snapshots.
@@ -436,4 +531,92 @@ fn single_link_identity(file: &File) -> Result<(u32, u32, u32)> {
         info.nFileIndexHigh,
         info.nFileIndexLow,
     ))
+}
+
+// Retired databases never occupy a live setup name. Bind the original
+// group to the namespace so an earlier installation cannot be confused
+// with the group now registered under the same Windows name.
+impl CapabilityState {
+    pub(crate) fn retired_name(&self, group: Option<&str>) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        if let Some(sid) = group
+            && (!sid.starts_with("S-1-5-21-") || super::canonical_sid(sid)? != sid)
+        {
+            return Err(DatabaseError::Invalid);
+        }
+        let group = group.unwrap_or("none");
+        let mut hash = Sha256::new();
+        hash.update(self.namespace_sid.as_bytes());
+        hash.update([0]);
+        hash.update(group.as_bytes());
+        let tag: String = hash
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(format!("recovery-{group}.{tag}.db"))
+    }
+}
+
+pub(crate) fn retired_databases(directory: &Path) -> Result<Vec<(PathBuf, Option<String>)>> {
+    let mut records = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| name.starts_with("recovery-") && name.ends_with(".db"))
+        {
+            let group = retired_group(&path)?.map(str::to_owned);
+            records.push((path, group));
+        }
+    }
+    records.sort_unstable();
+    Ok(records)
+}
+
+pub(crate) fn retired_group(path: &Path) -> Result<Option<&str>> {
+    let (group, tag) = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("recovery-"))
+        .and_then(|n| n.strip_suffix(".db"))
+        .and_then(|n| n.split_once('.'))
+        .ok_or(DatabaseError::Invalid)?;
+    if tag.len() != 64 || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(DatabaseError::Invalid);
+    }
+    if group == "none" {
+        return Ok(None);
+    }
+    if !group.starts_with("S-1-5-21-") || super::canonical_sid(group)? != group {
+        return Err(DatabaseError::Invalid);
+    }
+    Ok(Some(group))
+}
+
+fn visit_image(file: &File, mut visit: impl FnMut(&[u8]) -> bool) -> Option<()> {
+    use std::os::windows::fs::FileExt;
+    let length = file.metadata().ok()?.len();
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut offset = 0;
+    while offset < length {
+        let n = file.seek_read(&mut buffer, offset).ok()?;
+        if n == 0 || !visit(&buffer[..n]) {
+            return None;
+        }
+        offset += n as u64;
+    }
+    (offset == length && file.metadata().ok()?.len() == length).then_some(())
+}
+
+fn cleanup_digest(file: &File) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    visit_image(file, |block| {
+        hash.update(block);
+        true
+    })
+    .ok_or(DatabaseError::Invalid)?;
+    Ok(hash.finalize().into())
 }

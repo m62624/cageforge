@@ -67,6 +67,7 @@ __all__ = [
     "UnsupportedPlatformError",
     "WindowsSetup",
     "WindowsSetupStatus",
+    "WindowsUninstallReport",
     "native_target",
     "verify_owner_directory",
 ]
@@ -1381,9 +1382,16 @@ class WindowsSetup:
         Select one project ID or all projects. Return restored and shared object counts.
         """
     @staticmethod
-    def uninstall() -> None:
+    def prune_recovery(*, discard: builtins.bool = ..., dry_run: builtins.bool = ...) -> WindowsUninstallReport:
         r"""
-        Removes the owner-scoped Windows boundary.
+        Retry saved permissions from past installations without removing the current setup.
+        Use dry_run=True to count records. discard=True permanently forgets them without restoring permissions.
+        """
+    @staticmethod
+    def uninstall() -> WindowsUninstallReport:
+        r"""
+        Remove Windows setup, including any ACL accounts. Stop all sandboxes first.
+        A repeat call retries saved permissions, even after setup is gone.
         """
 
 @typing.final
@@ -1426,6 +1434,22 @@ class WindowsSetupStatus:
     def install_target(self) -> typing.Optional[builtins.str]:
         r"""
         Missing component to install. None for stale state or when no installation is needed.
+        """
+
+@typing.final
+class WindowsUninstallReport:
+    r"""
+    Permission records from Windows setup removal or a later recovery attempt.
+    """
+    @property
+    def restored(self) -> builtins.int:
+        r"""
+        Records resolved, or discarded when explicitly requested. Zero for a preview.
+        """
+    @property
+    def unresolved(self) -> builtins.int:
+        r"""
+        Records still saved. Retry with WindowsSetup.prune_recovery() when the originals are available.
         """
 
 @typing.final

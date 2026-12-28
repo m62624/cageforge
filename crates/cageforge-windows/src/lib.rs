@@ -112,5 +112,6 @@ pub use setup::protocol::{
 pub use setup::state::WindowsSetupTarget;
 pub use setup::{
     WindowsProject, WindowsPruneReport, WindowsSandboxAccounts, WindowsSetup, WindowsSetupDetails,
-    WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus,
+    WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus, WindowsUninstallProgress,
+    WindowsUninstallReport,
 };

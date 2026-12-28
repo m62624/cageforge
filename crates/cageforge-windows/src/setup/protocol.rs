@@ -28,12 +28,24 @@ pub(crate) struct SetupResponse {
 pub(crate) struct SetupRequest {
     pub(crate) version: u32,
     pub(crate) operation: SetupOperation,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) cleanup: Option<CleanupProof>,
     pub(crate) owner_sid: String,
     pub(crate) state_directory: PathBuf,
     pub(crate) setup_helper_sha256: String,
     pub(crate) command_runner_source: PathBuf,
     pub(crate) command_runner_sha256: String,
     pub(crate) proxy_ports: Vec<u16>,
+}
+
+/// Bind the owner's cleanup to exactly the checkpoint seen by the helper.
+/// A retry with only recovery files has no live installation database.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct CleanupProof {
+    pub(crate) marker: Option<[u8; 32]>,
+    pub(crate) database: Option<[u8; 32]>,
+    pub(crate) group_sid: Option<String>,
+    pub(crate) deferred: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -217,6 +229,20 @@ pub(crate) enum SetupMessageReadError {
     /// The setup message exceeded the protocol memory bound.
     #[error("setup message is too large: {actual} bytes exceeds {maximum}")]
     TooLarge { actual: usize, maximum: usize },
+}
+
+/// Compare the same pinned marker across the elevation boundary.
+pub(crate) fn marker_digest(mut file: &File) -> io::Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    use std::io::Seek;
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SETUP_MESSAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_SETUP_MESSAGE_BYTES {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(Sha256::digest(bytes).into())
 }
 
 pub(crate) fn read_bounded_message(path: &Path) -> Result<Vec<u8>, SetupMessageReadError> {

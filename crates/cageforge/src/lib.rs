@@ -165,7 +165,7 @@ pub use cageforge_windows::{
     WindowsSetupDetails, WindowsSetupError, WindowsSetupFailureCode, WindowsSetupStage,
     WindowsSetupStaleReason, WindowsSetupStats, WindowsSetupStatus, WindowsSetupTarget,
     WindowsSetupVerificationError, WindowsStandardStreamError, WindowsStateDirectorySource,
-    helpers, windows_runtime_roots,
+    WindowsUninstallProgress, WindowsUninstallReport, helpers, windows_runtime_roots,
 };
 
 #[cfg(target_os = "macos")]

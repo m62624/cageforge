@@ -29,6 +29,9 @@ for programs you can run.
 | [`cageforge/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
 
 See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+On Windows, the facade reexports `WindowsSetup`, `WindowsUninstallReport`
+and `WindowsUninstallProgress`. Follow the same [setup removal](0016-windows-backend-implementation.md#setup-removal)
+rules as the native crate.
 
 ## One command or a reusable policy
 

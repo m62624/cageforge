@@ -99,6 +99,12 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.stats()
     with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.uninstall()
+    with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.prune_recovery()
+    with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.prune_recovery(discard=True, dry_run=True)
+    with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.prune(project="test", dry_run=True)
     with pytest.raises(ValueError):
         cageforge.WindowsSetup.prune()

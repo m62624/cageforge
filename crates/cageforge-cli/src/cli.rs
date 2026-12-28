@@ -277,25 +277,29 @@ pub enum SetupCommand {
     Status,
     /// List project IDs and show the size of the permissions database.
     Stats,
-    /// Restore project permissions. Keep the Windows installation.
+    /// Clean up project permissions or saved recovery records. Keep the current setup.
+    #[command(group(clap::ArgGroup::new("selection")
+        .args(["project", "all", "recovery", "discard_recovery"]).required(true)),
+        after_help = "Stop all sandboxes first. Recovery works even after setup removal.")]
     Prune {
         /// Use a project ID from setup stats.
-        #[arg(
-            long,
-            value_name = "ID",
-            required_unless_present = "all",
-            conflicts_with = "all"
-        )]
+        #[arg(long, value_name = "ID")]
         project: Option<String>,
         /// Restore all projects, including imported state.
         #[arg(long)]
         all: bool,
-        /// Show the number of planned changes without changing permissions.
+        /// Retry pending cleanup from earlier installations.
+        #[arg(long)]
+        recovery: bool,
+        /// Permanently delete recovery records without restoring permissions.
+        #[arg(long)]
+        discard_recovery: bool,
+        /// Count the selected records without making changes.
         #[arg(long)]
         dry_run: bool,
     },
     /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.
-    #[command(after_help = format!("Run before removing the CLI. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
+    #[command(after_help = format!("Run before removing the CLI. Retry pending cleanup with {CLI_NAME} setup prune --recovery. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
     Uninstall {
         /// Read a verified pair from this absolute path for this operation only.
         #[arg(long, value_name = "PATH")]

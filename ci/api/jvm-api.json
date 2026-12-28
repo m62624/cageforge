@@ -966,7 +966,8 @@
   },
   "windows.setup.uninstall": {
     "types": [
-      "WindowsPruneReport"
+      "WindowsPruneReport",
+      "WindowsUninstallReport"
     ],
     "exports": [
       "WindowsPruneReport.WindowsPruneReport",
@@ -980,7 +981,17 @@
       "WindowsPruneReport.toString",
       "WindowsSetup.prune",
       "WindowsSetup.pruneAll",
-      "WindowsSetup.uninstall"
+      "WindowsSetup.pruneRecovery",
+      "WindowsSetup.uninstall",
+      "WindowsUninstallReport.WindowsUninstallReport",
+      "WindowsUninstallReport.component1",
+      "WindowsUninstallReport.component2",
+      "WindowsUninstallReport.copy",
+      "WindowsUninstallReport.equals",
+      "WindowsUninstallReport.getRestored",
+      "WindowsUninstallReport.getUnresolved",
+      "WindowsUninstallReport.hashCode",
+      "WindowsUninstallReport.toString"
     ]
   },
   "platform.ipc": {

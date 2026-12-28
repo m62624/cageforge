@@ -456,7 +456,9 @@ public final class Main {
             if (windows) {
                 var stats = WindowsSetup.stats();
                 var preview = WindowsSetup.pruneAll(true);
+                var archived = WindowsSetup.pruneRecovery(false, true);
                 if (stats.getProjects().isEmpty() || preview.getRestored() != stats.getObjects()
+                        || archived.getRestored() != 0
                         || !stats.equals(WindowsSetup.stats())) {
                     throw new AssertionError("inconsistent Windows cleanup preview");
                 }
@@ -778,14 +780,20 @@ public final class Main {
         } finally {
             try {
                 if (windows && cleanupWindowsSetup) {
-                    WindowsSetup.uninstall();
+                    var report = WindowsSetup.uninstall();
                     if (WindowsSetup.status().getState() != WindowsSetupState.MISSING) {
                         throw new CageforgeException("Windows setup was not removed");
                     }
+                    var pending = WindowsSetup.pruneRecovery(true, true);
+                    var retry = WindowsSetup.pruneRecovery();
+                    if (report.getRestored() < 0 || report.getUnresolved() < 0
+                            || pending.getRestored() != 0 || pending.getUnresolved() != report.getUnresolved()
+                            || retry.getRestored() + retry.getUnresolved() != report.getUnresolved()) {
+                        throw new AssertionError("Windows cleanup lost or repeated permission records");
+                    }
                 }
             } finally {
-                // WindowsSetup restores ACLs for every declared path before the
-                // temporary path is removed. Unix backends have no such journal.
+                // Keep managed paths available during Windows cleanup.
                 Files.deleteIfExists(currentDirectory.resolve("run.jsonl"));
                 Files.deleteIfExists(processFixture);
                 if (approvedInput != null) {

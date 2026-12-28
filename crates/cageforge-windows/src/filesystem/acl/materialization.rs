@@ -473,6 +473,7 @@ pub(super) fn recover_pending_materialization_removal(
         return Ok(());
     };
     let object = pending.object().clone();
+    require_released_acls(state, &object)?;
     match pending.phase() {
         MaterializationRemovalPhase::MarkerDeleteArmed => {
             continue_marker_removal(state, &object, owner)
@@ -483,11 +484,37 @@ pub(super) fn recover_pending_materialization_removal(
     }
 }
 
+// A retained ACL row or identity conflict still needs this object as
+// evidence. This also applies to a removal armed by a previous version.
+fn require_released_acls(
+    state: &CapabilityStateSession<'_>,
+    object: &MaterializedObject,
+) -> Result<(), FilesystemAclError> {
+    if state
+        .checked_acl_object(object.path(), object.identity(), object.descriptor())?
+        .is_some()
+        || state
+            .checked_acl_object(
+                object.marker_path(),
+                object.marker_identity(),
+                object.marker_descriptor(),
+            )?
+            .is_some()
+    {
+        return Err(CapabilityStateTransitionError::MaterializationDrift {
+            path: object.path().to_path_buf(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 pub(super) fn remove_materialized_object(
     state: &mut CapabilityStateSession<'_>,
     object: &MaterializedObject,
     owner: &LocalSid,
 ) -> Result<(), FilesystemAclError> {
+    require_released_acls(state, object)?;
     let directory = match verify_materialized_directory_for_cleanup(object, owner) {
         Ok(directory) => directory,
         // A private temp tree can disappear before uninstall. A missing
@@ -501,6 +528,9 @@ pub(super) fn remove_materialized_object(
         Err(error) => return Err(error),
     };
     let marker = verify_materialized_marker_for_cleanup(object, owner)?;
+    // Leave the marker intact when the user has stored files here. Do
+    // this before arming an intent so unrelated directories can be removed.
+    verify_directory_contents(object.path(), Some(object.marker_path()))?;
     state.begin_materialization_removal(object.path())?;
     delete_validated_path(marker, object.marker_path())?;
     state.arm_materialized_directory_removal(object.identity())?;
@@ -516,6 +546,7 @@ fn continue_marker_removal(
     match fs::symlink_metadata(object.marker_path()) {
         Ok(_) => {
             let marker = verify_materialized_marker_for_cleanup(object, owner)?;
+            verify_directory_contents(object.path(), Some(object.marker_path()))?;
             delete_validated_path(marker, object.marker_path())?;
         }
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => {}
@@ -536,7 +567,10 @@ fn continue_directory_removal(
     owner: &LocalSid,
 ) -> Result<(), FilesystemAclError> {
     match fs::symlink_metadata(object.path()) {
-        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+        Err(source)
+            if source.kind() == std::io::ErrorKind::NotFound
+                && ntfs::confirmed_materialization_deleted(object) =>
+        {
             state.resolve_materialization_removal(object.identity())?;
             Ok(())
         }
@@ -556,27 +590,28 @@ fn remove_empty_materialized_directory(
     object: &MaterializedObject,
     directory: ValidatedPath,
 ) -> Result<(), FilesystemAclError> {
-    let mut entries =
-        fs::read_dir(object.path()).map_err(|source| FilesystemAclError::Enumerate {
-            path: object.path().to_path_buf(),
-            source,
-        })?;
-    match entries.next() {
-        None => {}
-        Some(Ok(_)) => {
+    verify_directory_contents(object.path(), None)?;
+    delete_validated_path(directory, object.path())?;
+    state.resolve_materialization_removal(object.identity())?;
+    Ok(())
+}
+
+fn verify_directory_contents(
+    path: &Path,
+    allowed_marker: Option<&Path>,
+) -> Result<(), FilesystemAclError> {
+    let enumerate = |source| FilesystemAclError::Enumerate {
+        path: path.to_path_buf(),
+        source,
+    };
+    for entry in fs::read_dir(path).map_err(enumerate)? {
+        let child = entry.map_err(enumerate)?.path();
+        if allowed_marker.map(Path::as_os_str) != Some(child.as_os_str()) {
             return Err(FilesystemAclError::MaterializationNotEmpty {
-                path: object.path().to_path_buf(),
-            });
-        }
-        Some(Err(source)) => {
-            return Err(FilesystemAclError::Enumerate {
-                path: object.path().to_path_buf(),
-                source,
+                path: path.to_path_buf(),
             });
         }
     }
-    delete_validated_path(directory, object.path())?;
-    state.resolve_materialization_removal(object.identity())?;
     Ok(())
 }
 
@@ -688,5 +723,67 @@ fn delete_validated_path(
         Ok(_) => Err(FilesystemAclError::MaterializationRemoveReadBack {
             path: expected_path.to_path_buf(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonempty_materializations_survive_uninstall_and_interrupted_marker_deletion() {
+        use super::super::FilesystemAclEnforcement;
+        use crate::capability::store::test_store;
+
+        let (_dir, store) = test_store();
+        let user = tempfile::tempdir().unwrap();
+        let root = user.path().canonicalize().unwrap();
+        let keep = root.join("keep");
+        let empty = root.join("empty");
+        let mut state = store.begin().unwrap();
+        let sid = state.owner_sid().to_owned();
+        let owner = LocalSid::parse("owner", &sid).unwrap();
+        let descriptor = |kind| CreationSecurityDescriptor::new(&sid, kind).unwrap();
+        for path in [&keep, &empty] {
+            create_materialized_component(
+                &mut state,
+                path,
+                &owner,
+                &descriptor(CreationDescriptorKind::Directory),
+                &descriptor(CreationDescriptorKind::Marker),
+            )
+            .unwrap();
+        }
+        state.finish().unwrap();
+
+        let marker = keep.join(MATERIALIZATION_MARKER_NAME);
+        let nonce = fs::read(&marker).unwrap();
+        let data = keep.join("output");
+        fs::write(&data, b"result").unwrap();
+        let uninstall =
+            || FilesystemAclEnforcement::cleanup_uninstall(&store, None, &mut |_, _| {}).unwrap();
+        assert_eq!(uninstall(), (1, 1));
+        assert!(!empty.exists());
+        assert_eq!(fs::read(&marker).unwrap(), nonce);
+
+        // Older uninstallers could arm a removal and delete the marker
+        // before discovering the user's file. Replay must not delete it.
+        let mut state = store.begin().unwrap();
+        assert!(state.pending_materialization_removal().is_none());
+        let id = state.materialized_objects()[0].identity().clone();
+        state.begin_materialization_removal(&keep).unwrap();
+        state.finish().unwrap();
+        assert_eq!(uninstall(), (0, 1));
+        assert_eq!(fs::read(&marker).unwrap(), nonce);
+        let mut state = store.begin().unwrap();
+        fs::remove_file(marker).unwrap();
+        state.arm_materialized_directory_removal(&id).unwrap();
+        state.finish().unwrap();
+        assert_eq!(uninstall(), (0, 1));
+        assert_eq!(fs::read(&data).unwrap(), b"result");
+        fs::remove_file(data).unwrap();
+        assert_eq!(uninstall(), (1, 0));
+        assert!(!keep.exists());
+        assert_eq!(uninstall(), (0, 0));
     }
 }

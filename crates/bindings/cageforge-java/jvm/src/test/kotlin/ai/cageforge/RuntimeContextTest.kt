@@ -80,5 +80,8 @@ class RuntimeContextTest {
             assertFailsWith<UnsupportedPlatformException> { WindowsSetup.status(backend, usesProxy = true) }
         }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.verify() }
+        assertFailsWith<UnsupportedPlatformException> { WindowsSetup.uninstall() }
+        assertFailsWith<UnsupportedPlatformException> { WindowsSetup.pruneRecovery() }
+        assertFailsWith<UnsupportedPlatformException> { WindowsSetup.pruneRecovery(discard = true, dryRun = true) }
     }
 }

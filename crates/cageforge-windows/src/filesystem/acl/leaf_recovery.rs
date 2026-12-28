@@ -148,6 +148,59 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_retires_independent_files_and_preserves_a_moved_identity_for_retry() {
+        use super::super::FilesystemAclEnforcement;
+        use super::super::cleanup::Cleanup;
+        use crate::capability::store::test_store;
+
+        let (_files, batch) = fixture();
+        let (_dir, store) = test_store();
+        let mut state = store.begin().unwrap();
+        for (index, (path, id)) in batch.members.iter().enumerate() {
+            state
+                .begin_acl_mutation(
+                    path.clone(),
+                    id.clone(),
+                    batch.before.clone(),
+                    batch.after.clone(),
+                )
+                .unwrap();
+            apply(&batch, index);
+            state.resolve_acl_mutation(id, &batch.after).unwrap();
+        }
+        state.finish().unwrap();
+
+        let (first, id) = &batch.members[0];
+        let moved = first.with_file_name("moved");
+        fs::rename(first, &moved).unwrap();
+        assert!(Cleanup::Prune("S-1-5-21-1-2-3-1001").run(&store).is_err());
+
+        let mut updates = vec![];
+        let result =
+            FilesystemAclEnforcement::cleanup_uninstall(&store, None, &mut |processed, total| {
+                updates.push((processed, total))
+            })
+            .unwrap();
+        assert_eq!(result, (2, 1));
+        assert_eq!(updates, [(0, 3), (3, 3)]);
+        let state = store.begin().unwrap();
+        assert_eq!(state.managed_acl_objects().count(), 1);
+        assert_eq!(state.managed_identity(id).unwrap().path(), first);
+        state.finish().unwrap();
+        let read = |path| snapshot(&ValidatedPath::open_for_acl_inspection(path).unwrap());
+        assert_eq!(read(&moved), batch.after);
+        for (path, _) in &batch.members[1..] {
+            assert_eq!(read(path), batch.before);
+        }
+        fs::rename(&moved, first).unwrap();
+        let retry =
+            || FilesystemAclEnforcement::cleanup_uninstall(&store, None, &mut |_, _| {}).unwrap();
+        assert_eq!(retry(), (1, 0));
+        assert_eq!(read(first), batch.before);
+        assert_eq!(retry(), (0, 0));
+    }
+
+    #[test]
     fn recovers_every_serial_prefix_without_writing_to_the_files() {
         let (_temp, batch) = fixture();
         for prefix in 0..=batch.members.len() {

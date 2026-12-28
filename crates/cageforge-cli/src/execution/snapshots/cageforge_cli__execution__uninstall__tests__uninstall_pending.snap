@@ -1,0 +1,12 @@
+---
+source: crates/cageforge-cli/src/execution/uninstall.rs
+expression: "render(28, 2, true)"
+---
+Windows Cageforge setup was removed
+  Cleanup records resolved  28
+  Cleanup records pending   2
+Retry when the original files are available
+  cageforge-cli setup prune --recovery
+Preview discarding the saved records
+  cageforge-cli setup prune --discard-recovery --dry-run
+Discarding leaves permissions unchanged and permanently prevents recovery.

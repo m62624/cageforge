@@ -196,6 +196,55 @@ def check_legacy_upgrade(accounts):
     assert "legacy ACL installation" not in command("doctor").stdout
 
 
+def uninstall():
+    result = command("setup", "uninstall")
+    assert "Windows Cageforge setup was removed" in result.stdout, result
+    assert "Cleanup records pending" not in result.stdout, result
+    # This suite captures both streams. Progress belongs on the terminal.
+    assert "Restoring permissions" not in result.stdout + result.stderr, result
+
+
+def check_recovery_preview():
+    for selector, action in [("--recovery", "retry"), ("--discard-recovery", "discard")]:
+        result = command("setup", "prune", selector, "--dry-run")
+        assert f"Recovery records to {action}  0" in result.stdout, result
+        if action == "discard":
+            assert "does not restore permissions" in result.stdout, result
+
+
+def uninstall_with_moved_file():
+    """An outstanding ACL must not keep either account or require a reinstall."""
+    with TemporaryDirectory() as work:
+        root = Path(work) / "cache"
+        root.mkdir()
+        index = root / "index"
+        moved = root.parent / "moved"
+        index.write_bytes(b"verified")
+        cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+        result = subprocess.run(
+            [CLI, "--color", "never", "run", "--windows-backend", "acl",
+             "--windows-os-pipes", "--read", ".", "--", cmd, "/d", "/c", "type index"],
+            cwd=root, capture_output=True, text=True, timeout=120, check=True,
+        )
+        assert result.stdout.strip() == "verified", result
+        index.rename(moved)
+        result = command("setup", "uninstall")
+        assert "Cleanup records pending" in result.stdout, result
+        assert "setup prune --recovery" in result.stdout, result
+        assert "setup prune --discard-recovery --dry-run" in result.stdout, result
+        assert "Restoring permissions" not in result.stdout + result.stderr, result
+        absent()
+        archive, = ROOT.glob("*/recovery-*.db")
+        saved = archive.read_bytes()
+        preview = command("setup", "prune", "--discard-recovery", "--dry-run")
+        assert re.search(r"records to discard +[1-9]", preview.stdout), preview
+        assert archive.read_bytes() == saved
+        moved.rename(index)
+        retried = command("setup", "prune", "--recovery")
+        assert "Cleanup records pending" not in retried.stdout, retried
+        assert not archive.exists() and index.read_bytes() == b"verified"
+
+
 def lifecycle(first, second=None, *, quiet=False):
     free = shutil.disk_usage(os.environ["SystemRoot"]).free
     expected = first or ("mxc" if sys.argv[2] == "psec" else "acl")
@@ -231,12 +280,20 @@ def lifecycle(first, second=None, *, quiet=False):
     if sys.argv[2] == "server":
         print("ACL profile sizes in bytes", [profile_bytes(p) for p in profiles.values()], flush=True)
         print("System volume bytes used since install", free - shutil.disk_usage(os.environ["SystemRoot"]).free, flush=True)
-    command("setup", "uninstall")
+    if first is None:
+        check_recovery_preview()
+        assert "setup is ready" in command("setup", "status").stdout
+    if (first is None and expected == "acl") or first == "both":
+        uninstall_with_moved_file()
+    else:
+        uninstall()
     check_profiles_removed(profiles)
     if sys.argv[2] == "server":
         print("System volume net bytes after uninstall", free - shutil.disk_usage(os.environ["SystemRoot"]).free, flush=True)
     absent()
-    command("setup", "uninstall")
+    if first is None:
+        check_recovery_preview()
+    uninstall()
     absent()
     print(f"Setup {first or 'auto'} -> {second or expected} and repeat uninstall passed", flush=True)
 

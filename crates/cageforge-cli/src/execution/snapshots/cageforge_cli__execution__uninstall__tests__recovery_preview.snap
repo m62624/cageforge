@@ -1,0 +1,5 @@
+---
+source: crates/cageforge-cli/src/execution/uninstall.rs
+expression: "render(0, 20, false, true)"
+---
+Recovery records to retry  20

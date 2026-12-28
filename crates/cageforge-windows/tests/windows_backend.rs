@@ -2763,6 +2763,12 @@ fn setup_state_recovery_active_child_exclusion_and_cleanup_are_end_to_end() {
         WindowsSetupError::ActiveSandboxes
     ));
     assert!(protected.is_dir(), "failed uninstall retained its boundary");
+    for discard in [false, true] {
+        assert!(matches!(
+            setup.prune_recovery(discard, false),
+            Err(WindowsSetupError::ActiveSandboxes)
+        ));
+    }
     let active_capability_state =
         fs::read(&capability_state).expect("read state before rejected install");
     assert!(matches!(
@@ -3055,6 +3061,38 @@ fn missing_process_security_environment_rejects_network_before_launch() {
     }
 }
 
+fn assert_deferred(setup: &WindowsSetup) {
+    let mut progress = Vec::new();
+    let report = setup
+        .uninstall_with_progress(|event| {
+            assert!(event.completed <= event.total);
+            progress.push(event);
+        })
+        .expect("file conflicts must not retain the installation");
+    assert!(report.unresolved > 0);
+    assert!(progress.iter().any(|event| event.total > 0));
+    assert!(matches!(
+        setup.status().unwrap(),
+        WindowsSetupStatus::Missing { .. }
+    ));
+    let path = setup.state_directory().unwrap();
+    assert!(!path.join("capabilities.db").exists());
+    assert!(!path.join("credentials.json.dpapi").exists());
+    assert!(!path.join("bin").exists());
+    assert!(fs::read_dir(&path).unwrap().any(|entry| {
+        let name = entry.unwrap().file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("recovery-") && name.ends_with(".db")
+    }));
+}
+
+fn assert_recovered(setup: &WindowsSetup) {
+    let report = setup.uninstall().expect("retry retained records");
+    assert_eq!(report.unresolved, 0);
+    assert!(!setup.state_directory().unwrap().exists());
+    assert_eq!(setup.uninstall().unwrap(), Default::default());
+}
+
 #[test]
 fn uninstall_requires_both_protected_directory_and_marker_to_be_gone() {
     let workspace = tempfile::tempdir().unwrap();
@@ -3079,10 +3117,7 @@ fn uninstall_requires_both_protected_directory_and_marker_to_be_gone() {
         let marker = protected.join(".cageforge-materialized-path");
         let moved = temp.join("retained-marker");
         let blocked = || {
-            assert!(matches!(
-                setup.uninstall(),
-                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-            ));
+            assert_deferred(setup);
         };
         fs::rename(&marker, &moved).unwrap();
         blocked();
@@ -3094,7 +3129,7 @@ fn uninstall_requires_both_protected_directory_and_marker_to_be_gone() {
 
         // A private temp lease removes its entire tree before uninstall.
         workspace.close().unwrap();
-        setup.uninstall().expect("both NTFS identities are gone");
+        assert_recovered(setup);
         assert!(matches!(
             setup.status().unwrap(),
             WindowsSetupStatus::Missing { .. }
@@ -3133,10 +3168,7 @@ fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
         let link = temp.join("other-link.txt");
         let managed = volume_dacl::Snapshot::read(&file);
         let blocked = || {
-            assert!(matches!(
-                setup.uninstall(),
-                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-            ));
+            assert_deferred(setup);
         };
         fs::rename(&file, &moved).unwrap();
         blocked();
@@ -3152,7 +3184,10 @@ fn uninstall_distinguishes_deleted_files_from_live_ids_and_replacements() {
         blocked();
         assert_eq!(volume_dacl::Snapshot::read(&link), managed);
         fs::remove_file(link).unwrap();
-        setup.uninstall().expect("deleted NTFS identity");
+        let recovered = setup.prune_recovery(false, false).unwrap();
+        assert_eq!(recovered.unresolved, 0);
+        assert!(recovered.restored > 0);
+        assert_recovered(setup);
         // The fixture repeats uninstall after this callback.
     });
     assert_eq!(volume_dacl::Snapshot::read(&survivor), before);
@@ -3246,6 +3281,73 @@ fn read_cache_once(backend: WindowsBackend, workspace: &Path, root: &Path) {
 }
 
 #[test]
+fn uninstall_retry_does_not_adopt_old_permissions_or_discard_a_live_database() {
+    use cageforge_windows::WindowsSetupTarget;
+    let workspace = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let file = cache.path().join("index");
+    fs::write(&file, b"old cache").unwrap();
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, temp, setup| {
+        read_cache_once(backend, workspace.path(), cache.path());
+        let old = setup.verify().unwrap();
+        let moved = temp.join("not-in-the-cache");
+        fs::rename(&file, &moved).unwrap();
+        let permissions = volume_dacl::Snapshot::read(&moved);
+        let path = setup.state_directory().unwrap();
+        // A file left in bin interrupts teardown after machine resources
+        // have been removed but before the old journal can be retired.
+        let extra = path.join("bin").join("unrelated.txt");
+        fs::write(&extra, b"leave intact").unwrap();
+        assert!(setup.uninstall().is_err());
+        assert_eq!(fs::read(&extra).unwrap(), b"leave intact");
+        assert!(setup.install_for(WindowsSetupTarget::Acl).is_err());
+        fs::remove_file(&extra).unwrap();
+        assert_deferred(setup);
+
+        let archive = fs::read_dir(&path)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "db"))
+            .unwrap();
+        let before = fs::read(&archive).unwrap();
+        let preview = setup.prune_recovery(false, true).unwrap();
+        assert!(preview.unresolved > 0);
+        assert_eq!(preview.restored, 0);
+        assert_eq!(setup.prune_recovery(true, true).unwrap(), preview);
+        assert_eq!(fs::read(&archive).unwrap(), before);
+        assert!(!archive.with_extension("db-journal").exists());
+        let fresh = setup.install_for(WindowsSetupTarget::Acl).unwrap();
+        assert_ne!(
+            old.accounts().unwrap().group_sid(),
+            fresh.accounts().unwrap().group_sid()
+        );
+        let active = path.join("capabilities.db");
+        let live = fs::read(&active).unwrap();
+        assert_ne!(live, before);
+        assert_eq!(setup.stats().unwrap().objects, 0);
+        let retried = setup.prune_recovery(false, false).unwrap();
+        assert!(retried.unresolved > 0);
+        let discarded = setup.prune_recovery(true, false).unwrap();
+        assert_eq!(discarded.restored, retried.unresolved);
+        assert_eq!(discarded.unresolved, 0);
+        assert!(!archive.exists());
+        assert!(!archive.with_extension("db-journal").exists());
+        assert_eq!(fs::read(active).unwrap(), live);
+        assert_eq!(fs::read(&moved).unwrap(), b"old cache");
+        assert_eq!(volume_dacl::Snapshot::read(&moved), permissions);
+        assert_eq!(
+            setup.prune_recovery(true, false).unwrap(),
+            Default::default()
+        );
+        assert_eq!(
+            setup.verify().unwrap().accounts().unwrap().group_sid(),
+            fresh.accounts().unwrap().group_sid()
+        );
+        assert_recovered(setup);
+    });
+}
+
+#[test]
 fn uninstall_leaves_a_recreated_private_ntfs_tree_untouched() {
     let workspace = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
@@ -3268,10 +3370,7 @@ fn uninstall_leaves_a_recreated_private_ntfs_tree_untouched() {
         fs::write(&file, b"intermediate").unwrap();
         set_cache_owner(&[&root, &file]);
         let intermediate = volume_dacl::Snapshot::read(&file);
-        assert!(matches!(
-            setup.uninstall(),
-            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-        ));
+        assert_deferred(setup);
         assert_eq!(volume_dacl::Snapshot::read(&file), intermediate);
         assert_eq!(fs::read(&file).unwrap(), b"intermediate");
         fs::remove_file(&file).unwrap();
@@ -3287,10 +3386,7 @@ fn uninstall_leaves_a_recreated_private_ntfs_tree_untouched() {
             assert_eq!(volume_dacl::Snapshot::read(&root), directory);
         };
         let blocked = || {
-            assert!(matches!(
-                setup.uninstall(),
-                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-            ));
+            assert_deferred(setup);
             unchanged();
         };
         blocked(); // The old file and its directory still exist under another name.
@@ -3301,9 +3397,7 @@ fn uninstall_leaves_a_recreated_private_ntfs_tree_untouched() {
         fs::hard_link(&file, &link).unwrap();
         blocked();
         fs::remove_file(link).unwrap();
-        setup
-            .uninstall()
-            .expect("retire proven deletions without editing the new tree");
+        assert_recovered(setup);
         unchanged();
         assert!(matches!(
             setup.status().unwrap(),
@@ -3381,13 +3475,10 @@ fn uninstall_does_not_propagate_the_parent_acl_into_a_replaced_cache() {
         };
         let inherited = root.join("late");
         fs::write(&inherited, b"late").unwrap();
-        assert!(matches!(
-            setup.uninstall(),
-            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-        ));
+        assert_deferred(setup);
         check();
         fs::remove_file(inherited).unwrap();
-        setup.uninstall().expect("restore the parent only");
+        assert_recovered(setup);
         assert_eq!(volume_dacl::Snapshot::read(root), original);
         check();
     });
@@ -3432,10 +3523,7 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
         );
         assert_eq!(fs::read(&backup).unwrap(), b"old");
         let blocked = || {
-            assert!(matches!(
-                setup.uninstall(),
-                Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-            ));
+            assert_deferred(setup);
             assert_eq!(volume_dacl::Snapshot::read(&file), managed);
             assert_eq!(fs::read(&file).unwrap(), b"new");
         };
@@ -3451,10 +3539,7 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
         fs::rename(&file, &replacement).unwrap();
         fs::write(&file, b"unrelated").unwrap();
         let unrelated = volume_dacl::Snapshot::read(&file);
-        assert!(matches!(
-            setup.uninstall(),
-            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-        ));
+        assert_deferred(setup);
         assert_eq!(volume_dacl::Snapshot::read(&file), unrelated);
         assert_eq!(fs::read(&file).unwrap(), b"unrelated");
         fs::remove_file(&file).unwrap();
@@ -3464,18 +3549,15 @@ fn uninstall_revokes_only_copied_reads_on_a_recreated_ntfs_file() {
         // revocation must replay without adopting or rewriting the new ID.
         let moved = temp.join("moved");
         fs::rename(&sibling, &moved).unwrap();
-        assert!(matches!(
-            setup.uninstall(),
-            Err(WindowsSetupError::UninstallFilesystemCleanup { .. })
-        ));
+        assert_deferred(setup);
         let expected = original.into_protected();
         assert_eq!(volume_dacl::Snapshot::read(&file), expected);
         assert!(
-            profile_registered(offline_sid),
-            "blocked uninstall removed a live setup profile"
+            !profile_registered(offline_sid),
+            "deferred permissions retained a profile"
         );
         fs::rename(&moved, &sibling).unwrap();
-        setup.uninstall().expect("resume after verified revocation");
+        assert_recovered(setup);
         assert!(!profile_registered(offline_sid));
         assert_eq!(volume_dacl::Snapshot::read(&file), expected);
         assert_eq!(fs::read(sibling).unwrap(), b"keep");

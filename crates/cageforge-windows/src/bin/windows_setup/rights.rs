@@ -154,6 +154,10 @@ fn parse_sid(value: &str) -> NativeSetupResult<LocalSid> {
     Ok(LocalSid(sid))
 }
 
+pub(super) fn verify_existing(account_sid: &str) -> NativeSetupResult<()> {
+    verify_rights(&open_policy()?, &parse_sid(account_sid)?, account_sid)
+}
+
 #[allow(unsafe_code)]
 fn verify_rights(
     policy: &PolicyHandle,

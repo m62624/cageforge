@@ -34,8 +34,12 @@ changing behavior.
   Recover interrupted work before deleting any authority it needs.
 - Apply the verified recovery rules in 0016 for missing or recreated objects. Never
   restore an old descriptor to a replacement by name. Preserve unrelated entries, new
-  files, shared grants and materialized objects whose ownership is uncertain. Retain
-  evidence and report a typed failure if recovery is unsafe.
+  files, shared grants and materialized objects whose ownership is uncertain.
+- On uninstall, retain unresolved object records and dependent ancestors in the
+  protected recovery journal. Retry with the original identities. Keep project
+  pruning strict. Recovery must preserve the live installation. Discard must
+  touch only verified archives. Stop on corrupt state, unresolved ACL writes,
+  live children or unverified setup identities. Test the report and host state.
 - Recheck shared state and filesystem changes before using cached metadata. Test policy
   changes on overlapping roots, interrupted cleanup, retry and idempotent removal.
 
