@@ -7,6 +7,7 @@ import ai.cageforge.Cageforge
 import ai.cageforge.CageforgeConfigurationException
 import ai.cageforge.CageforgeException
 import ai.cageforge.CageforgeLaunchException
+import ai.cageforge.CageforgeWindowsSetupException
 import ai.cageforge.Diagnostic
 import ai.cageforge.Output
 import ai.cageforge.PermissionApprover
@@ -27,6 +28,9 @@ fun main(args: Array<String>) {
     checkGateway()
     if (args.isEmpty()) return
     val (profile, tool, reports, backend) = args
+    if (WindowsSetup.isSupported() && backend == "acl" && System.getenv("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") == "1") {
+        checkMaintenance()
+    }
     val root = Path.of(profile).parent
     val source = checkNotNull(object {}.javaClass.getResourceAsStream("/permission-ceiling-shared.toml")).use {
         it.readAllBytes().decodeToString()
@@ -43,6 +47,23 @@ fun main(args: Array<String>) {
         }
     }
     println("kotlin-runtime-contract=ok")
+}
+
+private fun checkMaintenance() {
+    val original = WindowsSetup.maintenance()
+    check(original.path.fileName.toString() == "maintenance.toml" && !original.usesDefaults && original.issue == null)
+    check(original.settings.enabled && original.settings.unusedDays == 30L)
+    val updated = WindowsSetup.updateMaintenance(original.settings.withUnusedDays(14).withMaxDatabaseMib(1024))
+    check(updated.settings.unusedDays == 14L && updated.settings.maxDatabaseMib == 1024L)
+    check(updated.settings.targetDatabaseMib == 384L && original.settings.unusedDays == 30L)
+    try {
+        WindowsSetup.updateMaintenance(original.settings.withEnabled(false))
+        error("A stale settings update succeeded")
+    } catch (failure: CageforgeWindowsSetupException) {
+        failure.checkedReport("windows_setup_maintenance_conflict")
+    }
+    check(WindowsSetup.maintenance().settings.enabled)
+    WindowsSetup.updateMaintenance(updated.settings.withUnusedDays(30).withMaxDatabaseMib(512))
 }
 
 private fun checkGateway() {

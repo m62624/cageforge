@@ -4,6 +4,9 @@
 //! sparse object index. Only the last owner can retire a trustee. Never use
 //! a path prefix to decide ownership or a cached descriptor to authorize a write.
 
+#[path = "maintenance.rs"]
+mod maintenance;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::{offset_of, size_of};
 
@@ -47,7 +50,7 @@ impl Trustees {
     fn new(
         state: &CapabilityState,
         group: &str,
-        key: &PersistedFileIdentity,
+        remove: impl Fn(&crate::capability::state::ProjectUse) -> bool,
     ) -> Result<Self, FilesystemAclError> {
         let base = state.read_base_sid()?;
         let mut retired = HashSet::new();
@@ -58,7 +61,7 @@ impl Trustees {
             let (_, id) =
                 FilesystemAuthorities::file_identity(&base, &project.package, project.capability)?;
             let sid = LocalSid::parse("file policy", &id)?.bytes().to_vec();
-            if &project.identity == key {
+            if remove(project) {
                 retired.insert(sid);
                 removed.insert(&project.profile);
             } else {
@@ -85,11 +88,15 @@ impl Trustees {
         })
     }
 
-    fn project(&self, object: &ManagedAclObject) -> Result<Change, FilesystemAclError> {
+    fn project(
+        &self,
+        original: &PersistedDacl,
+        current: &PersistedDacl,
+    ) -> Result<Change, FilesystemAclError> {
         let mut affected = false;
         let mut shared = false;
         let mut mask = 0;
-        let entries = aces(&object.current)?;
+        let entries = aces(current)?;
         for entry in &entries {
             let Some(sid) = trustee(entry) else { continue };
             affected |= self.retired.contains(sid);
@@ -112,15 +119,15 @@ impl Trustees {
         }
         // A protected descriptor can be reduced without taking new inheritance.
         // Never strip an ACE that belonged to the original owner.
-        if !object.current.protected
-            || aces(&object.original)?
+        if !current.protected
+            || aces(original)?
                 .iter()
                 .filter_map(|e| trustee(e))
                 .any(|sid| self.retired.contains(sid) || sid == self.group || sid == self.base)
         {
             return Err(FilesystemAclError::UnassignedProject);
         }
-        let mut bytes = object.current.bytes[..size_of::<ACL>()].to_vec();
+        let mut bytes = current.bytes[..size_of::<ACL>()].to_vec();
         let mut count = 0u16;
         for entry in entries {
             let offset = bytes.len();
@@ -169,7 +176,7 @@ impl Plan {
         {
             return Err(FilesystemAclError::UnassignedProject);
         }
-        let trustees = Trustees::new(state, group, key)?;
+        let trustees = Trustees::new(state, group, |p| &p.identity == key)?;
         let mut plan = Self::default();
         let mut changes = HashMap::new();
         for item in state.acl_objects.paths.values() {
@@ -181,7 +188,9 @@ impl Plan {
             );
             let change = match changes.entry(pair) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                std::collections::hash_map::Entry::Vacant(e) => e.insert(trustees.project(item)?),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(trustees.project(&item.original, &item.current)?)
+                }
             };
             match change {
                 Change::Keep => {}

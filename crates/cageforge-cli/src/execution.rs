@@ -650,16 +650,21 @@ fn execute_setup(
 ) -> Result<i32, CliError> {
     use std::io::Write as _;
     let mut stdout = presentation.terminal_stdout().lock();
-    let config = cageforge::WindowsSetupConfig::new();
     let config = match &operation {
+        SetupCommand::Status { state_dir }
+        | SetupCommand::Stats { state_dir }
+        | SetupCommand::Maintenance { state_dir, .. } => {
+            crate::maintenance::setup_config(state_dir.as_deref())?
+        }
         SetupCommand::Install {
             helpers_dir: Some(dir),
             ..
         }
         | SetupCommand::Uninstall {
             helpers_dir: Some(dir),
-        } => config.with_helpers(&cageforge::Cageforge::helpers().directory(dir).resolve()?)?,
-        _ => config,
+        } => cageforge::WindowsSetupConfig::new()
+            .with_helpers(&cageforge::Cageforge::helpers().directory(dir).resolve()?)?,
+        _ => cageforge::WindowsSetupConfig::new(),
     };
     let setup = cageforge::WindowsSetup::new(config);
     match operation {
@@ -729,28 +734,9 @@ fn execute_setup(
                 details.state_directory()
             )?;
         }
-        SetupCommand::Stats => {
-            let stats = setup.stats()?;
-            writeln!(
-                stdout,
-                "Database bytes {}\nManaged objects {}\nProjects {}",
-                stats.database_bytes,
-                stats.objects,
-                stats.projects.len()
-            )?;
-            if stats.unassigned {
-                writeln!(
-                    stdout,
-                    "Imported permissions require full cleanup. Review with cageforge-cli setup prune --all --dry-run."
-                )?;
-            }
-            for item in stats.projects {
-                writeln!(
-                    stdout,
-                    "{}  {} profiles  {:?}",
-                    item.id, item.profiles, item.root
-                )?;
-            }
+        SetupCommand::Stats { .. } => crate::maintenance::stats(&mut stdout, &setup)?,
+        SetupCommand::Maintenance { edits, .. } => {
+            crate::maintenance::configure(&mut stdout, &setup, edits)?
         }
         SetupCommand::Prune {
             project,
@@ -782,14 +768,14 @@ fn execute_setup(
             // Callers can construct a command without going through clap.
             _ => return Err(CliError::InvalidOptions),
         },
-        SetupCommand::Status => match setup.status()? {
+        SetupCommand::Status { state_dir } => match setup.status()? {
             cageforge::WindowsSetupStatus::Missing { marker_path } => {
                 writeln!(
                     stdout,
                     "{} ({marker_path:?})",
                     MessageStyle::Warning.paint("Windows Cageforge setup is missing")
                 )?;
-                if presentation.is_human() {
+                if presentation.is_human() && state_dir.is_none() {
                     writeln!(stdout, "{}", crate::helper_advice::setup_hint())?;
                 }
             }
@@ -802,7 +788,7 @@ fn execute_setup(
                     "{} ({marker_path:?}, reason: {reason:?})",
                     MessageStyle::Warning.paint("Windows Cageforge setup is stale")
                 )?;
-                if presentation.is_human() {
+                if presentation.is_human() && state_dir.is_none() {
                     let hint = if reason == cageforge::WindowsSetupStaleReason::LegacyAcl {
                         crate::helper_advice::legacy_setup_hint(matches!(
                             cageforge::WindowsSetup::automatic_target(),
@@ -822,7 +808,7 @@ fn execute_setup(
                     details.version(),
                     details.state_directory()
                 )?;
-                writeln!(stdout, "Installed backends: {:?}", details.backends())?;
+                crate::maintenance::installed(&mut stdout, &setup, details.backends())?;
             }
         },
         SetupCommand::Uninstall { .. } => {

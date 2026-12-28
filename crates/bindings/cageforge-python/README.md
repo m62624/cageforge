@@ -237,6 +237,29 @@ install hint, stop active sandboxes and install once with user approval.
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility)
 before choosing private temp, Proxy, named pipes or sockets.
 
+## Change Windows ACL cleanup
+
+[Automatic cleanup](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance)
+covers every project and app that uses this Windows ACL installation.
+It works with ACL or Both. The CLI is optional. This example prepares
+a change without saving it.
+
+```python
+from cageforge import WindowsSetup
+
+current = WindowsSetup.maintenance()
+if current.issue:
+    raise ValueError(current.issue)
+settings = current.settings.with_unused_days(14).with_max_database_mib(1024)
+print(settings.unused_days, settings.max_database_mib)
+```
+
+Expect `14 1024`. Check `current.path` and review the changes.
+Call `WindowsSetup.update_maintenance(settings)` to save them.
+If another app changed the file, read the new settings before retrying.
+Use `with_enabled(False)` to turn off automatic cleanup. You can still
+preview manual cleanup with `WindowsSetup.prune(all=True, dry_run=True)`.
+
 ## Verify native helpers
 
 Use `Cageforge.packaged_helpers().verify()` to verify the wheel's native

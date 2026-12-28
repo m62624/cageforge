@@ -22,9 +22,9 @@ use std::process::Command as ProcessCommand;
 #[cfg(feature = "config")]
 use cageforge::{Config, ConfigDiagnostic};
 use cageforge::{GrantAuthority, PermissionRequest, PermissionScope, PermissionSet, PlatformId};
-#[cfg(target_os = "windows")]
-use cageforge_cli::SetupCommand;
 use cageforge_cli::{Cli, Command, RunArgs};
+#[cfg(target_os = "windows")]
+use cageforge_cli::{MaintenanceArgs, SetupCommand};
 use clap::Parser;
 // This is a native Bubblewrap smoke test. Keep it out of common portable
 // component checks; the Linux bundled/native lane owns execution tests.
@@ -171,7 +171,14 @@ fn setup_is_absent_from_non_windows_help_and_parser() {
     let help = Cli::try_parse_from(["cageforge-cli", "--help"]).unwrap_err();
     assert_eq!(help.kind(), clap::error::ErrorKind::DisplayHelp);
     assert!(!help.to_string().contains("setup"));
-    for operation in ["install", "status", "uninstall"] {
+    for operation in [
+        "install",
+        "status",
+        "stats",
+        "maintenance",
+        "prune",
+        "uninstall",
+    ] {
         let error = Cli::try_parse_from(["cageforge-cli", "setup", operation]).unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
     }
@@ -256,6 +263,9 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
     for term in [
+        "ACL MAINTENANCE",
+        "setup maintenance --unused-days 14",
+        "maintenance.toml",
         "WINDOWS AUDITING",
         "FILE AUDITING",
         "BLOCKED CONNECTIONS",
@@ -334,6 +344,10 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
     assert!(!page.contains('\x1b'));
     assert_eq!(
         page.contains(".SS setup install\n"),
+        cfg!(target_os = "windows")
+    );
+    assert_eq!(
+        page.contains(".SS setup maintenance\n"),
         cfg!(target_os = "windows")
     );
     let table = page.split_once(".nf\n");
@@ -689,7 +703,9 @@ fn no_command_is_a_usage_error() {
 #[test]
 fn windows_cleanup_help_is_snapshotted() {
     for (name, action) in [
+        ("setup_status", "status"),
         ("setup_stats", "stats"),
+        ("setup_maintenance", "maintenance"),
         ("setup_prune", "prune"),
         ("setup_uninstall", "uninstall"),
     ] {
@@ -707,6 +723,94 @@ fn windows_cleanup_help_is_snapshotted() {
             .join("\n");
         insta::assert_snapshot!(name, help);
     }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_maintenance_only_updates_explicit_settings() {
+    let parse = |options: &[&str]| {
+        Cli::try_parse_from(
+            ["cageforge-cli", "setup", "maintenance"]
+                .into_iter()
+                .chain(options.iter().copied()),
+        )
+        .map(|cli| match cli.command {
+            Command::Setup(SetupCommand::Maintenance { edits, .. }) => edits,
+            _ => panic!("expected Windows maintenance command"),
+        })
+    };
+    assert_eq!(parse(&[]).unwrap(), MaintenanceArgs::default());
+    assert_eq!(
+        parse(&["--state-dir", r"D:\Cageforge"]).unwrap(),
+        MaintenanceArgs::default()
+    );
+    assert_eq!(
+        parse(&["--enabled", "false"]).unwrap(),
+        MaintenanceArgs {
+            enabled: Some(false),
+            ..MaintenanceArgs::default()
+        }
+    );
+    assert_eq!(
+        parse(&[
+            "--enabled",
+            "true",
+            "--check-interval-hours",
+            "6",
+            "--unused-days",
+            "14",
+            "--max-database-mib",
+            "1024",
+            "--target-database-mib",
+            "768",
+            "--idle-seconds",
+            "0",
+        ])
+        .unwrap(),
+        MaintenanceArgs {
+            enabled: Some(true),
+            check_interval_hours: Some(6),
+            unused_days: Some(14),
+            max_database_mib: Some(1024),
+            target_database_mib: Some(768),
+            idle_seconds: Some(0),
+        }
+    );
+    for invalid in [
+        &["--enabled"][..],
+        &["--enabled", "maybe"],
+        &["--unused-days", "-1"],
+        &["--idle-seconds", "4294967296"],
+        &["--target-database-mib", "384MB"],
+        &["--enabled", "true", "--enabled", "false"],
+        &["--config", "project.toml"],
+        &["--all"],
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid:?}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn a_relative_state_directory_fails_before_any_setup_access() {
+    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .args([
+            "--diagnostic-format",
+            "json",
+            "setup",
+            "maintenance",
+            "--state-dir",
+            "private-fixture-value",
+            "--enabled",
+            "true",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(report["code"], "windows_config_relative_state_directory");
+    assert!(!report.to_string().contains("private-fixture-value"));
 }
 
 #[cfg(target_os = "windows")]
@@ -756,8 +860,14 @@ fn parses_windows_setup_commands() {
                 windows_backend: None,
             },
         ),
-        (["cageforge-cli", "setup", "stats"], SetupCommand::Stats),
-        (["cageforge-cli", "setup", "status"], SetupCommand::Status),
+        (
+            ["cageforge-cli", "setup", "stats"],
+            SetupCommand::Stats { state_dir: None },
+        ),
+        (
+            ["cageforge-cli", "setup", "status"],
+            SetupCommand::Status { state_dir: None },
+        ),
         (
             ["cageforge-cli", "setup", "uninstall"],
             SetupCommand::Uninstall { helpers_dir: None },

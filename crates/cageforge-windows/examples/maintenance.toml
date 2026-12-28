@@ -1,0 +1,22 @@
+# These settings apply to all projects and applications
+# using this Windows ACL installation.
+
+[acl.cleanup]
+
+# Automatically restore unused filesystem permissions.
+enabled = true
+
+# Check for unused permissions once a day.
+check_interval_hours = 24
+
+# Restore permissions unused for this many days.
+unused_days = 30
+
+# Start size-based cleanup above this limit.
+max_database_mib = 512
+
+# Stop size-based cleanup below this threshold.
+target_database_mib = 384
+
+# Prefer cleanup after a quiet period.
+idle_seconds = 60

@@ -227,6 +227,18 @@ impl BackendSession {
 
     pub(crate) fn check_update(&self, base: &Sandbox, updated: &Sandbox) -> Result<(), RunError> {
         self.check_version(base)?;
+        self.with_backend(|backend| {
+            updated.check_publication(backend, &crate::temp::TempStorage::default())?;
+            self.check_version(base)
+        })
+    }
+
+    // A review borrows the live generation only for the native check.
+    // Count it as an admission so shutdown waits for the resources to drop.
+    pub(crate) fn with_backend(
+        &self,
+        check: impl FnOnce(&dyn Backend) -> Result<(), RunError>,
+    ) -> Result<(), RunError> {
         let _admission;
         let resources = {
             let mut state = self.lock();
@@ -238,11 +250,7 @@ impl BackendSession {
             _admission = Admission(&self.state, &self.changed);
             resources
         };
-        updated.check_publication(
-            resources.backend.as_ref(),
-            &crate::temp::TempStorage::default(),
-        )?;
-        self.check_version(base)
+        check(resources.backend.as_ref())
     }
 
     pub(crate) fn publish(

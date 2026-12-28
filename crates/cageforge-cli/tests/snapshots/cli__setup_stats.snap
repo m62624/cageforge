@@ -2,12 +2,13 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: help
 ---
-List project IDs and show the size of the permissions database
+Show project IDs, database size and automatic ACL cleanup status
 
 Usage: cageforge-cli setup stats [OPTIONS]
 
 Options:
       --diagnostic-format <FORMAT>  Report as human or json [default: human]
+      --state-dir <PATH>            Use the absolute parent of the owner's setup directory
       --diagnostic-trace[=<MODE>]   Trace failures (compact) or all events (full)
       --diagnostic-file <PATH>      Write reports to a new file instead of stderr
       --diagnostic-log <PATH>       Append live events as JSON Lines

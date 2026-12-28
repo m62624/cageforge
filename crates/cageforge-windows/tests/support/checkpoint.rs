@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Independent, read-only checks of the on-disk format. Decode the header
-//! through the first pending mutation and the descriptors used in diagnostics.
+//! Independent checkpoint checks. Only the maintenance fixture advances a
+//! deadline, with commands gated or finished and background cleanup disabled.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Maintenance {
+    next_check: u64,
+    last_cleanup: Option<u64>,
+    deferred: u64,
+    pressure: bool,
+    last_activity: u64,
+    used: BTreeMap<String, u64>,
+    legacy: BTreeSet<String>,
+}
 
 type Header = (
     u8,
@@ -38,7 +50,18 @@ fn open(path: &Path) -> Result<(Connection, Header), Box<dyn Error>> {
 
 pub(super) fn clean_object_count(path: &Path) -> u64 {
     let (db, (format, count, _, _, _, rows, _, pending)) = open(path).unwrap();
-    assert_eq!(format, 1);
+    assert_eq!(format, 2);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM maintenance", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
     assert!(pending.is_none());
     assert!(rows.is_empty());
     assert_eq!(
@@ -53,6 +76,49 @@ pub(super) fn clean_object_count(path: &Path) -> u64 {
         i64::try_from(count).unwrap()
     );
     count
+}
+
+// Timestamp only the profiles in the first project, before the second
+// exists. Keep the production row checksum and SQLite rollback journal.
+pub(super) fn expire_policies(path: &Path) {
+    let (read_only, (format, _, _, namespace, ..)) = open(path).unwrap();
+    assert_eq!(format, 2);
+    drop(read_only);
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    db.execute_batch("PRAGMA journal_mode=TRUNCATE").unwrap();
+    let old: Vec<u8> = db
+        .query_row("SELECT value FROM maintenance WHERE id=0", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let digest = |bytes: &[u8]| {
+        Sha256::new()
+            .chain_update(b"maintenance-v2\0")
+            .chain_update(namespace.as_bytes())
+            .chain_update(bytes)
+            .finalize()
+    };
+    let (tag, bytes) = old.split_at(32);
+    assert_eq!(tag, &digest(bytes)[..]);
+    let mut state: Maintenance = postcard::from_bytes(bytes).unwrap();
+    assert!(!state.used.is_empty());
+    assert!(state.legacy.is_empty());
+    state.next_check = 0;
+    state.last_cleanup = None;
+    state.last_activity = 1;
+    for used in state.used.values_mut() {
+        *used = 1;
+    }
+    let data = postcard::to_stdvec(&state).unwrap();
+    let value = [&digest(&data)[..], &data].concat();
+    assert_eq!(
+        db.execute(
+            "UPDATE maintenance SET value=?1 WHERE id=0 AND value=?2",
+            rusqlite::params![value, old]
+        )
+        .unwrap(),
+        1
+    );
 }
 
 pub(super) fn diagnostic(path: &Path, group: &str) -> String {

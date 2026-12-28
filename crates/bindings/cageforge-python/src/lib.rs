@@ -45,7 +45,10 @@ use error::{
     preflight_permission_error, process_error, runtime_input_error,
 };
 use session::{OneShot, Session};
-use setup::{WindowsSetupStatus, WindowsUninstallReport};
+use setup::{
+    WindowsMaintenanceSettings, WindowsMaintenanceStatus, WindowsSetupStatus,
+    WindowsUninstallReport,
+};
 
 create_exception!(
     cageforge._cageforge,
@@ -732,7 +735,7 @@ impl Cageforge {
     /// Configure one independent command. Omit argv to use the profile command.
     #[pyo3(signature=(argv=None))]
     fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
-        Command::new(self, argv, true)
+        Command::new(self, argv, command::Admission::Single(Arc::default()))
     }
 
     /// Releases the runtime handle. Existing process objects remain owned by
@@ -1047,6 +1050,8 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<SandboxProcess>()?;
     module.add_class::<LaunchWarning>()?;
     module.add_class::<ProcessResult>()?;
+    module.add_class::<WindowsMaintenanceSettings>()?;
+    module.add_class::<WindowsMaintenanceStatus>()?;
     module.add_class::<WindowsSetup>()?;
     module.add_class::<WindowsSetupStatus>()?;
     module.add_class::<WindowsUninstallReport>()?;

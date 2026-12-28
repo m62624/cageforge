@@ -257,10 +257,21 @@ fn restore_inherited_managed_acl(
     }
 }
 
-fn inherited_acl_release_is_verified(
+pub(super) fn inherited_acl_release_is_verified(
     path: &ValidatedPath,
     parent: &ManagedAclParent,
 ) -> Result<bool, FilesystemAclError> {
+    let _parent = verified_parent(parent)?;
+    let descriptor = SecurityDescriptor::read(path)?;
+    if descriptor.snapshot(path)?.is_protected() {
+        return Ok(false);
+    }
+    dacl_is_strictly_inherited(path, descriptor.dacl)
+}
+
+pub(super) fn verified_parent(
+    parent: &ManagedAclParent,
+) -> Result<ValidatedPath, FilesystemAclError> {
     let parent_path = ValidatedPath::open_for_acl(parent.path())?;
     if &persisted_identity(&parent_path) != parent.identity() {
         return Err(CapabilityStateTransitionError::AclObjectIdentityMismatch {
@@ -277,11 +288,7 @@ fn inherited_acl_release_is_verified(
         }
         .into());
     }
-    let descriptor = SecurityDescriptor::read(path)?;
-    if descriptor.snapshot(path)?.is_protected() {
-        return Ok(false);
-    }
-    dacl_is_strictly_inherited(path, descriptor.dacl)
+    Ok(parent_path)
 }
 
 fn restore_inherited_acl_current(
@@ -409,7 +416,7 @@ fn restore_managed_acl(
     })
 }
 
-fn pending_parent<'a>(
+pub(super) fn pending_parent<'a>(
     object: &ManagedAclObject,
     is_directory: bool,
     lookup: impl FnOnce(&Path) -> Option<&'a ManagedAclObject>,

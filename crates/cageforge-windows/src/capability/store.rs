@@ -33,9 +33,19 @@ use crate::filesystem::path::ValidatedPath;
 
 pub(crate) type DatabaseProof = ((u32, u32, u32), [u8; 32]);
 
+/// A read-only report cannot be passed to a native mutation or recovery path.
+#[derive(Debug)]
+pub(crate) struct JournalSummary {
+    pub(crate) projects: Vec<super::state::ProjectUse>,
+    pub(crate) unassigned: bool,
+    pub(crate) objects: usize,
+    pub(crate) database_bytes: u64,
+    pub(crate) cleanup: (Option<u64>, u64),
+}
+
 pub(crate) struct CapabilityStateSession<'store> {
-    store: &'store CapabilityStateStore,
-    database: storage::ProtectedDatabase,
+    pub(super) store: &'store CapabilityStateStore,
+    pub(super) database: storage::ProtectedDatabase,
     index: Option<AclIndex>,
     cache: Option<Arc<CacheKey>>,
     journal: Option<JournalWriter>,
@@ -68,7 +78,7 @@ pub(crate) struct CapabilityStateStore {
     pub(crate) cache: Arc<SessionCache>,
     state_path: PathBuf,
     lock_path: PathBuf,
-    owner_sid: String,
+    pub(super) owner_sid: String,
 }
 
 pub(crate) struct CapabilityActiveLease {
@@ -125,6 +135,16 @@ pub(crate) enum CapabilityStateStoreError {
 }
 
 impl CapabilityStateSession<'_> {
+    // PolicyUse consumes this once, under byte zero, before any ACL change.
+    pub(super) fn launch_maintenance(
+        &mut self,
+    ) -> Result<Option<database::Maintenance>, CapabilityStateStoreError> {
+        if let Some(index) = &mut self.index {
+            return Ok(index.maintenance.take());
+        }
+        Ok(self.database.maintenance()?)
+    }
+
     pub(crate) fn track_project(
         &mut self,
         project: super::state::ProjectUse,
@@ -156,6 +176,20 @@ impl CapabilityStateSession<'_> {
         self.state.validate_metadata()?;
         // Commit membership retirement only in the final SQLite transaction.
         // A crash must keep ownership for all objects awaiting new deletion proof.
+        Ok(())
+    }
+
+    pub(crate) fn forget_profile(
+        &mut self,
+        profile: &str,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self.state.unassigned || !self.state.projects.iter().any(|p| p.profile == profile) {
+            return Err(CapabilityStateError::InvalidAclMutation.into());
+        }
+        self.ensure_journal()?;
+        self.state.projects.retain(|p| p.profile != profile);
+        self.state.entries.retain(|e| e.profile_sha256 != profile);
+        self.state.validate_metadata()?;
         Ok(())
     }
 
@@ -229,6 +263,17 @@ impl CapabilityStateSession<'_> {
         change: impl FnOnce(&journal::LeafBatch, &mut LeafProgress<'_>) -> Result<(), E>,
     ) -> Result<(usize, Option<E>), CapabilityStateStoreError> {
         self.ensure_journal()?;
+        if let Some(index) = &self.index
+            && (batch.members.first().is_some_and(|(path, _)| {
+                NativePathKey::new(path)
+                    .ancestor_lookup(|ancestor| index.find(ancestor))
+                    .is_some()
+            }) || batch.members.iter().any(|(path, id)| {
+                index.identity(id).is_some() || index.find(&NativePathKey::new(path)).is_some()
+            }))
+        {
+            return Err(CapabilityStateError::InvalidAclMutation.into());
+        }
         let validated = batch.validate(&self.state)?;
         let intent = Record::LeafBatch(Box::new(batch));
         self.flush_records(Some(&intent))?;
@@ -268,6 +313,7 @@ impl CapabilityStateSession<'_> {
         after: PersistedDacl,
     ) -> Result<(), CapabilityStateStoreError> {
         self.ensure_journal()?;
+        self.promote(&path, &identity)?;
         self.state
             .begin_acl_mutation(path, identity, before, after)?;
         self.append_acl_intent()
@@ -282,9 +328,35 @@ impl CapabilityStateSession<'_> {
         parent: ManagedAclParent,
     ) -> Result<(), CapabilityStateStoreError> {
         self.ensure_journal()?;
+        self.promote(&path, &identity)?;
         self.state
             .begin_inherited_acl_mutation(path, identity, before, after, parent)?;
         self.append_acl_intent()
+    }
+
+    // Only between arming a restoration and the first attempt to write it.
+    // A concurrent editor may have changed the DACL during the journal flush.
+    // Keep the managed row intact without claiming we verified its contents.
+    pub(crate) fn cancel_unwritten_restore(
+        &mut self,
+        object: &ManagedAclObject,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if self
+            .state
+            .pending_acl_mutation
+            .take_if(|pending| {
+                pending.prior.as_ref() == Some(object) && pending.identity == object.identity
+            })
+            .is_none()
+            && self
+                .state
+                .pending_inherited_acl_release
+                .take_if(|pending| &pending.object == object)
+                .is_none()
+        {
+            return Err(CapabilityStateError::InvalidAclMutation.into());
+        }
+        self.append(Record::Resolved { applied: false })
     }
 
     pub(crate) fn resolve_acl_mutation(
@@ -337,6 +409,7 @@ impl CapabilityStateSession<'_> {
         identity: &PersistedFileIdentity,
     ) -> Result<(), CapabilityStateStoreError> {
         self.ensure_journal()?;
+        self.promote(path, identity)?;
         self.state.begin_inherited_acl_release(path, identity)?;
         self.append(Record::Release(Box::new(
             self.state
@@ -375,6 +448,7 @@ impl CapabilityStateSession<'_> {
             return Err(CapabilityStateError::InvalidAclMutation.into());
         }
         self.ensure_journal()?;
+        self.promote(object.path(), object.identity())?;
         self.append(Record::RevokeCopiedReads(Box::new(
             journal::ReadRevocation {
                 path: object.path().to_owned(),
@@ -408,6 +482,7 @@ impl CapabilityStateSession<'_> {
             return Err(CapabilityStateError::InvalidAclMutation.into());
         }
         self.ensure_journal()?;
+        self.promote(object.path(), object.identity())?;
         self.state.acl_objects.replace(object.path(), None)?;
         Ok(())
     }
@@ -417,8 +492,27 @@ impl CapabilityStateSession<'_> {
     }
 
     pub(crate) fn verified_index(&self) -> Option<DatabaseProof> {
+        if self.journal.is_some() {
+            return None;
+        }
         self.cache.as_ref()?;
         self.index.as_ref()?.verification()
+    }
+
+    pub(crate) fn record_count(&self) -> usize {
+        self.state.acl_objects.paths.len() + self.index.as_ref().map_or(0, AclIndex::len)
+    }
+
+    pub(crate) fn compact_records(
+        &self,
+    ) -> impl Iterator<Item = (&PersistedFileIdentity, &Path, usize, &database::Descriptors)> {
+        self.index.iter().flat_map(AclIndex::records)
+    }
+
+    pub(crate) fn in_use(&self, profile: &str) -> bool {
+        self.store
+            .range(super::maintenance::policy_slot(profile), true)
+            .is_err()
     }
 
     pub(crate) fn managed_acl_objects(&self) -> impl Iterator<Item = &ManagedAclObject> {
@@ -456,7 +550,15 @@ impl CapabilityStateSession<'_> {
             let alias = index
                 .identity(identity)
                 .is_some_and(|other| managed_acl_key(other) != key);
-            return CapabilityState::check_record(path, identity, current, index.find(&key), alias);
+            if alias || index.find(&key).is_some() {
+                return CapabilityState::check_record(
+                    path,
+                    identity,
+                    current,
+                    index.find(&key),
+                    alias,
+                );
+            }
         }
         self.state.checked_acl_object(path, identity, current)
     }
@@ -465,17 +567,24 @@ impl CapabilityStateSession<'_> {
         &self,
         identity: &PersistedFileIdentity,
     ) -> Option<&ManagedAclObject> {
-        if let Some(index) = &self.index {
-            return index.identity(identity);
-        }
         let records = &self.state.acl_objects;
-        records.paths.get(records.identities.get(identity)?)
+        records
+            .identities
+            .get(identity)
+            .and_then(|key| records.paths.get(key))
+            .or_else(|| self.index.as_ref()?.identity(identity))
     }
 
     pub(crate) fn managed_ancestor(&self, path: &Path) -> Option<&ManagedAclObject> {
         let key = NativePathKey::new(path);
         match &self.index {
-            Some(index) => key.ancestor_lookup(|ancestor| index.find(ancestor)),
+            Some(index) => key.ancestor_lookup(|ancestor| {
+                self.state
+                    .acl_objects
+                    .paths
+                    .get(ancestor)
+                    .or_else(|| index.find(ancestor))
+            }),
             None => key.ancestor_in(&self.state.acl_objects.paths),
         }
     }
@@ -625,7 +734,10 @@ impl CapabilityStateSession<'_> {
             self.flush_records(None)?;
         }
         if let Some(writer) = self.journal.take() {
-            let digest = self.database.checkpoint(&mut self.state, None)?;
+            let digest = match self.index.take() {
+                Some(index) => index.checkpoint(&self.database, &mut self.state)?,
+                None => self.database.checkpoint(&mut self.state, None)?,
+            };
             if self.cache.is_some() {
                 proof = Some((self.database.identity()?, digest));
             }
@@ -641,6 +753,17 @@ impl CapabilityStateSession<'_> {
         Ok(proof)
     }
 
+    fn promote(
+        &mut self,
+        path: &Path,
+        id: &PersistedFileIdentity,
+    ) -> Result<(), CapabilityStateStoreError> {
+        if let Some(index) = &mut self.index {
+            index.promote(&mut self.state.acl_objects, path, id)?;
+        }
+        Ok(())
+    }
+
     fn ensure_journal(&mut self) -> Result<(), CapabilityStateStoreError> {
         if self.failed {
             return Err(CapabilityStateStoreError::ReadBackMismatch);
@@ -649,14 +772,7 @@ impl CapabilityStateSession<'_> {
             return Ok(());
         }
         self.failed = true;
-        // No journal or native write may start with a partial recovery index.
-        if let Some(index) = self.index.take() {
-            if !self.state.acl_objects.is_empty() {
-                return Err(database::DatabaseError::Invalid.into());
-            }
-            self.state.acl_objects = index.expand()?;
-            self.state.validate_metadata()?;
-        }
+        // Both indexes stay pinned under the mutation lock through read-back.
         let path = self.store.state_path.with_extension("intent");
         let mut file = self.store.files().create(&path)?;
         let mut digest = [0; 32];
@@ -866,22 +982,58 @@ impl CapabilityStateStore {
         Ok(())
     }
 
+    /// Inspect every binding, but do not build a second mutable path tree just
+    /// to count objects. Use the full decoder for legacy, pending or ambiguous state.
+    pub(crate) fn summary(&self) -> Result<JournalSummary, CapabilityStateStoreError> {
+        // A progress reader waits for a consistent checkpoint. Announcing
+        // foreground work here would continually restart a large directory
+        // walk whenever a UI refreshed stats. Launches can still preempt it.
+        let _lock = self.checkpoint_lock()?;
+        self.locked_summary()
+    }
+
+    fn locked_summary(&self) -> Result<JournalSummary, CapabilityStateStoreError> {
+        let files = self.files();
+        let database_bytes = self.database_bytes()?;
+        let (header, objects, usage) = if database_bytes > 0
+            && let Some(snapshot) =
+                LaunchSnapshot::read(&files.database(&self.state_path, true, false)?)?
+        {
+            let (header, index) = snapshot.into_parts();
+            (header, index.len(), index.maintenance)
+        } else {
+            let (state, usage) = files.inspect_with_maintenance()?;
+            let objects = state.acl_objects.paths.len();
+            (state, objects, usage)
+        };
+        Ok(JournalSummary {
+            projects: header.projects,
+            unassigned: header.unassigned,
+            objects,
+            database_bytes,
+            cleanup: usage.map_or((None, 0), |data| (data.last_cleanup, data.deferred)),
+        })
+    }
+
     /// Decode under the same lock as a writer, leaving all recovery artifacts in place.
     pub(crate) fn inspect(&self) -> Result<(CapabilityState, u64), CapabilityStateStoreError> {
         let _lock = self.lock()?;
         let state = self.files().inspect()?;
+        Ok((state, self.database_bytes()?))
+    }
+
+    fn database_bytes(&self) -> Result<u64, CapabilityStateStoreError> {
         let bytes = match std::fs::symlink_metadata(&self.state_path) {
             Ok(entry) if entry.is_file() => entry.len(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
             _ => return Err(CapabilityStateStoreError::ReadBackMismatch),
         };
-        Ok((state, bytes))
+        Ok(bytes)
     }
 
     pub(crate) fn validate_primary(&self) -> Result<(), CapabilityStateStoreError> {
         let _lock = self.lock()?;
-        self.files().inspect()?;
-        Ok(())
+        self.locked_summary().map(drop)
     }
 
     pub(crate) fn verify(&self) -> Result<(), CapabilityStateStoreError> {
@@ -1003,13 +1155,72 @@ impl CapabilityStateStore {
         })
     }
 
-    fn lock(&self) -> Result<CapabilityLock, CapabilityStateStoreError> {
+    pub(super) fn directory(&self) -> &Path {
+        self.state_path.parent().unwrap_or(&self.state_path)
+    }
+
+    pub(super) fn range(
+        &self,
+        byte: u32,
+        exclusive: bool,
+    ) -> Result<CapabilityLock, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        CapabilityLock::acquire_file(
+        Ok(CapabilityLock::acquire_file(
             file,
+            byte,
+            exclusive,
+            None,
+            "ACL maintenance",
+        )?)
+    }
+
+    pub(super) fn idle_database(&self) -> Option<(CapabilityLock, storage::ProtectedDatabase)> {
+        let lock = self.range(0, true).ok()?;
+        let db = self.files().clean_database().ok()??;
+        Some((lock, db))
+    }
+
+    pub(super) fn background_session(
+        &self,
+        lock: CapabilityLock,
+        database: storage::ProtectedDatabase,
+    ) -> Result<CapabilityStateSession<'_>, CapabilityStateStoreError> {
+        let snapshot = LaunchSnapshot::read(&database)?.ok_or(database::DatabaseError::Invalid)?;
+        let (state, index) = snapshot.into_parts();
+        Ok(CapabilityStateSession {
+            store: self,
+            database,
+            index: Some(index),
+            cache: None,
+            journal: None,
+            failed: false,
+            lock,
+            state,
+        })
+    }
+
+    fn lock(&self) -> Result<CapabilityLock, CapabilityStateStoreError> {
+        // Queue even if the worker is probing byte four at this instant.
+        // It never holds a probe while waiting for byte zero. Keep our shared
+        // signal until the mutation lock is ours, so a batch can yield to us.
+        let progress = self.state_path.with_extension("intent");
+        let _waiting = CapabilityLock::acquire_file(
+            self.open_protected_file(&self.lock_path)?,
+            super::maintenance::FOREGROUND,
+            false,
+            Some(&progress),
+            "foreground ACL request",
+        )?;
+        self.checkpoint_lock()
+    }
+
+    fn checkpoint_lock(&self) -> Result<CapabilityLock, CapabilityStateStoreError> {
+        let progress = self.state_path.with_extension("intent");
+        CapabilityLock::acquire_file(
+            self.open_protected_file(&self.lock_path)?,
             0,
             true,
-            Some(&self.state_path.with_extension("intent")),
+            Some(&progress),
             "capability-state mutation",
         )
         .map_err(Into::into)

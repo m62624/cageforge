@@ -100,7 +100,8 @@ fn compact_lookup_matches_native_paths_ids_and_live_descriptors_and_preserves_co
     session
         .begin_acl_mutation(child.into(), id(256), empty(true), empty(false))
         .unwrap();
-    assert!(session.index.is_none());
+    assert!(session.index.is_some());
+    assert_eq!(session.metadata().acl_objects.paths.len(), 1);
     session
         .resolve_acl_mutation(&id(256), &empty(false))
         .unwrap();
@@ -363,4 +364,35 @@ fn cleanup_returns_unused_pages_and_keeps_the_surviving_descriptor() {
             .is_some()
     );
     state.finish().unwrap();
+}
+
+#[test]
+fn disjoint_insert_keeps_the_compact_index_and_checks_both_kinds_of_alias() {
+    let (_dir, store) = fixture();
+    let mut state = CapabilityState::decode(LEGACY).unwrap();
+    for n in 1..=12 {
+        add(&mut state, n, &PathBuf::from(format!(r"C:\A\{n}")));
+    }
+    legacy(&store, &state.encode().unwrap());
+    store.verify().unwrap();
+    let mut change = store.begin_launch(Some(read(&store))).unwrap();
+    let fresh = Path::new(r"C:\B\new");
+    change
+        .begin_acl_mutation(fresh.to_owned(), id(22), empty(false), empty(true))
+        .unwrap();
+    change.resolve_acl_mutation(&id(22), &empty(true)).unwrap();
+    assert_eq!(change.index.as_ref().unwrap().len(), 12);
+    assert_eq!(change.metadata().acl_objects.paths.len(), 1);
+    for (path, number) in [(fresh, 1), (Path::new(r"c:\a\1"), 22)] {
+        assert!(
+            change
+                .checked_acl_object(path, &id(number), &empty(true))
+                .is_err()
+        );
+    }
+    assert!(change.managed_ancestor(&fresh.join("leaf")).is_some());
+    assert!(change.managed_ancestor(Path::new(r"c:\a\1\leaf")).is_some());
+    change.finish().unwrap();
+    add(&mut state, 22, fresh);
+    assert_eq!(store.files().inspect().unwrap(), state);
 }

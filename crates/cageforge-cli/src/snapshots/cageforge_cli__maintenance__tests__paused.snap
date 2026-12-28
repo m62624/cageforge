@@ -1,0 +1,10 @@
+---
+source: crates/cageforge-cli/src/maintenance.rs
+expression: "render(true, false, Some(issue))"
+---
+ACL maintenance: Paused
+
+Invalid setting: target_database_mib
+Expected a value below max_database_mib.
+
+Settings: D:\Cageforge\owner\maintenance.toml

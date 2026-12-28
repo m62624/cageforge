@@ -1,0 +1,14 @@
+---
+source: crates/cageforge-cli/src/maintenance.rs
+expression: "String::from_utf8(out).unwrap()"
+---
+Database size       4,096 bytes
+Managed objects     0
+Projects            0
+Check interval      1 hour
+Unused permissions  1 day
+Database limit      2 MiB
+Cleanup target      1 MiB
+Idle time           1 second
+Last cleanup        Never
+Deferred records    0

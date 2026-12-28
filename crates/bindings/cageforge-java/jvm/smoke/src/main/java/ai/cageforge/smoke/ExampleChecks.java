@@ -42,7 +42,7 @@ final class ExampleChecks {
             for (String key : metadata.stringPropertyNames().stream().sorted().toList()) {
                 if (!key.startsWith(language + ".")) continue;
                 String operation = key.substring(language.length() + 1);
-                if ("setup".equals(operation) && !windows) continue;
+                if (!windows && ("setup".equals(operation) || "maintenance".equals(operation))) continue;
                 String[] fields = metadata.getProperty(key).split("\\|", 2);
                 execute(fields[0], operation, fields[1]);
                 String source = metadata.getProperty("source." + key);

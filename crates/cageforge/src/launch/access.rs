@@ -670,13 +670,16 @@ impl LaunchRequest {
         }
     }
 
+    pub(crate) fn owns_grant(&self, grant: &LaunchGrant) -> bool {
+        Arc::ptr_eq(&self.review, &grant.review)
+            && grant.decision.matches(&self.request)
+            && grant.decision.approved() == self.request.capabilities()
+    }
+
     /// Consume this grant and retain the exact plan for a native adapter.
     #[doc(hidden)]
     pub fn authorize(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
-        if !Arc::ptr_eq(&self.review, &grant.review)
-            || !grant.decision.matches(&self.request)
-            || grant.decision.approved() != self.request.capabilities()
-        {
+        if !self.owns_grant(&grant) {
             return Err(RunError::ForeignGrant);
         }
         if !grant.decision.is_valid_at(now()) {

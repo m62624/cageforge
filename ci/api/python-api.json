@@ -469,6 +469,31 @@
     "HelperManager.trusted_manifest_file": "def trusted_manifest_file(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> HelperManager",
     "SandboxBuilder.helpers": "def helpers(self, helpers: NativeHelpers) -> SandboxBuilder"
   },
+  "windows.setup.maintenance": {
+    "WindowsMaintenanceSettings": "@typing.final class WindowsMaintenanceSettings()",
+    "WindowsMaintenanceSettings.__repr__": "def __repr__(self) -> builtins.str",
+    "WindowsMaintenanceSettings.check_interval_hours": "@property def check_interval_hours(self) -> builtins.int",
+    "WindowsMaintenanceSettings.enabled": "@property def enabled(self) -> builtins.bool",
+    "WindowsMaintenanceSettings.idle_seconds": "@property def idle_seconds(self) -> builtins.int",
+    "WindowsMaintenanceSettings.max_database_mib": "@property def max_database_mib(self) -> builtins.int",
+    "WindowsMaintenanceSettings.target_database_mib": "@property def target_database_mib(self) -> builtins.int",
+    "WindowsMaintenanceSettings.unused_days": "@property def unused_days(self) -> builtins.int",
+    "WindowsMaintenanceSettings.with_check_interval_hours": "def with_check_interval_hours(self, hours: builtins.int) -> WindowsMaintenanceSettings",
+    "WindowsMaintenanceSettings.with_enabled": "def with_enabled(self, enabled: builtins.bool) -> WindowsMaintenanceSettings",
+    "WindowsMaintenanceSettings.with_idle_seconds": "def with_idle_seconds(self, seconds: builtins.int) -> WindowsMaintenanceSettings",
+    "WindowsMaintenanceSettings.with_max_database_mib": "def with_max_database_mib(self, mib: builtins.int) -> WindowsMaintenanceSettings",
+    "WindowsMaintenanceSettings.with_target_database_mib": "def with_target_database_mib(self, mib: builtins.int) -> WindowsMaintenanceSettings",
+    "WindowsMaintenanceSettings.with_unused_days": "def with_unused_days(self, days: builtins.int) -> WindowsMaintenanceSettings",
+    "WindowsMaintenanceStatus": "@typing.final class WindowsMaintenanceStatus()",
+    "WindowsMaintenanceStatus.deferred_records": "@property def deferred_records(self) -> builtins.int",
+    "WindowsMaintenanceStatus.issue": "@property def issue(self) -> typing.Optional[builtins.str]",
+    "WindowsMaintenanceStatus.last_cleanup_unix_seconds": "@property def last_cleanup_unix_seconds(self) -> typing.Optional[builtins.int]",
+    "WindowsMaintenanceStatus.path": "@property def path(self) -> pathlib.Path",
+    "WindowsMaintenanceStatus.settings": "@property def settings(self) -> WindowsMaintenanceSettings",
+    "WindowsMaintenanceStatus.uses_defaults": "@property def uses_defaults(self) -> builtins.bool",
+    "WindowsSetup.maintenance": "@staticmethod def maintenance() -> WindowsMaintenanceStatus",
+    "WindowsSetup.update_maintenance": "@staticmethod def update_maintenance(settings: WindowsMaintenanceSettings) -> WindowsMaintenanceStatus"
+  },
   "windows.setup.install": {
     "WindowsSetup.install": "@staticmethod def install(*, backend: builtins.str=...) -> None"
   },

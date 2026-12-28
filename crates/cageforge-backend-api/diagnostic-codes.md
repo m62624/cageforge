@@ -232,6 +232,9 @@ may have a known file path without a source excerpt or native error number.
 | macos_helper_recovery_owned | cleanup | cleanup |
 | windows_setup_program_data_unavailable | setup | prepare |
 | windows_setup_current_user_sid | setup | prepare |
+| windows_setup_maintenance_file | setup | prepare |
+| windows_setup_maintenance_conflict | setup | prepare |
+| windows_setup_maintenance_invalid | configuration | config_load |
 | windows_setup_missing | setup | prepare |
 | windows_setup_state_read | setup | prepare |
 | windows_setup_state_path_unsafe | setup | prepare |

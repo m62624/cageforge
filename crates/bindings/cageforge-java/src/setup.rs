@@ -223,6 +223,125 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPruneRecovery
     })
 }
 
+#[cfg(target_os = "windows")]
+fn maintenance_status(
+    env: &mut jni::Env<'_>,
+    status: cageforge::WindowsMaintenanceStatus,
+) -> Result<jobjectArray, BindingError> {
+    let settings = status.settings();
+    let path = status.path().to_str().ok_or_else(|| {
+        BindingError::from("The maintenance path cannot be represented as a JVM path.".to_owned())
+    })?;
+    java_string_array(
+        env,
+        [
+            path.to_owned(),
+            status.uses_defaults().to_string(),
+            status.issue().unwrap_or_default().to_owned(),
+            status
+                .last_cleanup_unix_seconds()
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            status.deferred_records().to_string(),
+            settings.revision().to_owned(),
+            settings.enabled().to_string(),
+            settings.check_interval_hours().to_string(),
+            settings.unused_days().to_string(),
+            settings.max_database_mib().to_string(),
+            settings.target_database_mib().to_string(),
+            settings.idle_seconds().to_string(),
+        ],
+    )
+}
+
+/// Read the shared ACL maintenance settings without installing or repairing setup.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsMaintenance<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    native_directory: JString<'caller>,
+) -> jobjectArray {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
+        #[cfg(target_os = "windows")]
+        {
+            let directory = path(
+                java_string(env, native_directory, "native resource directory")?,
+                "native resource directory",
+            )?;
+            let status = windows_setup(&directory)?
+                .maintenance()
+                .map_err(BindingError::setup_check)?;
+            maintenance_status(env, status)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (env, native_directory);
+            Err(BindingError::from(
+                "Windows setup is available only on Windows".to_string(),
+            ))
+        }
+    })
+}
+
+/// Preserve the revision of the original snapshot so Rust can reject stale updates.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUpdateMaintenance<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    native_directory: JString<'caller>,
+    revision: JString<'caller>,
+    enabled: jni::sys::jboolean,
+    check_interval_hours: jni::sys::jlong,
+    unused_days: jni::sys::jlong,
+    max_database_mib: jni::sys::jlong,
+    target_database_mib: jni::sys::jlong,
+    idle_seconds: jni::sys::jlong,
+) -> jobjectArray {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
+        #[cfg(target_os = "windows")]
+        {
+            let directory = path(
+                java_string(env, native_directory, "native resource directory")?,
+                "native resource directory",
+            )?;
+            let revision = java_string(env, revision, "maintenance revision")?;
+            let number = |name: &str, value: i64| {
+                u32::try_from(value).map_err(|_| {
+                    BindingError::from(format!("{name} must fit an unsigned 32-bit integer."))
+                })
+            };
+            let settings = cageforge::WindowsMaintenanceSettings::from_revision(&revision)
+                .with_enabled(enabled)
+                .with_check_interval_hours(number("checkIntervalHours", check_interval_hours)?)
+                .with_unused_days(number("unusedDays", unused_days)?)
+                .with_max_database_mib(number("maxDatabaseMib", max_database_mib)?)
+                .with_target_database_mib(number("targetDatabaseMib", target_database_mib)?)
+                .with_idle_seconds(number("idleSeconds", idle_seconds)?);
+            let status = windows_setup(&directory)?
+                .update_maintenance(settings)
+                .map_err(BindingError::setup_check)?;
+            maintenance_status(env, status)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (
+                env,
+                native_directory,
+                revision,
+                enabled,
+                check_interval_hours,
+                unused_days,
+                max_database_mib,
+                target_database_mib,
+                idle_seconds,
+            );
+            Err(BindingError::from(
+                "Windows setup is available only on Windows".to_string(),
+            ))
+        }
+    })
+}
+
 /// Read database totals and project metadata. Keep paths as separate JVM strings.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStats<'caller>(

@@ -16,6 +16,8 @@ mod helper_advice;
 mod helpers;
 #[cfg(feature = "config")]
 mod inspection;
+#[cfg(any(target_os = "windows", test))]
+mod maintenance;
 mod manual;
 mod presentation;
 
@@ -27,7 +29,7 @@ use clap::{CommandFactory, FromArgMatches};
 use cageforge::{TraceOperation, TraceOutcome};
 
 #[cfg(target_os = "windows")]
-pub use cli::{AclWarning, SetupCommand};
+pub use cli::{AclWarning, MaintenanceArgs, SetupCommand};
 pub use cli::{
     Cli, ColorMode, Command, DiagnosticFormat, ManualFormat, PermissionsCommand,
     PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs, ProfileCommand, RunArgs,

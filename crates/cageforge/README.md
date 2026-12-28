@@ -352,6 +352,18 @@ all installed backends. Only if `report.unresolved > 0`, offer to retry with
 `setup.prune_recovery(false, false)?` when the original files are available.
 This keeps any new installation.
 
+### Check ACL maintenance
+
+For ACL or Both, call `let status = setup.maintenance()?;` to read the
+[cleanup settings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance).
+All projects under this Windows user and installation share them.
+If `status.issue()` reports a problem, cleanup pauses. Check the file at
+`status.path()` before you save changes.
+
+To set the normal retention period to 14 days, call
+`setup.update_maintenance(status.settings().clone().with_unused_days(14))?;`.
+If another app saved changes first, read the settings again and review your edit.
+
 ### Windows proxy profile
 
 With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.

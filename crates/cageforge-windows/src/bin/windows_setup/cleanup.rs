@@ -3,15 +3,7 @@
 //! The elevated helper checks only setup-owned files. Project ACLs are
 //! recovered by the original caller, before handing off the lifecycle lease.
 
-use std::fs::File;
-use std::io;
-use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle,
-};
 
 use super::{
     NativeSetupFailure, NativeSetupResult, database_failure, setup_path_exists, state_files,
@@ -185,37 +177,8 @@ fn retire(
         .retire_handle(digest)
         .map_err(database_failure)?;
     match destination {
-        Some(target) => rename(&db, target),
+        Some(target) => storage::rename(&db, target, false),
         None => storage::delete(&db),
     }
     .map_err(|e| database_failure(DatabaseError::Io(e)))
-}
-
-// Rename the exact, single-link handle. A destination collision must fail.
-// A zeroed FILE_RENAME_INFO selects an absolute path and no replacement.
-#[allow(unsafe_code)]
-fn rename(file: &File, path: &Path) -> io::Result<()> {
-    let name: Vec<u16> = path.as_os_str().encode_wide().collect();
-    let bytes = size_of_val(name.as_slice());
-    let length = size_of::<FILE_RENAME_INFO>() + bytes;
-    let mut buffer = vec![0usize; length.div_ceil(size_of::<usize>())];
-    let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
-    unsafe {
-        (*info).FileNameLength = bytes.try_into().map_err(io::Error::other)?;
-        std::ptr::copy_nonoverlapping(
-            name.as_ptr(),
-            (&raw mut (*info).FileName).cast::<u16>(),
-            name.len(),
-        );
-        if SetFileInformationByHandle(
-            file.as_raw_handle() as _,
-            FileRenameInfo,
-            info.cast(),
-            length.try_into().map_err(io::Error::other)?,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    Ok(())
 }

@@ -1,0 +1,19 @@
+---
+source: crates/cageforge-cli/tests/cli.rs
+expression: help
+---
+Check setup without elevation or recovery. Read the state even on success
+
+Usage: cageforge-cli setup status [OPTIONS]
+
+Options:
+      --diagnostic-format <FORMAT>  Report as human or json [default: human]
+      --state-dir <PATH>            Use the absolute parent of the owner's setup directory
+      --diagnostic-trace[=<MODE>]   Trace failures (compact) or all events (full)
+      --diagnostic-file <PATH>      Write reports to a new file instead of stderr
+      --diagnostic-log <PATH>       Append live events as JSON Lines
+      --color <COLOR>               Color (auto, always or never) [default: auto]
+      --acl-warning <MODE>          Legacy Windows ACL warning (auto, always or never) [default: auto]
+  -h, --help                        Print help
+
+For ACL settings, use cageforge-cli setup maintenance.

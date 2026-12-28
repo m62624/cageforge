@@ -38,7 +38,7 @@ fn windows_setup_components_reports_have_named_snapshots_and_typed_parity() {
     report_case!("windows", "windows_config_zero_default_timeout", "windows_config_zero_default_timeout", (Category::Configuration, Stage::ConfigLoad), "validate_backend_config", "The default workload timeout must be nonzero.", "";
         C::ZeroDefaultTimeout);
     report_case!("windows", "windows_config_relative_state_directory", "windows_config_relative_state_directory", (Category::Configuration, Stage::ConfigLoad), "validate_backend_config", "The Windows setup state directory must be absolute.", "";
-        C::RelativeStateDirectory { path: path() });
+        C::RelativeStateDirectory { path: path() }, cageforge_cli::CliError::WindowsConfig);
     report_case!("windows", "windows_config_relative_setup_helper", "windows_config_relative_setup_helper", (Category::Configuration, Stage::ConfigLoad), "validate_backend_config", "The Windows setup helper path must be absolute.", "";
         C::RelativeSetupHelper { path: path() });
     report_case!("windows", "windows_config_relative_command_runner", "windows_config_relative_command_runner", (Category::Configuration, Stage::ConfigLoad), "validate_backend_config", "The Windows command runner path must be absolute.", "";

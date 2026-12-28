@@ -712,6 +712,48 @@
       "windows-mxc"
     ]
   },
+  "windows.setup.maintenance": {
+    "kind": "platform",
+    "rust": [
+      "cageforge_windows::WindowsSetup.maintenance",
+      "cageforge_windows::WindowsSetup.update_maintenance",
+      "WindowsMaintenanceStatus",
+      "WindowsMaintenanceSettings",
+      "cageforge_windows::WindowsMaintenanceStatus",
+      "cageforge_windows::WindowsMaintenanceStatus.path",
+      "cageforge_windows::WindowsMaintenanceStatus.settings",
+      "cageforge_windows::WindowsMaintenanceStatus.uses_defaults",
+      "cageforge_windows::WindowsMaintenanceStatus.issue",
+      "cageforge_windows::WindowsMaintenanceStatus.last_cleanup_unix_seconds",
+      "cageforge_windows::WindowsMaintenanceStatus.deferred_records",
+      "cageforge_windows::WindowsMaintenanceSettings",
+      "cageforge_windows::WindowsMaintenanceSettings.revision",
+      "cageforge_windows::WindowsMaintenanceSettings.from_revision",
+      "cageforge_windows::WindowsMaintenanceSettings.enabled",
+      "cageforge_windows::WindowsMaintenanceSettings.check_interval_hours",
+      "cageforge_windows::WindowsMaintenanceSettings.unused_days",
+      "cageforge_windows::WindowsMaintenanceSettings.max_database_mib",
+      "cageforge_windows::WindowsMaintenanceSettings.target_database_mib",
+      "cageforge_windows::WindowsMaintenanceSettings.idle_seconds",
+      "cageforge_windows::WindowsMaintenanceSettings.with_enabled",
+      "cageforge_windows::WindowsMaintenanceSettings.with_check_interval_hours",
+      "cageforge_windows::WindowsMaintenanceSettings.with_unused_days",
+      "cageforge_windows::WindowsMaintenanceSettings.with_max_database_mib",
+      "cageforge_windows::WindowsMaintenanceSettings.with_target_database_mib",
+      "cageforge_windows::WindowsMaintenanceSettings.with_idle_seconds",
+      "cageforge_windows::WindowsSetupError.MaintenanceFile",
+      "cageforge_windows::WindowsSetupError.MaintenanceInvalid",
+      "cageforge_windows::WindowsSetupError.MaintenanceConflict"
+    ],
+    "inputs": "ACL installation and optional settings from a previous read",
+    "default": "read only, use built-in settings if maintenance.toml is absent",
+    "result": "path, settings, issue and last cleanup counters",
+    "errors": "missing ACL setup, invalid settings, unsafe file or stale edit",
+    "test": "windows_maintenance",
+    "targets": [
+      "windows-acl"
+    ]
+  },
   "windows.setup.install": {
     "kind": "platform",
     "rust": [

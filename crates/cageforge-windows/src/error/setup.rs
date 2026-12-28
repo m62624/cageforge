@@ -22,6 +22,24 @@ pub enum WindowsSetupError {
         /// Component required for this operation.
         backend: &'static str,
     },
+    /// The ACL maintenance file could not be opened, verified or replaced.
+    #[error("cannot access Windows ACL maintenance settings at {path:?}: {source}")]
+    MaintenanceFile {
+        /// Path to the protected settings file or its lock.
+        path: PathBuf,
+        /// Native operation or verification failure.
+        #[source]
+        source: io::Error,
+    },
+    /// Another update changed the settings after the caller read them.
+    #[error("Windows ACL maintenance settings changed. Read the settings and retry your edit.")]
+    MaintenanceConflict,
+    /// The proposed settings or the on-disk document failed validation.
+    #[error("invalid Windows ACL maintenance settings: {detail}")]
+    MaintenanceInvalid {
+        /// The field or document error and the expected input.
+        detail: String,
+    },
     /// A managed helper failed authentication or installation.
     #[error(transparent)]
     NativeHelpers(#[from] crate::HelperError),
@@ -261,8 +279,8 @@ pub enum WindowsSetupError {
     /// UAC elevation was cancelled.
     #[error("Windows elevated setup was cancelled by the user")]
     ElevationCanceled,
-    /// At least one live child still depends on the installed setup boundary.
-    #[error("cannot uninstall Windows setup while a sandbox child is active")]
+    /// A backend, session or child still uses the installed resources.
+    #[error("cannot uninstall Windows setup while a backend, session or child is active")]
     ActiveSandboxes,
     /// Another state directory already owns this user's global setup objects.
     #[error("Windows setup for this user is already bound to another state directory: {detail}")]

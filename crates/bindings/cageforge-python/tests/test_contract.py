@@ -86,6 +86,11 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
     for invalid in ("both", "Auto", "acl\0", ""):
         with pytest.raises(ValueError, match="auto, acl or mxc"):
             cageforge.WindowsSetup.status(backend=invalid)
+    for snapshot in (cageforge.WindowsMaintenanceSettings, cageforge.WindowsMaintenanceStatus):
+        assert snapshot.__name__ in cageforge.__all__
+        with pytest.raises(TypeError):
+            snapshot()
+    assert callable(cageforge.WindowsSetup.update_maintenance)
     if cageforge.WindowsSetup.is_supported():
         return
     for backend in ("auto", "mxc", "acl", "both"):
@@ -96,6 +101,8 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
     for requested in ("auto", "acl", "mxc"):
         with pytest.raises(cageforge.UnsupportedPlatformError):
             cageforge.WindowsSetup.status(backend=requested, uses_proxy=True)
+    with pytest.raises(cageforge.UnsupportedPlatformError):
+        cageforge.WindowsSetup.maintenance()
     with pytest.raises(cageforge.UnsupportedPlatformError):
         cageforge.WindowsSetup.stats()
     with pytest.raises(cageforge.UnsupportedPlatformError):
@@ -194,13 +201,15 @@ def test_windows_setup_verify_reports_missing_without_installing() -> None:
         "decision_source": "unknown",
         "hint": hint,
     }
+    with pytest.raises(cageforge.CageforgeWindowsSetupError) as maintenance:
+        cageforge.WindowsSetup.maintenance()
     with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
         cageforge.WindowsSetup.verify()
     with pytest.raises(cageforge.CageforgeInitializationError) as init:
         cageforge.Cageforge.from_toml(
             'default_profile = "smoke"\n[profiles.smoke.platforms.windows]\nbackend = "acl"\n'
         )
-    for error in (caught.value, init.value):
+    for error in (maintenance.value, caught.value, init.value):
         assert error.diagnostic_json is not None
         assert json.loads(error.diagnostic_json) == expected
         assert "[windows_setup_missing]" in str(error)

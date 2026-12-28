@@ -17,6 +17,10 @@ sections below for package-specific checks.
   adapter for ownership across managed references. Keep PyO3 and JNI focused on
   conversion, lifetime and error mapping. Never grant a capability absent from the
   public Rust contract.
+- Route Windows ACL maintenance through `WindowsSetup`. Keep settings immutable
+  and preserve the original revision across edits. Test stale updates, typed
+  diagnostics and the same values in both packaged bindings. Leave migration,
+  scheduling, coordination and recovery to the shared Windows backend.
 - Distinguish a session change, a command from the profile template and an explicit
   argument vector. Preserve empty arguments, path identity, timeout units, byte streams
   and absent values.

@@ -3,11 +3,15 @@
 //! Versioned SQLite tables shared by the runtime and the elevated installer.
 //! The Windows file is opened and verified before the storage engine sees it.
 
+#[path = "database_maintenance.rs"]
+mod maintenance;
+
 use std::collections::{HashMap, hash_map::Entry};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+pub(crate) use maintenance::{Maintenance, now};
 use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,12 +29,14 @@ const DESCRIPTOR_INDEX: &str = "CREATE UNIQUE INDEX descriptor_hash ON descripto
 const STATE: u8 = 0;
 const ACTIVE_LOG: u8 = 1;
 const MIGRATION: u8 = 2;
-const FORMAT: u8 = 1;
+const LEGACY_FORMAT: u8 = 1;
+const FORMAT: u8 = 2;
 
 pub(crate) struct Image {
     pub(crate) state: CapabilityState,
     pub(crate) active: Option<[u8; 32]>,
     pub(crate) migration: Option<Migration>,
+    pub(crate) maintenance: Option<Maintenance>,
 }
 
 type Result<T> = std::result::Result<T, DatabaseError>;
@@ -45,6 +51,10 @@ pub(crate) struct Migration {
 pub(crate) enum DatabaseError {
     #[error(transparent)]
     State(#[from] CapabilityStateError),
+    #[error("unsupported capability database schema (SQLite user_version {0})")]
+    UnsupportedSchema(i64),
+    #[error("unsupported capability database format {format} (SQLite user_version {user_version})")]
+    UnsupportedFormat { format: u8, user_version: i64 },
     #[error("invalid capability database or log")]
     Invalid,
     #[error("capability database I/O failed: {0}")]
@@ -77,6 +87,14 @@ struct Template {
 }
 
 pub(crate) type Descriptors = (PersistedDacl, PersistedDacl, Option<ManagedAclParent>);
+
+/// Rows retained in the verified compact index, ordered by encoded file ID.
+/// Read-back consumes each exactly once without allocating another path map.
+pub(crate) struct UntouchedRows<'a> {
+    pub(crate) count: u64,
+    pub(crate) rows:
+        &'a mut dyn Iterator<Item = (&'a PersistedFileIdentity, &'a Path, &'a Descriptors)>,
+}
 
 impl PersistedFileIdentity {
     pub(crate) fn key(&self) -> [u8; 24] {
@@ -164,6 +182,16 @@ impl ProtectedDatabase {
         expected: &mut CapabilityState,
         migration: Option<&Migration>,
     ) -> Result<[u8; 32]> {
+        self.verify_overlay(expected, migration, None)
+    }
+
+    fn verify_overlay(
+        &self,
+        expected: &mut CapabilityState,
+        migration: Option<&Migration>,
+        mut untouched: Option<UntouchedRows<'_>>,
+    ) -> Result<[u8; 32]> {
+        let retained = untouched.as_ref().map_or(0, |base| base.count);
         let mut db = self.connect()?;
         let tx = db.transaction()?;
         let mut proof = Sha256::new();
@@ -171,7 +199,7 @@ impl ProtectedDatabase {
         if image.active.is_some()
             || image.migration.as_ref() != migration
             || !with_header(expected, |header, len| {
-                count == len && image.state == *header
+                count == len + retained && image.state == *header
             })
         {
             return Err(DatabaseError::Invalid);
@@ -182,7 +210,7 @@ impl ProtectedDatabase {
             .values()
             .map(|object| (&object.identity, object))
             .collect::<HashMap<_, _>>();
-        if remaining.len() as u64 != count {
+        if remaining.len() as u64 + retained != count {
             return Err(DatabaseError::Invalid);
         }
         visit_objects(
@@ -190,18 +218,35 @@ impl ProtectedDatabase {
             count,
             Some(&mut proof),
             |identity, path, _, (original, current, parent)| {
-                let object = remaining.remove(&identity).ok_or(DatabaseError::Invalid)?;
-                if Path::new(path).as_os_str() != object.path.as_os_str()
-                    || original != &object.original
-                    || current != &object.current
-                    || parent != &object.restore_parent
+                let (expected_path, before, after, dependency) = match remaining.remove(&identity) {
+                    Some(row) => (
+                        row.path.as_path(),
+                        &row.original,
+                        &row.current,
+                        &row.restore_parent,
+                    ),
+                    None => {
+                        let (id, path, (before, after, dependency)) = untouched
+                            .as_mut()
+                            .and_then(|base| base.rows.next())
+                            .ok_or(DatabaseError::Invalid)?;
+                        if id != &identity {
+                            return Err(DatabaseError::Invalid);
+                        }
+                        (path, before, after, dependency)
+                    }
+                };
+                if Path::new(path).as_os_str() != expected_path.as_os_str()
+                    || original != before
+                    || current != after
+                    || parent != dependency
                 {
                     return Err(DatabaseError::Invalid);
                 }
                 Ok(())
             },
         )?;
-        if !remaining.is_empty() {
+        if !remaining.is_empty() || untouched.is_some_and(|base| base.rows.next().is_some()) {
             return Err(DatabaseError::Invalid);
         }
         Ok(proof.finalize().into())
@@ -246,6 +291,16 @@ impl ProtectedDatabase {
         state: &mut CapabilityState,
         migration: Option<&Migration>,
     ) -> Result<[u8; 32]> {
+        self.checkpoint_overlay(state, migration, None)
+    }
+
+    pub(crate) fn checkpoint_overlay(
+        &self,
+        state: &mut CapabilityState,
+        migration: Option<&Migration>,
+        untouched: Option<UntouchedRows<'_>>,
+    ) -> Result<[u8; 32]> {
+        let retained = untouched.as_ref().map_or(0, |base| base.count);
         state.validate()?;
         let mut db = self.connect()?;
         if self.staged {
@@ -261,8 +316,9 @@ impl ProtectedDatabase {
         } else if tx.execute("DELETE FROM installation WHERE id=?1", [ACTIVE_LOG])? != 1 {
             return Err(DatabaseError::Invalid);
         }
+        let format = maintenance::checkpoint(&tx, state, self.staged, migration.is_some())?;
         let header = with_header(state, |header, count| {
-            encode(&[STATE], (FORMAT, count, header))
+            encode(&[STATE], (format, count + retained, header))
         })?;
         tx.execute("INSERT INTO installation VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET value=excluded.value WHERE value<>excluded.value", params![STATE, header])?;
         if let Some(source) = migration {
@@ -275,7 +331,7 @@ impl ProtectedDatabase {
         tx.commit()?;
         drop(db);
         self.file.sync_all()?;
-        self.verify_checkpoint(state, migration)
+        self.verify_overlay(state, migration, untouched)
     }
 }
 
@@ -289,11 +345,30 @@ fn with_header<T>(state: &mut CapabilityState, f: impl FnOnce(&CapabilityState, 
 }
 
 pub(crate) fn read_header(tx: &Connection, proof: Option<&mut Sha256>) -> Result<(Image, u64)> {
+    // Report an unknown SQLite version before interpreting any future schema.
+    let user_version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    // Released v1 databases use SQLite's default user_version of zero.
+    let expected = match user_version {
+        0 => LEGACY_FORMAT,
+        version if version == i64::from(FORMAT) => FORMAT,
+        _ => return Err(DatabaseError::UnsupportedSchema(user_version)),
+    };
     let mut schema = tx.prepare("SELECT sql FROM sqlite_schema ORDER BY name")?;
     let tables = schema
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    if tables != [OBJECTS, DESCRIPTOR_INDEX, DESCRIPTORS, META] {
+    let expected_tables: &[&str] = if expected == LEGACY_FORMAT {
+        &[OBJECTS, DESCRIPTOR_INDEX, DESCRIPTORS, META]
+    } else {
+        &[
+            OBJECTS,
+            DESCRIPTOR_INDEX,
+            DESCRIPTORS,
+            META,
+            maintenance::TABLE,
+        ]
+    };
+    if tables != expected_tables {
         return Err(DatabaseError::Invalid);
     }
     let mut meta = tx.prepare("SELECT id, value FROM installation ORDER BY id")?;
@@ -320,14 +395,24 @@ pub(crate) fn read_header(tx: &Connection, proof: Option<&mut Sha256>) -> Result
             _ => return Err(DatabaseError::Invalid),
         }
     }
-    if format != FORMAT || !state.acl_objects.is_empty() || records.next()?.is_some() {
+    if format != expected {
+        return Err(DatabaseError::UnsupportedFormat {
+            format,
+            user_version,
+        });
+    }
+    if !state.acl_objects.is_empty() || records.next()?.is_some() {
         return Err(DatabaseError::Invalid);
     }
+    let maintenance = (format == FORMAT)
+        .then(|| maintenance::read(tx, &state))
+        .transpose()?;
     Ok((
         Image {
             state,
             active,
             migration,
+            maintenance,
         },
         count,
     ))

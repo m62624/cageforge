@@ -44,6 +44,7 @@ DOCUMENTS = {
     },
     "windows": {
         "Check the installation": "windows_installation",
+        "Check ACL maintenance": "windows_maintenance",
         "Windows requirements and setup": "windows_setup",
         "Check the installed runner": "windows_runner",
         "Run an offline command": "windows_offline",
@@ -152,6 +153,9 @@ def compile_consumer(options, directory, kind, examples):
     shutil.copyfile(TESTS / f"{source}.rs", project / "src/lib.rs")
     for example, code in examples.items():
         (project / "src/bin" / f"{example}.rs").write_text(code, encoding="utf-8")
+    if kind == "facade" and options.require_mxc:
+        # Used later by the installed wheel and JAR in this same ARM64 job.
+        shutil.copyfile(TESTS / "maintenance_race.rs", project / "src/bin/maintenance_race.rs")
     # The new package is deliberately outside the main workspace. Its temporary
     # lock starts at the reviewed versions and Cargo adds the new package only here.
     cargo = ["cargo", "build" if examples and run else "check", "-j", "2"]
@@ -186,6 +190,7 @@ def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
         cases.update({
             "windows_status": ("windows_status", "setup", status, ()),
             "windows_installation": ("windows_installation", "setup", status, ()),
+            "windows_maintenance": ("windows_maintenance", "acl", "ACL maintenance enabled", ()),
             "windows_setup": ("windows_setup", auto.lower(), "Mxc needs no setup" if available else "Acl ready", ()),
             "windows_runner": ("windows_runner", "acl", "ACL runner ready", ()),
             "windows_offline": ("windows_offline", auto.lower(), f"{auto} exit 7", ()),

@@ -385,7 +385,7 @@ review!(
         grant: &LaunchGrant,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<Output> {
-        let journal = grant.journal(py, diagnostic_log.as_deref())?;
+        let journal = grant.journal(py, &self.inner, diagnostic_log.as_deref())?;
         py.detach(|| self.inner.run(&grant.inner, journal))
             .map(|inner| Output { inner })
             .map_err(|e| self.failure(e))
@@ -398,7 +398,7 @@ review!(
         grant: &LaunchGrant,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
-        let journal = grant.journal(py, diagnostic_log.as_deref())?;
+        let journal = grant.journal(py, &self.inner, diagnostic_log.as_deref())?;
         py.detach(|| self.inner.spawn(&grant.inner, journal))
             .map(SandboxProcess::new)
             .map_err(|e| self.failure(e))
@@ -413,12 +413,14 @@ impl LaunchGrant {
     fn journal(
         &self,
         py: Python<'_>,
+        request: &Request,
         path: Option<&Path>,
     ) -> PyResult<Option<cageforge::TraceJournal>> {
         match open_journal(py, path) {
             Ok(journal) => Ok(journal),
             Err(error) => {
-                py.detach(|| self.inner.discard()).map_err(runtime_error)?;
+                py.detach(|| request.discard_launch(&self.inner))
+                    .map_err(runtime_error)?;
                 Err(error)
             }
         }

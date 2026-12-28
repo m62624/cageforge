@@ -25,9 +25,15 @@ fn unrestricted_loopback_is_scoped_to_the_request() {
             access_fixture_command(fixture),
             network_environment("gated-direct-http", target),
         );
-        let request = request.with_stdio(
-            cageforge_command::StdioSpec::captured().with_stdin(cageforge_command::StdioMode::Pipe),
-        );
+        // The direct client waits for two other launches before its own HTTP
+        // probe. Budget for those probes and setup without relaxing either
+        // restricted client's deadline or the socket timeouts.
+        let request = request
+            .with_timeout(NATIVE_NETWORK_PROBE_TIMEOUT * 4)
+            .with_stdio(
+                cageforge_command::StdioSpec::captured()
+                    .with_stdin(cageforge_command::StdioMode::Pipe),
+            );
         let prepared = backend
             .prepare(BackendRequest::new(&request, &effective), &context)
             .expect("prepare unrestricted request");
@@ -44,6 +50,11 @@ fn unrestricted_loopback_is_scoped_to_the_request() {
                 target,
             );
             assert_no_connection(&listener, "restricted request sharing the workspace");
+            assert_eq!(
+                direct.try_wait().expect("check gated direct client"),
+                None,
+                "direct client exited before the host released it"
+            );
         }
         direct
             .stdin()
@@ -226,6 +237,11 @@ fn direct_directory_listing_tracks_grants_with_an_open_reader() {
 #[test]
 fn proxy_directory_listing_tracks_grants_with_an_open_reader() {
     check_directory_listing(allowed_loopback_policy());
+}
+
+#[test]
+fn direct_session_allows_cleanup_and_reuse_of_an_independent_project() {
+    maintenance::check_session_cleanup(NetworkPolicy::unrestricted());
 }
 
 #[test]

@@ -1,16 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run only on a disposable Windows runner with no Cageforge installation."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import runpy
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+import tomllib
 
 ROOT = Path(os.environ["ProgramData"]) / "Cageforge/windows-sandbox"
 CLI = Path(sys.argv[1]).resolve(strict=True)
@@ -19,9 +24,13 @@ NAMES = r"\bCgf(?:Off|On)_[0-9a-f]{12}\b"
 WARNING = "can start large projects more slowly than MXC"
 
 
+def run_cli(*args, **env):
+    return subprocess.run([CLI, "--color", "never", *args], text=True, capture_output=True,
+                          errors="replace", timeout=120, env={**os.environ, **env})
+
+
 def command(*args, success=True, **env):
-    result = subprocess.run([CLI, "--color", "never", *args], text=True, capture_output=True,
-                            errors="replace", timeout=120, env={**os.environ, **env})
+    result = run_cli(*args, **env)
     assert (result.returncode == 0) == success, result
     return result
 
@@ -41,16 +50,22 @@ def absent():
     assert not list(ROOT.glob("*/setup.json"))
     assert not list(ROOT.glob("*/credentials.json.dpapi"))
     assert not list(ROOT.glob("*/capabilities.db"))
+    assert not list(ROOT.glob("*/maintenance.toml"))
     assert resources() == (set(), [])
 
 
 def installed(target):
-    assert f"Installed backends: {target.title()}" in command("setup", "status").stdout
+    status = command("setup", "status").stdout
+    assert f"Installed backends: {target.title()}" in status
     marker, = ROOT.glob("*/setup.json")
     state = json.loads(marker.read_bytes())
     assert state["backends"] == target
     accounts = state.get("accounts")
     acl = target in ("acl", "both")
+    settings = marker.with_name("maintenance.toml")
+    assert settings.is_file() == acl
+    assert ("ACL maintenance:" in status) == acl, status
+    assert (f"Settings: {settings}" in status) == acl, status
     assert bool(accounts) == acl
     assert (marker.parent / "credentials.json.dpapi").is_file() == acl
     names = {accounts["offline_name"], accounts["online_name"]} if acl else set()
@@ -60,6 +75,102 @@ def installed(target):
     actual = resources()
     assert actual == (names, rules), (actual, names, rules)
     return accounts
+
+
+def check_parallel_edits(settings):
+    """Two successful edits must compose. A stale writer must identify its conflict."""
+    expected = tomllib.loads(settings.read_text(encoding="utf-8"))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writes = {
+            pool.submit(run_cli, "--diagnostic-format", "json", "setup", "maintenance",
+                        "--" + key.replace("_", "-"), str(value)): (key, value)
+            for key, value in (("unused_days", 21), ("idle_seconds", 45))
+        }
+        reader = command("setup", "maintenance")
+        assert "ACL maintenance: Enabled" in reader.stdout.splitlines(), reader
+    saved = 0
+    for request, (key, value) in writes.items():
+        result = request.result()
+        if result.returncode == 0:
+            expected["acl"]["cleanup"][key] = value
+            saved += 1
+        else:
+            assert not result.stdout, result
+            assert json.loads(result.stderr)["code"] == "windows_setup_maintenance_conflict", result
+    assert saved > 0
+    assert tomllib.loads(settings.read_text(encoding="utf-8")) == expected
+    assert not settings.with_suffix(".toml.next").exists()
+
+
+def check_maintenance():
+    """Use one clean ACL installation before any commands create activity."""
+    settings, = ROOT.glob("*/maintenance.toml")
+    database = settings.with_name("capabilities.db")
+    before = database.read_bytes()
+    template = Path("crates/cageforge-windows/examples/maintenance.toml").read_bytes()
+    assert settings.read_bytes() == template
+    with TemporaryDirectory() as other:
+        # An explicit root must never fall back to the default installation.
+        status = command("setup", "status", "--state-dir", other)
+        assert "setup is missing" in status.stdout, status
+        refused = command("setup", "maintenance", "--state-dir", other, "--enabled", "false",
+                          success=False)
+        assert "windows_setup_missing" in refused.stderr and "setup install" not in refused.stderr
+        assert not list(Path(other).iterdir())
+        assert settings.read_bytes() == template
+
+    def inspect(state, *location):
+        for args in [("doctor",), ("setup", "status"), ("setup", "stats"), ("setup", "maintenance")]:
+            report = command(*args, *location).stdout
+            assert f"ACL maintenance: {state}" in report.splitlines(), report
+            assert f"Settings: {settings}" in report.splitlines(), report
+            if state == "Paused":
+                assert "Invalid setting: target_database_mib" in report, report
+                assert "Expected a value below max_database_mib." in report, report
+            if args[-1] == "stats":
+                for label in ("Database size", "Managed objects", "Projects", "Last cleanup", "Deferred records"):
+                    assert label in report, report
+        assert database.read_bytes() == before
+
+    def invalid(*options):
+        original = settings.read_bytes()
+        result = command("--diagnostic-format", "json", "setup", "maintenance", *options, success=False)
+        assert result.returncode == 2 and not result.stdout, result
+        assert json.loads(result.stderr)["code"] == "windows_setup_maintenance_invalid", result
+        assert settings.read_bytes() == original
+
+    settings.unlink()
+    inspect("Enabled (defaults)", "--state-dir", ROOT)
+    assert not settings.exists()
+    result = command("setup", "maintenance", "--enabled", "false")
+    assert "ACL maintenance: Disabled" in result.stdout
+    inspect("Disabled")
+    command("setup", "prune", "--all", "--dry-run")
+    invalid("--unused-days", "0")
+    invalid("--max-database-mib", "384")
+    refused = command("setup", "maintenance", "--target-database-mib", "512", success=False)
+    assert "Invalid setting: target_database_mib" in refused.stderr, refused
+    assert "Expected a value below max_database_mib." in refused.stderr, refused
+
+    settings.write_bytes(b"[acl.cleanup]\ntarget_database_mib = 512\n")
+    inspect("Paused")
+    invalid("--enabled", "true")
+    settings.write_bytes(template)
+    check_parallel_edits(settings)
+    command("setup", "maintenance", "--unused-days", "14")
+    command("setup", "maintenance", "--max-database-mib", "1024", "--target-database-mib", "768",
+            "--check-interval-hours", "6", "--idle-seconds", "90", "--enabled", "true")
+    saved = settings.read_bytes()
+    assert tomllib.loads(saved.decode())["acl"]["cleanup"] == {
+        "enabled": True, "check_interval_hours": 6, "unused_days": 14,
+        "max_database_mib": 1024, "target_database_mib": 768, "idle_seconds": 90,
+    }
+    inspect("Enabled")
+    report = " ".join(command("setup", "stats").stdout.split())
+    for expected in ("Check interval 6 hours", "Unused permissions 14 days",
+                     "Database limit 1024 MiB", "Cleanup target 768 MiB", "Idle time 90 seconds"):
+        assert expected in report, report
+    assert settings.read_bytes() == saved
 
 
 def profile_path(sid):
@@ -142,12 +253,46 @@ def exercise(mode):
         EXAMPLES["check_windows_proxy"](CLI, Path(work), curl, origin, url, [mode])
 
 
+def checkpoint_rows(db):
+    """Compare the full installation, object and descriptor records across upgrade."""
+    return (
+        db.execute("SELECT id, value FROM installation ORDER BY id").fetchall(),
+        db.execute("SELECT id, descriptor, value FROM acl ORDER BY id").fetchall(),
+        db.execute("SELECT id, digest, value FROM descriptors ORDER BY id").fetchall(),
+    )
+
+
+def previous_checkpoint(database):
+    """Reproduce the released v1 layout from this disposable runner's settled v2 fixture."""
+    with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as db:
+        assert db.execute("PRAGMA journal_mode=TRUNCATE").fetchone() == ("truncate",)
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        db.execute("BEGIN IMMEDIATE")
+        records = checkpoint_rows(db)
+        (key, header), = records[0]
+        # Both versions bind the postcard payload to installation key zero.
+        assert key == 0 and header[32] == 2
+        assert header[:32] == sha256(b"\0" + header[32:]).digest()
+        payload = bytes([1]) + header[33:]
+        previous = sha256(b"\0" + payload).digest() + payload
+        db.execute("UPDATE installation SET value=? WHERE id=0", (previous,))
+        db.execute("DROP TABLE maintenance")
+        db.execute("PRAGMA user_version=0")
+        db.commit()
+        return records
+
+
 def check_legacy_upgrade(accounts):
-    """Exercise an old marker after journal migration on both Windows runners."""
+    """Exercise a v1 journal and old marker on both Windows runners."""
     marker, = ROOT.glob("*/setup.json")
+    settings = marker.with_name("maintenance.toml")
+    edits = settings.read_bytes()
     database = marker.with_name("capabilities.db")
     original = marker.read_bytes()
+    records = previous_checkpoint(database)
     before = database.read_bytes()
+    command("setup", "stats")
+    assert database.read_bytes() == before
     legacy = json.loads(original)
     assert legacy.pop("backends") == "acl"
     # Older releases have different helper hashes. Report the upgrade first.
@@ -193,6 +338,11 @@ def check_legacy_upgrade(accounts):
     assert "keeps its accounts" in result.stdout, result
     assert "cageforge-cli setup install" not in result.stdout, result
     assert installed("both" if mxc else "acl") == accounts
+    assert settings.read_bytes() == edits
+    with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("SELECT id FROM maintenance").fetchall() == [(0,)]
+        assert checkpoint_rows(db) == records
     assert "legacy ACL installation" not in command("doctor").stdout
 
 
@@ -256,6 +406,14 @@ def lifecycle(first, second=None, *, quiet=False):
     if accounts:
         assert set(re.findall(NAMES, result.stdout)) == {accounts["offline_name"], accounts["online_name"]}
         assert "cageforge-cli setup uninstall" in result.stdout
+    if expected == "acl" and not second:
+        check_maintenance()
+    elif expected == "mxc" and not second:
+        assert "ACL maintenance:" not in command("doctor").stdout
+        refused = command("--diagnostic-format", "json", "setup", "maintenance",
+                          "--enabled", "true", success=False)
+        assert json.loads(refused.stderr)["code"] == "windows_setup_acl_missing", refused
+        assert not list(ROOT.glob("*/maintenance.toml"))
     for backend in (["mxc", "acl"] if expected == "both" else [expected]):
         exercise(backend)
     if second:

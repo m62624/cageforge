@@ -100,19 +100,24 @@ def installed_stub(wheel: Path, variant: str) -> ast.Module:
     return ast.parse((package / "_cageforge.pyi").read_text(encoding="utf-8"))
 
 
-def check_session_docs(stub: ast.Module) -> None:
-    session = next(
-        n for n in stub.body if isinstance(n, ast.ClassDef) and n.name == "Session"
-    )
-    docs = {
-        n.name: ast.get_docstring(n)
-        for n in session.body
-        if isinstance(n, ast.FunctionDef)
-    }
-    for name in ("apply", "is_idle", "wait_idle", "close", "shutdown"):
-        doc = inspect.getdoc(getattr(cageforge.Session, name))
-        expect(f"Session.{name} documentation", bool(doc), True)
-        expect(f"Session.{name} stub documentation", docs.get(name), doc)
+def check_docs(stub: ast.Module) -> None:
+    for owner, methods in (
+        (cageforge.Session, ("apply", "is_idle", "wait_idle", "close", "shutdown")),
+        (cageforge.WindowsSetup, ("maintenance", "update_maintenance")),
+        (cageforge.WindowsMaintenanceSettings, ("with_enabled", "with_unused_days")),
+    ):
+        cls = next(
+            n for n in stub.body if isinstance(n, ast.ClassDef) and n.name == owner.__name__
+        )
+        docs = {
+            n.name: ast.get_docstring(n)
+            for n in cls.body
+            if isinstance(n, ast.FunctionDef)
+        }
+        for name in methods:
+            doc = inspect.getdoc(getattr(owner, name))
+            expect(f"{owner.__name__}.{name} documentation", bool(doc), True)
+            expect(f"{owner.__name__}.{name} stub documentation", docs.get(name), doc)
 
 
 def check_exports(stub: ast.Module, exports: dict) -> None:
@@ -365,7 +370,7 @@ def main() -> None:
     stub = installed_stub(args.wheel, args.variant)
     exports = {name: getattr(cageforge, name) for name in cageforge.__all__}
     check_exports(stub, exports)
-    check_session_docs(stub)
+    check_docs(stub)
     timeout = check_review()
     check_gateway()
     negative_controls(stub, exports, timeout)

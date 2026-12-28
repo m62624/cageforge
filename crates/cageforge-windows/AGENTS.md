@@ -42,6 +42,12 @@ changing behavior.
   live children or unverified setup identities. Test the report and host state.
 - Recheck shared state and filesystem changes before using cached metadata. Test policy
   changes on overlapping roots, interrupted cleanup, retry and idempotent removal.
+- Keep automatic maintenance local to the verified ACL installation. Preserve
+  migration grace, original descriptors and saved recovery records. Pin running
+  policies under the mutation lock. Yield to foreground work and test an active
+  Session and OneShot with a shared path while an unrelated policy expires.
+  Match both identity and native path across compact and mutable indexes.
+  Verify the entire checkpoint before retiring durable intent.
 
 ## MXC
 

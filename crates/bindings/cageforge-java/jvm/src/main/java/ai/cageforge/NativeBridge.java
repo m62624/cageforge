@@ -206,6 +206,13 @@ final class NativeBridge {
 
     static native void nativeWindowsVerify(String nativeDirectory);
 
+    static native String[] nativeWindowsMaintenance(String nativeDirectory);
+
+    static native String[] nativeWindowsUpdateMaintenance(
+            String nativeDirectory, String revision, boolean enabled,
+            long checkIntervalHours, long unusedDays, long maxDatabaseMib,
+            long targetDatabaseMib, long idleSeconds);
+
     static native String[] nativeWindowsStats(String nativeDirectory);
 
     static native String[] nativeWindowsPrune(String nativeDirectory, String project, boolean all, boolean dryRun);

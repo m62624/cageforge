@@ -31,6 +31,8 @@
 @JvmSynthetic Session$Companion  public final Session invoke(Cageforge)
 @JvmSynthetic SessionGrant$Companion  public final SessionGrant fromHandle(long)
 @JvmSynthetic SessionRequest$Companion  public final SessionRequest fromHandle(long)
+@JvmSynthetic WindowsMaintenanceSettings  public final WindowsMaintenanceStatus update$cageforge_java(java.lang.String)
+@JvmSynthetic WindowsMaintenanceSettings$Companion  public final WindowsMaintenanceStatus decode(java.lang.String[])
 Access  public static Access valueOf(java.lang.String)
 Access  public static Access[] values()
 Access  public static final Access DENY
@@ -434,11 +436,13 @@ NativeBridge  static native java.lang.String[] nativePermissionRequestNetwork(lo
 NativeBridge  static native java.lang.String[] nativePermissionStoreListPage(long, int, java.lang.String) (JILjava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeProfileNames(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWarnings(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsMaintenance(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsPrune(java.lang.String, java.lang.String, boolean, boolean) (Ljava/lang/String;Ljava/lang/String;ZZ)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsPruneRecovery(java.lang.String, boolean, boolean) (Ljava/lang/String;ZZ)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsSetupStatus(java.lang.String, java.lang.String, boolean) (Ljava/lang/String;Ljava/lang/String;Z)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsStats(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsUninstall(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsUpdateMaintenance(java.lang.String, java.lang.String, boolean, long, long, long, long, long) (Ljava/lang/String;Ljava/lang/String;ZJJJJJ)[Ljava/lang/String;
 NativeBridge  static native long nativeAccessRequest(long, NativeBridge$Options, java.lang.String[], java.lang.String[], boolean, java.lang.String) (JLai/cageforge/NativeBridge$Options;[Ljava/lang/String;[Ljava/lang/String;ZLjava/lang/String;)J
 NativeBridge  static native long nativeApproveAccess(long, java.lang.String) (JLjava/lang/String;)J
 NativeBridge  static native long nativeApprovePermissionRequest(long, java.lang.String) (JLjava/lang/String;)J
@@ -809,6 +813,26 @@ WindowsBackendMode  public static final WindowsBackendMode ACL
 WindowsBackendMode  public static final WindowsBackendMode AUTO
 WindowsBackendMode  public static final WindowsBackendMode MXC
 WindowsBackendMode  public static kotlin.enums.EnumEntries<WindowsBackendMode> getEntries() [return!]
+WindowsMaintenanceSettings  public final WindowsMaintenanceSettings withCheckIntervalHours(long) [return!]
+WindowsMaintenanceSettings  public final WindowsMaintenanceSettings withEnabled(boolean) [return!]
+WindowsMaintenanceSettings  public final WindowsMaintenanceSettings withIdleSeconds(long) [return!]
+WindowsMaintenanceSettings  public final WindowsMaintenanceSettings withMaxDatabaseMib(long) [return!]
+WindowsMaintenanceSettings  public final WindowsMaintenanceSettings withTargetDatabaseMib(long) [return!]
+WindowsMaintenanceSettings  public final WindowsMaintenanceSettings withUnusedDays(long) [return!]
+WindowsMaintenanceSettings  public final boolean getEnabled()
+WindowsMaintenanceSettings  public final long getCheckIntervalHours()
+WindowsMaintenanceSettings  public final long getIdleSeconds()
+WindowsMaintenanceSettings  public final long getMaxDatabaseMib()
+WindowsMaintenanceSettings  public final long getTargetDatabaseMib()
+WindowsMaintenanceSettings  public final long getUnusedDays()
+WindowsMaintenanceSettings  public static final WindowsMaintenanceSettings$Companion Companion [return!]
+WindowsMaintenanceStatus  public WindowsMaintenanceStatus(java.nio.file.Path, WindowsMaintenanceSettings, boolean, java.lang.String, java.lang.Long, long) [0!,1!,3?,4?]
+WindowsMaintenanceStatus  public final WindowsMaintenanceSettings getSettings() [return!]
+WindowsMaintenanceStatus  public final boolean getUsesDefaults()
+WindowsMaintenanceStatus  public final java.lang.Long getLastCleanupUnixSeconds() [return?]
+WindowsMaintenanceStatus  public final java.lang.String getIssue() [return?]
+WindowsMaintenanceStatus  public final java.nio.file.Path getPath() [return!]
+WindowsMaintenanceStatus  public final long getDeferredRecords()
 WindowsProject  public WindowsProject(java.lang.String, java.lang.String, long) [0!,1!]
 WindowsProject  public boolean equals(java.lang.Object) [0?]
 WindowsProject  public final WindowsProject copy(java.lang.String, java.lang.String, long) [return!,0!,1!]
@@ -829,6 +853,8 @@ WindowsPruneReport  public final long getRestored()
 WindowsPruneReport  public final long getShared()
 WindowsPruneReport  public int hashCode()
 WindowsPruneReport  public java.lang.String toString() [return!]
+WindowsSetup  public static final WindowsMaintenanceStatus maintenance() [return!]
+WindowsSetup  public static final WindowsMaintenanceStatus updateMaintenance(WindowsMaintenanceSettings) [return!,0!]
 WindowsSetup  public static final WindowsPruneReport prune(java.lang.String) [return!,0!]
 WindowsSetup  public static final WindowsPruneReport prune(java.lang.String, boolean) [return!,0!]
 WindowsSetup  public static final WindowsPruneReport pruneAll() [return!]
@@ -1020,6 +1046,9 @@ public final class Temp extends java.lang.Enum<Temp>
 public final class TimeoutMode extends java.lang.Enum<TimeoutMode>
 public final class UnsupportedPlatformException extends CageforgeException
 public final class WindowsBackendMode extends java.lang.Enum<WindowsBackendMode>
+public final class WindowsMaintenanceSettings
+public final class WindowsMaintenanceSettings$Companion
+public final class WindowsMaintenanceStatus
 public final class WindowsProject
 public final class WindowsPruneReport
 public final class WindowsSetup

@@ -36,7 +36,7 @@ run_jvm() {
     python ci/bindings/check-jvm-api.py "${jars[0]}" --evidence-dir "$evidence"
 
     local log="$temp/arm64-jvm.log"
-    gradle "${args[@]}" -p "$jvm/smoke" run -PnativeCache="$temp/arm64-native" 2>&1 | tee "$log"
+    gradle "${args[@]}" -p "$jvm/smoke" run installDist -PnativeCache="$temp/arm64-native" 2>&1 | tee "$log"
     bash ci/vm/suites/java/verify-output.sh "$log"
     python ci/bindings/jvm-examples.py --verify "$log" --jar "${jars[0]}" \
         --process "$fixture" --evidence-dir "$evidence"
@@ -77,6 +77,7 @@ assert native_target() == "windows-aarch64"
 status = WindowsSetup.status(uses_proxy=True)
 assert status.selected_backend == "mxc" and set(status.installed_backends) == {"acl", "mxc"}
 PY
+    "$py" -I ci/bindings/windows-maintenance.py "$fixture" "$temp/arm64-native"
     "$py" -I ci/bindings/python-examples.py --native "$base/dist" --variant "$variant" \
         --process "$fixture" --evidence-dir "$evidence"
 }

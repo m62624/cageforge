@@ -383,6 +383,25 @@ fn prepare_child_directory(
     create_or_verify_directory(path, owner_sid, descriptor_kind).map(|_| ())
 }
 
+pub(super) fn pin_state_directory(path: &Path, owner_sid: &str) -> NativeSetupResult<Vec<File>> {
+    let chain = pin_existing_directory_chain(path)?;
+    let directory = chain.last().ok_or_else(|| {
+        NativeSetupFailure::new(
+            SetupStage::StateDirectory,
+            SetupFailureCode::InvalidStateDirectory,
+            None,
+            "missing setup directory",
+        )
+    })?;
+    verify_file_descriptor(
+        path,
+        directory,
+        owner_sid,
+        &ProtectedDescriptor::OwnerOnly { inherit: true },
+    )?;
+    Ok(chain)
+}
+
 fn pin_existing_directory_chain(path: &Path) -> NativeSetupResult<Vec<File>> {
     let mut ancestors = path
         .ancestors()

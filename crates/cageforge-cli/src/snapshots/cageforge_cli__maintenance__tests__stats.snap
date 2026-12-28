@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/src/maintenance.rs
+expression: "String::from_utf8(out).unwrap()"
+---
+Database size       248 MiB
+Managed objects     123,456
+Projects            12
+
+ACL maintenance: Enabled
+Settings: D:\Cageforge\owner\maintenance.toml
+Check interval      24 hours
+Unused permissions  30 days
+Database limit      512 MiB
+Cleanup target      384 MiB
+Idle time           60 seconds
+Last cleanup        2027-01-10 14:30 UTC
+Deferred records    42

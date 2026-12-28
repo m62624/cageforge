@@ -122,6 +122,10 @@ pub enum CliError {
     #[cfg(target_os = "windows")]
     #[error("Windows backend: {0}")]
     Windows(#[from] cageforge::WindowsBackendError),
+    /// The Windows setup configuration is invalid.
+    #[cfg(target_os = "windows")]
+    #[error("Windows configuration: {0}")]
+    WindowsConfig(#[from] cageforge::WindowsBackendConfigError),
     /// Windows persistent setup provisioning or removal failed.
     #[cfg(target_os = "windows")]
     #[error("Windows setup: {0}")]
@@ -316,6 +320,8 @@ impl CliError {
             Self::Linux(error) => return cageforge::native_diagnostic_report(error),
             #[cfg(target_os = "windows")]
             Self::Windows(error) => return cageforge::native_diagnostic_report(error),
+            #[cfg(target_os = "windows")]
+            Self::WindowsConfig(error) => return error.diagnostic_report(),
             #[cfg(target_os = "windows")]
             Self::WindowsSetup(error) => return error.diagnostic_report(),
             #[cfg(target_os = "windows")]

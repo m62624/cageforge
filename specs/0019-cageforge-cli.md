@@ -205,6 +205,7 @@ and locations for saved grants.
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
 | Templates and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
+| Windows ACL cleanup | [ACL maintenance](#acl-maintenance) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
 | macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
 | Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
@@ -257,6 +258,10 @@ returns 1.
 For `Command::Profile { command }`, `None` and `Some(ProfileCommand::List)` both list templates.
 Use `RunArgs::config` for the file and `RunArgs::profile` for the profile name.
 
+On Windows, pass `state_dir: None` to `SetupCommand::Status`,
+`SetupCommand::Stats` or `SetupCommand::Maintenance` for the default location.
+Use `edits: MaintenanceArgs::default()` to read settings without changing them.
+
 The standalone executable preserves the full native exit code. The Rust
 embedding helpers return an eight-bit status for compatibility.
 
@@ -265,6 +270,42 @@ embedding helpers return an eight-bit status for compatibility.
 Only Windows has a `setup` command. See the [Windows
 requirements](0016-windows-backend-implementation.md#first-run) for
 provisioning and removal.
+
+For an installation with ACL, `doctor` and `setup status` show the
+[automatic cleanup](0016-windows-backend-implementation.md#automatic-acl-maintenance)
+state and the resolved path to the settings file. This includes installations
+with both engines, even when Auto selects MXC. Skip this check for MXC alone.
+Read the settings through `WindowsSetup`. These checks, `setup stats` and
+`setup maintenance` without edits never create settings, migrate the journal,
+start cleanup or recover an interrupted operation.
+
+### ACL maintenance
+
+Run `cageforge-cli setup maintenance` to see the settings and the path to
+`maintenance.toml`. They apply to all projects and applications that use
+this Windows ACL installation. A missing file uses the defaults. If cleanup
+is paused, fix the reported error in the file before changing a setting.
+The next check reads your changes.
+
+If your application uses a custom state directory, pass `--state-dir PATH`
+to `doctor`, `setup status`, `setup stats` or `setup maintenance`.
+Use the same absolute directory as the application. Cageforge adds the
+owner key. This option applies only to that invocation.
+
+Use `cageforge-cli setup maintenance --unused-days 14` to set the age
+threshold to 14 days. The size limit can trigger cleanup sooner.
+To change both thresholds together, use
+`cageforge-cli setup maintenance --max-database-mib 1024 --target-database-mib 768`.
+The target must be below the limit. The command saves only the settings
+you specify. If another application edits the file first, review the new
+values and try again.
+
+Set the time between checks with `--check-interval-hours`. Set the
+preferred quiet period with `--idle-seconds`. Use whole numbers.
+Use `--enabled false` to disable automatic cleanup and `--enabled true`
+to enable it again. Manual cleanup with `setup prune` remains available.
+Run `cageforge-cli setup stats` to see project IDs, the database size,
+the last cleanup time in UTC and the number of deferred records.
 
 ## Resource and compatibility boundary
 

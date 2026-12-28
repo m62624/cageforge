@@ -2,7 +2,7 @@
 source: crates/cageforge-cli/tests/diagnostic_reports.rs
 expression: rendered
 ---
-[windows_setup_active_sandboxes] The Windows setup cannot be removed while workloads are active.
+[windows_setup_active_sandboxes] Close open Cageforge runtimes and sessions and wait for their commands to finish before removing Windows setup.
   stage: cleanup
   platform: windows
   operation: uninstall_setup
@@ -13,7 +13,7 @@ JSON:
   "category": "cleanup",
   "code": "windows_setup_active_sandboxes",
   "decision_source": "unknown",
-  "message": "The Windows setup cannot be removed while workloads are active.",
+  "message": "Close open Cageforge runtimes and sessions and wait for their commands to finish before removing Windows setup.",
   "operation": "uninstall_setup",
   "platform": "windows",
   "schema_version": 1,

@@ -71,6 +71,17 @@ impl ValidatedPath {
         )
     }
 
+    // Metadata-only handles do not reliably deny rename on NTFS. Take a
+    // data/list handle for the duration of each background DACL restoration.
+    // If the caller lacks this right, leave the record for a later pass.
+    pub(super) fn pin_for_maintenance(path: &Path) -> Result<Self, ValidatedPathError> {
+        Self::open(
+            path,
+            READ_CONTROL | WRITE_DAC | FILE_READ_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+        )
+    }
+
     pub(crate) fn open_file_for_readback(path: &Path) -> Result<Self, ValidatedPathError> {
         Self::open(
             path,

@@ -4,6 +4,8 @@
 
 #[path = "support/checkpoint.rs"]
 mod checkpoint;
+#[path = "support/maintenance.rs"]
+mod maintenance;
 #[path = "support/package_reads.rs"]
 mod package_reads;
 #[path = "support/psec.rs"]
@@ -2961,6 +2963,10 @@ fn absent_setup_is_reported_without_creating_host_state() {
     let setup = WindowsSetup::new(config);
     let state_directory = setup.state_directory().expect("resolved state directory");
 
+    assert!(matches!(
+        setup.maintenance(),
+        Err(WindowsSetupError::Missing { path }) if path == state_directory.join("setup.json")
+    ));
     assert!(!state_directory.exists());
     assert_eq!(
         setup.status().expect("setup status"),
@@ -3078,6 +3084,7 @@ fn assert_deferred(setup: &WindowsSetup) {
     let path = setup.state_directory().unwrap();
     assert!(!path.join("capabilities.db").exists());
     assert!(!path.join("credentials.json.dpapi").exists());
+    assert!(!path.join("maintenance.toml").exists());
     assert!(!path.join("bin").exists());
     assert!(fs::read_dir(&path).unwrap().any(|entry| {
         let name = entry.unwrap().file_name();
@@ -3091,6 +3098,36 @@ fn assert_recovered(setup: &WindowsSetup) {
     assert_eq!(report.unresolved, 0);
     assert!(!setup.state_directory().unwrap().exists());
     assert_eq!(setup.uninstall().unwrap(), Default::default());
+}
+
+#[test]
+fn uninstall_preserves_setup_until_the_runner_and_manifest_are_released() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    with_test_setup(END_TO_END_PROBE_TIMEOUT, |backend, _, setup| {
+        let installed = setup.verify().unwrap();
+        let blocked = || {
+            assert!(matches!(
+                setup.uninstall(),
+                Err(WindowsSetupError::ActiveSandboxes)
+            ));
+            assert_eq!(setup.verify().unwrap(), installed);
+        };
+        // A live backend without a child holds the runner and manifest.
+        blocked();
+        drop(backend);
+
+        // If only the second file is busy, release the first without deleting it.
+        let manifest = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(installed.state_directory().join("bin/runner-manifest.json"))
+            .unwrap();
+        blocked();
+        drop(manifest);
+        // The fixture now retries uninstall and requires success.
+    });
 }
 
 #[test]
@@ -3296,10 +3333,14 @@ fn uninstall_retry_does_not_adopt_old_permissions_or_discard_a_live_database() {
         let path = setup.state_directory().unwrap();
         // A file left in bin interrupts teardown after machine resources
         // have been removed but before the old journal can be retired.
+        let settings = path.join("maintenance.toml");
+        let edits = b"[acl.cleanup]\nenabled = false\n";
+        fs::write(&settings, edits).unwrap();
         let extra = path.join("bin").join("unrelated.txt");
         fs::write(&extra, b"leave intact").unwrap();
         assert!(setup.uninstall().is_err());
         assert_eq!(fs::read(&extra).unwrap(), b"leave intact");
+        assert_eq!(fs::read(&settings).unwrap(), edits);
         assert!(setup.install_for(WindowsSetupTarget::Acl).is_err());
         fs::remove_file(&extra).unwrap();
         assert_deferred(setup);

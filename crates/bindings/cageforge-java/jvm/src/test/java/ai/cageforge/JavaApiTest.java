@@ -151,6 +151,8 @@ class JavaApiTest {
         Runnable install = WindowsSetup::install;
         Supplier<WindowsSetupStatus> status = WindowsSetup::status;
         Runnable verify = WindowsSetup::verify;
+        Supplier<WindowsMaintenanceStatus> maintenance = WindowsSetup::maintenance;
+        Function<WindowsMaintenanceSettings, WindowsMaintenanceStatus> save = WindowsSetup::updateMaintenance;
         Supplier<WindowsUninstallReport> uninstall = WindowsSetup::uninstall;
 
         assertNotNull(profileNames);
@@ -194,6 +196,9 @@ class JavaApiTest {
         assertNotNull(install);
         assertNotNull(status);
         assertNotNull(verify);
+        assertNotNull(maintenance);
+        assertNotNull(save);
+        if (!windows.get()) assertThrows(UnsupportedPlatformException.class, maintenance::get);
         assertNotNull(uninstall);
     }
 

@@ -9,6 +9,11 @@ before changing job selection, cache keys or package handoffs.
   `ci/routing/matrices.py`. Test mixed changes and both sides of a rename.
 - Require every selected job and matrix entry. Keep the three Windows PSEC
   checks together. A skipped, cancelled or abandoned check cannot pass the gate.
+- Test ACL maintenance with small fixtures in the existing Windows jobs.
+  Cover SQLite migrations and scheduling on Server. Use PSEC setup for
+  settings and upgrades, `psec::` backend tests for live command isolation
+  and integration for concurrent Rust, Python and JVM clients. Run full
+  load tests in Windows Sandbox.
 - Reuse a PR result only when the verifier confirms the base, head, merged
   tree and both evidence checks. Run full CI for each release candidate.
 

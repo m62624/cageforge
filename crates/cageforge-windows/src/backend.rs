@@ -58,6 +58,7 @@ struct AclState {
 struct WindowsSession {
     runner: Arc<SessionRunner>,
     tree: Arc<crate::filesystem::acl::TreeCache>,
+    usage: crate::capability::maintenance::SessionUse,
     _cache: Arc<crate::capability::snapshot::CacheKey>,
     _lease: crate::capability::store::CapabilityActiveLease,
 }
@@ -284,6 +285,9 @@ impl WindowsBackend {
             // before returning the first child. Never loop on a busy directory.
             enforcement = enforce(None)?.0;
         }
+        if let Some(session) = &acl.session {
+            session.usage.retain(&enforcement.usage);
+        }
         let command = prepared.command_spec(self)?;
         let environment = self.environment_input(sandbox.environment().base())?;
         let mut environment = prepared.apply_environment(self, environment)?;
@@ -444,6 +448,10 @@ impl PreparedExecution for WindowsBackend {
                         .as_ref()
                         .map(|s| s.tree.clone())
                         .unwrap_or_default(),
+                    usage: crate::capability::maintenance::SessionUse::start(
+                        &acl.capability_state,
+                        acl.setup.runner_reader(),
+                    ),
                     _cache: acl.capability_state.cache.enter(),
                     _lease: lease,
                 }),

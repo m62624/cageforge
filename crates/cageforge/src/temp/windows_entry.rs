@@ -22,7 +22,7 @@ fn main() -> ExitCode {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
     {
-        eprintln!("Specify cmd.exe explicitly for a batch file.");
+        eprintln!("To run a .bat or .cmd file, use cmd.exe /d /c script.bat");
         return ExitCode::from(126);
     }
     match Command::new(program)

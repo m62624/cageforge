@@ -234,8 +234,16 @@ For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/IN
 To hide the performance warning, use `--acl-warning never`
 for one command or set `CAGEFORGE_ACL_WARNING=never` for all commands.
 
-For ACL, run `cageforge-cli setup stats` to list projects.
-Stop all sandboxes before cleanup. Preview with `cageforge-cli setup prune --project ID --dry-run`.
+ACL restores unused permissions automatically. Run `cageforge-cli setup maintenance`
+to see the settings and file path. To change the age threshold to 14 days
+for every app and project in this installation, run
+`cageforge-cli setup maintenance --unused-days 14`.
+See [automatic ACL maintenance](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance)
+for the size limit and the rules for active commands.
+For a custom installation, pass [`--state-dir PATH`](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#acl-maintenance).
+
+Run `cageforge-cli setup stats` to list projects and check the last cleanup.
+For manual cleanup, stop all sandboxes. Preview with `cageforge-cli setup prune --project ID --dry-run`.
 Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` to clear all projects.
 The installation and user files stay in place.
 
