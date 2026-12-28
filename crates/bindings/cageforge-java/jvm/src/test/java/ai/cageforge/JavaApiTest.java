@@ -103,6 +103,35 @@ class JavaApiTest {
     }
 
     @Test
+    void reusableCommandsAndInspectionAreAvailableFromJava() {
+        var command = CommandRequest.of("tool", "", "a b")
+                .environmentBase(EnvironmentBase.CORE)
+                .env("LOG", "secret-value").envRemove("HOME")
+                .envFilter("TOKEN*", EnvironmentFilterAction.EXCLUDE)
+                .timeout(Duration.ofSeconds(2));
+        assertEquals(List.of("tool", "", "a b"), command.getArgv());
+        assertEquals(StdioMode.NULL, command.getStdin());
+        assertEquals(StdioMode.PIPE, command.getStdout());
+        assertEquals(StdioMode.PIPE, command.getStderr());
+        assertEquals(Duration.ofSeconds(2), command.getTimeout());
+        assertThrows(UnsupportedOperationException.class, command.getArgv()::clear);
+        assertThrows(UnsupportedOperationException.class, command.getFilters()::clear);
+        assertThrows(UnsupportedOperationException.class, command.getOverrides()::clear);
+        assertEquals("secret-value", command.getOverrides().get(0).getValue());
+        assertFalse(command.toString().contains("secret-value"));
+        BiFunction<Session, CommandRequest, Command> session = Session::command;
+        BiFunction<Cageforge, CommandRequest, Command> commandFromRequest = Cageforge::command;
+        BiFunction<OneShot, CommandRequest, Command> once = OneShot::command;
+        Function<PolicyCeiling, List<CeilingLayer>> layers = PolicyCeiling::getLayers;
+        Function<CeilingLayer, List<CeilingPath>> paths = CeilingLayer::getPaths;
+        Function<Session, GatewayConfig> gateway = Session::getGateway;
+        Consumer<Path> checkFile = Cageforge::checkTomlFile;
+        for (Object item : List.of(session, commandFromRequest, once, layers, paths, gateway, checkFile)) {
+            assertNotNull(item);
+        }
+    }
+
+    @Test
     void javaSeesTheCompleteKotlinFacade() {
         Function<String, List<String>> profileNames = Cageforge::profileNames;
         TriFunction<String, String, RuntimeContext, Cageforge> fromToml = Cageforge::fromToml;

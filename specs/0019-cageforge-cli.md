@@ -179,7 +179,8 @@ Global options precede the child argument boundary. Launch warnings appear
 once before spawn and use the selected destination. JSON warnings contain
 `severity`, `code` and `message`. Preflight questions require terminal stdin
 and stderr. Helpers and system prompts keep their own routing. See
-[diagnostics](0026-structured-configuration-diagnostics.md) for details.
+[diagnostics](0026-structured-configuration-diagnostics.md) and the
+[trace contract](0026-structured-configuration-diagnostics.md#trace-contract).
 
 ## Offline manual
 
@@ -251,7 +252,8 @@ The CLI returns the program's numeric exit code on normal completion.
 It returns 2 for usage, profile, approval and sandbox errors. The program
 itself can also return 2. Use a separate diagnostic file to distinguish a
 Cageforge report from child output. If no exit code is available, the CLI
-returns 1.
+returns 1. Use `--diagnostic-trace=full` to see whether the program exited
+on a signal or stopped without a reported status.
 
 ## Embedding
 

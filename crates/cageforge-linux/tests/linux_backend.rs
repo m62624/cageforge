@@ -13,14 +13,16 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixDatagram, UnixListener, UnixStream};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use cageforge_backend_api::{BackendCapability, BackendDiagnostic, BackendRequest, SandboxBackend};
+use cageforge_backend_api::{
+    BackendCapability, BackendDiagnostic, BackendRequest, ChildCompletion, SandboxBackend,
+};
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioSpec};
 use cageforge_config::Config;
 use cageforge_linux::{
@@ -358,7 +360,7 @@ fn spawn_network_client(
     policy: SandboxPolicy,
     mode: &str,
     target: SocketAddr,
-) -> Result<std::process::ExitStatus, LinuxBackendError> {
+) -> Result<ChildCompletion, LinuxBackendError> {
     let backend = backend();
     spawn_network_client_with_backend(&backend, policy, mode, target)
 }
@@ -368,7 +370,7 @@ fn spawn_network_client_with_backend(
     policy: SandboxPolicy,
     mode: &str,
     target: SocketAddr,
-) -> Result<std::process::ExitStatus, LinuxBackendError> {
+) -> Result<ChildCompletion, LinuxBackendError> {
     let temp = TempDir::new().expect("temporary workspace");
     let environment = network_environment(mode, target);
     let (command, effective, runtime) =
@@ -1183,6 +1185,96 @@ fn workspace_write_and_protected_git_are_enforced_by_bwrap() {
 }
 
 #[test]
+fn exact_file_mounts_under_an_owner_root_leave_the_parent_private() {
+    let temp = TempDir::new().unwrap();
+    let workspace = temp.path();
+    fs::create_dir_all(workspace.join("nested/deep")).unwrap();
+    fs::create_dir(workspace.join("visible")).unwrap();
+    fs::write(workspace.join("visible/public"), b"public").unwrap();
+    fs::write(workspace.join("visible/secret"), b"private").unwrap();
+    fs::write(workspace.join("shared"), b"allowed").unwrap();
+    fs::write(workspace.join("secret"), b"private").unwrap();
+    fs::write(workspace.join("nested/deep/output"), b"old").unwrap();
+    fs::write(workspace.join("nested/deep/secret"), b"private").unwrap();
+
+    // The ceiling permits this tree. The request opens only two files and
+    // a narrower read-only directory with an explicit exception.
+    let policy = |rules| {
+        SandboxPolicy::new(
+            FilesystemPolicy::restricted(rules),
+            NetworkPolicy::disabled(),
+        )
+    };
+    let runtime = FilesystemRule::new(PathSelector::runtime(), Access::Read);
+    let requested = policy(vec![
+        runtime.clone(),
+        FilesystemRule::new(PathSelector::workspace("shared").unwrap(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace("visible").unwrap(), Access::Read),
+        FilesystemRule::new(
+            PathSelector::workspace("visible/secret").unwrap(),
+            Access::Deny,
+        ),
+        FilesystemRule::new(
+            PathSelector::workspace("nested/deep/output").unwrap(),
+            Access::ReadWrite,
+        ),
+    ]);
+    let environment = EnvironmentSpec::inherit_all();
+    let ceiling = PolicyCeiling::new(
+        policy(vec![
+            runtime,
+            FilesystemRule::new(PathSelector::workspace_root(), Access::ReadWrite),
+            FilesystemRule::new(
+                PathSelector::workspace("nested").unwrap(),
+                Access::ReadWrite,
+            ),
+        ]),
+        environment.clone(),
+    );
+    let effective = compose(CompositionRequest::new(&requested, &environment, &ceiling)).unwrap();
+    let script = r#"
+        cd "$1" || exit 10
+        test "$(cat shared)" = allowed || exit 11
+        printf changed > nested/deep/output || exit 12
+        ls -A . >/dev/null 2>&1 && exit 13
+        ls -A nested >/dev/null 2>&1 && exit 14
+        test ! -e secret && test ! -e nested/deep/secret || exit 15
+        (printf denied > shared) 2>/dev/null && exit 16
+        (printf denied > sibling) 2>/dev/null && exit 17
+        (printf denied > nested/deep/sibling) 2>/dev/null && exit 18
+        test "$(cat visible/public)" = public || exit 19
+        cat visible/secret >/dev/null 2>&1 && exit 20
+        ls -A nested/deep >/dev/null 2>&1 && exit 21
+        exit 0
+    "#;
+    let command = CommandRequest::new(
+        CommandSpec::new("/bin/sh")
+            .unwrap()
+            .with_args(["-c", script, "check"])
+            .unwrap()
+            .with_arg(workspace)
+            .unwrap(),
+    )
+    .with_working_directory("/usr")
+    .unwrap()
+    .with_environment(environment);
+    let backend = backend();
+    let context = context(workspace);
+    let prepared = backend
+        .prepare(BackendRequest::new(&command, &effective), &context)
+        .unwrap();
+    let mut child = backend.spawn(prepared).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    assert_eq!(fs::read(workspace.join("shared")).unwrap(), b"allowed");
+    assert_eq!(
+        fs::read(workspace.join("nested/deep/output")).unwrap(),
+        b"changed"
+    );
+    assert!(!workspace.join("sibling").exists());
+    assert!(!workspace.join("nested/deep/sibling").exists());
+}
+
+#[test]
 fn denied_existing_file_cannot_be_read() {
     let temp = TempDir::new().expect("temporary workspace");
     let denied = temp.path().join("secret.txt");
@@ -1659,6 +1751,10 @@ fn command_signal_termination_is_preserved_by_the_backend_boundary() {
     let mut child = backend.spawn(prepared).expect("spawn");
 
     let status = child.wait().expect("wait");
+    assert!(matches!(status, ChildCompletion::Exited(_)));
+    assert_eq!(child.try_wait().unwrap(), Some(status));
+    child.kill().unwrap();
+    assert_eq!(child.wait().unwrap(), status);
     assert_eq!(
         status.signal(),
         Some(libc::SIGTERM),
@@ -3888,10 +3984,9 @@ fn explicit_kill_confirms_and_cleans_the_boundary() {
 
     child.kill().expect("kill confirms the boundary");
 
-    assert!(
-        child.try_wait().expect("reaped boundary status").is_some(),
-        "confirmed kill must leave a terminal child status"
-    );
+    assert_eq!(child.try_wait().unwrap(), Some(ChildCompletion::Terminated));
+    child.kill().unwrap();
+    assert_eq!(child.wait().unwrap(), ChildCompletion::Terminated);
 }
 
 #[test]

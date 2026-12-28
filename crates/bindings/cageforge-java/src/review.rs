@@ -18,7 +18,7 @@ use super::{
 pub(super) fn native_text(value: &OsStr, name: &str) -> Result<String, BindingError> {
     value.to_str().map(str::to_owned).ok_or_else(|| {
         BindingError::new(
-            BindingErrorKind::Configuration,
+            BindingErrorKind::Encoding,
             format!("Cannot represent {name} as a JVM string"),
         )
     })
@@ -52,7 +52,7 @@ fn network(policy: &SandboxPolicy, route: &str) -> Vec<String> {
     result
 }
 
-fn domain_access(value: DomainAccess) -> String {
+pub(super) fn domain_access(value: DomainAccess) -> String {
     match value {
         DomainAccess::Allow => "allow",
         DomainAccess::Deny => "deny",
@@ -60,7 +60,7 @@ fn domain_access(value: DomainAccess) -> String {
     .into()
 }
 
-fn path_access(value: Access) -> String {
+pub(super) fn path_access(value: Access) -> String {
     match value {
         Access::Read => "read",
         Access::ReadWrite => "read-write",

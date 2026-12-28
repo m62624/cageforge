@@ -112,8 +112,8 @@ pub use cageforge_policy::{
     UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
-    CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata, CompositionError,
-    CompositionRequest, EffectiveEnvironment, EffectiveEnvironmentRequirements,
+    CeilingLayer, CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata,
+    CompositionError, CompositionRequest, EffectiveEnvironment, EffectiveEnvironmentRequirements,
     EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveFilesystemPolicy,
     EffectiveFilesystemRequirements, EffectiveNetworkLayer, EffectiveNetworkLowering,
     EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox,

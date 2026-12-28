@@ -2,10 +2,7 @@
 
 //! Process operations and stream ownership while the interpreter is detached.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use cageforge::{ChildCompletion, ProcessAccessError};
 use pyo3::prelude::{Py, PyAny, PyRef, PyResult, Python, pymethods};
@@ -105,17 +102,11 @@ impl SandboxProcess {
         let timeout = Duration::from_millis(timeout_ms.0);
         py.detach(move || {
             let _operation = begin_operation(&state)?;
-            let start = Instant::now();
-            loop {
-                if let Some(status) = state.child.try_wait().map_err(ProcessCallError::Native)? {
-                    return Ok(Some(completed(&state, status)));
-                }
-                let remaining = timeout.saturating_sub(start.elapsed());
-                if remaining.is_zero() {
-                    return Ok(None);
-                }
-                std::thread::sleep(remaining.min(Duration::from_millis(5)));
-            }
+            state
+                .child
+                .wait_timeout(timeout)
+                .map(|completion| completion.map(|status| completed(&state, status)))
+                .map_err(ProcessCallError::Native)
         })
         .map_err(process_call_error)
     }
@@ -132,11 +123,6 @@ impl SandboxProcess {
                 .map_err(ProcessCallError::Native)
         })
         .map_err(process_call_error)
-    }
-
-    /// Wait until the child finishes.
-    fn wait_for(&self, py: Python<'_>) -> PyResult<ProcessResult> {
-        self.wait(py)
     }
 
     /// Terminates and confirms the complete sandbox boundary.
@@ -220,11 +206,7 @@ impl SandboxProcess {
 }
 
 fn completed(state: &ChildState, outcome: ChildCompletion) -> ProcessResult {
-    let status = match outcome {
-        ChildCompletion::Exited(status) => Some(status),
-        ChildCompletion::Terminated => None,
-    };
-    ProcessResult::completed(status, state.child.warnings())
+    ProcessResult::completed(outcome, state.child.warnings())
 }
 
 fn stream_present(py: Python<'_>, state: &Arc<ChildState>, stream: StreamKind) -> PyResult<bool> {
@@ -311,7 +293,6 @@ mod tests {
     use cageforge::BackendDiagnostic;
     use pyo3::prelude::PyAnyMethods;
     use std::io::{self, Read, Write};
-    use std::process::ExitStatus;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -353,11 +334,11 @@ mod tests {
             Some(Box::new(self.2.take()?))
         }
 
-        fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
             Ok(None)
         }
 
-        fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
             unreachable!()
         }
 

@@ -7,12 +7,18 @@ import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeLaunchException;
+import ai.cageforge.CageforgePermissionException;
 import ai.cageforge.CageforgeProcessException;
 import ai.cageforge.CageforgeWindowsSetupException;
+import ai.cageforge.CommandRequest;
 import ai.cageforge.Diagnostic;
+import ai.cageforge.EnvironmentBase;
+import ai.cageforge.EnvironmentFilterAction;
+import ai.cageforge.GatewayConfig;
 import ai.cageforge.Output;
 import ai.cageforge.PermissionApprover;
 import ai.cageforge.PermissionScope;
+import ai.cageforge.PolicyCeiling;
 import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
 import ai.cageforge.Session;
@@ -24,16 +30,56 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /** The two consumers use exactly the same program, policy and byte markers. */
 final class RuntimeContract {
     private static final String VARIABLE = "CAGEFORGE_FIXTURE_VAR";
     private static final String VERIFIED = "verified\r\n";
 
+    static final GatewayConfig SESSION_GATEWAY = new GatewayConfig(
+            Duration.ofMillis(1500), Duration.ofMillis(750), Duration.ofMillis(2500),
+            Duration.ofSeconds(4), Duration.ofSeconds(30), 32, 16, 8, 16_384, null);
+
     private RuntimeContract() {}
+
+    private static void checkSessionGateway(Session session) {
+        var actual = session.getGateway();
+        if (!SESSION_GATEWAY.equals(actual)) throw new AssertionError("Session limits changed: " + actual);
+    }
 
     public static void main(String[] args) throws Exception {
         checkGateway();
+    }
+
+    private static void checkFinalEnvironment(RuntimeContext context) {
+        String profile = """
+                default_profile = "app"
+                [profiles.app.approval]
+                mode = "preflight"
+                [profiles.app.command]
+                program = "tool"
+                environment.set = { BLOCK = "private" }
+                """;
+        var independent = CommandRequest.of("other");
+        String limit = "[ceilings.owner.environment]\nremove = [\"BLOCK\"]";
+        try (var owner = PolicyCeiling.fromToml(limit, "owner", context);
+             var sandbox = Cageforge.fromToml(profile, null, context, owner);
+             var cleaned = sandbox.command().envRemove("BLOCK").request().build();
+             var separate = sandbox.command(independent).request().build()) {
+            if (!cleaned.getArgv().equals(List.of("tool")) || !separate.getArgv().equals(List.of("other"))) {
+                throw new AssertionError("Wrong command after applying owner restrictions");
+            }
+            for (var denied : List.of(sandbox.command(), sandbox.command(List.of("other")),
+                    sandbox.command(List.of("other")).envRemove("BLOCK").env("BLOCK", "new"),
+                    sandbox.command(independent.env("BLOCK", "new")))) {
+                try (var unexpected = denied.request().build()) {
+                    throw new AssertionError("Owner accepted a forbidden environment assignment");
+                } catch (CageforgeConfigurationException failure) {
+                    checkedReport(failure, "composition_environment_override_denied");
+                }
+            }
+        }
     }
 
     private static void checkGateway() throws Exception {
@@ -44,11 +90,18 @@ final class RuntimeContract {
                     + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n";
             Files.writeString(file, text);
             var context = new RuntimeContext(root);
+            checkFinalEnvironment(context);
             for (String name : new String[] {"gateway-base", "restricted-network", null}) {
                 String field = "\"dns_timeout_ms\":" + ("gateway-base".equals(name) ? "1200" : "750");
+                boolean base = "gateway-base".equals(name);
+                var expected = new GatewayConfig(Duration.ofMillis(1500), Duration.ofMillis(base ? 1200 : 750),
+                        Duration.ofMillis(2500), Duration.ofSeconds(4), Duration.ofSeconds(30),
+                        32, 16, 8, 16_384, base ? 1_048_576L : null);
+                Cageforge.checkTomlFile(file, name);
                 try (var memory = Cageforge.fromToml(text, name, context);
                      var disk = Cageforge.fromTomlFile(file, name)) {
                     for (var source : List.of(memory, disk)) {
+                        if (!expected.equals(source.getGateway())) throw new AssertionError(source.getGateway());
                         String explanation = source.explain();
                         if (!explanation.contains(field + ",") && !explanation.contains(field + "}")) {
                             throw new AssertionError("Expected " + field + " in " + explanation);
@@ -155,6 +208,17 @@ final class RuntimeContract {
                     default_profile = "fixture"
                     [profiles.fixture.filesystem]
                     paths = [{ path = "app", access = "read" }]
+                    [profiles.fixture.network.gateway]
+                    handshake_timeout_ms = 1500
+                    dns_timeout_ms = 750
+                    connect_timeout_ms = 2500
+                    response_header_timeout_ms = 4000
+                    relay_idle_timeout_ms = 30000
+                    max_concurrent_connections = 32
+                    max_requests_per_connection = 16
+                    max_resolved_addresses = 8
+                    http_header_bytes = 16384
+                    relay_byte_limit = "unlimited"
                     [profiles.fixture.command]
                     program = %s
                     args = ["read", "job.log"]
@@ -177,6 +241,9 @@ final class RuntimeContract {
                 if (!operations.equals(List.of("read"))) throw new AssertionError("Effective review " + operations);
             }
             try (var runtime = Cageforge.fromTomlFile(profile); var session = runtime.start()) {
+                if (!SESSION_GATEWAY.equals(runtime.getGateway())) throw new AssertionError(runtime.getGateway());
+                checkSessionGateway(session);
+                checkReuse(profile, tool, reports, session);
                 checkOptions(session, tool.toString(), "mxc".equals(backend));
                 checkSession(session, tool.toString(), reports);
                 closeRetry(session, tool.toString());
@@ -195,6 +262,69 @@ final class RuntimeContract {
         }
     }
 
+    private static void checkReuse(Path profile, Path tool, Path reports, Session sibling) throws Exception {
+        var read = CommandRequest.of(tool.toString(), "read", reports.resolve("job.log").toString())
+                .currentDir(tool.getParent());
+        var host = new PermissionApprover();
+        try (var owner = PolicyCeiling.builder().path(tool.getParent(), Access.READ).path(reports, Access.READ).build();
+             var first = Cageforge.fromTomlFile(profile, null, null, owner);
+             var second = Cageforge.fromTomlFile(profile, null, null, owner)) {
+            var layers = owner.getLayers();
+            owner.close();
+            owner.close();
+            if (!layers.get(0).getSource().getFilesystem()) throw new AssertionError("Lost owner snapshot");
+            for (var sandbox : List.of(first, second)) {
+                try (var ignored = sandbox.command(read).request().path(reports, Access.READ_WRITE).build()) {
+                    throw new AssertionError("Lost owner limit");
+                } catch (CageforgePermissionException e) {
+                    checkedReport(e, "approval_ceiling_exceeded");
+                }
+            }
+            try (var other = second.start()) {
+                try (var session = first.start();
+                     var request = session.command(read).request().path(reports, Access.READ).build();
+                     var foreign = other.command(read).request().path(reports, Access.READ).build()) {
+                    request.check();
+                    try (var decision = host.approve(request, PermissionScope.LAUNCH)) {
+                        try {
+                            foreign.run(decision);
+                            throw new AssertionError("Transferred an approval between sessions");
+                        } catch (CageforgePermissionException e) {
+                            checkedReport(e, "approval_foreign_grant");
+                        }
+                    }
+                    try (var decision = host.approve(request, PermissionScope.LAUNCH)) {
+                        expect(request.run(decision), 0, VERIFIED);
+                        try {
+                            request.run(decision);
+                            throw new AssertionError("Reused a spent grant");
+                        } catch (CageforgePermissionException e) {
+                            checkedReport(e, "approval_grant_used");
+                        }
+                    }
+                    expect(session.command(read).output(), 7, "");
+                    checkSessionGateway(session);
+                    try (var change = session.request().path(reports, Access.READ).build();
+                         var decision = host.approve(change, PermissionScope.SESSION)) {
+                        session.apply(decision);
+                    }
+                    checkSessionGateway(session);
+                    try (var ignored = host.approve(request, PermissionScope.LAUNCH)) {
+                        throw new AssertionError("Approved a request for the previous policy");
+                    } catch (CageforgePermissionException e) {
+                        checkedReport(e, "approval_stale_request");
+                    }
+                    var permitted = CompletableFuture.supplyAsync(() -> session.command(read).output());
+                    expect(other.command(read).output(), 7, "");
+                    expect(permitted.join(), 0, VERIFIED);
+                    checkSessionGateway(session);
+                }
+                expect(other.command(read).output(), 7, "");
+            }
+        }
+        expect(sibling.command(read).output(), 7, "");
+    }
+
     private static String quote(Path path) {
         return "\"" + path.toString().replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
@@ -211,9 +341,22 @@ final class RuntimeContract {
 
     private static void checkOptions(Session session, String tool, boolean mxc) {
         List<String> args = List.of(tool, "argv", "", "two words", "a\"b", "c\\d", "строка");
-        expect(session.command(args).output(), 0, String.join("\0", args.subList(2, args.size())) + "\0");
+        var app = Path.of(tool).getParent();
+        var invocation = CommandRequest.of(args).currentDir(app).disableTimeout().backendDefaultTimeout();
+        session.command(invocation).check();
+        expect(session.command(invocation).output(), 0, String.join("\0", args.subList(2, args.size())) + "\0");
         var env = List.of(tool, "env", VARIABLE);
-        expect(session.command(env).env(VARIABLE, "override").output(), 0, "override");
+        var independent = CommandRequest.of(env).currentDir(app).environmentBase(EnvironmentBase.CORE)
+                .envFilter("SECRET_*", EnvironmentFilterAction.EXCLUDE);
+        expect(session.command(independent.env(VARIABLE, "override")).output(), 0, "override");
+        expect(session.command(independent).output(), 7, "");
+        if (session.command(independent).status().getExitCode() != 7) throw new AssertionError("Lost default status");
+        try {
+            session.command(independent.stdout(StdioMode.PIPE)).status();
+            throw new AssertionError("Explicit pipe was ignored");
+        } catch (CageforgeConfigurationException e) {
+            checkedReport(e, "command_incompatible_streams");
+        }
         expect(session.command(env).env(VARIABLE, "").output(), 0, "");
         expect(session.command(env).envRemove(VARIABLE).output(), 7, "");
         expect(session.command(env).output(), 0, "profile");
@@ -274,7 +417,7 @@ final class RuntimeContract {
 
     private static void checkSession(Session session, String tool, Path reports) throws Exception {
         String path = reports.resolve("job.log").toString();
-        var read = List.of(tool, "read", path);
+        var read = CommandRequest.of(tool, "read", path).currentDir(Path.of(tool).getParent());
         expect(session.command().output(), 0, "application");
         expect(session.command(read).output(), 7, "");
         for (Access access : List.of(Access.READ, Access.DENY)) {
@@ -284,11 +427,14 @@ final class RuntimeContract {
                     .stdin(StdioMode.PIPE).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
                     .timeout(Duration.ofSeconds(60)).spawn()) {
                 if (old.getStdout().read() != 'R' || session.isIdle()) throw new AssertionError("Service not ready");
+                checkSessionGateway(session);
                 try (var request = session.request().path(reports, access).build();
                      var decision = new PermissionApprover().approve(request, PermissionScope.SESSION)) {
                     session.apply(decision);
                 }
+                checkSessionGateway(session);
                 expect(session.command(read).output(), grant ? 0 : 7, grant ? VERIFIED : "");
+                checkSessionGateway(session);
                 finishService(old, grant ? 7 : 0, grant ? "" : VERIFIED);
             }
             if (grant) expect(session.command().currentDir(reports).output(), 0, VERIFIED);
@@ -325,14 +471,20 @@ final class RuntimeContract {
                 checkedReport(expected, "session_closed");
             }
             child.kill();
-            if (child.waitFor(Duration.ofSeconds(30)) == null) throw new AssertionError("Child not reaped");
+            var result = child.waitFor(Duration.ofSeconds(30));
+            if (result == null || !result.equals(child.tryWait()) || !result.equals(child.waitFor())
+                    || !result.equals(child.waitForAsync().join())) throw new AssertionError("Unstable child result");
+            int outcomes = (result.getTerminated() ? 1 : 0) + (result.getExitCode() != null ? 1 : 0)
+                    + (result.getSignal() != null ? 1 : 0);
+            if (outcomes != 1) throw new AssertionError("Ambiguous child result " + result);
         }
         session.close(Duration.ofSeconds(30));
         session.close(Duration.ofSeconds(30));
     }
 
     private static void expect(Output result, int code, String text) {
-        if (result.getExitCode() != code || !Arrays.equals(result.getStdout(), text.getBytes(StandardCharsets.UTF_8))
+        if (result.getExitCode() != code || result.getStatus().getTerminated() || result.getSignal() != null
+                || !Arrays.equals(result.getStdout(), text.getBytes(StandardCharsets.UTF_8))
                 || result.getStderr().length != 0 || result.getStdoutTruncated() || result.getStderrTruncated()) {
             throw new AssertionError("Unexpected status or bytes for fixture command");
         }

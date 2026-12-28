@@ -341,3 +341,68 @@ fn indexed_root_intersection_filters_siblings_and_unrelated_prefixes() {
     assert_eq!(a.intersect(&b).workspace_roots(), Some(expected.as_slice()));
     assert_eq!(b.intersect(&a).workspace_roots(), Some(expected.as_slice()));
 }
+
+#[test]
+fn declared_layers_survive_intersection_resolution_and_reuse() {
+    use cageforge_policy::Temp;
+    let root = workspace();
+    let restricted = root.join("project");
+    let files = PolicyCeiling::builder()
+        .path(&restricted, Access::Read)
+        .system(SystemPaths::Minimal)
+        .temp(Temp::Private)
+        .build()
+        .unwrap()
+        .with_source("files", Some(&root), false, false)
+        .unwrap()
+        .with_workspace_roots([&root])
+        .unwrap();
+    let env = EnvironmentSpec::inherit_core()
+        .without_var("PRIVATE")
+        .unwrap();
+    let limits = PolicyCeiling::from_limits(
+        None,
+        Some(NetworkPolicy::disabled()),
+        Some(env.clone()),
+        None,
+        None,
+    )
+    .unwrap()
+    .with_source("host", None, true, true)
+    .unwrap()
+    .with_workspace_roots([&restricted])
+    .unwrap();
+    let both = files.intersect(&limits);
+    assert_eq!(
+        both.workspace_roots(),
+        Some(std::slice::from_ref(&restricted))
+    );
+    assert_eq!(both.layers().len(), 2);
+    let mut layers = both.layers();
+    let first = layers.next().unwrap();
+    assert!(std::ptr::eq(first, files.layers().next().unwrap()));
+    assert_eq!(first.source().name(), Some("files"));
+    assert_eq!(first.source().base_directory(), Some(root.as_path()));
+    assert!(first.source().filesystem());
+    assert!(!first.source().network());
+    assert_eq!(first.system(), Some(&SystemPaths::Minimal));
+    assert_eq!(first.temp(), Some(Temp::Private));
+    let second = layers.next().unwrap();
+    assert!(second.source().network() && second.source().local_ipc());
+    assert!(second.source().environment());
+    assert_eq!(second.environment(), &env);
+    assert_eq!(second.system(), None);
+    assert_eq!(second.temp(), None);
+    assert_eq!(second.policy().network(), &NetworkPolicy::disabled());
+    let bound = both
+        .clone()
+        .resolve_system(|_| Ok(vec![root.join("system")]))
+        .unwrap();
+    assert_ne!(bound.layers().next().unwrap().policy(), first.policy());
+    assert_eq!(files.layers().next().unwrap(), first);
+    assert_eq!(limits.layers().next().unwrap(), second);
+    assert_eq!(
+        PolicyCeiling::intersection([files, limits]).as_ref(),
+        Some(&both)
+    );
+}

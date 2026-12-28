@@ -82,8 +82,10 @@ terminal streams and respects explicitly closed input. `spawn` returns the
 native child handle. A nonzero exit status is a workload result. Every call
 uses the selected native backend and creates a new boundary.
 
-Use `Session::plan` or `OneShot::plan` for an argv override. The plan keeps
-the original policy and ceiling. Use `plan.request().build()?` for a fresh
+Use `sandbox.plan(&command)`, `session.plan(&command)` or `one_shot.plan(&command)`
+to bind a complete [CommandRequest](0008-command-model.md#commandrequest).
+The plan owns an immutable snapshot. It keeps the chosen policy and ceiling.
+Use `plan.request().build()?` for a fresh
 [approval](0025-dynamic-permission-escalation.md). A saved plan does not
 acquire rights from a later session change. Only the trusted host can
 approve a command. Review the final executable and arguments.
@@ -101,10 +103,32 @@ the template again. The owner can prohibit a variable. A file grant cannot
 change the environment. Set a positive limit in whole milliseconds, or use
 `timeout_policy` for the backend default or an explicit disabled timeout.
 
+For a complete request, take the program, arguments, working directory,
+environment, streams and timeout from the request. Never merge template
+arguments or environment values into it. Resolve a relative working directory
+against the same single workspace root as a builder override. Keep owner
+limits in force. Python and JVM accept a `CommandRequest` in place of argv.
+
 Use `spawn` to manage individual pipes. For `output` use null input and
 two output pipes. For `status` use inherited or null streams. Reject
 incompatible explicit streams before starting the child. Review the final
 streams before approving a command. An approved `run` requires capture.
+
+## Check a plan
+
+Use `plan.check()?` for the current policy or `request.check()?` for a proposed
+change. Neither starts the workload or consumes a grant. A standalone check
+uses the launch configuration, including the gateway and verified helpers.
+A session check borrows its live backend. Prepare an isolated command change
+separately. Recheck admission after preparation so a closed session or a
+superseded policy cannot report a successful check.
+
+For an embedded policy, pass `NativeSandboxConfig` to `build_with`. For a
+profile, use the [gateway settings](0013-network-proxy.md) from the resolved
+document. `sandbox.gateway()`, `session.gateway()?` and `plan.gateway()`
+expose the same settings. Applying a grant can change the allowed destinations
+without changing timeouts or resource limits. To change those limits, build a
+new sandbox. An unlimited relay byte limit appears as `null` in the review.
 
 ## Session lifetime
 
@@ -143,6 +167,12 @@ For one command, use `child.wait()` to wait or `child.kill()` to stop its tree.
 stops the tree even if the caller does not poll. After confirmed cleanup, the
 session can become idle while the caller still holds the child. The child
 keeps the timeout error for later waits.
+
+`command.status()`, `output.status` and child waits preserve the same
+[`ChildCompletion`](0011-backend-api-contract.md#process-ownership).
+After `shutdown`, a child stopped without a command status reports
+`Terminated`. A command that already exited keeps its status.
+See the [session lifecycle example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_lifecycle.rs).
 
 With private temp enabled, ordinary commands share a directory while the
 session policy stays the same. After `apply` succeeds, new commands use a

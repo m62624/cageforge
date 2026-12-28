@@ -59,7 +59,10 @@
       "NetworkRoute.External",
       "NetworkRoute.Offline",
       "NetworkRoute.Proxy",
-      "NetworkRoute.as_str"
+      "NetworkRoute.as_str",
+      "Sandbox.context",
+      "Sandbox.environment",
+      "Sandbox.policy"
     ],
     "inputs": "resolved profile",
     "default": "selected platform",
@@ -106,13 +109,19 @@
     "rust": [
       "SandboxBuilder.net",
       "SandboxBuilder.offline",
-      "Command.net"
+      "Command.net",
+      "Sandbox.gateway",
+      "Session.gateway",
+      "LaunchPlan.gateway",
+      "cageforge_macos::MacosBackendConfig.network_gateway_config",
+      "cageforge_linux::LinuxBackendConfig.network_gateway_config",
+      "cageforge_windows::WindowsBackendConfig.network_gateway_config"
     ],
-    "inputs": "host and access",
+    "inputs": "host, access and optional proxy configuration",
     "default": "offline",
-    "result": "IP and domain rules",
+    "result": "network rules and gateway settings",
     "errors": "invalid endpoint",
-    "test": "network",
+    "test": "embedded_gateway",
     "toml": "network-deny.toml"
   },
   "policy.ceiling": {
@@ -160,7 +169,15 @@
       "cageforge_policy_compose::PolicyCeilingBuilder.system",
       "cageforge_policy_compose::PolicyCeilingBuilder.temp",
       "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_pipes",
-      "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_sockets"
+      "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_sockets",
+      "CeilingLayer",
+      "cageforge_policy_compose::PolicyCeiling.layers",
+      "cageforge_policy_compose::CeilingLayer",
+      "cageforge_policy_compose::CeilingLayer.environment",
+      "cageforge_policy_compose::CeilingLayer.policy",
+      "cageforge_policy_compose::CeilingLayer.source",
+      "cageforge_policy_compose::CeilingLayer.system",
+      "cageforge_policy_compose::CeilingLayer.temp"
     ],
     "inputs": "host or profile limits",
     "default": "no additional owner limit",
@@ -256,13 +273,16 @@
       "Cageforge.command",
       "Sandbox.plan",
       "Sandbox.template",
-      "Session.plan"
+      "Session.plan",
+      "Sandbox.template_command",
+      "CommandRequest",
+      "cageforge_command::CommandRequest.from_argv"
     ],
-    "inputs": "program and literal argv or template",
-    "default": "template arguments",
-    "result": "prepared invocation",
+    "inputs": "program and literal argv, explicit profile template or reusable CommandRequest",
+    "default": "builder uses profile defaults, a complete command keeps its own invocation fields",
+    "result": "policy-bound plan owning its invocation snapshot",
     "errors": "NUL or missing program",
-    "test": "command-options"
+    "test": "reusable_command"
   },
   "command.current_dir": {
     "kind": "runtime",
@@ -419,11 +439,11 @@
       "SessionRequest.check",
       "LaunchPlan.check"
     ],
-    "inputs": "live request, native backend for launch",
-    "default": "no grant or process",
-    "result": "prepared or rejected",
-    "errors": "unsupported or stale request",
-    "test": "preflight-effective"
+    "inputs": "bound plan, launch request or session update",
+    "default": "use the selected runtime and verified helpers",
+    "result": "native preparation only",
+    "errors": "closed session, stale policy or unsupported preparation",
+    "test": "session_preflight"
   },
   "review.changes": {
     "kind": "runtime",
@@ -578,13 +598,22 @@
       "cageforge_backend_api::SandboxChild.try_wait",
       "cageforge_backend_api::SandboxChild.wait_timeout",
       "cageforge_backend_api::SandboxChild.id",
-      "cageforge_backend_api::SandboxChild.warnings"
+      "cageforge_backend_api::SandboxChild.warnings",
+      "cageforge_backend_api::ChildCompletion.signal",
+      "cageforge_backend_api::ChildCompletion.success",
+      "cageforge_backend_api::SharedChild.wait_timeout",
+      "cageforge_linux::LinuxChild.try_wait",
+      "cageforge_linux::LinuxChild.wait",
+      "cageforge_macos::MacosChild.try_wait",
+      "cageforge_macos::MacosChild.wait",
+      "cageforge_windows::WindowsChild.try_wait",
+      "cageforge_windows::WindowsChild.wait"
     ],
     "inputs": "child, optional duration",
     "default": "wait for completion",
-    "result": "status or still active",
+    "result": "exit code, signal, confirmed termination or still running",
     "errors": "process failure",
-    "test": "permission_session"
+    "test": "session_lifecycle"
   },
   "child.kill": {
     "kind": "runtime",
@@ -647,7 +676,8 @@
       "RunError.MissingBase",
       "RuntimeInputError.Ceiling",
       "cageforge_policy_compose::CompositionError.EnvironmentOverrideDenied",
-      "cageforge_policy_compose::CompositionError.PrivateTempDenied"
+      "cageforge_policy_compose::CompositionError.PrivateTempDenied",
+      "PreflightError.PathEncoding"
     ],
     "inputs": "failure",
     "default": "no sensitive data",
@@ -661,7 +691,9 @@
       "TraceJournal.open",
       "TraceJournal.finish",
       "DiagnosticTraceSupport",
-      "TraceJournal.sink"
+      "TraceJournal.sink",
+      "cageforge_backend_api::TraceOperation.WorkloadTerminated",
+      "cageforge_backend_api::DiagnosticTraceRecorder.record_workload_exit"
     ],
     "inputs": "optional journal",
     "default": "disabled",

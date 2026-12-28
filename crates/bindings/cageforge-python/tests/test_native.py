@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -28,6 +29,7 @@ from cageforge import (
     CageforgeStorePathError,
     CageforgeStreamError,
     CageforgeWindowsSetupError,
+    CommandRequest,
     GrantPageCursor,
     OneShot,
     PermissionApprover,
@@ -664,7 +666,7 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
         try:
             assert process.warnings == []
             result = process.wait()
-            assert result.exit_code == 0
+            assert result.exit_code == 0 and not result.terminated and result.signal is None
             assert process.has_stdout()
             assert process.read_stdout(4096)
         finally:
@@ -707,7 +709,9 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
         journal = tmp_path / "run.jsonl"
         process = approved_launch(runtime, argv, diagnostic_log=journal)
         try:
-            assert process.wait().exit_code == expected_status
+            for result in (process.wait(), process.try_wait(), process.wait_timeout(1)):
+                assert result is not None and result.exit_code == expected_status
+                assert result.signal is None and not result.terminated
             rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
             events = [row["event"] for row in rows if row["type"] == "event"]
             exits = [event for event in events if event["operation"] == "workload_exit"]
@@ -716,6 +720,24 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
             process.close()
     finally:
         runtime.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix native argv and signals")
+def test_approved_native_argv_and_signal(tmp_path: Path) -> None:
+    require_linux_guest()
+    raw = b"argument-\xff"
+    with Cageforge.from_toml(smoke_toml(), context=runtime_context(tmp_path)) as sandbox:
+        host = PermissionApprover()
+        argv = ["/bin/echo", os.fsdecode(raw)]
+        review = sandbox.command(CommandRequest(argv)).request().build()
+        assert review.argv() == argv
+        output = review.run(host.approve(review, PermissionScope.LAUNCH))
+        assert output.stdout == raw + b"\n" and output.exit_code == 0
+        stop = sandbox.command(["/bin/sh", "-c", "kill -TERM $$"]).request().build()
+        with stop.spawn(host.approve(stop, PermissionScope.LAUNCH)) as child:
+            for result in (child.wait(), child.try_wait(), child.wait_timeout(1)):
+                assert result is not None and result.signal == signal.SIGTERM
+                assert result.exit_code is None and not result.terminated
 
 
 def test_wait_releases_the_gil(tmp_path: Path, sleep_command: list[str]) -> None:
@@ -832,7 +854,12 @@ def test_async_wait_cancellation_terminates_the_process(tmp_path: Path, sleep_co
             time.sleep(0.05)
         result = process.try_wait()
         assert result is not None
-        assert result.exit_code is None
+        assert sum((result.exit_code is not None, result.signal is not None, result.terminated)) == 1
+        assert result.exit_code != 0
+        repeated = process.wait()
+        assert (repeated.exit_code, repeated.signal, repeated.terminated) == (
+            result.exit_code, result.signal, result.terminated
+        )
     finally:
         process.close()
         runtime.close()
@@ -894,8 +921,10 @@ def verify_session_access(directory: Path, backend: str) -> None:
     """
     host = PermissionApprover()
 
+    command = CommandRequest(argv).current_dir(project)
+
     def read(session: Session, allowed: bool) -> None:
-        with session.launch(argv) as process:
+        with session.launch(command) as process:
             assert (process.wait().exit_code == 0) == allowed
             assert process.read_stdout(128).strip() == (b"verified" if allowed else b"")
 
@@ -906,7 +935,7 @@ def verify_session_access(directory: Path, backend: str) -> None:
     ):
         read(session, False)
         one = (
-            session.command(argv)
+            session.command(command)
             .stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
             .request().path(reports, Access.READ).reason(None).build()
         )

@@ -47,7 +47,12 @@ timeout = { mode = "limit", milliseconds = 1 }
     .resolve("tool")
     .unwrap();
     let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
-    let original = sandbox.plan(Vec::new()).unwrap().terminal();
+    let original = sandbox
+        .template_command()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .terminal();
     assert_eq!(original.command().stdio().stdin(), StdioMode::Null);
     assert_eq!(
         original.command().timeout_policy(),
@@ -69,7 +74,13 @@ timeout = { mode = "limit", milliseconds = 1 }
     assert_eq!(command.working_directory(), Some(root.path()));
     assert_eq!(command.stdio().stdin(), StdioMode::Inherit);
     assert_eq!(command.timeout_policy(), TimeoutPolicy::Disabled);
-    let again = sandbox.one_shot().plan(Vec::new()).unwrap().terminal();
+    let again = sandbox
+        .one_shot()
+        .template_command()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .terminal();
     assert_eq!(again.command(), original.command());
 }
 
@@ -334,6 +345,64 @@ fn route_preview_accounts_for_owner_socket_limits_on_macos() {
 }
 
 #[test]
+fn every_plan_checks_the_final_environment_against_the_owner() {
+    let owner = PolicyCeiling::new(
+        SandboxPolicy::full_access(),
+        EnvironmentSpec::inherit_all().without_var("BLOCK").unwrap(),
+    );
+    let sandbox = Sandbox::builder()
+        .env("BLOCK", "private")
+        .ceiling(&owner)
+        .build()
+        .unwrap();
+    let allowed = cageforge::CommandRequest::from_argv(["tool"]).unwrap();
+    let blocked = allowed.clone().with_environment(
+        EnvironmentSpec::empty()
+            .with_var("BLOCK", "private")
+            .unwrap(),
+    );
+    let denied = |plan: Result<cageforge::LaunchPlan, RunError>| {
+        let Err(RunError::Inputs(error)) = plan else {
+            panic!("an explicit assignment must be rejected");
+        };
+        assert_eq!(
+            error.diagnostic_report().code,
+            "composition_environment_override_denied"
+        );
+    };
+    denied(sandbox.command("tool").plan());
+    denied(sandbox.one_shot().plan(&blocked));
+    sandbox.command("tool").env_remove("BLOCK").plan().unwrap();
+    sandbox.plan(&allowed).unwrap();
+
+    #[cfg(feature = "config")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = cageforge::Config::from_toml(
+            r#"
+[profiles.app.command]
+program = "tool"
+environment.set = { BLOCK = "private" }
+"#,
+        )
+        .unwrap()
+        .resolve("app")
+        .unwrap();
+        let profile =
+            Sandbox::from_profile_with_ceiling(&profile, dir.path(), None, Some(&owner)).unwrap();
+        denied(profile.template_command().unwrap().plan());
+        denied(profile.command("another").plan());
+        profile
+            .template_command()
+            .unwrap()
+            .env_remove("BLOCK")
+            .plan()
+            .unwrap();
+        profile.plan(&allowed).unwrap();
+    }
+}
+
+#[test]
 fn prepared_composition_preserves_owner_context_and_command_environment() {
     let dir = tempfile::tempdir().unwrap();
     let context = PathResolutionContext::new()
@@ -448,7 +517,7 @@ fn relative_profiles_require_a_stable_source_base() {
         .default_profile()
         .unwrap();
     for runtime in [host, memory] {
-        let plan = runtime.plan(Vec::new()).unwrap();
+        let plan = runtime.template_command().unwrap().plan().unwrap();
         assert_eq!(
             plan.command().working_directory(),
             Some(tmp.path().join("app").as_path())
@@ -463,5 +532,170 @@ fn relative_profiles_require_a_stable_source_base() {
             FilesystemDecision::Deny
         );
         assert_eq!(plan.ceiling_sources().next().unwrap().name(), Some("owner"));
+    }
+}
+
+#[test]
+fn complete_command_owns_its_fields_and_obeys_host_limits() {
+    use cageforge::{CommandRequest, EnvironmentFilterAction, StdioSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let owner = PolicyCeiling::from_limits(
+        None,
+        None,
+        Some(
+            EnvironmentSpec::inherit_all()
+                .without_var("SECRET")
+                .unwrap(),
+        ),
+        None,
+        None,
+    )
+    .unwrap();
+    let sandbox = Sandbox::builder()
+        .current_dir(dir.path())
+        .env("DEFAULT", "value")
+        .ceiling(&owner)
+        .build()
+        .unwrap();
+    let environment = EnvironmentSpec::empty()
+        .with_filter("LANG*", EnvironmentFilterAction::Exclude)
+        .unwrap()
+        .with_var("EXPLICIT", "x")
+        .unwrap();
+    let command = CommandRequest::from_argv(["program", "", "λ space"])
+        .unwrap()
+        .with_working_directory("subdir")
+        .unwrap()
+        .with_environment(environment.clone())
+        .with_stdio(StdioSpec::new(
+            StdioMode::Pipe,
+            StdioMode::Inherit,
+            StdioMode::Null,
+        ))
+        .with_timeout(Duration::from_millis(274));
+    let plan = sandbox.plan(&command).unwrap();
+    let second = sandbox.one_shot().plan(&command).unwrap();
+    assert_eq!(plan.command(), second.command());
+    assert_eq!(
+        command.working_directory(),
+        Some(std::path::Path::new("subdir"))
+    );
+    assert_eq!(
+        plan.command().working_directory(),
+        Some(
+            sandbox.context().workspace_roots()[0]
+                .join("subdir")
+                .as_path()
+        )
+    );
+    assert_eq!(plan.command().stdio(), command.stdio());
+    assert_eq!(plan.command().timeout_policy(), command.timeout_policy());
+    assert!(std::ptr::eq(command.command(), plan.command().command()));
+    assert!(
+        sandbox
+            .plan(&command.clone().with_timeout(Duration::ZERO))
+            .is_err()
+    );
+    assert!(
+        sandbox
+            .plan(
+                &command
+                    .clone()
+                    .with_environment(environment.clone().with_var("SECRET", "bad").unwrap())
+            )
+            .is_err()
+    );
+    drop((command, owner, sandbox));
+    assert_eq!(plan.command().environment(), &environment);
+    assert_eq!(plan.command().command().args(), ["", "λ space"]);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn native_program_and_arguments_round_trip_until_a_unicode_approval_is_required() {
+    use cageforge::{CommandRequest, PreflightError};
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    let native = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(vec![b'a', 0xff])
+    };
+    #[cfg(windows)]
+    let native = {
+        use std::os::windows::ffi::OsStringExt;
+        OsString::from_wide(&[97, 0xd800])
+    };
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::PreflightAndOnDemand)
+        .build()
+        .unwrap();
+    let command = CommandRequest::from_argv([native.clone(), native.clone()]).unwrap();
+    let plan = sandbox.plan(&command).unwrap();
+    assert_eq!(plan.command(), &command);
+    let error = plan.request().build().err().unwrap();
+    assert_eq!(
+        error.approval_diagnostic().unwrap().code,
+        "approval_path_encoding"
+    );
+    assert!(matches!(
+        error,
+        RunError::Preflight(PreflightError::PathEncoding)
+    ));
+    let arg = |value: OsString| {
+        sandbox
+            .command("tool")
+            .arg(value)
+            .request()
+            .build()
+            .unwrap()
+    };
+    assert_ne!(
+        arg(native.clone()).permissions().grant_id(),
+        arg(native.to_string_lossy().into_owned().into())
+            .permissions()
+            .grant_id()
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(native);
+    assert!(matches!(
+        sandbox
+            .command("tool")
+            .request()
+            .path(path, Access::Read)
+            .build(),
+        Err(RunError::Preflight(PreflightError::PathEncoding))
+    ));
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn resolved_gateway_settings_reach_command_plans() {
+    let cfg = cageforge::Config::from_toml(include_str!(
+        "../../../cageforge-config/examples/network-gateway.toml"
+    ))
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    for name in ["gateway-base", "restricted-network"] {
+        let profile = cfg.resolve(name).unwrap();
+        let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
+        let plan = sandbox.command("client").plan().unwrap();
+        assert_eq!(profile.network_gateway(), sandbox.gateway());
+        assert_eq!(plan.gateway(), sandbox.gateway());
+        let review: serde_json::Value = serde_json::from_str(&sandbox.explain().unwrap()).unwrap();
+        let settings = &review["gateway"];
+        assert_eq!(settings["max_resolved_addresses"], 8);
+        assert_eq!(settings["http_header_bytes"], 16384);
+        assert_eq!(
+            settings["dns_timeout_ms"],
+            plan.gateway().dns_timeout().as_millis() as u64
+        );
+        if name == "gateway-base" {
+            assert_eq!(settings["relay_byte_limit"], 1048576);
+        } else {
+            assert_eq!(
+                settings.get("relay_byte_limit"),
+                Some(&serde_json::Value::Null)
+            );
+        }
     }
 }

@@ -1,5 +1,9 @@
 {
   "sandbox.build": {
+    "ApprovalPersistence": "class ApprovalPersistence(_StringOption)",
+    "ApprovalPersistence.LAUNCH": "LAUNCH = 'launch'",
+    "ApprovalPersistence.PERSISTENT": "PERSISTENT = 'persistent'",
+    "ApprovalPersistence.SESSION": "SESSION = 'session'",
     "Cageforge": "@typing.final class Cageforge()",
     "Cageforge.builder": "@staticmethod def builder(context: typing.Optional[RuntimeContext]=None) -> SandboxBuilder",
     "RuntimeContext": "@typing.final class RuntimeContext()",
@@ -44,17 +48,65 @@
     "Temp.PRIVATE": "PRIVATE = 'private'"
   },
   "policy.network": {
+    "Cageforge.gateway": "@property def gateway(self) -> GatewayConfig",
     "DomainAccess": "class DomainAccess(_StringOption)",
     "DomainAccess.ALLOW": "ALLOW = 'allow'",
     "DomainAccess.DENY": "DENY = 'deny'",
+    "GatewayConfig": "@typing.final class GatewayConfig()",
+    "GatewayConfig.connect_timeout_ms": "@property def connect_timeout_ms(self) -> builtins.int",
+    "GatewayConfig.dns_timeout_ms": "@property def dns_timeout_ms(self) -> builtins.int",
+    "GatewayConfig.handshake_timeout_ms": "@property def handshake_timeout_ms(self) -> builtins.int",
+    "GatewayConfig.http_header_bytes": "@property def http_header_bytes(self) -> builtins.int",
+    "GatewayConfig.max_concurrent_connections": "@property def max_concurrent_connections(self) -> builtins.int",
+    "GatewayConfig.max_requests_per_connection": "@property def max_requests_per_connection(self) -> builtins.int",
+    "GatewayConfig.max_resolved_addresses": "@property def max_resolved_addresses(self) -> builtins.int",
+    "GatewayConfig.relay_byte_limit": "@property def relay_byte_limit(self) -> typing.Optional[builtins.int]",
+    "GatewayConfig.relay_idle_timeout_ms": "@property def relay_idle_timeout_ms(self) -> builtins.int",
+    "GatewayConfig.response_header_timeout_ms": "@property def response_header_timeout_ms(self) -> builtins.int",
     "SandboxBuilder.net": "def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SandboxBuilder",
-    "SandboxBuilder.offline": "def offline(self) -> SandboxBuilder"
+    "SandboxBuilder.offline": "def offline(self) -> SandboxBuilder",
+    "Session.gateway": "@property def gateway(self) -> GatewayConfig"
   },
   "policy.ceiling": {
+    "CeilingLayer": "@typing.final class CeilingLayer()",
+    "CeilingLayer.domain_mode": "@property def domain_mode(self) -> cageforge.DomainMode",
+    "CeilingLayer.domains": "@property def domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]",
+    "CeilingLayer.environment_base": "@property def environment_base(self) -> cageforge.EnvironmentBase",
+    "CeilingLayer.environment_filters": "@property def environment_filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]",
+    "CeilingLayer.filesystem_mode": "@property def filesystem_mode(self) -> cageforge.FilesystemMode",
+    "CeilingLayer.glob_scan_max_depth": "@property def glob_scan_max_depth(self) -> typing.Optional[builtins.int]",
+    "CeilingLayer.local_network_access": "@property def local_network_access(self) -> cageforge.LocalNetworkAccess",
+    "CeilingLayer.network_mode": "@property def network_mode(self) -> cageforge.NetworkMode",
+    "CeilingLayer.paths": "@property def paths(self) -> builtins.list[tuple[builtins.str, typing.Optional[pathlib.Path], cageforge.Access]]",
+    "CeilingLayer.protected_relative_paths": "@property def protected_relative_paths(self) -> builtins.list[pathlib.Path]",
+    "CeilingLayer.removed_variables": "@property def removed_variables(self) -> builtins.list[builtins.str]",
+    "CeilingLayer.source": "@property def source(self) -> CeilingSource",
+    "CeilingLayer.system": "@property def system(self) -> typing.Optional[cageforge.SystemPaths]",
+    "CeilingLayer.temp": "@property def temp(self) -> typing.Optional[cageforge.Temp]",
+    "CeilingLayer.unix_socket_mode": "@property def unix_socket_mode(self) -> cageforge.UnixSocketMode",
+    "CeilingLayer.unix_sockets": "@property def unix_sockets(self) -> builtins.list[tuple[pathlib.Path, cageforge.DomainAccess]]",
+    "CeilingLayer.windows_named_pipe_mode": "@property def windows_named_pipe_mode(self) -> cageforge.WindowsNamedPipeMode",
+    "CeilingSource": "@typing.final class CeilingSource()",
+    "CeilingSource.base_directory": "@property def base_directory(self) -> typing.Optional[pathlib.Path]",
+    "CeilingSource.environment": "@property def environment(self) -> builtins.bool",
+    "CeilingSource.filesystem": "@property def filesystem(self) -> builtins.bool",
+    "CeilingSource.local_ipc": "@property def local_ipc(self) -> builtins.bool",
+    "CeilingSource.name": "@property def name(self) -> typing.Optional[builtins.str]",
+    "CeilingSource.network": "@property def network(self) -> builtins.bool",
+    "FilesystemMode": "class FilesystemMode(_StringOption)",
+    "FilesystemMode.EXTERNAL": "EXTERNAL = 'external'",
+    "FilesystemMode.RESTRICTED": "RESTRICTED = 'restricted'",
+    "FilesystemMode.UNRESTRICTED": "UNRESTRICTED = 'unrestricted'",
+    "LocalNetworkAccess": "class LocalNetworkAccess(_StringOption)",
+    "LocalNetworkAccess.ALLOW": "ALLOW = 'allow'",
+    "LocalNetworkAccess.DENY": "DENY = 'deny'",
     "PolicyCeiling": "@typing.final class PolicyCeiling()",
     "PolicyCeiling.builder": "@staticmethod def builder(context: typing.Optional[RuntimeContext]=None) -> PolicyCeilingBuilder",
     "PolicyCeiling.from_toml": "@staticmethod def from_toml(toml: builtins.str, name: builtins.str, context: typing.Optional[RuntimeContext]=None) -> PolicyCeiling",
     "PolicyCeiling.from_toml_file": "@staticmethod def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, name: builtins.str, context: typing.Optional[RuntimeContext]=None) -> PolicyCeiling",
+    "PolicyCeiling.intersect": "def intersect(self, other: PolicyCeiling) -> PolicyCeiling",
+    "PolicyCeiling.layers": "@property def layers(self) -> builtins.list[CeilingLayer]",
+    "PolicyCeiling.workspace_roots": "@property def workspace_roots(self) -> typing.Optional[builtins.list[pathlib.Path]]",
     "PolicyCeilingBuilder": "@typing.final class PolicyCeilingBuilder()",
     "PolicyCeilingBuilder.build": "def build(self) -> PolicyCeiling",
     "PolicyCeilingBuilder.net": "def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> PolicyCeilingBuilder",
@@ -66,7 +118,14 @@
     "PolicyCeilingBuilder.temp": "def temp(self, mode: cageforge.Temp) -> PolicyCeilingBuilder",
     "PolicyCeilingBuilder.windows_os_pipes": "def windows_os_pipes(self) -> PolicyCeilingBuilder",
     "PolicyCeilingBuilder.windows_os_sockets": "def windows_os_sockets(self) -> PolicyCeilingBuilder",
-    "SandboxBuilder.ceiling": "def ceiling(self, limits: PolicyCeiling) -> SandboxBuilder"
+    "SandboxBuilder.ceiling": "def ceiling(self, limits: PolicyCeiling) -> SandboxBuilder",
+    "UnixSocketMode": "class UnixSocketMode(_StringOption)",
+    "UnixSocketMode.DISABLED": "DISABLED = 'disabled'",
+    "UnixSocketMode.ENABLED": "ENABLED = 'enabled'",
+    "UnixSocketMode.RESTRICTED": "RESTRICTED = 'restricted'",
+    "WindowsNamedPipeMode": "class WindowsNamedPipeMode(_StringOption)",
+    "WindowsNamedPipeMode.OS_POLICY": "OS_POLICY = 'os_policy'",
+    "WindowsNamedPipeMode.STRICT": "STRICT = 'strict'"
   },
   "policy.environment": {
     "RuntimeContext.minimal_path": "@property def minimal_path(self) -> typing.Optional[pathlib.Path]"
@@ -94,11 +153,30 @@
     "OneShot": "@typing.final class OneShot()"
   },
   "command.arguments": {
-    "Cageforge.command": "def command(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None) -> Command",
+    "Cageforge.command": "def command(self, argv: typing.Optional[CommandRequest | typing.Sequence[builtins.str]]=None) -> Command",
     "Command": "@typing.final class Command()",
+    "CommandRequest": "@typing.final class CommandRequest()",
+    "CommandRequest.__new__": "def __new__(cls, argv: typing.Sequence[builtins.str], *, environment_base: typing.Optional[cageforge.EnvironmentBase]=None) -> CommandRequest",
+    "CommandRequest.argv": "@property def argv(self) -> builtins.list[builtins.str]",
+    "CommandRequest.base": "@property def base(self) -> cageforge.EnvironmentBase",
+    "CommandRequest.current_dir": "def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> CommandRequest",
+    "CommandRequest.env": "def env(self, name: builtins.str, value: builtins.str) -> CommandRequest",
+    "CommandRequest.env_filter": "def env_filter(self, pattern: builtins.str, action: cageforge.EnvironmentFilterAction) -> CommandRequest",
+    "CommandRequest.env_remove": "def env_remove(self, name: builtins.str) -> CommandRequest",
+    "CommandRequest.filters": "@property def filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]",
+    "CommandRequest.overrides": "@property def overrides(self) -> builtins.list[tuple[builtins.str, typing.Optional[builtins.str]]]",
+    "CommandRequest.stderr": "def stderr(self, mode: cageforge.StdioMode) -> CommandRequest",
+    "CommandRequest.stdin": "def stdin(self, mode: cageforge.StdioMode) -> CommandRequest",
+    "CommandRequest.stdio": "@property def stdio(self) -> tuple[cageforge.StdioMode, cageforge.StdioMode, cageforge.StdioMode]",
+    "CommandRequest.stdout": "def stdout(self, mode: cageforge.StdioMode) -> CommandRequest",
+    "CommandRequest.timeout": "@property def timeout(self) -> tuple[cageforge.TimeoutMode, typing.Optional[builtins.int]]",
+    "CommandRequest.timeout_backend_default": "def timeout_backend_default(self) -> CommandRequest",
+    "CommandRequest.timeout_disabled": "def timeout_disabled(self) -> CommandRequest",
+    "CommandRequest.timeout_ms": "def timeout_ms(self, value: builtins.int) -> CommandRequest",
+    "CommandRequest.working_directory": "@property def working_directory(self) -> typing.Optional[pathlib.Path]",
     "LaunchRequest.argv": "def argv(self) -> builtins.list[builtins.str]",
-    "OneShot.command": "def command(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None) -> Command",
-    "Session.command": "def command(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None) -> Command"
+    "OneShot.command": "def command(self, argv: typing.Optional[CommandRequest | typing.Sequence[builtins.str]]=None) -> Command",
+    "Session.command": "def command(self, argv: typing.Optional[CommandRequest | typing.Sequence[builtins.str]]=None) -> Command"
   },
   "command.current_dir": {
     "Command.current_dir": "def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> Command",
@@ -106,7 +184,14 @@
   },
   "command.env": {
     "Command.env": "def env(self, name: builtins.str, value: builtins.str) -> Command",
-    "Command.env_remove": "def env_remove(self, name: builtins.str) -> Command"
+    "Command.env_remove": "def env_remove(self, name: builtins.str) -> Command",
+    "EnvironmentBase": "class EnvironmentBase(_StringOption)",
+    "EnvironmentBase.ALL": "ALL = 'all'",
+    "EnvironmentBase.CORE": "CORE = 'core'",
+    "EnvironmentBase.NONE": "NONE = 'none'",
+    "EnvironmentFilterAction": "class EnvironmentFilterAction(_StringOption)",
+    "EnvironmentFilterAction.EXCLUDE": "EXCLUDE = 'exclude'",
+    "EnvironmentFilterAction.INCLUDE": "INCLUDE = 'include'"
   },
   "command.stdio": {
     "Command.stderr": "def stderr(self, mode: cageforge.StdioMode) -> Command",
@@ -129,12 +214,12 @@
     "TimeoutMode.LIMIT": "LIMIT = 'limit'"
   },
   "command.spawn": {
-    "Cageforge.launch": "def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
+    "Cageforge.launch": "def launch(self, argv: typing.Optional[CommandRequest | typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
     "Command.spawn": "def spawn(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
-    "OneShot.launch": "def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
+    "OneShot.launch": "def launch(self, argv: typing.Optional[CommandRequest | typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess",
     "SandboxProcess": "@typing.final class SandboxProcess()",
     "SandboxProcess.id": "def id(self) -> builtins.int",
-    "Session.launch": "def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess"
+    "Session.launch": "def launch(self, argv: typing.Optional[CommandRequest | typing.Sequence[builtins.str]]=None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> SandboxProcess"
   },
   "command.output": {
     "Command.output": "def output(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path]=None) -> Output",
@@ -145,6 +230,7 @@
     "Output.stderr_truncated": "@property def stderr_truncated(self) -> builtins.bool",
     "Output.stdout": "@property def stdout(self) -> bytes",
     "Output.stdout_truncated": "@property def stdout_truncated(self) -> builtins.bool",
+    "Output.terminated": "@property def terminated(self) -> builtins.bool",
     "Output.warnings": "@property def warnings(self) -> builtins.list[LaunchWarning]"
   },
   "command.status": {
@@ -167,7 +253,7 @@
     "PermissionMode.PREFLIGHT": "PREFLIGHT = 'preflight'",
     "PermissionMode.PREFLIGHT_AND_ON_DEMAND": "PREFLIGHT_AND_ON_DEMAND = 'preflight-and-on-demand'",
     "PermissionRequest": "@typing.final class PermissionRequest()",
-    "SandboxBuilder.approval": "def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int]=None, persistence: typing.Optional[cageforge.PermissionScope]=None) -> SandboxBuilder",
+    "SandboxBuilder.approval": "def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int]=None, persistence: typing.Optional[cageforge.ApprovalPersistence]=None) -> SandboxBuilder",
     "Session.request": "def request(self) -> SessionBuilder",
     "SessionBuilder": "@typing.final class SessionBuilder()",
     "SessionBuilder.build": "def build(self) -> SessionRequest",
@@ -350,7 +436,6 @@
   "child.wait": {
     "SandboxProcess.try_wait": "def try_wait(self) -> typing.Optional[ProcessResult]",
     "SandboxProcess.wait": "def wait(self) -> ProcessResult",
-    "SandboxProcess.wait_for": "def wait_for(self) -> ProcessResult",
     "SandboxProcess.wait_timeout": "def wait_timeout(self, timeout_ms: builtins.int) -> typing.Optional[ProcessResult]"
   },
   "child.kill": {

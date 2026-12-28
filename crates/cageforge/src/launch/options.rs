@@ -81,47 +81,46 @@ impl Command {
 }
 
 impl LaunchPlan {
-    pub(crate) fn configure(mut self, options: Options) -> Result<Self, RunError> {
-        let state = &self.runtime.0;
+    fn resolve_directory(&mut self) -> Result<(), RunError> {
+        if let Some(path) = self.command.working_directory().filter(|p| p.is_relative()) {
+            let [base] = self.runtime.0.context.workspace_roots() else {
+                return Err(RunError::MissingBase);
+            };
+            let absolute = resolve_lexical_path(base, path).map_err(RuntimeInputError::from)?;
+            self.command = self.command.clone().with_working_directory(absolute)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn configure(mut self, options: Options) -> Result<Self, RunError> {
         if let Some(path) = options.cwd {
-            self.command = self.command.with_working_directory(&path)?;
-            if !path.is_absolute() {
-                let [base] = state.context.workspace_roots() else {
-                    return Err(RunError::MissingBase);
-                };
-                let absolute =
-                    resolve_lexical_path(base, &path).map_err(RuntimeInputError::from)?;
-                self.command = self.command.with_working_directory(absolute)?;
-            }
+            self.command = self.command.with_working_directory(path)?;
         }
         if !options.env.is_empty() {
             let mut env = self.command.environment().clone();
-            let mut overrides = crate::EnvironmentSpec::empty();
             for (name, value) in options.env {
                 env = match value {
-                    Some(value) => {
-                        overrides = overrides.with_var(&name, &value)?;
-                        env.with_var(name, value)?
-                    }
-                    None => {
-                        overrides = overrides.without_var(&name)?;
-                        env.without_var(name)?
-                    }
+                    Some(value) => env.with_var(name, value)?,
+                    None => env.without_var(name)?,
                 };
             }
-            state
-                .ceiling
-                .check_environment(&overrides)
-                .map_err(RuntimeInputError::from)?;
             self.command = self.command.with_environment(env);
         }
-        self.streams = options.streams;
         let stdio = self.streams.override_modes(self.command.stdio());
         self.command = self.command.with_stdio(stdio);
         if let Some(timeout) = options.timeout {
-            check_timeout(timeout)?;
             self.command = self.command.with_timeout_policy(timeout);
         }
+
+        // Check the final invocation, including template assignments that were
+        // not replaced or removed by the caller.
+        check_timeout(self.command.timeout_policy())?;
+        self.runtime
+            .0
+            .ceiling
+            .check_environment(self.command.environment())
+            .map_err(RuntimeInputError::from)?;
+        self.resolve_directory()?;
         Ok(self)
     }
 
@@ -171,7 +170,7 @@ impl Streams {
     }
 }
 
-pub(super) fn check_timeout(timeout: TimeoutPolicy) -> Result<(), RunError> {
+fn check_timeout(timeout: TimeoutPolicy) -> Result<(), RunError> {
     if let TimeoutPolicy::Limit(duration) = timeout
         && (duration.is_zero()
             || !duration.subsec_nanos().is_multiple_of(1_000_000)

@@ -209,3 +209,39 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeExplain<'a>(
         Ok(env.new_string(text)?.into_raw())
     })
 }
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeGateway<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    runtime: jlong,
+) -> jni::sys::jobjectArray {
+    ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
+        let gateway = runtime_ref(runtime)?.gateway().map_err(runtime_error)?;
+        // All JVM durations and limits are positive signed 64-bit numbers.
+        let number = |value: u128| {
+            i64::try_from(value)
+                .map(|n| n.to_string())
+                .map_err(|_| invalid("Gateway limit exceeds signed 64-bit range"))
+        };
+        super::java_string_array(
+            env,
+            [
+                number(gateway.handshake_timeout().as_millis())?,
+                number(gateway.dns_timeout().as_millis())?,
+                number(gateway.connect_timeout().as_millis())?,
+                number(gateway.response_header_timeout().as_millis())?,
+                number(gateway.relay_idle_timeout().as_millis())?,
+                number(gateway.max_concurrent_connections().get() as u128)?,
+                number(gateway.max_requests_per_connection().get() as u128)?,
+                number(gateway.max_resolved_addresses().get() as u128)?,
+                number(gateway.http_header_bytes().get() as u128)?,
+                gateway
+                    .relay_byte_limit()
+                    .map(|n| number(n.get().into()))
+                    .transpose()?
+                    .unwrap_or_default(),
+            ],
+        )
+    })
+}

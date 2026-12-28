@@ -19,16 +19,19 @@ fn main() -> Result<(), Box<dyn Error>> {
     let change = |access| -> Result<(), cageforge::RunError> {
         let request = session.request().path(&project.data, access).build()?;
         // The host approves this exact folder and access level.
+        request.check()?;
         session.apply(host.approve(&request, PermissionScope::Session)?)
     };
-    let read = |mode: &str| {
+    let command = |mode: &str| {
         session
             .command(&project.tool)
             .arg(mode)
             .arg(project.data.join("result.txt"))
     };
     change(Access::ReadWrite)?;
-    let mut reader = read("wait")
+    assert!(command("open-write").output()?.status.success());
+    println!("ReadWrite: report writable");
+    let mut reader = command("wait")
         .stdin(StdioMode::Pipe)
         .stdout(StdioMode::Pipe)
         .spawn()?;
@@ -41,9 +44,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert!(reader.wait_timeout(std::time::Duration::ZERO)?.is_none());
 
     change(Access::Read)?;
-    assert_eq!(read("read").output()?.stdout, b"passed");
+    assert_eq!(command("read").output()?.stdout, b"passed");
+    assert_eq!(command("open-write").output()?.status.code(), Some(7));
+    println!("Read: report readable, write denied");
     change(Access::Deny)?;
-    assert_eq!(read("read").output()?.status.code(), Some(7));
+    assert_eq!(command("read").output()?.status.code(), Some(7));
+    println!("Deny: new reader blocked");
 
     // The first reader is still active. It keeps its original rights even
     // though it opens the file after apply. A new reader cannot open it.
@@ -55,6 +61,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .read_exact(&mut result)?;
     assert_eq!(result, *b"passed");
     assert!(reader.wait()?.success());
+    println!("Original reader: report readable");
     session.shutdown()?;
     Ok(())
 }

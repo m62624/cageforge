@@ -9,6 +9,7 @@ For a single command, [select a network profile](https://github.com/m62624/cagef
 
 Set separate DNS and connection timeouts with `GatewayConfig` or a
 [TOML profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
+The connection attempts share one deadline across all resolved addresses.
 
 ```rust
 use cageforge_network_proxy::{GatewayConfig, GatewayConfigError};
@@ -18,6 +19,7 @@ fn main() -> Result<(), GatewayConfigError> {
     let limits = GatewayConfig::new()
         .with_dns_timeout(Duration::from_secs(2))?
         .with_connect_timeout(Duration::from_secs(5))?;
+    assert_eq!(limits.dns_timeout(), Duration::from_secs(2));
     assert_eq!(limits.connect_timeout(), Duration::from_secs(5));
     Ok(())
 }
@@ -53,10 +55,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Construction does not contact the registry. Keep the key in the trusted bridge.
+Construction does not contact the registry. The trusted bridge calls
+`authenticate` with the key before forwarding traffic to `serve_connection`.
 
 ## How the gateway checks a connection
 
 The backend blocks direct connections and sends each request through an [authenticated stream](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#public-api-shape).
-The gateway resolves the host once per connection.
+The gateway resolves the host once per outbound connection.
 It checks the [exact IP address and port](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#exact-address-invariant) before it connects.

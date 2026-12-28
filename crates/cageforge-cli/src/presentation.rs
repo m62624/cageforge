@@ -375,7 +375,9 @@ fn failure_stages(trace: &DiagnosticTrace) -> String {
         if event.operation.kind() != TraceEventKind::Lifecycle
             || matches!(
                 event.operation,
-                TraceOperation::ReportFailure { .. } | TraceOperation::WorkloadExit(_)
+                TraceOperation::ReportFailure { .. }
+                    | TraceOperation::WorkloadExit(_)
+                    | TraceOperation::WorkloadTerminated
             )
         {
             continue;
@@ -424,7 +426,8 @@ fn styled_trace(trace: &DiagnosticTrace) -> String {
             let style = match event.outcome {
                 TraceOutcome::Started => MessageStyle::Info,
                 TraceOutcome::Completed => {
-                    if matches!(event.operation, TraceOperation::WorkloadExit(status) if status.is_unsuccessful())
+                    if matches!(event.operation, TraceOperation::WorkloadTerminated)
+                        || matches!(event.operation, TraceOperation::WorkloadExit(status) if status.is_unsuccessful())
                     {
                         MessageStyle::Warning
                     } else {

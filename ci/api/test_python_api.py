@@ -50,7 +50,18 @@ class PythonInventoryTests(unittest.TestCase):
         actual = python_api.classify(observed, EXPECTED)
         self.assertEqual(actual, {k: sorted(v) for k, v in EXPECTED.items()})
         self.assertEqual(
-            python_api.check()["command.env"], ["Command.env", "Command.env_remove"]
+            python_api.check()["command.env"],
+            [
+                "Command.env",
+                "Command.env_remove",
+                "EnvironmentBase",
+                "EnvironmentBase.ALL",
+                "EnvironmentBase.CORE",
+                "EnvironmentBase.NONE",
+                "EnvironmentFilterAction",
+                "EnvironmentFilterAction.EXCLUDE",
+                "EnvironmentFilterAction.INCLUDE",
+            ],
         )
 
     def test_missing_import_with_unchanged_stub(self):

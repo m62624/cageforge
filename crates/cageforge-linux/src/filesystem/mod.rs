@@ -45,6 +45,18 @@ struct LayerMountCollector<'scope, 'request> {
     protected_paths: &'scope mut BTreeSet<PathBuf>,
 }
 
+#[derive(Default)]
+struct MaskPlan {
+    virtual_parents: BTreeSet<PathBuf>,
+    pending_seals: Vec<PathBuf>,
+}
+
+struct MaskTargets {
+    directories: Vec<PathBuf>,
+    has_files: bool,
+    traversable: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mount {
     Read,
@@ -189,6 +201,12 @@ impl FilesystemPlan {
     }
 }
 
+fn nearest_mount(path: &Path, mounts: &BTreeMap<PathBuf, Mount>) -> Option<Mount> {
+    path.ancestors()
+        .skip(1)
+        .find_map(|ancestor| mounts.get(ancestor).copied())
+}
+
 fn is_redundant_bind(path: &Path, mount: Mount, mounts: &BTreeMap<PathBuf, Mount>) -> bool {
     // Even identical write grants need a mount boundary to prevent rename.
     if mount == Mount::Write {
@@ -198,12 +216,7 @@ fn is_redundant_bind(path: &Path, mount: Mount, mounts: &BTreeMap<PathBuf, Mount
         return false;
     };
 
-    mounts
-        .iter()
-        .filter(|(ancestor, _)| ancestor != &path && is_within(path, ancestor))
-        .max_by_key(|(ancestor, _)| ancestor.components().count())
-        .and_then(|(_, ancestor_mount)| ancestor_mount.effective_bind_access())
-        == Some(access)
+    nearest_mount(path, mounts).and_then(Mount::effective_bind_access) == Some(access)
 }
 
 pub(crate) fn lower<'a>(
@@ -227,6 +240,7 @@ pub(crate) fn lower<'a>(
             &mut args,
             Path::new("/"),
             Access::ReadWrite,
+            None,
             &mut preserved_files,
         )?;
         append_dev(&mut args, true);
@@ -276,7 +290,7 @@ pub(crate) fn lower<'a>(
     }
     reject_unsafe_bind_symlinks(&mounts)?;
     let mut protected_create_paths = BTreeSet::new();
-    apply_protected_paths(
+    let mut writable_files = apply_protected_paths(
         backend,
         prepared,
         &protected_paths,
@@ -304,19 +318,21 @@ pub(crate) fn lower<'a>(
     pins::anchor_nested_writes(&mut mounts, &writable_roots)?;
     let mut args = vec![BubblewrapFlag::Tmpfs.as_str().into(), "/".into()];
     let mut preserved_files = Vec::new();
-    let mut virtual_mount_parent_dirs = BTreeSet::new();
+    let mut masks = MaskPlan::default();
     if let Some(mount) = mounts.get(Path::new("/")).copied() {
         match mount {
             Mount::Read | Mount::Write => add_bind(
                 &mut args,
                 Path::new("/"),
                 mount.access(),
+                None,
                 &mut preserved_files,
             )?,
             Mount::ReadOnly => add_bind(
                 &mut args,
                 Path::new("/"),
                 Access::Read,
+                None,
                 &mut preserved_files,
             )?,
             Mount::Deny => {}
@@ -341,7 +357,13 @@ pub(crate) fn lower<'a>(
             continue;
         }
         if mount.is_bind() {
-            add_bind(&mut args, path, mount.access(), &mut preserved_files)?;
+            add_bind(
+                &mut args,
+                path,
+                mount.access(),
+                writable_files.remove(path),
+                &mut preserved_files,
+            )?;
         } else {
             add_mask(
                 &mut args,
@@ -350,9 +372,18 @@ pub(crate) fn lower<'a>(
                 &writable_roots,
                 &ordered_mounts,
                 &mut preserved_files,
-                &mut virtual_mount_parent_dirs,
+                &mut masks,
             )?;
         }
+    }
+    // Bubblewrap creates a file's mount point during the bind itself.
+    // Seal each private tmpfs only after those binds. --remount-ro is
+    // nonrecursive, so explicitly writable file mounts remain writable.
+    for path in masks.pending_seals.into_iter().rev() {
+        args.extend([
+            BubblewrapFlag::RemountReadOnly.as_str().into(),
+            path.into_os_string(),
+        ]);
     }
     append_private_runtime(
         &mut args,
@@ -450,13 +481,18 @@ fn apply_protected_paths<'a>(
     protected_paths: &BTreeSet<PathBuf>,
     mounts: &mut BTreeMap<PathBuf, Mount>,
     protected_create_paths: &mut BTreeSet<PathBuf>,
-) -> Result<(), LinuxBackendError> {
+) -> Result<BTreeMap<PathBuf, File>, LinuxBackendError> {
+    let mut writable_files = BTreeMap::new();
     let writable_roots = mounts
         .iter()
         .filter(|(_, mount)| **mount == Mount::Write)
         .map(|(path, _)| path.clone())
         .collect::<Vec<_>>();
     for root in writable_roots {
+        if let Some(file) = pins::pin_writable_file(&root)? {
+            writable_files.insert(root, file);
+            continue;
+        }
         for protected in protected_paths {
             let path = root.join(protected);
             if let Some(symlink) = first_writable_symlink(&path, std::slice::from_ref(&root)) {
@@ -469,7 +505,7 @@ fn apply_protected_paths<'a>(
             }
         }
     }
-    Ok(())
+    Ok(writable_files)
 }
 
 fn reject_unsafe_bind_symlinks(mounts: &BTreeMap<PathBuf, Mount>) -> Result<(), LinuxBackendError> {
@@ -609,9 +645,9 @@ fn prune_redundant_denied_descendants(mounts: &mut BTreeMap<PathBuf, Mount>) {
         .map(|(path, _)| path.clone())
         .collect::<Vec<_>>();
     for path in denied {
-        if mounts.iter().any(|(ancestor, mount)| {
-            *mount == Mount::Deny && ancestor != &path && is_within(&path, ancestor)
-        }) {
+        // An intervening bind exposes its own contents, including any
+        // paths that still need an explicit mask inside that bind.
+        if nearest_mount(&path, mounts) == Some(Mount::Deny) {
             mounts.remove(&path);
         }
     }
@@ -759,6 +795,7 @@ fn add_bind(
     args: &mut Vec<OsString>,
     path: &Path,
     access: Access,
+    pinned: Option<File>,
     preserved_files: &mut Vec<File>,
 ) -> Result<(), LinuxBackendError> {
     if access == Access::Deny {
@@ -773,7 +810,11 @@ fn add_bind(
             source: FilesystemLoweringError::Canonicalize { source },
         })?;
     if canonical == path {
-        add_bind_fd(args, path, path, access, preserved_files)
+        let file = match pinned {
+            Some(file) => file,
+            None => open_mount_source(path)?,
+        };
+        add_bind_fd(args, file, path, access, preserved_files)
     } else if access == Access::ReadWrite {
         Err(LinuxBackendError::FilesystemLoweringFailed {
             path: path.to_owned(),
@@ -797,12 +838,11 @@ fn add_bind(
 
 fn add_bind_fd(
     args: &mut Vec<OsString>,
-    source: &Path,
+    file: File,
     destination: &Path,
     access: Access,
     preserved_files: &mut Vec<File>,
 ) -> Result<(), LinuxBackendError> {
-    let file = open_mount_source(source)?;
     let descriptor = file.as_raw_fd();
     args.extend([
         match access {
@@ -874,7 +914,7 @@ fn add_mask(
     writable_roots: &[PathBuf],
     ordered_mounts: &[(PathBuf, Mount)],
     preserved_files: &mut Vec<File>,
-    virtual_mount_parent_dirs: &mut BTreeSet<PathBuf>,
+    masks: &mut MaskPlan,
 ) -> Result<(), LinuxBackendError> {
     if path == Path::new("/") {
         return Err(LinuxBackendError::FilesystemLoweringFailed {
@@ -897,7 +937,12 @@ fn add_mask(
                     },
                 });
             };
-            append_missing_mount_parent_dirs(args, path, &first_missing, virtual_mount_parent_dirs);
+            append_missing_mount_parent_dirs(
+                args,
+                path,
+                &first_missing,
+                &mut masks.virtual_parents,
+            );
             return add_empty_mask_file(
                 args,
                 path,
@@ -923,29 +968,31 @@ fn add_mask(
         return Ok(());
     }
     if mount == Mount::ReadOnly {
-        add_bind(args, path, Access::Read, preserved_files)?;
+        add_bind(args, path, Access::Read, None, preserved_files)?;
     } else if metadata.is_dir() {
-        let descendant_targets = descendant_mount_directories(path, ordered_mounts)?;
+        let targets = descendant_mount_targets(path, ordered_mounts)?;
         args.extend([
             BubblewrapFlag::Permissions.as_str().into(),
-            if descendant_targets.is_empty() {
-                "000".into()
-            } else {
-                "111".into()
-            },
+            if targets.traversable { "111" } else { "000" }.into(),
             BubblewrapFlag::Tmpfs.as_str().into(),
             path.as_os_str().into(),
         ]);
-        for target in descendant_targets {
+        for target in targets.directories {
             args.extend([
+                BubblewrapFlag::Permissions.as_str().into(),
+                "111".into(),
                 BubblewrapFlag::Directory.as_str().into(),
                 target.into_os_string(),
             ]);
         }
-        args.extend([
-            BubblewrapFlag::RemountReadOnly.as_str().into(),
-            path.as_os_str().into(),
-        ]);
+        if targets.has_files {
+            masks.pending_seals.push(path.to_path_buf());
+        } else {
+            args.extend([
+                BubblewrapFlag::RemountReadOnly.as_str().into(),
+                path.as_os_str().into(),
+            ]);
+        }
     } else {
         add_empty_mask_file(args, path, "000", preserved_files)?;
     }
@@ -1021,15 +1068,18 @@ fn writable_symlink_error(path: &Path, symlink: &Path) -> LinuxBackendError {
     }
 }
 
-fn descendant_mount_directories(
+fn descendant_mount_targets(
     masked_path: &Path,
     ordered_mounts: &[(PathBuf, Mount)],
-) -> Result<Vec<PathBuf>, LinuxBackendError> {
+) -> Result<MaskTargets, LinuxBackendError> {
     let mut directories = BTreeSet::new();
-    for (path, _) in ordered_mounts
+    let mut has_files = false;
+    let mut traversable = false;
+    for (path, mount) in ordered_mounts
         .iter()
         .filter(|(path, _)| path != masked_path && is_within(path, masked_path))
     {
+        traversable |= mount.effective_bind_access().is_some();
         let metadata =
             fs::metadata(path).map_err(|source| LinuxBackendError::FilesystemLoweringFailed {
                 path: path.clone(),
@@ -1041,6 +1091,7 @@ fn descendant_mount_directories(
         let target = if metadata.is_dir() {
             path.as_path()
         } else {
+            has_files = true;
             path.parent().unwrap_or(masked_path)
         };
         let mut current = target.to_path_buf();
@@ -1061,7 +1112,11 @@ fn descendant_mount_directories(
             .cmp(&right.components().count())
             .then_with(|| left.cmp(right))
     });
-    Ok(directories)
+    Ok(MaskTargets {
+        directories,
+        has_files,
+        traversable,
+    })
 }
 
 fn first_writable_symlink(path: &Path, writable_roots: &[PathBuf]) -> Option<PathBuf> {

@@ -13,10 +13,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::{Error, text};
+use crate::ChildCompletion;
+use crate::process::Completion;
 
 pub(crate) struct Child {
     id: u32,
     process: Arc<Mutex<Process>>,
+    completed: Option<Completion>,
     finisher: Option<Finisher>,
     drains: Vec<Discard>,
     pub(crate) stdin: Option<Box<dyn Write + Send>>,
@@ -27,7 +30,7 @@ pub(crate) struct Child {
 
 struct Process {
     inner: v1::MxcProcess,
-    status: Option<v1::WaitResult>,
+    status: Option<Completion>,
     finish_error: Option<Arc<Error>>,
 }
 
@@ -96,6 +99,7 @@ impl Child {
         Ok(Self {
             id,
             process,
+            completed: None,
             finisher: Some(finisher),
             drains,
             stdin,
@@ -117,13 +121,16 @@ impl Child {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if process.status.is_none() {
                 process.inner.kill().map_err(failure)?;
-                process.status = Some(process.inner.wait().map_err(failure)?);
+                process.status = Some(match process.inner.wait().map_err(failure)? {
+                    v1::WaitResult::TimedOut => Completion::TimedOut,
+                    v1::WaitResult::Exited(_) => Completion::Complete(ChildCompletion::Terminated),
+                });
             }
         }
         self.join_workers()
     }
 
-    pub(crate) fn wait(&mut self) -> Result<ExitStatus, Error> {
+    pub(crate) fn wait(&mut self) -> Result<ChildCompletion, Error> {
         drop(self.stdin.take());
         // Never hold the watchdog's lock across a blocking wait on a live child.
         loop {
@@ -134,7 +141,10 @@ impl Child {
         }
     }
 
-    pub(crate) fn try_wait(&mut self) -> Result<Option<ExitStatus>, Error> {
+    pub(crate) fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Error> {
+        if let Some(completed) = self.completed {
+            return completed.result(Error::ProcessTimedOut).map(Some);
+        }
         let status = {
             let mut process = match self.process.try_lock() {
                 Ok(process) => process,
@@ -168,11 +178,11 @@ impl Child {
         if let Some(active) = &self.proxy {
             active.route.check_health()?;
         }
-        match status {
-            None => Ok(None),
-            Some(v1::WaitResult::Exited(code)) => Ok(Some(ExitStatus::from_raw(code as u32))),
-            Some(_) => Err(Error::ProcessTimedOut),
-        }
+        // Publish once the tree, drain workers and route have been checked.
+        self.completed = status;
+        status
+            .map(|result| result.result(Error::ProcessTimedOut))
+            .transpose()
     }
 
     fn join_workers(&mut self) -> Result<(), Error> {
@@ -204,10 +214,11 @@ impl Process {
             self.inner.kill().map_err(failure)?;
         }
         let status = self.inner.wait().map_err(failure)?;
-        self.status = Some(if running {
-            v1::WaitResult::TimedOut
-        } else {
-            status
+        self.status = Some(match status {
+            v1::WaitResult::Exited(code) if !running => {
+                Completion::Complete(ChildCompletion::Exited(ExitStatus::from_raw(code as u32)))
+            }
+            _ => Completion::TimedOut,
         });
         Ok(())
     }

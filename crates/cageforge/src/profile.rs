@@ -70,10 +70,7 @@ impl ProfileFile {
 
     /// Intersect the selected profile with an independent, reusable owner limit.
     pub fn with_ceiling(mut self, limit: &PolicyCeiling) -> Self {
-        self.ceiling = Some(match self.ceiling {
-            Some(current) => current.intersect(limit),
-            None => limit.clone(),
-        });
+        self.ceiling = PolicyCeiling::intersection(self.ceiling.into_iter().chain([limit.clone()]));
         self
     }
 

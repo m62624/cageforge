@@ -40,6 +40,12 @@ identical names across documents never remove a source.
 available and the areas it limits. The metadata is descriptive. Decisions
 use the bound policies.
 
+Inspect the original declarations through `PolicyCeiling::layers()`. Each
+layer exposes its source, policy, environment, system paths and temp limit.
+A missing limit leaves that area to the other layers. Check the combined
+workspace root limit with `workspace_roots()`. Intersections share immutable
+declarations. Resolving system paths on a copy leaves the original unchanged.
+
 ## Composition contract
 
 `compose(CompositionRequest)` validates all policies and returns an

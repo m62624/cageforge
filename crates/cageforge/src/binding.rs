@@ -5,7 +5,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use crate::{
@@ -37,7 +37,7 @@ pub struct Request {
 #[derive(Clone)]
 enum RequestBackend {
     OneShot(Arc<Mutex<Option<Arc<Package>>>>),
-    Session(Weak<crate::BackendSession>),
+    Session,
 }
 
 // Defer selection for a preflight profile until the first authorized launch
@@ -73,12 +73,58 @@ pub struct Rules {
 #[derive(Clone, Default)]
 pub struct CommandOptions {
     pub argv: Vec<String>,
+    pub native_argv: Option<Vec<std::ffi::OsString>>,
+    pub command: Option<crate::CommandRequest>,
+    pub base: Option<crate::EnvironmentBase>,
+    pub filters: Vec<(String, crate::EnvironmentFilterAction)>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, Option<String>)>,
     pub stdin: Option<crate::StdioMode>,
     pub stdout: Option<crate::StdioMode>,
     pub stderr: Option<crate::StdioMode>,
     pub timeout: Option<crate::TimeoutPolicy>,
+}
+
+// Keep selector spelling consistent across bindings, including globs that
+// cannot be represented by a native JVM Path on Windows.
+pub fn ceiling_paths(layer: &crate::CeilingLayer) -> Vec<(&'static str, Option<&Path>, Access)> {
+    use crate::FilesystemTarget;
+    fn scope(selector: &crate::PathSelector) -> (&'static str, Option<&Path>) {
+        let kind = if selector.is_absolute_scope() {
+            "absolute"
+        } else if selector.is_workspace_scope() {
+            "workspace"
+        } else if selector.is_runtime_scope() {
+            "runtime"
+        } else if selector.is_tmpdir_scope() {
+            "tmpdir"
+        } else if selector.is_slash_tmp_scope() {
+            "slash_tmp"
+        } else {
+            "root"
+        };
+        (kind, selector.path())
+    }
+    let mut paths = Vec::new();
+    for rule in layer.policy().filesystem().entries() {
+        let (kind, path) = match rule.target() {
+            FilesystemTarget::Glob(glob) => (
+                if glob.is_absolute() {
+                    "absolute_glob"
+                } else {
+                    "workspace_glob"
+                },
+                Some(Path::new(glob.as_str())),
+            ),
+            FilesystemTarget::Scope(selector) => scope(selector),
+        };
+        paths.push((kind, path, rule.access()));
+        for subpath in rule.read_only_subpaths() {
+            let (kind, path) = scope(subpath);
+            paths.push((kind, path, Access::Read));
+        }
+    }
+    paths
 }
 
 impl Package {
@@ -172,12 +218,10 @@ impl Runtime {
     }
 
     pub fn plan(&self, options: CommandOptions) -> Result<LaunchPlan, RunError> {
-        let argv = options.argv.into_iter().map(Into::into).collect();
-        let plan = match &self.owner {
-            Owner::Session(s) => s.plan(argv)?,
-            Owner::Sandbox(s, _) => s.plan(argv)?.once(),
-        };
-        plan.configure(crate::launch::Options {
+        let argv = options
+            .native_argv
+            .unwrap_or_else(|| options.argv.into_iter().map(Into::into).collect());
+        let settings = crate::launch::Options {
             cwd: options.cwd,
             env: options
                 .env
@@ -190,7 +234,42 @@ impl Runtime {
                 stderr: options.stderr,
             },
             timeout: options.timeout,
-        })
+        };
+        let command = if let Some(command) = options.command {
+            command
+        } else if let Some(base) = options.base {
+            let mut env = match base {
+                crate::EnvironmentBase::All => crate::EnvironmentSpec::inherit_all(),
+                crate::EnvironmentBase::Core => crate::EnvironmentSpec::inherit_core(),
+                crate::EnvironmentBase::None => crate::EnvironmentSpec::empty(),
+            };
+            for (pattern, action) in options.filters {
+                env = env.with_filter(pattern, action)?;
+            }
+            crate::CommandRequest::from_argv(argv)?.with_environment(env)
+        } else {
+            let mut argv = argv.into_iter();
+            let builder = match (&self.owner, argv.next()) {
+                (Owner::Session(s), Some(program)) => s.command(program),
+                (Owner::Session(s), None) => s.template_command()?,
+                (Owner::Sandbox(s, _), Some(program)) => s.one_shot().command(program),
+                (Owner::Sandbox(s, _), None) => s.one_shot().template_command()?,
+            };
+            let mut builder = builder.args(argv);
+            builder.options = settings;
+            return builder.plan();
+        };
+        match &self.owner {
+            Owner::Session(s) => s.plan_with(command, settings),
+            Owner::Sandbox(s, _) => s.command_plan(command, settings).map(LaunchPlan::once),
+        }
+    }
+
+    pub fn gateway(&self) -> Result<crate::GatewayConfig, RunError> {
+        match &self.owner {
+            Owner::Sandbox(s, _) => Ok(s.gateway().clone()),
+            Owner::Session(s) => s.gateway().cloned(),
+        }
     }
 
     pub fn explain(&self) -> Result<String, RunError> {
@@ -203,7 +282,7 @@ impl Runtime {
     pub fn check(&self, plan: &LaunchPlan) -> Result<(), RunError> {
         match &self.owner {
             Owner::Sandbox(_, package) => plan.check_on(package.get()?.as_ref()),
-            Owner::Session(s) => s.scope.with_backend(|backend| plan.check_on(backend)),
+            Owner::Session(_) => plan.check(),
         }
     }
 
@@ -219,7 +298,7 @@ impl Runtime {
         &self,
         plan: LaunchPlan,
         journal: Option<TraceJournal>,
-    ) -> Result<(std::process::ExitStatus, Vec<crate::LaunchWarning>), RunError> {
+    ) -> Result<(crate::ChildCompletion, Vec<crate::LaunchWarning>), RunError> {
         let mut child = self.launch(plan.for_status()?, journal)?;
         let warnings = child.warnings().to_vec();
         Ok((child.wait()?, warnings))
@@ -261,7 +340,7 @@ impl Runtime {
                 Owner::Sandbox(_, package) => {
                     RequestBackend::OneShot(Arc::new(Mutex::new(Some(package.clone()))))
                 }
-                Owner::Session(s) => RequestBackend::Session(Arc::downgrade(&s.scope)),
+                Owner::Session(_) => RequestBackend::Session,
             },
         })
     }
@@ -311,17 +390,14 @@ impl Request {
     pub fn check(&self) -> Result<(), RunError> {
         match &self.target {
             Target::Launch(r) => match &self.backend {
-                RequestBackend::Session(session) => session
-                    .upgrade()
-                    .ok_or(RunError::SessionClosed)?
-                    .with_backend(|backend| r.check_on(backend)),
+                RequestBackend::Session => r.check(),
                 RequestBackend::OneShot(slot) => {
                     let package = slot
                         .lock()
                         .map_err(|_| RunError::GrantUsed)?
                         .clone()
                         .ok_or(RunError::GrantUsed)?;
-                    r.check_on(package.get()?.as_ref())
+                    r.check_on(Some(package.get()?.as_ref()))
                 }
             },
             Target::Session(r) => r.check(),
@@ -468,7 +544,7 @@ impl Request {
             return Err(RunError::ForeignGrant);
         }
         let package = match &self.backend {
-            RequestBackend::Session(_) => None,
+            RequestBackend::Session => None,
             RequestBackend::OneShot(slot) => Some(
                 slot.lock()
                     .map_err(|_| RunError::GrantUsed)?
@@ -486,7 +562,7 @@ impl Request {
 
     pub fn spawn(&self, grant: &Grant, journal: Option<TraceJournal>) -> Result<Child, RunError> {
         let (decision, package) = self.take_launch(grant)?;
-        let launch = self.command()?.authorize(decision)?;
+        let launch = self.command()?.prepare_grant(decision)?;
         let backend = package.as_ref().map(|p| p.get()).transpose()?;
         launch.launch_on(backend.map(Arc::as_ref), journal)
     }

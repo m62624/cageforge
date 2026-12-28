@@ -6,6 +6,7 @@ import ai.cageforge.Access
 import ai.cageforge.Cageforge
 import ai.cageforge.CageforgeConfigurationException
 import ai.cageforge.CageforgePermissionException
+import ai.cageforge.CommandRequest
 import ai.cageforge.DomainAccess
 import ai.cageforge.FilesystemCapability
 import ai.cageforge.FilesystemOperation
@@ -51,20 +52,22 @@ fun main(args: Array<String>) {
         reviewPackage(root, app, config, argv)
         if (java.lang.Boolean.getBoolean("cageforge.examples.reviewOnly")) return
         val host = PermissionApprover()
+        val read = CommandRequest.of(argv).currentDir(app).timeout(Duration.ofSeconds(10))
         PolicyCeiling.fromTomlFile(config, "owner").use { limits ->
             Cageforge.fromTomlFile(config, profileName = "agent", ceiling = limits).use { sandbox ->
                 sandbox.start().use { session ->
                     session.command().check()
                     session.command().output().expect("app")
-                    session.command(argv).output().expectDenial()
+                    session.command(read).output().expectDenial()
                     val privateArgs = listOf(tool, "error", secret.resolve("job.log").toString())
                     session.command(privateArgs).output().expectDenial()
                     session.request().path(reports, Access.READ).build().use {
                         check(it.additional.filesystem.isNotEmpty())
                         // The host declines and closes the request.
                     }
-                    session.command(argv).output().expectDenial()
-                    session.command(argv).currentDir(app).env("LANG", "C").envRemove("RUST_LOG")
+                    session.command(read).output().expectDenial()
+                    // Approve one command. A later command must ask again.
+                    session.command(read.env("LANG", "C").envRemove("RUST_LOG"))
                         .stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
                         .timeout(Duration.ofSeconds(10)).request().path(Path.of("reports"), Access.READ)
                         .build().use { request ->
@@ -76,9 +79,9 @@ fun main(args: Array<String>) {
                             check(request.changes == listOf(PermissionChange.Filesystem(reports, Access.DENY, Access.READ)))
                             host.approve(request, PermissionScope.LAUNCH).use { request.run(it).expect("reports") }
                         }
-                    session.command(argv).output().expectDenial()
+                    session.command(read).output().expectDenial()
                     val expiry = Instant.now().plusSeconds(120).epochSecond
-                    session.command(argv).stdin(StdioMode.PIPE).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
+                    session.command(read).stdin(StdioMode.PIPE).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
                         .request().path(reports, Access.READ).build().use { proposed ->
                             proposed.withExpiry(expiry).use { request ->
                                 host.approve(request, PermissionScope.LAUNCH).use { grant ->
@@ -93,13 +96,14 @@ fun main(args: Array<String>) {
                                 }
                             }
                         }
-                    session.command(argv).output().expectDenial()
-                    sandbox.oneShot().command(argv).output().expectDenial()
+                    session.command(read).output().expectDenial()
+                    sandbox.oneShot().command(read).output().expectDenial()
+                    // A new OneShot still starts with the original policy.
                     session.change(host, reports, Access.DENY, Access.READ)
-                    session.command(argv).output().expect("reports")
-                    sandbox.oneShot().command(argv).output().expectDenial()
+                    session.command(read).output().expect("reports")
+                    sandbox.oneShot().command(read).output().expectDenial()
                     session.change(host, reports, Access.READ, Access.DENY)
-                    session.command(argv).output().expectDenial()
+                    session.command(read).output().expectDenial()
                     session.command(privateArgs).output().expectDenial()
                     session.command().output().expect("app")
                     check(session.waitIdle(Duration.ofSeconds(10)))
@@ -127,6 +131,16 @@ private fun reviewPackage(root: Path, app: Path, config: Path, argv: List<String
     val context = RuntimeContext(root)
     PolicyCeiling.fromToml(text, "owner", context).use { limits ->
         Cageforge.checkToml(text, context = context, ceiling = limits)
+        Cageforge.checkTomlFile(config, context = context, ceiling = limits)
+        // Shared rules and platform-specific rules keep separate sources.
+        val layers = limits.layers.associateBy { it.source.name }
+        val layer = layers.getValue("owner")
+        check(layer.source.filesystem && layer.source.network)
+        if (WindowsSetup.isSupported()) {
+            check(layers.getValue("owner.platforms.windows").source.localIpc)
+        }
+        check(layer.domains.single().domain == "github.com:443")
+        check(layer.paths.any { it.path == app.toString() && it.access == Access.READ_WRITE })
     }
     val reports = root.resolve("reports")
     val preflight = Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
@@ -137,39 +151,44 @@ private fun reviewPackage(root: Path, app: Path, config: Path, argv: List<String
             check(request.additional.filesystem == listOf(FilesystemCapability(FilesystemOperation.READ, reports.toString())))
         }
     }
-    val owner = PolicyCeiling.builder().path(app, Access.READ).net("example.org:443", DomainAccess.ALLOW)
+    val owner = PolicyCeiling.builder().net("example.org:443", DomainAccess.ALLOW)
     val profile = Cageforge.builder().path(app, Access.READ).approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
     if (WindowsSetup.isSupported()) {
         owner.windowsOsPipes().windowsOsSockets()
         profile.windowsOsPipes().windowsOsSockets()
     }
-    owner.build().use { limits ->
-        profile.ceiling(limits).build(context).use { sandbox ->
-            val command = sandbox.command(argv).currentDir(app)
-            try {
-                command.timeout(Duration.ofNanos(1))
-                error("Rounded sub-millisecond limit")
-            } catch (_: CageforgeConfigurationException) {
-                // The caller can supply a representable limit.
-            }
-            val proposed = command.timeout(Duration.ofMillis(1234)).request()
-            command.disableTimeout()
-            proposed.build().use { request ->
-                check(request.argv == argv && request.timeout == Duration.ofMillis(1234))
-                check(request.current == request.proposed)
-                check(request.reason == null)
-            }
-            command.request().net("example.org:443", DomainAccess.ALLOW).build().use { request ->
-                check(request.current.route == NetworkRoute.OFFLINE)
-                check(request.proposed.route == NetworkRoute.PROXY)
-                check(request.changes == listOf(PermissionChange.Domain("example.org:443", DomainAccess.DENY, DomainAccess.ALLOW)))
-            }
-            try {
-                command.request().path(app, Access.READ_WRITE).build().use { error("Owner limit exceeded") }
-            } catch (denied: CageforgePermissionException) {
-                check(denied.code == "approval_ceiling_exceeded")
-                check(denied.diagnostic?.stage == "authorize")
-            }
+    val setup = owner.build(context).use { network ->
+        PolicyCeiling.builder().path(app, Access.READ).build(context).use { files ->
+            val layers = files.intersect(network).use { it.layers }
+            check(layers.size == 2 && layers.first().source.filesystem && layers.last().source.network)
+            profile.ceiling(files).ceiling(network).build(context)
+        }
+    }
+    setup.use { sandbox ->
+        val command = sandbox.command(argv).currentDir(app)
+        try {
+            command.timeout(Duration.ofNanos(1))
+            error("Rounded sub-millisecond limit")
+        } catch (_: CageforgeConfigurationException) {
+            // The caller can supply a representable limit.
+        }
+        val proposed = command.timeout(Duration.ofMillis(1234)).request()
+        command.disableTimeout()
+        proposed.build().use { request ->
+            check(request.argv == argv && request.timeout == Duration.ofMillis(1234))
+            check(request.current == request.proposed)
+            check(request.reason == null)
+        }
+        command.request().net("example.org:443", DomainAccess.ALLOW).build().use { request ->
+            check(request.current.route == NetworkRoute.OFFLINE)
+            check(request.proposed.route == NetworkRoute.PROXY)
+            check(request.changes == listOf(PermissionChange.Domain("example.org:443", DomainAccess.DENY, DomainAccess.ALLOW)))
+        }
+        try {
+            command.request().path(app, Access.READ_WRITE).build().use { error("Owner limit exceeded") }
+        } catch (denied: CageforgePermissionException) {
+            check(denied.code == "approval_ceiling_exceeded")
+            check(denied.diagnostic?.stage == "authorize")
         }
     }
     println("kotlin-package-review=ok")

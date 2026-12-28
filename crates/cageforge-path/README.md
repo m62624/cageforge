@@ -17,7 +17,9 @@ use std::path::Path;
 let root = Path::new("reports");
 assert!(is_within(Path::new("reports/june.csv"), root));
 assert!(!is_within(Path::new("reports-old/june.csv"), root));
-assert!(contains_parent_traversal(Path::new("reports/../private")));
+let escape = Path::new("reports/../private");
+assert!(contains_parent_traversal(escape));
+assert!(!is_within(escape, root));
 ```
 
 ## Compare paths for another system

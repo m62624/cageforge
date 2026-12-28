@@ -20,6 +20,10 @@ EXAMPLES = ROOT / "crates/cageforge/examples"
 MODES = {
     "helpers": "helpers.prepare",
     "session": "session.start",
+    "session_lifecycle": "child.wait",
+    "session_preflight": "request.check",
+    "reusable_command": "command.arguments",
+    "embedded_gateway": "policy.network",
     "one_shot": "oneshot.start",
     "command_options": "command.env",
     "profile": "config.review",
@@ -42,9 +46,11 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verify(binary, root, args=(), expected=None):
-    child = subprocess.run([binary, *args], cwd=root, check=True, timeout=120,
-                           capture_output=True, text=True)
+def verify(binary, root, args=(), expected=None, stdin=None):
+    child = subprocess.run([binary, *args], cwd=root, timeout=120,
+                           capture_output=True, text=True, input=stdin)
+    if child.returncode:
+        raise RuntimeError(f"{binary.name} exited {child.returncode}: {child.stderr}")
     if expected and expected not in child.stdout:
         raise AssertionError(f"{binary.name}: expected {expected!r}, got {child.stdout!r}")
 
@@ -58,6 +64,20 @@ def run(binaries, root):
             folder = root / "embedded"
             verify(exe, root, [folder], "Extracting the embedded helpers")
             verify(exe, root, [folder], "Reusing the verified helpers")
+        elif name == "session_preflight":
+            verify(exe, root, expected="Skipped", stdin="no\n")
+            verify(exe, root, expected="Report read", stdin="yes\n")
+        elif name == "session":
+            verify(exe, root, expected="Read 1: passed\nRead 2: passed")
+        elif name == "one_shot":
+            verify(exe, root, expected="Session: report readable\nOneShot: read denied")
+        elif name == "permission_launch":
+            verify(exe, root, expected="Before approval: read denied\n"
+                   "Approved command: report readable\nNext command: read denied")
+        elif name == "permission_session":
+            verify(exe, root, expected="ReadWrite: report writable\n"
+                   "Read: report readable, write denied\nDeny: new reader blocked\n"
+                   "Original reader: report readable")
         elif name == "profile":
             doc = root / "log.toml"
             doc.write_bytes((ROOT / "crates/cageforge-config/examples/log.toml").read_bytes())

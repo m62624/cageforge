@@ -94,6 +94,7 @@ impl Sandbox {
             system: current.system.clone(),
             temp: current.temp,
             closed_input: current.closed_input,
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             gateway: current.gateway.clone(),
             approval: current.approval,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -310,6 +311,7 @@ fn replace_destination(
 fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
     let state = &sandbox.0;
     let network = state.effective.network();
+    let gateway = sandbox.gateway();
     let lowering = network.lowering();
     let mut denied = std::collections::BTreeSet::new();
     let mut domains = DomainMode::Enabled;
@@ -351,7 +353,18 @@ fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
         "denied_domains": denied,
         "unix_sockets": format!("{sockets:?}"),
         "windows_named_pipes": format!("{:?}", network.windows_named_pipe_mode()),
-        "gateway": { "dns_timeout_ms": state.gateway.dns_timeout().as_millis() },
+        "gateway": {
+            "handshake_timeout_ms": gateway.handshake_timeout().as_millis(),
+            "dns_timeout_ms": gateway.dns_timeout().as_millis(),
+            "connect_timeout_ms": gateway.connect_timeout().as_millis(),
+            "response_header_timeout_ms": gateway.response_header_timeout().as_millis(),
+            "relay_idle_timeout_ms": gateway.relay_idle_timeout().as_millis(),
+            "max_concurrent_connections": gateway.max_concurrent_connections(),
+            "max_requests_per_connection": gateway.max_requests_per_connection(),
+            "max_resolved_addresses": gateway.max_resolved_addresses(),
+            "http_header_bytes": gateway.http_header_bytes(),
+            "relay_byte_limit": gateway.relay_byte_limit(),
+        },
         "ceilings": limits,
         "temp": format!("{:?}", state.temp)
     }))

@@ -6,7 +6,6 @@
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::process::ExitStatus;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 
 use std::time::{Duration, Instant};
@@ -91,15 +90,33 @@ impl Session {
             .bound_template(Some(Arc::downgrade(&self.scope)))
     }
 
+    /// Read the gateway settings chosen when this session was opened.
+    /// [Applying a grant](Self::apply) can change which destinations are
+    /// reachable. It preserves the gateway timeouts and resource limits.
+    pub fn gateway(&self) -> Result<&crate::GatewayConfig, RunError> {
+        self.scope.ensure_open()?;
+        Ok(self.sandbox.gateway())
+    }
+
     /// Show the current policy for future commands. This does not run a program.
     pub fn explain(&self) -> Result<String, RunError> {
         self.scope.ensure_open()?;
         self.policy().explain()
     }
 
-    /// Plan a command for review. Empty argv selects the configured template.
-    pub fn plan(&self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
-        let mut plan = self.policy().plan(argv)?;
+    /// Bind a complete command to this session's current policy.
+    /// The plan remains independent of later edits to the original command.
+    pub fn plan(&self, command: &crate::CommandRequest) -> Result<LaunchPlan, RunError> {
+        self.plan_with(command.clone(), crate::launch::Options::default())
+    }
+
+    pub(crate) fn plan_with(
+        &self,
+        command: crate::CommandRequest,
+        options: crate::launch::Options,
+    ) -> Result<LaunchPlan, RunError> {
+        self.scope.ensure_open()?;
+        let mut plan = self.policy().command_plan(command, options)?;
         plan.session = Some(Arc::downgrade(&self.scope));
         Ok(plan)
     }
@@ -226,17 +243,17 @@ impl BackendSession {
     }
 
     pub(crate) fn check_update(&self, base: &Sandbox, updated: &Sandbox) -> Result<(), RunError> {
-        self.check_version(base)?;
-        self.with_backend(|backend| {
-            updated.check_publication(backend, &crate::temp::TempStorage::default())?;
-            self.check_version(base)
+        self.check_bound(base, true, |backend| {
+            updated.check_publication(backend, &crate::temp::TempStorage::default())
         })
     }
 
     // A review borrows the live generation only for the native check.
     // Count it as an admission so shutdown waits for the resources to drop.
-    pub(crate) fn with_backend(
+    pub(crate) fn check_bound(
         &self,
+        base: &Sandbox,
+        isolated: bool,
         check: impl FnOnce(&dyn Backend) -> Result<(), RunError>,
     ) -> Result<(), RunError> {
         let _admission;
@@ -245,12 +262,21 @@ impl BackendSession {
             if state.closing {
                 return Err(RunError::SessionClosed);
             }
+            if state.policy.as_ref().is_some_and(|p| !p.same_version(base)) {
+                return Err(RunError::StaleRequest);
+            }
             let resources = state.resources.clone().ok_or(RunError::SessionClosed)?;
             state.pending += 1;
             _admission = Admission(&self.state, &self.changed);
             resources
         };
-        check(resources.backend.as_ref())
+        let fresh = if isolated {
+            resources.backend.session_backend()?
+        } else {
+            None
+        };
+        check(fresh.as_deref().unwrap_or(resources.backend.as_ref()))?;
+        self.check_version(base)
     }
 
     pub(crate) fn publish(
@@ -519,9 +545,9 @@ impl OneShot {
         self.0.bound_template(None).map(Command::once)
     }
 
-    /// Consume this launch to review the configured command or an argv override.
-    pub fn plan(self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
-        self.0.plan(argv).map(LaunchPlan::once)
+    /// Bind an independent command to this single launch.
+    pub fn plan(self, command: &crate::CommandRequest) -> Result<LaunchPlan, RunError> {
+        self.0.plan(command).map(LaunchPlan::once)
     }
 }
 
@@ -535,18 +561,6 @@ impl SessionChild {
     fn on_error(&self, error: &SandboxExecutionError) {
         if confirmed_timeout(error) {
             self.finished();
-        }
-    }
-
-    fn status(completion: ChildCompletion) -> Result<ExitStatus, SandboxExecutionError> {
-        match completion {
-            ChildCompletion::Exited(status) => Ok(status),
-            ChildCompletion::Terminated => Err(SandboxExecutionError::Wait {
-                source: Box::new(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "session command terminated",
-                )),
-            }),
         }
     }
 }
@@ -586,17 +600,17 @@ impl SandboxChild for SessionChild {
         self.stderr.take()
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         self.stdin.take();
         let completion = self
             .control
             .wait()
             .inspect_err(|error| self.on_error(error))?;
         self.finished();
-        Self::status(completion)
+        Ok(completion)
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
         let completion = self
             .control
             .try_wait()
@@ -604,7 +618,7 @@ impl SandboxChild for SessionChild {
         if completion.is_some() {
             self.finished();
         }
-        completion.map(Self::status).transpose()
+        Ok(completion)
     }
 
     fn kill(&mut self) -> Result<(), Self::Error> {
@@ -662,6 +676,7 @@ mod tests {
     }
 
     struct Running {
+        stopped: bool,
         poll_failure: bool,
         kills: Arc<AtomicUsize>,
         fail_first: bool,
@@ -721,6 +736,7 @@ mod tests {
         ) -> Result<Child, SandboxExecutionError> {
             self.pause_admission();
             Ok(Box::new(Running {
+                stopped: false,
                 poll_failure: request.command().command().program() == "poll-error",
                 kills: self.kills.clone(),
                 fail_first: self.fail_first,
@@ -747,16 +763,16 @@ mod tests {
             None
         }
 
-        fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
             if std::mem::take(&mut self.poll_failure) {
                 return Err(SandboxExecutionError::TryWait {
                     source: Box::new(std::io::Error::from(std::io::ErrorKind::TimedOut)),
                 });
             }
-            Ok(None)
+            Ok(self.stopped.then_some(ChildCompletion::Terminated))
         }
 
-        fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
             unreachable!()
         }
 
@@ -770,6 +786,7 @@ mod tests {
                     source: Box::new(std::io::Error::other("test")),
                 });
             }
+            self.stopped = true;
             Ok(())
         }
     }
@@ -797,6 +814,7 @@ mod tests {
         let (session, kills) = fixture(false, None);
         let sync = Arc::new(Barrier::new(2));
         let control = Arc::new(SharedChild::new(Box::new(Running {
+            stopped: false,
             poll_failure: false,
             kills: kills.clone(),
             fail_first: false,
@@ -973,6 +991,44 @@ mod tests {
     }
 
     #[test]
+    fn plan_and_launch_review_recheck_admission_after_native_preparation() {
+        for review in [false, true] {
+            let sync = Arc::new(Barrier::new(2));
+            let (mut session, kills) = fixture(false, Some(sync.clone()));
+            session.sandbox = Sandbox::builder()
+                .approval(crate::PermissionMode::Preflight)
+                .build()
+                .unwrap();
+            let plan = session.command("tool").plan().unwrap();
+            let request = plan.clone().request().build().unwrap();
+            std::thread::scope(|threads| {
+                let checking = threads.spawn(|| {
+                    if review {
+                        request.check()
+                    } else {
+                        plan.check()
+                    }
+                });
+                sync.wait();
+                let stopping = threads.spawn(|| session.shutdown());
+                while !session.scope.lock().closing {
+                    std::thread::yield_now();
+                }
+                let retained = !stopping.is_finished() && session.scope.lock().resources.is_some();
+                sync.wait();
+                assert!(retained);
+                assert!(matches!(
+                    checking.join().unwrap(),
+                    Err(RunError::SessionClosed)
+                ));
+                stopping.join().unwrap().unwrap();
+            });
+            assert_eq!(kills.load(Ordering::SeqCst), 0);
+            assert!(matches!(plan.check(), Err(RunError::SessionClosed)));
+        }
+    }
+
+    #[test]
     fn shutdown_cancels_publication_during_the_backend_policy_check() {
         use crate::{Access, GrantAuthority, PermissionMode, PermissionScope};
         let sync = Arc::new(Barrier::new(2));
@@ -1083,7 +1139,12 @@ mod tests {
         ));
         assert_eq!(kills.load(Ordering::SeqCst), 0);
         child.kill().unwrap();
+        assert_eq!(
+            child.wait_timeout(Duration::ZERO).unwrap(),
+            Some(ChildCompletion::Terminated)
+        );
         session.close(Duration::ZERO).unwrap();
+        assert_eq!(child.wait().unwrap(), ChildCompletion::Terminated);
         session.close(Duration::ZERO).unwrap();
         assert_eq!(kills.load(Ordering::SeqCst), 1);
     }
@@ -1143,6 +1204,7 @@ mod tests {
         let (session, kills) = fixture(false, None);
         let sync = Arc::new(Barrier::new(2));
         let control = Arc::new(SharedChild::new(Box::new(Running {
+            stopped: false,
             poll_failure: false,
             kills: kills.clone(),
             fail_first: false,
@@ -1205,7 +1267,8 @@ mod tests {
             let mut child = opening.join().unwrap();
             first.join().unwrap().unwrap();
             second.join().unwrap().unwrap();
-            assert!(child.wait().is_err());
+            assert_eq!(child.wait().unwrap(), ChildCompletion::Terminated);
+            assert_eq!(child.try_wait().unwrap(), Some(ChildCompletion::Terminated));
             assert_eq!(kills.load(Ordering::SeqCst), 1);
         });
     }

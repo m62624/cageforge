@@ -138,7 +138,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTryWait<'caller>(
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |env| {
         let child = child_ref(process).map_err(process_adapter_error)?;
         match child.try_wait().map_err(process_failure)? {
-            Some(status) => java_status(env, status.code(), child.warnings()),
+            Some(status) => java_status(env, status, child.warnings()),
             None => Ok(std::ptr::null_mut()),
         }
     })
@@ -155,9 +155,31 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWait<'caller>(
         let child = child_ref(process).map_err(process_adapter_error)?;
         java_status(
             env,
-            child.wait().map_err(process_failure)?.code(),
+            child.wait().map_err(process_failure)?,
             child.warnings(),
         )
+    })
+}
+
+/// A wait deadline never imposes an execution deadline on the process.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWaitTimeout<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    process: jlong,
+    millis: jlong,
+) -> jobject {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Process, |env| {
+        let child = child_ref(process).map_err(process_adapter_error)?;
+        let millis = u64::try_from(millis)
+            .map_err(|_| super::access::runtime_error(cageforge::RunError::InvalidTimeout))?;
+        match child
+            .wait_timeout(std::time::Duration::from_millis(millis))
+            .map_err(process_failure)?
+        {
+            Some(status) => java_status(env, status, child.warnings()),
+            None => Ok(std::ptr::null_mut()),
+        }
     })
 }
 

@@ -4,12 +4,13 @@
 //! The native request retains the immutable target and owns every decision.
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use cageforge::{
-    PermissionChange, RunError, TimeoutPolicy,
+    PermissionChange, RunError,
     binding::{Grant, Request, Rules},
 };
 use pyo3::prelude::{
@@ -21,14 +22,14 @@ use crate::{
     Cageforge, GrantId, RuntimeState, SandboxProcess,
     command::{Command, Output},
     error::{
-        attach_diagnostic_report, configuration_diagnostic_error, configuration_error,
-        escalation_model_error, initialization_diagnostic_error, launch_error, permission_error,
-        runtime_input_error, store_error,
+        attach_diagnostic_report, configuration_diagnostic_error, escalation_model_error,
+        initialization_diagnostic_error, launch_error, permission_error, runtime_input_error,
+        store_error,
     },
     open_journal,
     options::{
         Access, DomainAccess, DomainMode, FilesystemOperation, Integer, NetworkMode, NetworkRoute,
-        PermissionScope, RequestTarget, StdioMode, Target, Timeout, TimeoutMode,
+        PermissionScope, RequestTarget, StdioMode, Target, TimeoutMode,
     },
     permission_scope, permission_set_from_parts,
     session::snapshot,
@@ -286,7 +287,7 @@ macro_rules! review {
 
             /// Remove additions and return a new request for review.
             fn narrow(&self, py: Python<'_>, filesystem: Vec<(String, PathBuf)>, network: Vec<String>) -> PyResult<Self> {
-                let subset = permission_set_from_parts(filesystem, network).map_err(escalation_model_error)?;
+                let subset = permission_set_from_parts(filesystem, network)?;
                 let inner = py.detach(|| self.inner.narrow(subset)).map_err(runtime_error)?;
                 Ok(Self { inner })
             }
@@ -339,16 +340,8 @@ review!(
         Ok(self.inner.command().map_err(runtime_error)?.can_remember())
     },
     /// Exact arguments. Escape these before showing them to the user.
-    fn argv(&self) -> PyResult<Vec<String>> {
-        let command = self.command()?.command();
-        std::iter::once(command.program())
-            .chain(command.args().iter().map(|a| a.as_os_str()))
-            .map(|v| {
-                v.to_str().map(str::to_owned).ok_or_else(|| {
-                    configuration_error("command.argv cannot be represented as text")
-                })
-            })
-            .collect()
+    fn argv(&self) -> PyResult<Vec<OsString>> {
+        Ok(crate::request::arguments(self.command()?))
     },
     fn current_dir(&self) -> PyResult<Option<PathBuf>> {
         Ok(self.command()?.working_directory().map(Path::to_path_buf))
@@ -364,18 +357,7 @@ review!(
     },
     /// The selected timeout mode and the limit in milliseconds, if present.
     fn timeout(&self) -> PyResult<(TimeoutMode, Option<u64>)> {
-        Ok(match self.command()?.timeout_policy() {
-            TimeoutPolicy::BackendDefault => (TimeoutMode(Timeout::BackendDefault), None),
-            TimeoutPolicy::Disabled => (TimeoutMode(Timeout::Disabled), None),
-            TimeoutPolicy::Limit(d) => {
-                (
-                    TimeoutMode(Timeout::Limit),
-                    Some(u64::try_from(d.as_millis()).map_err(|_| {
-                        configuration_error("command timeout exceeds integer range")
-                    })?),
-                )
-            }
-        })
+        crate::request::timeout_value(self.command()?.timeout_policy())
     },
     /// Consume this grant and collect output. Review Null, Pipe and Pipe before approval.
     #[pyo3(signature=(grant,*,diagnostic_log=None))]

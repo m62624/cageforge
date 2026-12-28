@@ -96,12 +96,21 @@ pub(super) fn check(mode: WindowsBackendMode) {
     signal(&mut parent, 1);
     signal(&mut parent, 2);
     assert!(!session.is_idle().unwrap());
-    let single = probe(&session, "2")
+    let input = probe(&session, "2")
         .stdin(cageforge::StdioMode::Null)
+        .plan()
+        .unwrap()
+        .command()
+        .clone();
+    let plan = session.plan(&input).unwrap();
+    plan.check().unwrap();
+    let single = plan
+        .clone()
         .request()
         .path(&dirs[1], Access::Read)
         .build()
         .unwrap();
+    single.check().unwrap();
     let grant = host.approve(&single, PermissionScope::Launch).unwrap();
     let output = single.run(grant).unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -125,6 +134,8 @@ pub(super) fn check(mode: WindowsBackendMode) {
         session.apply(pending),
         Err(RunError::StaleRequest)
     ));
+    assert!(matches!(plan.check(), Err(RunError::StaleRequest)));
+    assert!(matches!(single.check(), Err(RunError::StaleRequest)));
     verify(&session, "2");
     verify(&sibling, "1");
     if mode == WindowsBackendMode::Acl {

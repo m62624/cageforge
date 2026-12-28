@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TESTS = Path(__file__).resolve().with_suffix("")
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 EXAMPLES = {
-    "windows": {"windows_status", "windows_auto", "windows_acl", "windows_mxc", "windows_launch"},
+    "windows": {"windows_status", "windows_launch"},
     "linux": {"linux_read"},
     "macos": {"macos_read"},
     "config": set(),
@@ -68,6 +68,14 @@ printf 'demo\n' > "$directory/public.txt"
 printf 'demo\n' > "$directory/private.txt"
 cargo run -p cageforge-{kind} --features embedded-helpers --example {kind}_read -- "$directory"
 """)
+    if kind == "windows":
+        recipes.extend(["""Set-Content public.txt demo -Encoding ascii
+Set-Content private.txt demo -Encoding ascii
+""", r"""cargo run -p cageforge-windows --features embedded-helpers --example windows_status
+cargo run -p cageforge-windows --features embedded-helpers --example windows_launch -- .\demo
+cargo run -p cageforge-windows --features embedded-helpers --example windows_launch -- .\demo acl --trace
+cargo run -p cageforge-windows --features embedded-helpers --example windows_launch -- .\demo mxc
+"""])
     sources = [crate / "README.md", *sorted((crate / "src").rglob("*.rs"))]
     for file in sources:
         text = file.read_text(encoding="utf-8")
@@ -80,7 +88,7 @@ cargo run -p cageforge-{kind} --features embedded-helpers --example {kind}_read 
                 heading = title
             elif attrs.split(",")[0] in {"", "rust", "ignore", "no_run"}:
                 yield heading, content
-            elif attrs == "sh" and content in recipes:
+            elif attrs == ("powershell" if kind == "windows" else "sh") and content in recipes:
                 recipes.remove(content)
             else:
                 raise ValueError(f"{crate.name}: unclassified {attrs} sample under {heading!r}")
@@ -164,7 +172,7 @@ def compile_consumer(options, directory, kind, examples):
     if options.offline:
         cargo.append("--offline")
     if options.status_only:
-        cargo.extend(["--bin", "windows_status"])
+        cargo.extend(["--bin", "windows_installation"])
     print(f"{name}: standalone consumer {features}", flush=True)
     subprocess.run(cargo, check=True, cwd=project,
                    env=dict(os.environ, CARGO_TARGET_DIR=str(TARGET)))
@@ -173,7 +181,7 @@ def compile_consumer(options, directory, kind, examples):
 def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
     """Independent expected outputs and argument vectors, including actual engine selection."""
     if preinstall:
-        return {"windows_preinstall": ("windows_status", "setup", "Missing", ())}
+        return {"windows_preinstall": ("windows_installation", "setup", "Missing", ())}
     cases = {
         "config_default": ("config_default", "config", "", ()),
         "config_owner": ("config_owner", "config", "", ()),
@@ -185,23 +193,23 @@ def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
         auto = "Mxc" if available else "Acl"
         engine = auto.lower()
         status = "Ready Both" if proxy else "Ready Acl"
-        condition = "MXC requires setup for Proxy." if available else "ACL requires setup for every command."
-        support = "MXC available\n" + ("Proxy ready" if proxy else "Proxy setup required")
+        readiness = f"Auto selected {auto}\nACL ready"
+        if available:
+            readiness += "\nMXC Offline and Direct need no setup\nMXC Proxy "
+            readiness += "ready" if proxy else "setup required"
+        isolation = "public.txt readable, private.txt denied"
         cases.update({
-            "windows_status": ("windows_status", "setup", status, ()),
+            "windows_status": ("windows_status", "setup", readiness, ()),
             "windows_installation": ("windows_installation", "setup", status, ()),
             "windows_maintenance": ("windows_maintenance", "acl", "ACL maintenance enabled", ()),
-            "windows_setup": ("windows_setup", auto.lower(), "Mxc needs no setup" if available else "Acl ready", ()),
+            "windows_setup": ("windows_setup", engine, "MXC needs no setup for offline commands" if available else "ACL ready", ()),
             "windows_runner": ("windows_runner", "acl", "ACL runner ready", ()),
-            "windows_offline": ("windows_offline", auto.lower(), f"{auto} exit 7", ()),
-            "windows_acl": ("windows_acl", "acl", "ACL ready", ()),
-            "windows_mxc": ("windows_mxc", "mxc", support if available else "MXC unavailable", ()),
-            "windows_auto": ("windows_auto", auto.lower(), f"Auto selected {auto}\n{condition}", ()),
-            "windows_launch": ("windows_launch", auto.lower(), f"{auto} exit 7", ()),
-            "windows_launch_acl": ("windows_launch", "acl", "Acl exit 7", ("acl",)),
+            "windows_offline": ("windows_offline", engine, "demo", ()),
+            "windows_launch": ("windows_launch", engine, f"{auto}: {isolation}", (".",)),
+            "windows_launch_acl": ("windows_launch", "acl", f"Acl: {isolation}", (".", "acl", "--trace")),
         })
         if available:
-            cases["windows_launch_mxc"] = ("windows_launch", "mxc", "Mxc exit 7", ("mxc",))
+            cases["windows_launch_mxc"] = ("windows_launch", "mxc", f"Mxc: {isolation}", (".", "mxc"))
     else:
         backend = {"linux": "Bubblewrap", "macos": "Seatbelt"}[operating_system]
         engine = backend.lower()
@@ -230,10 +238,10 @@ def verify_examples(options, fixture, names, target):
         if operating_system == "windows" and not options.require_mxc:
             # A local runner can lack the proxy component. PSEC jobs require
             # both components and always use the full set of fixed expectations.
-            mxc = subprocess.check_output([directory / "windows_mxc.exe"], timeout=90, cwd=fixture, text=True)
-            if not mxc.startswith("MXC available\n"):
+            mxc = subprocess.check_output([directory / "windows_status.exe"], timeout=90, cwd=fixture, text=True)
+            if not mxc.startswith("Auto selected Mxc\n"):
                 mode = "acl"
-            elif mxc.splitlines()[1:] != ["Proxy ready"]:
+            elif "MXC Proxy ready" not in mxc.splitlines():
                 mode = "no-proxy"
         (fixture / "job.log").write_bytes(b"start\nready\ndone\n")
         for file in ["public.txt", "private.txt"]:

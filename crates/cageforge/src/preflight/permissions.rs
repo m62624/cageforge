@@ -52,9 +52,7 @@ pub(crate) fn resolved_permissions(
         };
         set = set.with_filesystem(crate::FilesystemCapability::new(
             op,
-            path.to_str().ok_or(PreflightError::Narrowing(
-                "permission path must be UTF-8".into(),
-            ))?,
+            super::permission_path(&path)?,
         )?);
     }
     for cap in declared.filesystem() {

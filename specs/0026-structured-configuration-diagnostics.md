@@ -390,8 +390,10 @@ separate, including across process identifier reuse.
 Lifecycle events and native-operation observations are distinct. A platform
 without a native-operation collector reports it as unavailable; lifecycle
 events do not imply native observation or identify a particular denied
-operation. When the backend returns an exit status, `exit_status_source`
-identifies its source. A launcher exit status alone cannot establish that the
+operation. For a native command result, `workload_exit` records the code or
+signal and `exit_status_source` identifies its source. A confirmed stop
+without a native status records `workload_terminated` with no code, signal or
+status source. A launcher exit status alone cannot establish that the
 requested program entered user code.
 
 The optional `TraceSink` receives typed observations independently of the final

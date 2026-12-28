@@ -64,17 +64,14 @@ class SandboxBuilder {
     private var mode = PermissionMode.DISABLED
     private var deadline = 10_000L
     private var persistence = ApprovalPersistence.SESSION
-    private var limits: PolicyCeiling? = null
+    private val limits = mutableListOf<PolicyCeiling>()
 
     private var selectedHelpers: NativeHelpers? = null
 
     fun helpers(helpers: NativeHelpers) = apply { selectedHelpers = helpers }
 
-    fun ceiling(limits: PolicyCeiling) =
-        apply {
-            if (this.limits != null) throw CageforgeConfigurationException("A host ceiling is already set")
-            this.limits = limits
-        }
+    /** Keep each ceiling open until build. The sandbox must satisfy all of them. */
+    fun ceiling(limits: PolicyCeiling) = apply { this.limits.add(limits) }
 
     fun net(
         domain: String,
@@ -86,7 +83,12 @@ class SandboxBuilder {
 
     fun offline() = apply { disabled = true }
 
-    /** A missed approval always denies access. A process timeout is set separately on Command. */
+    /**
+     * [mode] selects when to ask. [persistence] caps the scope of a decision.
+     * [timeout] starts once the request targets are recorded and includes review
+     * and revalidation at approval. A missed deadline denies access. Set the
+     * process timeout separately on [Command].
+     */
     @JvmOverloads
     fun approval(
         mode: PermissionMode,
@@ -135,7 +137,7 @@ class SandboxBuilder {
 
     /** Serialize a validated document with one default profile. */
     fun toToml(): String {
-        if (limits != null) throw CageforgeConfigurationException("An external ceiling requires build()")
+        if (limits.isNotEmpty()) throw CageforgeConfigurationException("An external ceiling requires build()")
         return profile()
     }
 
@@ -160,6 +162,9 @@ class SandboxBuilder {
     }
 
     @JvmOverloads
-    fun build(context: RuntimeContext = RuntimeContext()): Cageforge =
-        Cageforge.fromToml(profile(), context = context, ceiling = limits, helpers = selectedHelpers)
+    fun build(context: RuntimeContext = RuntimeContext()): Cageforge {
+        fun open(ceiling: PolicyCeiling?) = Cageforge.fromToml(profile(), context = context, ceiling = ceiling, helpers = selectedHelpers)
+        if (limits.size < 2) return open(limits.singleOrNull())
+        return PolicyCeiling.intersection(limits).use(::open)
+    }
 }

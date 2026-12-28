@@ -20,11 +20,8 @@ sys.path.insert(0, str(ROOT / "ci/cli"))
 import config_evidence
 
 TARGETS = {"linux", "macos", "windows-acl", "windows-mxc"}
-REMOVED = {
-    "cageforge::Session.extend": "session.apply",
-    "cageforge_policy_compose::PolicyCeiling.environment": "policy.ceiling",
-    "cageforge_policy_compose::PolicyCeiling.policy": "policy.ceiling",
-}
+# Map removals since the baseline to their replacement operations.
+REMOVED = {}
 
 
 def read(path):
@@ -65,7 +62,7 @@ def documents():
 
 def classify_delta(operations, inventory, classified):
     surface = inventory["surface"]
-    for owner, groups in inventory["since_0_16"].items():
+    for owner, groups in inventory["since_0_17"].items():
         for systems, delta in groups.items():
             for item in delta.split():
                 name = owner if item[1:] == "@" else owner + "." + item[1:]

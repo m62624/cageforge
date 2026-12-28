@@ -615,16 +615,18 @@ polling. Preserve an earlier exit status. Confirm process tree cleanup before
 reporting a timeout. A cleanup failure remains an error. Drain discarded output
 while the command runs.
 
-An explicit `WindowsChild::kill` cancels the parent timeout watchdog before it
-terminates the Job Object and runner. A subsequent `wait` reports the dedicated
-termination exit status even though forced runner shutdown necessarily closes
-the lifecycle pipe without a final frame. If the watchdog already committed a
-timeout, timeout remains authoritative and must not be relabelled as an
-explicit kill. After confirmed termination, repeated cleanup succeeds without
-sending another stop request. This lets the session retire a timed-out command.
+Both ACL and MXC report [`ChildCompletion::Terminated`](0011-backend-api-contract.md#process-ownership)
+after a confirmed stop without a command status. On ACL, `WindowsChild::kill`
+cancels the parent watchdog before terminating the Job Object and runner.
+The job termination code belongs to cleanup. Only a command result from the
+runner supplies a workload exit code.
 
-Both engines preserve the confirmed status or timeout on repeated waits.
-A session idle check cannot consume the command result.
+The frozen `windows-sandbox-rs/src/bin/command_runner/win.rs` encodes a
+timeout as a numeric result. Cageforge keeps a typed timeout for both
+engines, following the separate MXC outcome in `mxc-sandbox/src/native.rs`.
+Both engines preserve an earlier exit, confirmed stop or timeout across
+idle checks, waits and repeated cleanup. A command timeout remains an error
+even if the session has already released the process tree.
 
 Every successful terminal `wait` or `try_wait` result, including timeout and
 explicit termination, releases the route, pinned filesystem objects, and

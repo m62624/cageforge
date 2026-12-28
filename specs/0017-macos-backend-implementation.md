@@ -231,7 +231,9 @@ On timeout, kill, drop, launch failure or parent death, terminate the entire
 coalition, including detached descendants. Remove the job registration before
 accepting a zero-task count. On removal failure, still attempt termination.
 Retain recovery ownership until shutdown is confirmed. Release the gateway
-and its port last.
+and its port last. Retain the [completion](0011-backend-api-contract.md#process-ownership)
+on the child after closing XPC. Subsequent waits return the native status,
+a confirmed `Terminated` result or the command timeout without reconnecting.
 
 ## Observations
 
@@ -246,6 +248,7 @@ The reviewed revision is recorded in [UPSTREAM.md](https://github.com/m62624/cag
 
 | Codex area | Behavior reviewed | Cageforge decision |
 | --- | --- | --- |
+| `codex-rs/core/src/exec.rs` | Process results and deadlines | Keep the native status, timeout or confirmed stop after coalition cleanup. |
 | `codex-rs/sandboxing/src/seatbelt.rs` | Seatbelt command construction, closed-by-default policy, filesystem scopes, protected paths, glob denials, Unix sockets, and proxy-port rules | Independently reimplemented against `EffectiveSandbox`; no Codex command/profile types are exposed |
 | `codex-rs/sandboxing/src/seatbelt_base_policy.sbpl` | Required loader, process, device, preference, IPC, and system-service allowances | Re-authored as Cageforge policy text and reviewed for the supported command contract |
 | `codex-rs/sandboxing/src/seatbelt_network_policy.sbpl` | Minimal network service allowances needed by macOS clients | Re-authored and composed only with the selected effective network mode |

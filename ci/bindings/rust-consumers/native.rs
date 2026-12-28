@@ -19,13 +19,12 @@ use cageforge_windows::{
     WindowsSetupError, WindowsSetupStatus,
 };
 use native::{
-    Access, BackendDiagnostic, BackendRequest, CommandRequest, CompositionError,
+    Access, BackendDiagnostic, BackendRequest, ChildCompletion, CommandRequest, CompositionError,
     CompositionRequest, DiagnosticReport, DiagnosticTraceEvent, DomainAccess, EffectiveSandbox,
     GatewayError, PathResolutionContext, PolicyCeiling, PreparedBackendRequest, PreparedExecution,
     SandboxChild, SandboxPolicy, StdioMode, StdioSpec, TraceSink, compose,
 };
 use std::path::Path;
-use std::process::ExitStatus;
 
 #[derive(Debug)]
 pub struct Events;
@@ -69,7 +68,7 @@ pub fn run(
     command: CommandRequest,
     effective: &EffectiveSandbox,
     paths: &PathResolutionContext,
-) -> Result<ExitStatus, Failure> {
+) -> Result<ChildCompletion, Failure> {
     let engine = Engine::new(settings)?;
     let command = command.with_stdio(StdioSpec::new(
         StdioMode::Pipe,

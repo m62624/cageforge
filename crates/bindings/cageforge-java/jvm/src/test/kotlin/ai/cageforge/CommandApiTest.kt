@@ -3,6 +3,7 @@
 package ai.cageforge
 
 import java.lang.reflect.Modifier
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -24,6 +25,51 @@ class CommandApiTest {
             .forEach { value ->
                 assertFailsWith<CageforgeConfigurationException> { Cageforge.builder().approval(PermissionMode.ON_DEMAND, value) }
             }
+    }
+
+    @Test
+    fun independentRequestsShareNoMutableStateOrApproval() {
+        val args = mutableListOf("tool", "", "private-argument")
+        val original = CommandRequest.of(args)
+        args.clear()
+        val changed =
+            original.currentDir(Path.of("project")).environmentBase(EnvironmentBase.NONE)
+                .envFilter("KEY*", EnvironmentFilterAction.EXCLUDE)
+                .env("EXAMPLE", "secret-value").envRemove("HOME")
+                .stdin(StdioMode.PIPE).stdout(StdioMode.NULL).stderr(StdioMode.INHERIT)
+                .timeout(Duration.ofMillis(300))
+        assertEquals(listOf("tool", "", "private-argument"), original.argv)
+        assertEquals(EnvironmentBase.CORE, original.base)
+        assertEquals(StdioMode.NULL, original.stdin)
+        assertEquals(StdioMode.PIPE, original.stdout)
+        assertEquals(StdioMode.PIPE, original.stderr)
+        assertTrue(original.filters.isEmpty() && original.overrides.isEmpty())
+        assertEquals(TimeoutMode.BACKEND_DEFAULT, original.timeoutMode)
+        assertEquals(Path.of("project"), changed.workingDirectory)
+        assertEquals(EnvironmentBase.NONE, changed.base)
+        assertEquals("KEY*", changed.filters.single().pattern)
+        assertEquals("secret-value", changed.overrides.first().value)
+        assertTrue(changed.overrides.last().value == null)
+        assertFalse(changed.toString().contains("private-argument"))
+        assertFalse(changed.overrides.toString().contains("secret-value"))
+        assertEquals(TimeoutMode.LIMIT, changed.timeoutMode)
+        assertEquals(Duration.ofMillis(300), changed.timeout)
+        assertEquals(TimeoutMode.DISABLED, changed.disableTimeout().timeoutMode)
+        assertEquals(TimeoutMode.BACKEND_DEFAULT, changed.backendDefaultTimeout().timeoutMode)
+        assertFailsWith<CageforgeConfigurationException> { changed.timeout(Duration.ofNanos(1)) }
+        assertFailsWith<CageforgeConfigurationException> { CommandRequest.of() }
+        assertFailsWith<CageforgeConfigurationException> { CommandRequest.of("", "tool") }
+        assertFailsWith<CageforgeConfigurationException> { CommandRequest.of("tool", "a\u0000b") }
+    }
+
+    @Test
+    fun rejectAnUnrepresentablePathWithoutReplacingNativeBytes() {
+        if (System.getProperty("os.name") != "Linux") return
+        val malformed = Path.of(URI.create("file:///tmp/private-%ff"))
+        val error = assertFailsWith<CageforgeEncodingException> { PolicyCeiling.builder().path(malformed, Access.READ) }
+        assertFalse(error.message.orEmpty().contains("private-"))
+        val valid = Path.of("valid-�")
+        assertEquals(valid.toString(), valid.nativePath())
     }
 
     @Test
@@ -97,6 +143,7 @@ class CommandApiTest {
             String::class.java -> "JString"
             Array<String>::class.java -> "JObjectArray"
             ByteArray::class.java -> "JByteArray"
+            LongArray::class.java -> "JLongArray"
             NativeBridge.Options::class.java -> "JObject"
             Output::class.java, ProcessResult::class.java -> "jobject"
             else -> error("Unknown JNI type: $type")

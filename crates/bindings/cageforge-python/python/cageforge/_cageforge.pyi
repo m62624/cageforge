@@ -29,8 +29,12 @@ __all__ = [
     "CageforgeStoreWriteError",
     "CageforgeStreamError",
     "CageforgeWindowsSetupError",
+    "CeilingLayer",
+    "CeilingSource",
     "Command",
+    "CommandRequest",
     "DomainChange",
+    "GatewayConfig",
     "GrantId",
     "GrantPage",
     "GrantPageCursor",
@@ -79,6 +83,11 @@ class Cageforge:
     r"""
     A reusable resolved Cageforge runtime.
     """
+    @property
+    def gateway(self) -> GatewayConfig:
+        r"""
+        The resolved gateway limits, including inherited values.
+        """
     @staticmethod
     def helpers() -> HelperManager:
         r"""
@@ -167,16 +176,16 @@ class Cageforge:
         r"""
         Returns the native resource target selected by this interpreter.
         """
-    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+    def launch(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
-        Launches the profile command, or an explicit argv when supplied.
-        Both forms keep the profile's stream modes. With `stdin = "null"` in
+        Launch the template, an argv override, or an independent CommandRequest.
+        A plain argv keeps the template's streams. With `stdin = "null"` in
         `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
         Use `stdin = "pipe"` only when the host needs to write to the child.
         """
-    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> Command:
+    def command(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None) -> Command:
         r"""
-        Configure one independent command. Omit argv to use the profile command.
+        Bind a CommandRequest or override the template's argv. Omit argv to use the template.
         """
     def close(self) -> None:
         r"""
@@ -328,9 +337,69 @@ class CageforgeWindowsSetupError(CageforgeError):
     ...
 
 @typing.final
+class CeilingLayer:
+    r"""
+    A mandatory declaration. Check source before interpreting an area's normalized defaults.
+    Paths contain the selector kind, its optional path or pattern and the access mode.
+    Explicit custom system paths appear among the read-only rules.
+    """
+    @property
+    def source(self) -> CeilingSource: ...
+    @property
+    def filesystem_mode(self) -> cageforge.FilesystemMode: ...
+    @property
+    def paths(self) -> builtins.list[tuple[builtins.str, typing.Optional[pathlib.Path], cageforge.Access]]: ...
+    @property
+    def protected_relative_paths(self) -> builtins.list[pathlib.Path]: ...
+    @property
+    def glob_scan_max_depth(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def system(self) -> typing.Optional[cageforge.SystemPaths]: ...
+    @property
+    def temp(self) -> typing.Optional[cageforge.Temp]: ...
+    @property
+    def network_mode(self) -> cageforge.NetworkMode: ...
+    @property
+    def domain_mode(self) -> cageforge.DomainMode: ...
+    @property
+    def domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]: ...
+    @property
+    def local_network_access(self) -> cageforge.LocalNetworkAccess: ...
+    @property
+    def unix_socket_mode(self) -> cageforge.UnixSocketMode: ...
+    @property
+    def unix_sockets(self) -> builtins.list[tuple[pathlib.Path, cageforge.DomainAccess]]: ...
+    @property
+    def windows_named_pipe_mode(self) -> cageforge.WindowsNamedPipeMode: ...
+    @property
+    def environment_base(self) -> cageforge.EnvironmentBase: ...
+    @property
+    def environment_filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]: ...
+    @property
+    def removed_variables(self) -> builtins.list[builtins.str]: ...
+
+@typing.final
+class CeilingSource:
+    r"""
+    Name, base directory and areas explicitly controlled by one owner.
+    """
+    @property
+    def name(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def base_directory(self) -> typing.Optional[pathlib.Path]: ...
+    @property
+    def filesystem(self) -> builtins.bool: ...
+    @property
+    def network(self) -> builtins.bool: ...
+    @property
+    def local_ipc(self) -> builtins.bool: ...
+    @property
+    def environment(self) -> builtins.bool: ...
+
+@typing.final
 class Command:
     r"""
-    Options for one explicit argv or the profile command.
+    Options for one command bound to its sandbox or session.
     """
     def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> Command:
         r"""
@@ -373,12 +442,63 @@ class Command:
         """
     def status(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> ProcessResult:
         r"""
-        Wait without capturing output. A nonzero exit code is a workload result.
+        Wait without capturing output. Explicit pipes require spawn() instead.
+        A nonzero exit code is a workload result.
         """
     def output(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> Output:
         r"""
         Close stdin and drain stdout and stderr concurrently. Each retains at most 1 MiB.
         """
+
+@typing.final
+class CommandRequest:
+    r"""
+    A reusable executable, arguments and options. Each setter returns a new request.
+
+    Defaults are the core environment, null stdin, piped output and the backend
+    timeout. Binding this command does not copy the profile's command options.
+    The sandbox still applies its policy and mandatory owner limits.
+    """
+    @property
+    def argv(self) -> builtins.list[builtins.str]:
+        r"""
+        The executable followed by its arguments, including empty arguments.
+        """
+    @property
+    def working_directory(self) -> typing.Optional[pathlib.Path]: ...
+    @property
+    def base(self) -> cageforge.EnvironmentBase: ...
+    @property
+    def filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]: ...
+    @property
+    def overrides(self) -> builtins.list[tuple[builtins.str, typing.Optional[builtins.str]]]:
+        r"""
+        Explicit values and removals. Values can contain secrets.
+        """
+    @property
+    def stdio(self) -> tuple[cageforge.StdioMode, cageforge.StdioMode, cageforge.StdioMode]:
+        r"""
+        Standard input, output and error, in that order.
+        """
+    @property
+    def timeout(self) -> tuple[cageforge.TimeoutMode, typing.Optional[builtins.int]]:
+        r"""
+        The timeout mode and optional duration in milliseconds.
+        """
+    def __new__(cls, argv: typing.Sequence[builtins.str], *, environment_base: typing.Optional[cageforge.EnvironmentBase] = None) -> CommandRequest: ...
+    def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> CommandRequest: ...
+    def env(self, name: builtins.str, value: builtins.str) -> CommandRequest: ...
+    def env_remove(self, name: builtins.str) -> CommandRequest: ...
+    def env_filter(self, pattern: builtins.str, action: cageforge.EnvironmentFilterAction) -> CommandRequest: ...
+    def stdin(self, mode: cageforge.StdioMode) -> CommandRequest: ...
+    def stdout(self, mode: cageforge.StdioMode) -> CommandRequest: ...
+    def stderr(self, mode: cageforge.StdioMode) -> CommandRequest: ...
+    def timeout_ms(self, value: builtins.int) -> CommandRequest:
+        r"""
+        Set a positive process time limit, independent of approval and wait deadlines.
+        """
+    def timeout_backend_default(self) -> CommandRequest: ...
+    def timeout_disabled(self) -> CommandRequest: ...
 
 @typing.final
 class DomainChange:
@@ -391,6 +511,33 @@ class DomainChange:
     def before(self) -> cageforge.DomainAccess: ...
     @property
     def after(self) -> cageforge.DomainAccess: ...
+
+@typing.final
+class GatewayConfig:
+    r"""
+    Effective gateway settings. Durations are milliseconds.
+    An unlimited relay has relay_byte_limit set to None.
+    """
+    @property
+    def handshake_timeout_ms(self) -> builtins.int: ...
+    @property
+    def dns_timeout_ms(self) -> builtins.int: ...
+    @property
+    def connect_timeout_ms(self) -> builtins.int: ...
+    @property
+    def response_header_timeout_ms(self) -> builtins.int: ...
+    @property
+    def relay_idle_timeout_ms(self) -> builtins.int: ...
+    @property
+    def max_concurrent_connections(self) -> builtins.int: ...
+    @property
+    def max_requests_per_connection(self) -> builtins.int: ...
+    @property
+    def max_resolved_addresses(self) -> builtins.int: ...
+    @property
+    def http_header_bytes(self) -> builtins.int: ...
+    @property
+    def relay_byte_limit(self) -> typing.Optional[builtins.int]: ...
 
 @typing.final
 class GrantId:
@@ -758,13 +905,13 @@ class NativeHelpers:
 
 @typing.final
 class OneShot:
-    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+    def launch(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Start one process tree and consume this launch.
         """
-    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> Command:
+    def command(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None) -> Command:
         r"""
-        Select the only command for this independent run.
+        Bind a CommandRequest or override the template's argv. Omit argv to use the template.
         """
 
 @typing.final
@@ -776,6 +923,11 @@ class Output:
     def exit_code(self) -> typing.Optional[builtins.int]: ...
     @property
     def signal(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def terminated(self) -> builtins.bool:
+        r"""
+        True only if termination was confirmed without a native exit status.
+        """
     @property
     def warnings(self) -> builtins.list[LaunchWarning]: ...
     @property
@@ -949,6 +1101,20 @@ class PolicyCeiling:
     r"""
     Immutable owner limits, reusable with multiple independent profiles.
     """
+    @property
+    def layers(self) -> builtins.list[CeilingLayer]:
+        r"""
+        Inspect declarations in order. Returned collections are separate snapshots.
+        """
+    @property
+    def workspace_roots(self) -> typing.Optional[builtins.list[pathlib.Path]]:
+        r"""
+        None means no workspace limit. An empty list means no allowed roots.
+        """
+    def intersect(self, other: PolicyCeiling) -> PolicyCeiling:
+        r"""
+        Combine mandatory restrictions in declaration order. The inputs stay unchanged.
+        """
     @staticmethod
     def builder(context: typing.Optional[RuntimeContext] = None) -> PolicyCeilingBuilder:
         r"""
@@ -1118,13 +1284,16 @@ class SandboxBuilder:
         r"""
         Select Auto, ACL or MXC on Windows.
         """
-    def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int] = None, persistence: typing.Optional[cageforge.PermissionScope] = None) -> SandboxBuilder:
+    def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int] = None, persistence: typing.Optional[cageforge.ApprovalPersistence] = None) -> SandboxBuilder:
         r"""
-        Set host approval. The timeout is in milliseconds, independent of process time.
+        Use ApprovalPersistence to limit how long the host can remember a decision.
+        The approval timeout counts milliseconds from the first target fingerprint,
+        including the review and the target recheck before approval.
+        It is independent of command and wait timeouts.
         """
     def ceiling(self, limits: PolicyCeiling) -> SandboxBuilder:
         r"""
-        Bind mandatory limits supplied by the trusted host.
+        Intersect these owner limits with every previously supplied layer.
         """
     def helpers(self, helpers: NativeHelpers) -> SandboxBuilder:
         r"""
@@ -1189,10 +1358,6 @@ class SandboxProcess:
         r"""
         Wait until the process exits or its configured timeout fires.
         """
-    def wait_for(self) -> ProcessResult:
-        r"""
-        Wait until the child finishes.
-        """
     def kill(self) -> None:
         r"""
         Terminates and confirms the complete sandbox boundary.
@@ -1210,6 +1375,11 @@ class Session:
     r"""
     Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
     """
+    @property
+    def gateway(self) -> GatewayConfig:
+        r"""
+        Read the current gateway settings without starting a command.
+        """
     def explain(self) -> builtins.str:
         r"""
         Describe the effective session policy without launching a process.
@@ -1218,9 +1388,9 @@ class Session:
         r"""
         Review a policy change for future commands in this session.
         """
-    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> Command:
+    def command(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None) -> Command:
         r"""
-        Configure a command. An omitted argv selects the profile command.
+        Bind a CommandRequest or override the template's argv. Omit argv to use the template.
         """
     def apply(self, grant: SessionGrant) -> None:
         r"""
@@ -1250,7 +1420,7 @@ class Session:
         On timeout, running commands continue. Retry `close(timeout_ms)` or
         call `shutdown()` to stop them. The session still rejects new commands.
         """
-    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+    def launch(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Launch one command in this session.
         """

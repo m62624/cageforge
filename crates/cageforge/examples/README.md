@@ -15,8 +15,12 @@ cargo run --locked --quiet -p cageforge --example session
 ```
 
 The example creates a temporary project and a report.
-It runs a copy of itself as the reader. Both reads must return `passed`.
-The program checks the bytes and closes the session. Success gives no output and exit code 0.
+It runs a copy of itself as the reader. Expect `Read 1: passed` and `Read 2: passed`.
+Both commands share the session's read permission.
+
+To see the boundary, run `permission_launch` next. The reader can open the
+report only for the approved command. Then try `permission_session` to see
+how `apply()` changes access for later commands.
 
 ## Choose a task
 
@@ -27,15 +31,19 @@ All examples support Linux, macOS and Windows. On Windows, launch examples use A
 
 | Example | Task and requirements | Expected result |
 | --- | --- | --- |
-| [session](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session.rs) | Run two commands with one read rule. | Silent. Both commands read the report. |
-| [one_shot](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/one_shot.rs) | Grant read access to a session, then start a separate command. | Silent. Only the session can read the report. |
+| [session](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session.rs) | Run two commands with one read rule. | Both lines end in `passed`. |
+| [reusable_command](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/reusable_command.rs) | Bind a `CommandRequest` to two sessions and close the first. | Silent. Only the second plan can run. |
+| [session_preflight](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_preflight.rs) | Check the command, then type `yes` to approve it once. | Prints `Report read` on approval or `Skipped` otherwise. |
+| [session_lifecycle](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_lifecycle.rs) | Poll a running child and stop the session. | Silent. The first reader exits normally. The second reports `Terminated`. |
+| [one_shot](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/one_shot.rs) | Grant read access to a session, then start a separate command. | The session reads the report. OneShot prints `read denied`. |
 | [command_options](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/command_options.rs) | Set the directory, environment, streams and timeout for one command. | Silent. The next command uses the session defaults. |
 | [profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) | Enable `config`. Pass a TOML file and an optional profile name. | Prints the program, network route and policy without running the command. |
-| [permission_launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_launch.rs) | Approve a read for one command. | Silent. The same read fails before and after the approved command. |
-| [permission_session](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs) | Change access while a reader waits. Windows requires ACL. | Silent. A new reader loses access. The first reader keeps it. |
-| [permission_ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs) | Apply one owner limit to two sandboxes. | Silent. Both can request read access. Both reject a write request. |
-| [network](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs) | Use system `curl` with two local HTTP services. Windows requires Proxy setup and allows OS socket access. | Silent. Only one approved request reaches a service from the sandbox. |
+| [permission_launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_launch.rs) | Approve a read for one command. | The same read fails before and after the approved command. |
+| [permission_session](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs) | Change access while a reader waits. Windows requires ACL. | New commands lose write access, then read access. The first reader still reads the report. |
+| [permission_ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs) | Inspect separate file and network limits and reuse both in two sandboxes. | Silent. Both can request read access. Both reject a write request. |
+| [network](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs) | Use system `curl` with two local HTTP services. Windows requires Proxy setup and allows OS socket access. | Silent. Only one approved request reaches a service. The connection timeout stays the same after each change. |
 | [helpers](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs) | Pass an absolute directory outside the project. This writes missing helpers there. | Prints the version, paths and checksums. A second run reuses verified files. |
+| [embedded_gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/embedded_gateway.rs) | Set DNS and connection timeouts on the native configuration. | Silent. The plan uses the selected proxy settings. No connection is made. |
 | [embedded_runtime](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/embedded_runtime.rs) | Supply the host's path context, limits and environment without TOML. | Silent. The plan contains `MODE`. A different workspace fails validation. |
 
 For `profile`, pass the file after `--`. This command selects the `errors` profile in

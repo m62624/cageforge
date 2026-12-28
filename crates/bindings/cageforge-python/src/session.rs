@@ -15,6 +15,7 @@ use crate::{
     command::{Admission, Command},
     error::launch_error,
     options::Integer,
+    request::CommandInput,
 };
 
 /// Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
@@ -43,6 +44,12 @@ impl Session {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Session {
+    /// Read the current gateway settings without starting a command.
+    #[getter]
+    fn gateway(&self, py: Python<'_>) -> PyResult<crate::review::GatewayConfig> {
+        self.runtime.gateway(py)
+    }
+
     /// Describe the effective session policy without launching a process.
     fn explain(&self, py: Python<'_>) -> PyResult<String> {
         self.runtime.explain(py)
@@ -53,9 +60,9 @@ impl Session {
         SessionBuilder::new(&self.runtime)
     }
 
-    /// Configure a command. An omitted argv selects the profile command.
+    /// Bind a CommandRequest or override the template's argv. Omit argv to use the template.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+    fn command(&self, argv: Option<CommandInput>) -> PyResult<Command> {
         Command::new(&self.runtime, argv, Admission::Session)
     }
 
@@ -108,7 +115,7 @@ impl Session {
     fn launch(
         &self,
         py: Python<'_>,
-        argv: Option<Vec<String>>,
+        argv: Option<CommandInput>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
         self.command(argv)?.spawn(py, diagnostic_log)
@@ -163,15 +170,15 @@ impl OneShot {
     fn launch(
         &self,
         py: Python<'_>,
-        argv: Option<Vec<String>>,
+        argv: Option<CommandInput>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
         self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Select the only command for this independent run.
+    /// Bind a CommandRequest or override the template's argv. Omit argv to use the template.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+    fn command(&self, argv: Option<CommandInput>) -> PyResult<Command> {
         Command::new(&self.consume()?, argv, Admission::OneShot)
     }
 }

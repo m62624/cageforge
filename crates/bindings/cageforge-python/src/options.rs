@@ -93,6 +93,38 @@ option_type!(PermissionMode, cageforge::PermissionMode, {
     "on-demand" => cageforge::PermissionMode::OnDemand,
     "preflight-and-on-demand" => cageforge::PermissionMode::PreflightAndOnDemand,
 });
+option_type!(ApprovalPersistence, cageforge::ApprovalPersistence, {
+    "launch" => cageforge::ApprovalPersistence::Launch,
+    "session" => cageforge::ApprovalPersistence::Session,
+    "persistent" => cageforge::ApprovalPersistence::Persistent,
+});
+option_type!(EnvironmentBase, cageforge::EnvironmentBase, {
+    "all" => cageforge::EnvironmentBase::All,
+    "core" => cageforge::EnvironmentBase::Core,
+    "none" => cageforge::EnvironmentBase::None,
+});
+option_type!(EnvironmentFilterAction, cageforge::EnvironmentFilterAction, {
+    "include" => cageforge::EnvironmentFilterAction::Include,
+    "exclude" => cageforge::EnvironmentFilterAction::Exclude,
+});
+option_type!(FilesystemMode, cageforge::FilesystemMode, {
+    "restricted" => cageforge::FilesystemMode::Restricted,
+    "unrestricted" => cageforge::FilesystemMode::Unrestricted,
+    "external" => cageforge::FilesystemMode::External,
+});
+option_type!(LocalNetworkAccess, cageforge::LocalNetworkAccess, {
+    "allow" => cageforge::LocalNetworkAccess::Allow,
+    "deny" => cageforge::LocalNetworkAccess::Deny,
+});
+option_type!(UnixSocketMode, cageforge::UnixSocketMode, {
+    "disabled" => cageforge::UnixSocketMode::Disabled,
+    "enabled" => cageforge::UnixSocketMode::Enabled,
+    "restricted" => cageforge::UnixSocketMode::Restricted,
+});
+option_type!(WindowsNamedPipeMode, cageforge::WindowsNamedPipeMode, {
+    "strict" => cageforge::WindowsNamedPipeMode::Strict,
+    "os_policy" => cageforge::WindowsNamedPipeMode::OsPolicy,
+});
 option_type!(PermissionScope, cageforge::PermissionScope, {
     "launch" => cageforge::PermissionScope::Launch,
     "session" => cageforge::PermissionScope::Session,

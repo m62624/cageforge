@@ -377,7 +377,7 @@ pub(crate) fn permission_set(
                     for path in paths {
                         capabilities = capabilities.with_filesystem(FilesystemCapability::new(
                             operation,
-                            path_to_string(&path),
+                            permission_path(&path)?,
                         )?);
                     }
                 }
@@ -393,7 +393,7 @@ pub(crate) fn permission_set(
             for path in selector.resolve(context) {
                 capabilities = capabilities.with_filesystem(FilesystemCapability::new(
                     FilesystemOperation::Read,
-                    path_to_string(&path),
+                    permission_path(&path)?,
                 )?);
             }
         }
@@ -411,7 +411,7 @@ pub(crate) fn permission_set(
     for path in context.executable_roots() {
         capabilities = capabilities.with_filesystem(FilesystemCapability::new(
             FilesystemOperation::MapExecutable,
-            path_to_string(path),
+            permission_path(path)?,
         )?);
     }
     for domain in policy.network().domains() {
@@ -423,7 +423,7 @@ pub(crate) fn permission_set(
         if socket.access() == DomainAccess::Allow {
             capabilities = capabilities.with_network(NetworkCapability::new(format!(
                 "unix:{}",
-                socket.path().display()
+                permission_path(socket.path())?
             ))?);
         }
     }
@@ -431,7 +431,7 @@ pub(crate) fn permission_set(
         if rule.access() == DomainAccess::Allow {
             let endpoint = match rule.endpoint() {
                 cageforge_policy::LocalIpcEndpoint::UnixSocket(path) => {
-                    format!("unix:{}", path.as_path().display())
+                    format!("unix:{}", permission_path(path.as_path())?)
                 }
             };
             capabilities = capabilities.with_network(NetworkCapability::new(endpoint)?);
@@ -637,10 +637,8 @@ fn narrow_filesystem(
                         }
                         for path in selector.resolve(context) {
                             let operation = filesystem_operation(rule.access());
-                            let capability = FilesystemCapability::new(
-                                operation,
-                                path.to_string_lossy().into_owned(),
-                            )?;
+                            let capability =
+                                FilesystemCapability::new(operation, permission_path(&path)?)?;
                             if operation != FilesystemOperation::Deny
                                 && !approved.filesystem().contains(&capability)
                             {
@@ -771,7 +769,7 @@ fn narrow_network(
         narrowed = narrowed.with_unix_socket_mode(UnixSocketMode::Restricted);
     }
     for rule in original.unix_sockets() {
-        let endpoint = format!("unix:{}", rule.path().display());
+        let endpoint = format!("unix:{}", permission_path(rule.path())?);
         let approved_rule = network_approved(approved, &endpoint)?;
         if rule.access() == DomainAccess::Deny || full_unix || approved_rule {
             narrowed = narrowed
@@ -782,7 +780,7 @@ fn narrow_network(
     for rule in original.local_ipc() {
         let endpoint = match rule.endpoint() {
             cageforge_policy::LocalIpcEndpoint::UnixSocket(path) => {
-                format!("unix:{}", path.as_path().display())
+                format!("unix:{}", permission_path(path.as_path())?)
             }
         };
         if rule.access() == DomainAccess::Deny || network_approved(approved, &endpoint)? {
@@ -814,8 +812,8 @@ fn filesystem_operation(access: Access) -> FilesystemOperation {
     }
 }
 
-fn path_to_string(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+fn permission_path(path: &Path) -> Result<&str, PreflightError> {
+    path.to_str().ok_or(PreflightError::PathEncoding)
 }
 
 #[cfg(test)]

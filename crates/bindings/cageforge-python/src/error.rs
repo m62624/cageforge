@@ -131,9 +131,8 @@ pub(super) fn launch_diagnostic_error(
     );
     windows_advice(&mut report);
     if report.field.is_none() || report.hint.is_none() {
-        let program = command.command().program().to_string_lossy();
-        let diagnostic =
-            cageforge::config_diagnostic_for_runtime_failure(source, Some(&program), error);
+        let program = command.command().program().to_str();
+        let diagnostic = cageforge::config_diagnostic_for_runtime_failure(source, program, error);
         report.field = report
             .field
             .or_else(|| diagnostic.field().map(str::to_owned));

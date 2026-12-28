@@ -54,13 +54,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let selected = request.narrow(local)?;
     let grant = GrantAuthority::new().approve(selected, PermissionScope::Launch)?;
     assert!(grant.matches(&request));
+    assert_eq!(grant.approved().child_processes(), request.capabilities().child_processes());
     assert!(grant.approved().network().is_empty());
     Ok(())
 }
 ```
 
-A [grant](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#stable-identities) applies to a specific tool, configuration and permission request.
-The host must apply the approved limits before launch.
+[`matches`](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#stable-identities)
+checks which request the grant belongs to. Enforce `grant.approved()` at launch.
+Here the tool can start Git but cannot connect to GitHub.
 
 ## Store and revoke grants
 

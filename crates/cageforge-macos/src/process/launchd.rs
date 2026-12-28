@@ -50,7 +50,6 @@ pub(crate) struct Session {
     resources: Option<Resources>,
     streams: Streams,
     pid: u32,
-    completed: Option<(ExitStatus, bool)>,
 }
 
 struct Resources {
@@ -142,7 +141,6 @@ impl Session {
             }),
             streams,
             pid: 0,
-            completed: None,
         };
         // Session owns recovery before the request can start an untrusted
         // process, including a timeout while the launch response is in flight.
@@ -209,9 +207,6 @@ impl Session {
     }
 
     pub(crate) fn try_wait(&mut self) -> Result<Option<(ExitStatus, bool)>, LaunchError> {
-        if let Some(completed) = self.completed {
-            return Ok(Some(completed));
-        }
         let resources = self.resources.as_mut().ok_or(LaunchError::RecoveryOwned)?;
         if let Some(gateway) = resources.gateway.as_mut() {
             gateway.check_health()?;
@@ -229,7 +224,6 @@ impl Session {
             } => {
                 let result = (ExitStatus::from_raw(raw_status), timed_out);
                 resources.finish()?;
-                self.completed = Some(result);
                 // Preserve buffered output after wait, just like std::Child.
                 // Read endpoints carry no live enforcement authority.
                 self.streams.stdin = None;

@@ -19,16 +19,22 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     assert_eq!(read().output()?.status.code(), Some(7));
 
+    println!("Before approval: read denied");
     let request = read()
         .request()
         .path(&project.data, Access::Read)
         .reason("Read the build result")
         .build()?;
-    // Only the trusted host can approve the reviewed path.
+    request.check()?;
+    assert_eq!(request.additional().filesystem().len(), 1);
+    // The host grants this exact read for one launch.
     let grant = GrantAuthority::new().approve(&request, PermissionScope::Launch)?;
     let result = request.run(grant)?;
+    assert!(result.status.success());
     assert_eq!(result.stdout, b"passed");
+    println!("Approved command: report readable");
     assert_eq!(read().output()?.status.code(), Some(7));
+    println!("Next command: read denied");
     session.shutdown()?;
     Ok(())
 }

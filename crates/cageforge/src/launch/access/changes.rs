@@ -308,6 +308,9 @@ fn domain_access(decision: NetworkDecision) -> Result<DomainAccess, RunError> {
 }
 
 fn file(path: &Path, op: FilesystemOperation) -> Result<FilesystemCapability, RunError> {
-    FilesystemCapability::new(op, path.to_str().ok_or(RunError::AccessConflict)?)
-        .map_err(|e| PreflightError::from(e).into())
+    FilesystemCapability::new(
+        op,
+        path.to_str().ok_or(crate::PreflightError::PathEncoding)?,
+    )
+    .map_err(|e| PreflightError::from(e).into())
 }

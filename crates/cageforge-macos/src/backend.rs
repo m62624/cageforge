@@ -143,7 +143,7 @@ impl MacosBackend {
         let mut gateway = if network.requires_gateway() {
             Some(GatewayRuntime::start(
                 sandbox.network().clone(),
-                self.config.network_gateway().clone(),
+                self.config.network_gateway_config().clone(),
             )?)
         } else {
             None

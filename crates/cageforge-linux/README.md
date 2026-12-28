@@ -5,6 +5,11 @@
 Run commands on Linux with the native backend for [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
 
+Commands run directly on Linux without a virtual machine. The search examples
+use your installed `grep` and its libraries. They allow reads in the current
+directory and block network access. If you allow writes, changes persist
+after the command exits.
+
 Use this crate to prepare and start a [command directly](https://docs.rs/cageforge-linux/latest/cageforge_linux/#read-a-file).
 For [sessions](https://docs.rs/cageforge-linux/latest/cageforge_linux/#run-a-session), use the Rust facade.
 Check [host requirements](https://docs.rs/cageforge-linux/latest/cageforge_linux/#linux-requirements) first.
@@ -37,7 +42,7 @@ Run `cargo add cageforge` for `Session` and `OneShot`.
 The [cageforge](https://crates.io/crates/cageforge) crate includes the helpers by default.
 
 Create `job.log` in an empty directory with `start`, `ready` and `done` on separate lines.
-Run the examples from that directory. Both can read the whole directory and run offline.
+Run the examples from that directory.
 
 ```rust,ignore
 use cageforge::{Access, RunError, Sandbox};
@@ -120,8 +125,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Read a file
 
-Use only `cageforge-linux` with `embedded-helpers`. Create `public.txt` and `private.txt`
-in the current directory. Put `demo` on one line in each file.
+Use only `cageforge-linux` with `embedded-helpers`. In an empty directory, create
+`public.txt` and `private.txt` with one line of text, `demo`. Run the program there.
 The policy permits reads in that directory except for `private.txt` and disables networking.
 
 ```rust,no_run
@@ -167,7 +172,7 @@ Use the same backend to prepare and start the command.
 
 Run the [read example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-linux/examples/linux_read.rs)
 from a checkout with the [helper assets](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
-It checks both files with the same read policy.
+It first checks that you can read both files outside the sandbox.
 
 ```sh
 directory=$(mktemp -d)
@@ -176,8 +181,9 @@ printf 'demo\n' > "$directory/private.txt"
 cargo run -p cageforge-linux --features embedded-helpers --example linux_read -- "$directory"
 ```
 
-Expect `public.txt exit 0` and `private.txt exit 1`. The example checks the output bytes
-and waits for each child. Delete the temporary directory after the check.
+Expect `public.txt exit 0` and `private.txt exit 1`. The example verifies that
+`cat` reads `demo` from the public file and no data from the private file.
+Delete the temporary directory after the check.
 
 ## How Linux restricts a command
 

@@ -15,16 +15,15 @@ pub use access::{
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
 use std::sync::{Arc, Weak};
 use std::thread;
 
 use crate::runtime::{bind_policy, checked_context, runtime_context};
 use crate::{
-    Access, ApprovalConfig, Backend, BackendRequest, BackendSession, CommandError, CommandRequest,
-    DomainAccess, DomainMode, EffectiveSandbox, EnvironmentSpec, FilesystemPolicy, FilesystemRule,
-    GatewayConfig, NetworkPolicy, PathResolutionContext, PathResolutionError, PathSelector,
-    PermissionMode, PolicyCeiling, PreflightAccessError, RunError, SandboxChild,
+    Access, ApprovalConfig, Backend, BackendRequest, BackendSession, ChildCompletion, CommandError,
+    CommandRequest, DomainAccess, DomainMode, EffectiveSandbox, EnvironmentSpec, FilesystemPolicy,
+    FilesystemRule, GatewayConfig, NetworkPolicy, PathResolutionContext, PathResolutionError,
+    PathSelector, PermissionMode, PolicyCeiling, PreflightAccessError, RunError, SandboxChild,
     SandboxExecutionError, SandboxPolicy, SystemPaths, Temp, resolve_lexical_path,
 };
 #[cfg(feature = "config")]
@@ -36,7 +35,8 @@ const STREAM_LIMIT: usize = 1024 * 1024;
 pub struct Command {
     source: CommandSource,
     argv: Vec<OsString>,
-    options: Options,
+    template: bool,
+    pub(crate) options: Options,
     once: bool,
 }
 
@@ -56,7 +56,6 @@ pub enum NetworkRoute {
 /// The reviewed command, effective policy and runtime context for one launch.
 pub struct AuthorizedLaunch {
     approval: Option<LaunchGrant>,
-    expanded_context: Option<PathResolutionContext>,
     plan: LaunchPlan,
     effective: EffectiveSandbox,
 }
@@ -100,6 +99,7 @@ struct RuntimeState {
     system: SystemPaths,
     temp: Temp,
     closed_input: bool,
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     gateway: GatewayConfig,
     approval: ApprovalConfig,
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -163,8 +163,8 @@ enum LauncherLifetime {
 /// Completed workload with separately bounded captures of both output streams.
 #[derive(Debug)]
 pub struct Output {
-    /// Workload exit status, including unsuccessful exits.
-    pub status: ExitStatus,
+    /// Native status, including nonzero exits and signals, or a confirmed stop.
+    pub status: ChildCompletion,
     /// Native warnings from this launch.
     pub warnings: Vec<crate::LaunchWarning>,
     /// First MiB of stdout.
@@ -253,19 +253,30 @@ impl Command {
 
     /// Resolves argv and policy without launching a process.
     pub fn plan(self) -> Result<LaunchPlan, RunError> {
-        let runtime = match self.source {
-            CommandSource::Inline(builder) => builder.build()?,
-            CommandSource::Bound(runtime, session) => {
-                let mut plan = runtime.plan(self.argv)?;
-                plan.session = session;
-                if self.once {
-                    plan = plan.once();
-                }
-                return plan.configure(self.options);
-            }
+        let (runtime, session) = match self.source {
+            CommandSource::Inline(builder) => (builder.build()?, None),
+            CommandSource::Bound(runtime, session) => (runtime, session),
             CommandSource::Rejected => return Err(RunError::LockedProfile),
         };
-        runtime.plan(self.argv)?.configure(self.options)
+        let command = if self.template {
+            let template = runtime.template().ok_or(CommandError::EmptyProgram)?;
+            if self.argv.is_empty() {
+                template.clone()
+            } else {
+                let (program, args) = template.command().clone().into_parts();
+                template.with_argv(std::iter::once(program).chain(args).chain(self.argv))?
+            }
+        } else if let Some(template) = runtime.template() {
+            template.with_argv(self.argv)?
+        } else {
+            CommandRequest::from_argv(self.argv)?.with_environment(runtime.environment().clone())
+        };
+        let mut plan = runtime.command_plan(command, self.options)?;
+        plan.session = session;
+        if self.once {
+            plan = plan.once();
+        }
+        Ok(plan)
     }
 
     /// Starts a supervised process. Use the returned handle to manage streams.
@@ -274,7 +285,9 @@ impl Command {
     }
 
     /// Connects terminal streams unless the profile explicitly closes input.
-    pub fn status(self) -> Result<ExitStatus, RunError> {
+    /// A confirmed session shutdown can return [`ChildCompletion::Terminated`].
+    /// An execution timeout or a failed wait returns an error.
+    pub fn status(self) -> Result<ChildCompletion, RunError> {
         Ok(self.plan()?.for_status()?.launch()?.wait()?)
     }
 
@@ -318,8 +331,9 @@ impl AuthorizedLaunch {
 
     /// Returns the paths used to resolve the authorized policy.
     pub fn context(&self) -> &PathResolutionContext {
-        self.expanded_context
+        self.approval
             .as_ref()
+            .and_then(LaunchGrant::expanded_context)
             .unwrap_or_else(|| self.plan.context())
     }
 
@@ -398,7 +412,10 @@ impl AuthorizedLaunch {
                 self.context(),
                 journal,
                 Some(&self.plan.runtime),
-                self.expanded_context.is_some(),
+                self.approval
+                    .as_ref()
+                    .and_then(LaunchGrant::expanded_context)
+                    .is_some(),
             )?);
         }
         if let Some(backend) = packaged {
@@ -410,7 +427,12 @@ impl AuthorizedLaunch {
             )?);
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if self.expanded_context.is_none() {
+        if self
+            .approval
+            .as_ref()
+            .and_then(LaunchGrant::expanded_context)
+            .is_none()
+        {
             // An expansion always gets a fresh backend. Ordinary single
             // launches can reuse the configuration's native backend.
             let backend = self
@@ -515,7 +537,7 @@ impl LaunchPlan {
 
     /// Returns the selected gateway configuration.
     pub fn gateway(&self) -> &GatewayConfig {
-        &self.runtime.0.gateway
+        self.runtime.gateway()
     }
 
     /// Returns the host approval contract.
@@ -523,31 +545,47 @@ impl LaunchPlan {
         self.runtime.0.approval
     }
 
-    pub(crate) fn check_on(&self, backend: &dyn Backend) -> Result<(), RunError> {
-        if let Some(scope) = &self.session {
-            scope
-                .upgrade()
-                .ok_or(RunError::SessionClosed)?
-                .check_version(&self.runtime)?;
-        }
-        self.runtime.verify_objects()?;
-        let effective = self.effective()?;
-        let request = BackendRequest::new(&self.command, &effective);
-        let bound = crate::temp::TempStorage::default().bind(request, self.context())?;
-        backend.check_session_policy(bound.request(request), &bound.context)?;
-        Ok(())
+    /// Check native preparation without starting the command or issuing a grant.
+    /// A session plan must still refer to its live policy when preparation ends.
+    pub fn check(&self) -> Result<(), RunError> {
+        self.check_policy(&self.runtime, None)
     }
 
-    /// Invokes native preparation without exposing the effective policy or spawning.
-    /// This checks host compatibility and never issues a grant.
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    pub fn check(&self, backend: &crate::NativeBackend) -> Result<(), SandboxExecutionError> {
-        self.check_on(backend).map_err(|err| match err {
-            RunError::Execution(source) => source,
-            other => SandboxExecutionError::Prepare {
-                source: Box::new(other),
-            },
-        })
+    pub(crate) fn check_policy(
+        &self,
+        proposed: &Sandbox,
+        packaged: Option<&dyn Backend>,
+    ) -> Result<(), RunError> {
+        let prepare = |backend: &dyn Backend| -> Result<(), RunError> {
+            proposed.verify_objects()?;
+            let effective = proposed.0.for_environment(self.command.environment())?;
+            let request = BackendRequest::new(&self.command, &effective);
+            let bound = crate::temp::TempStorage::default().bind(request, proposed.context())?;
+            backend.check_session_policy(bound.request(request), &bound.context)?;
+            Ok(())
+        };
+        let isolated = !self.runtime.same_version(proposed);
+        if let Some(scope) = &self.session {
+            let scope = scope.upgrade().ok_or(RunError::SessionClosed)?;
+            return scope.check_bound(&self.runtime, isolated, prepare);
+        }
+        if let Some(backend) = packaged {
+            return prepare(backend);
+        }
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        if !isolated {
+            return prepare(
+                self.runtime
+                    .shared_backend(LauncherLifetime::Configuration)?
+                    .as_ref(),
+            );
+        }
+        prepare(self.runtime.backend()?.as_ref())
+    }
+
+    #[cfg(feature = "config")]
+    pub(crate) fn check_on(&self, packaged: &dyn Backend) -> Result<(), RunError> {
+        self.check_policy(&self.runtime, Some(packaged))
     }
 
     /// Check a command against the current policy and any remembered preflight.
@@ -557,7 +595,6 @@ impl LaunchPlan {
         self.require_preflight()?;
         Ok(AuthorizedLaunch {
             approval: None,
-            expanded_context: None,
             effective: self.effective()?,
             plan: self,
         })
@@ -601,6 +638,33 @@ impl RuntimeState {
 }
 
 impl Sandbox {
+    /// The gateway settings used by the native backend, including after approval.
+    pub fn gateway(&self) -> &GatewayConfig {
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        {
+            self.0.config.network_gateway_config()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            &self.0.gateway
+        }
+    }
+
+    /// The host's initial policy, before applying owner limits.
+    pub fn policy(&self) -> &SandboxPolicy {
+        &self.0.policy
+    }
+
+    /// The environment used when building a command from the sandbox.
+    pub fn environment(&self) -> &EnvironmentSpec {
+        &self.0.environment
+    }
+
+    /// The paths used to resolve this policy.
+    pub fn context(&self) -> &PathResolutionContext {
+        &self.0.context
+    }
+
     /// Report the required IP transport. This does not contact a proxy.
     pub fn network_route(&self) -> NetworkRoute {
         let requirements = self.0.effective.network().requirements();
@@ -636,6 +700,7 @@ impl Sandbox {
         Command {
             source: CommandSource::Bound(self, scope),
             argv: vec![program],
+            template: false,
             options: Options::default(),
             once: false,
         }
@@ -645,9 +710,19 @@ impl Sandbox {
         self,
         scope: Option<Weak<BackendSession>>,
     ) -> Result<Command, RunError> {
-        let spec = self.template().ok_or(CommandError::EmptyProgram)?.command();
-        let (program, args) = spec.clone().into_parts();
-        Ok(self.bound_command(program, scope).args(args))
+        self.template().ok_or(CommandError::EmptyProgram)?;
+        Ok(Command {
+            source: CommandSource::Bound(self, scope),
+            argv: Vec::new(),
+            template: true,
+            options: Options::default(),
+            once: false,
+        })
+    }
+
+    /// Start from the configured program, arguments and defaults.
+    pub fn template_command(&self) -> Result<Command, RunError> {
+        self.clone().bound_template(None)
     }
 
     /// Builds a command using the immutable host policy.
@@ -660,24 +735,26 @@ impl Sandbox {
         self.0.template.as_ref()
     }
 
-    /// Selects a native argv override or the profile's command for an empty vector.
-    pub fn plan(&self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
-        let state = &self.0;
-        let command = match (&state.template, argv.is_empty()) {
-            (Some(template), true) => template.clone(),
-            (Some(template), false) => template.with_argv(argv)?,
-            (None, _) => {
-                CommandRequest::from_argv(argv)?.with_environment(state.environment.clone())
-            }
-        };
-        options::check_timeout(command.timeout_policy())?;
-        Ok(LaunchPlan {
+    /// Bind an independent command. All invocation fields come from the request.
+    /// The sandbox still supplies the policy, mandatory limits and path base.
+    /// Use [Self::template_command] to keep the configured command instead.
+    pub fn plan(&self, command: &CommandRequest) -> Result<LaunchPlan, RunError> {
+        self.command_plan(command.clone(), Options::default())
+    }
+
+    pub(crate) fn command_plan(
+        &self,
+        command: CommandRequest,
+        options: Options,
+    ) -> Result<LaunchPlan, RunError> {
+        LaunchPlan {
             session: None,
             runtime: self.clone(),
-            streams: Streams::default(),
+            streams: options.streams,
             one_shot: None,
             command,
-        })
+        }
+        .configure(options)
     }
 
     /// Resolves a trusted profile, preserving the approval requirement until launch.
@@ -729,11 +806,13 @@ impl Sandbox {
             system: profile.system().clone(),
             temp: profile.temp(),
             closed_input: profile.configured_stdin() == Some(StdioMode::Null),
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             gateway: profile.network_gateway().clone(),
             approval: profile.approval(),
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             config: {
-                let config = crate::NativeSandboxConfig::new();
+                let config = crate::NativeSandboxConfig::new()
+                    .with_network_gateway(profile.network_gateway().clone());
                 #[cfg(target_os = "windows")]
                 let config = config.with_backend(profile.windows_backend());
                 config
@@ -779,12 +858,7 @@ impl Sandbox {
 
     fn backend(&self) -> Result<Box<dyn Backend>, RunError> {
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        let backend = crate::native_sandbox_with(
-            self.0
-                .config
-                .clone()
-                .with_network_gateway(self.0.gateway.clone()),
-        )?;
+        let backend = crate::native_sandbox_with(self.0.config.clone())?;
         #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let backend = crate::native_sandbox()?;
         Ok(backend)
@@ -913,7 +987,7 @@ impl SandboxBuilder {
     }
 
     /// Initializes the native backend with host-provided helper paths.
-    /// The runtime's gateway settings still apply.
+    /// The supplied gateway settings apply to each session and independent launch.
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub fn build_with(self, config: crate::NativeSandboxConfig) -> Result<Sandbox, RunError> {
         let mut builder = self;
@@ -927,7 +1001,6 @@ impl SandboxBuilder {
             None => config,
         };
         let mut runtime = builder.build()?;
-        let config = config.with_network_gateway(runtime.0.gateway.clone());
         // Explicit native resources must be valid even for a plan-only caller.
         crate::native_sandbox_with(config.clone())?;
         Arc::get_mut(&mut runtime.0)
@@ -939,10 +1012,8 @@ impl SandboxBuilder {
     /// Apply a mandatory owner limit to every command and session.
     /// Multiple owner limits intersect. They never grant access on their own.
     pub fn ceiling(mut self, ceiling: &PolicyCeiling) -> Self {
-        self.ceiling = Some(match self.ceiling {
-            Some(current) => current.intersect(ceiling),
-            None => ceiling.clone(),
-        });
+        self.ceiling =
+            PolicyCeiling::intersection(self.ceiling.into_iter().chain([ceiling.clone()]));
         self
     }
 
@@ -1158,6 +1229,7 @@ impl SandboxBuilder {
             system,
             temp,
             closed_input: false,
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             gateway: GatewayConfig::default(),
             approval,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -1195,6 +1267,7 @@ impl Cageforge {
         Command {
             source: CommandSource::Inline(Self::builder()),
             argv: vec![program.into()],
+            template: false,
             options: Options::default(),
             once: false,
         }

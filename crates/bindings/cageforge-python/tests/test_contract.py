@@ -51,6 +51,34 @@ def test_launch_review_and_grant_scope_without_starting_a_process(tmp_path: Path
         assert grant.scope() is cageforge.PermissionScope.PERSISTENT
 
 
+def test_owner_checks_the_final_environment_of_each_command(tmp_path: Path) -> None:
+    context = cageforge.RuntimeContext(tmp_path)
+    owner = cageforge.PolicyCeiling.from_toml(
+        '[ceilings.owner.environment]\nremove = ["BLOCK"]', "owner", context
+    )
+    profile = """
+    default_profile = "app"
+    [profiles.app.approval]
+    mode = "preflight"
+    [profiles.app.command]
+    program = "tool"
+    environment.set = { BLOCK = "private" }
+    """
+    with cageforge.Cageforge.from_toml(profile, context=context, ceiling=owner) as sandbox:
+        independent = cageforge.CommandRequest(["other"])
+        assert sandbox.command().env_remove("BLOCK").request().build().argv() == ["tool"]
+        assert sandbox.command(independent).request().build().argv() == ["other"]
+        for command in (
+            sandbox.command(),
+            sandbox.command(["other"]),
+            sandbox.command(["other"]).env_remove("BLOCK").env("BLOCK", "new"),
+            sandbox.command(independent.env("BLOCK", "new")),
+        ):
+            with pytest.raises(cageforge.CageforgeConfigurationError) as denied:
+                command.request().build()
+            assert denied.value.code == "composition_environment_override_denied"
+
+
 def test_structured_errors_are_a_single_exported_hierarchy() -> None:
     concrete = (
         cageforge.CageforgeConfigurationError,
@@ -338,6 +366,9 @@ def test_typed_builders_and_explicit_request_boundary(tmp_path: Path) -> None:
 
     for enum_type in (
         Access, DomainAccess, PermissionMode, PermissionScope, StdioMode, WindowsBackend,
+        cageforge.ApprovalPersistence, cageforge.EnvironmentBase, cageforge.EnvironmentFilterAction,
+        cageforge.FilesystemMode, cageforge.LocalNetworkAccess, cageforge.UnixSocketMode,
+        cageforge.WindowsNamedPipeMode,
         cageforge.DomainMode, cageforge.NetworkMode, cageforge.FilesystemOperation,
     ):
         for member in enum_type:
@@ -363,8 +394,7 @@ def test_typed_builders_and_explicit_request_boundary(tmp_path: Path) -> None:
         .windows_backend(WindowsBackend.AUTO)
         .approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND, timeout_ms=30_000)
     )
-    with pytest.raises(cageforge.CageforgeConfigurationError):
-        builder.ceiling(limits)
+    assert builder.ceiling(limits) is builder
     with pytest.raises(TypeError):
         builder.net("example.org")  # type: ignore[call-arg]
     with pytest.raises(TypeError):
@@ -604,7 +634,7 @@ def test_scoped_launch_expiry_store_and_failed_consumption(tmp_path: Path) -> No
 
     host = PermissionApprover()
     profile = Cageforge.builder(RuntimeContext(tmp_path)).approval(
-        PermissionMode.PREFLIGHT, persistence=PermissionScope.PERSISTENT
+        PermissionMode.PREFLIGHT, persistence=cageforge.ApprovalPersistence.PERSISTENT
     )
     hidden = "private-argument-or-variable"
     argv = [sys.executable, "", hidden]
@@ -806,3 +836,176 @@ def test_mixed_changes_and_narrowing_preserve_restrictions(tmp_path: Path) -> No
             sandbox.command([sys.executable]).request().path(app, Access.READ).path(
                 app, Access.DENY
             ).build()
+
+
+def test_independent_command_reuse_and_explicit_template(tmp_path: Path) -> None:
+    from cageforge import (
+        ApprovalPersistence,
+        Cageforge,
+        CageforgeConfigurationError,
+        CommandRequest,
+        EnvironmentBase,
+        EnvironmentFilterAction,
+        PermissionMode,
+        PermissionScope,
+        StdioMode,
+        TimeoutMode,
+    )
+
+    argv = ["reader", "", "name with spaces", "строка"]
+    base = CommandRequest(argv)
+    argv[1] = "changed"
+    assert base.argv[1] == ""
+    assert base.working_directory is None and base.base is EnvironmentBase.CORE
+    assert base.stdio == (StdioMode.NULL, StdioMode.PIPE, StdioMode.PIPE)
+    assert base.timeout == (TimeoutMode.BACKEND_DEFAULT, None)
+    secret = "private-runtime-value"
+    fixed = (
+        base.current_dir(tmp_path)
+        .env("DEMO", secret)
+        .env_remove("OLD")
+        .env_filter("DEMO*", EnvironmentFilterAction.INCLUDE)
+        .stdin(StdioMode.PIPE)
+        .stdout(StdioMode.NULL)
+        .stderr(StdioMode.INHERIT)
+        .timeout_ms(324)
+    )
+    assert not base.overrides and not base.filters
+    assert fixed.base is EnvironmentBase.CORE
+    assert fixed.filters == [("DEMO*", EnvironmentFilterAction.INCLUDE)]
+    assert dict(fixed.overrides) == {"DEMO": secret, "OLD": None}
+    assert secret not in repr(fixed)
+    assert fixed.timeout_disabled().timeout == (TimeoutMode.DISABLED, None)
+    assert fixed.timeout_backend_default().timeout == base.timeout
+    for source in EnvironmentBase:
+        assert CommandRequest(argv, environment_base=source).base is source
+    for invalid in ([], [""], ["tool", "a\0b"]):
+        with pytest.raises(CageforgeConfigurationError):
+            CommandRequest(invalid)
+    with pytest.raises(CageforgeConfigurationError):
+        fixed.current_dir("../other")
+    with pytest.raises(CageforgeConfigurationError):
+        fixed.env("BAD=NAME", secret)
+    with pytest.raises(TypeError):
+        fixed.timeout_ms(True)
+    with pytest.raises(ValueError):
+        fixed.timeout_ms(0)
+    with pytest.raises(OverflowError):
+        fixed.timeout_ms(1 << 64)
+
+    builder = Cageforge.builder(cageforge.RuntimeContext(tmp_path))
+    with pytest.raises(TypeError):
+        builder.approval(
+            PermissionMode.PREFLIGHT,
+            persistence=PermissionScope.LAUNCH,  # type: ignore[arg-type]
+        )
+    with builder.approval(
+        PermissionMode.PREFLIGHT, persistence=ApprovalPersistence.LAUNCH
+    ).build() as sandbox:
+        with pytest.raises(CageforgeConfigurationError) as missing:
+            sandbox.command([])
+        assert missing.value.code == "command_empty_program"
+        with pytest.raises(TypeError):
+            sandbox.command("reader")
+        # A PIPE explicitly set to its default still conflicts with status().
+        for call in (
+            sandbox.command(base.stdout(StdioMode.PIPE)).status,
+            sandbox.command(base.stderr(StdioMode.PIPE)).status,
+            sandbox.command(base.stdin(StdioMode.PIPE)).status,
+            sandbox.command(base.stdout(StdioMode.NULL)).output,
+            sandbox.command(base.stderr(StdioMode.NULL)).output,
+            sandbox.command(base.stdin(StdioMode.INHERIT)).output,
+        ):
+            with pytest.raises(CageforgeConfigurationError) as incompatible:
+                call()
+            assert incompatible.value.code == "command_incompatible_streams"
+        first = sandbox.command(fixed).request().build()
+        second = sandbox.one_shot().command(fixed).timeout_ms(40).request().build()
+        assert first.argv() == second.argv() == base.argv
+        assert first.current_dir() == fixed.working_directory == tmp_path
+        assert first.timeout() == fixed.timeout == (TimeoutMode.LIMIT, 324)
+        assert second.timeout() == (TimeoutMode.LIMIT, 40)
+        assert first.stdio() == second.stdio() == fixed.stdio
+        assert first.scopes() == [PermissionScope.LAUNCH]
+        assert secret not in first.review_json()
+        with pytest.raises(TypeError):
+            cageforge.PermissionApprover().approve(
+                first, ApprovalPersistence.LAUNCH  # type: ignore[call-overload]
+            )
+
+
+def test_native_paths_roundtrip_and_review_encoding(tmp_path: Path) -> None:
+    from cageforge import (
+        Access,
+        Cageforge,
+        CommandRequest,
+        PermissionMode,
+        RuntimeContext,
+    )
+
+    native = "\ud800" if os.name == "nt" else os.fsdecode(b"\xff")
+    tool = "reader" + native
+    argument = "native argument " + native
+    command = CommandRequest([tool, argument]).current_dir(tmp_path / native)
+    assert command.argv == [tool, argument] and command.working_directory == tmp_path / native
+    path = tmp_path / native
+    with pytest.raises(cageforge.CageforgeConfigurationError) as encoding:
+        Cageforge.config_toml(system_paths=[path])
+    assert encoding.value.code == "config_path_encoding"
+    assert encoding.value.field == "filesystem.system"
+    with pytest.raises(cageforge.CageforgeConfigurationError) as encoding:
+        Cageforge.builder().path(path, Access.READ).build()
+    assert encoding.value.code == "config_path_encoding"
+    assert encoding.value.field == "filesystem.paths"
+    assert encoding.value.diagnostic_json and str(tmp_path) not in encoding.value.diagnostic_json
+    with (
+        Cageforge.builder(RuntimeContext(tmp_path))
+        .approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+        .build() as sandbox
+    ):
+        # Approval identities are text. No fallback may replace native bytes.
+        for target in (
+            sandbox.command([tool, "secret"]).request(),
+            sandbox.command(["reader"]).request().path(tmp_path / native, Access.READ),
+        ):
+            with pytest.raises(cageforge.CageforgeError) as failure:
+                target.build()
+            assert failure.value.code == "approval_path_encoding"
+            assert failure.value.diagnostic_json and "secret" not in failure.value.diagnostic_json
+        request = sandbox.command(["reader", argument]).request().build()
+        assert request.argv() == ["reader", argument]
+        with pytest.raises(cageforge.CageforgeError) as narrow:
+            request.narrow([("read", tmp_path / native)], [])
+        assert narrow.value.code == "approval_path_encoding"
+
+
+def test_approval_timeout_is_independent_of_command_timeout(tmp_path: Path) -> None:
+    import time
+
+    builder = cageforge.Cageforge.builder(cageforge.RuntimeContext(tmp_path))
+    builder.approval(cageforge.PermissionMode.PREFLIGHT, timeout_ms=1)
+    with builder.build() as sandbox:
+        command = cageforge.CommandRequest(["reader"]).timeout_ms(30_000)
+        request = sandbox.command(command).request().build()
+        time.sleep(0.01)
+        with pytest.raises(cageforge.CageforgePermissionError) as expired:
+            cageforge.PermissionApprover().approve(request, cageforge.PermissionScope.LAUNCH)
+        assert expired.value.code == "preflight_approval_timeout"
+        assert expired.value.category == "timeout"
+        assert request.timeout() == (cageforge.TimeoutMode.LIMIT, 30_000)
+
+
+def test_approval_rechecks_contents_before_accepting_a_grant(tmp_path: Path) -> None:
+    # Use an ordinary file for review. No process is started.
+    program = tmp_path / "review target"
+    program.write_bytes(b"original")
+    original = program.stat()
+    builder = cageforge.Cageforge.builder(cageforge.RuntimeContext(tmp_path))
+    with builder.approval(cageforge.PermissionMode.PREFLIGHT).build() as sandbox:
+        description = cageforge.CommandRequest([str(program)])
+        request = sandbox.command(description).request().build()
+        program.write_bytes(b"modified")
+        os.utime(program, ns=(original.st_atime_ns, original.st_mtime_ns))
+        with pytest.raises(cageforge.CageforgePermissionError) as changed:
+            cageforge.PermissionApprover().approve(request, cageforge.PermissionScope.LAUNCH)
+        assert changed.value.code == "approval_target_changed"

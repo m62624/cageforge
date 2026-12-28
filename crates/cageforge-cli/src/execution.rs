@@ -342,7 +342,13 @@ fn execute_run(
         }
         argv.push(crate::inspection::probe_program()?);
     }
-    let launch = runtime.one_shot().plan(argv)?.terminal();
+    let mut argv = argv.into_iter();
+    let launch = match argv.next() {
+        Some(program) => runtime.one_shot().command(program).args(argv),
+        None => runtime.one_shot().template_command()?,
+    }
+    .plan()?
+    .terminal();
     #[cfg(target_os = "windows")]
     if launch
         .policy()
@@ -978,10 +984,15 @@ stderr = "null"
             ("child", PlatformId::Windows, StdioMode::Null),
         ] {
             let profile = config.resolve_for_platform(name, platform).unwrap();
-            for argv in [vec![], vec!["replacement".into()]] {
+            for replacement in [false, true] {
                 let cwd = std::env::current_dir().unwrap();
                 let runtime = cageforge::Sandbox::from_profile(&profile, &cwd, None).unwrap();
-                let plan = runtime.plan(argv).unwrap().terminal();
+                let command = if replacement {
+                    runtime.command("replacement")
+                } else {
+                    runtime.template_command().unwrap()
+                };
+                let plan = command.plan().unwrap().terminal();
                 let request = plan.command();
                 assert_eq!(
                     request.stdio(),

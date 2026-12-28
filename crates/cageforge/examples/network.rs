@@ -5,8 +5,8 @@
 //! On Windows, prepare the selected backend for Proxy first.
 
 use cageforge::{
-    DomainAccess, GrantAuthority, NetworkDecision, NetworkRoute, PermissionChange, PermissionMode,
-    PermissionScope, Sandbox, SandboxBuilder,
+    DomainAccess, GatewayConfig, GrantAuthority, NativeSandboxConfig, NetworkDecision,
+    NetworkRoute, PermissionChange, PermissionMode, PermissionScope, Sandbox, SandboxBuilder,
 };
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
@@ -48,9 +48,13 @@ fn main() -> Result {
         control(destination, "probe")?;
     }
 
-    let session = builder().offline().build()?.start()?;
+    // Set limits once. Approving a destination only changes who curl can reach.
+    let gateway = GatewayConfig::new().with_connect_timeout(Duration::from_secs(3))?;
+    let native = NativeSandboxConfig::new().with_network_gateway(gateway.clone());
+    let session = builder().offline().build_with(native)?.start()?;
     let host = GrantAuthority::new();
     let probe = |destination: &str, direct: bool, expected: &[u8]| -> Result {
+        assert_eq!(session.gateway()?, &gateway);
         let mut client = session.command(&curl).args(CLIENT);
         if direct {
             client = client.args(["--noproxy", "*"]);

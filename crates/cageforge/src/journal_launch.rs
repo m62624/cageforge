@@ -3,12 +3,11 @@
 //! Owns a launch recorder through native child completion.
 
 use std::io::{Read, Write};
-use std::process::ExitStatus;
 
 use crate::temp::{PrivateTemp, TempStorage};
 use crate::{
-    Backend, BackendRequest, DiagnosticTraceOptions, DiagnosticTraceRecorder, LaunchWarning,
-    PathResolutionContext, SandboxChild, SandboxExecutionError, TraceJournal,
+    Backend, BackendRequest, ChildCompletion, DiagnosticTraceOptions, DiagnosticTraceRecorder,
+    LaunchWarning, PathResolutionContext, SandboxChild, SandboxExecutionError, TraceJournal,
     native_diagnostic_report,
 };
 
@@ -21,7 +20,7 @@ struct LoggedChild {
 type Child = Box<dyn SandboxChild<Error = SandboxExecutionError> + Send>;
 
 impl LoggedChild {
-    fn completed(&mut self, status: ExitStatus) {
+    fn completed(&mut self, status: ChildCompletion) {
         self.lease.take();
         if let Some((mut recorder, _journal)) = self.trace.take() {
             self.child.collect_completed_trace(&mut recorder);
@@ -71,7 +70,7 @@ impl SandboxChild for LoggedChild {
         self.child.take_stderr()
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
         let result = self
             .child
             .try_wait()
@@ -82,7 +81,7 @@ impl SandboxChild for LoggedChild {
         Ok(result)
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         let status = self
             .child
             .wait()
@@ -98,7 +97,18 @@ impl SandboxChild for LoggedChild {
     fn kill(&mut self) -> Result<(), Self::Error> {
         self.child
             .kill()
-            .inspect_err(|err| self.observed_error(err))
+            .inspect_err(|err| self.observed_error(err))?;
+        self.lease.take();
+        // A session may release its last handle here without a later wait.
+        // Preserve a prior exit or deadline and never synthesize an exit code.
+        if self.trace.is_some() {
+            match self.child.try_wait() {
+                Ok(Some(status)) => self.completed(status),
+                Ok(None) => {}
+                Err(error) => self.observed_error(&error),
+            }
+        }
+        Ok(())
     }
 }
 

@@ -12,7 +12,6 @@ use cageforge::{
 };
 use std::{
     fs, io,
-    process::ExitStatus,
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -29,7 +28,7 @@ struct Admissions {
 
 struct WaitingChild {
     input: Option<BlockedInput>,
-    stop: mpsc::Sender<()>,
+    stop: Option<mpsc::Sender<()>>,
 }
 
 struct BlockedInput {
@@ -96,16 +95,18 @@ impl SandboxChild for WaitingChild {
         None
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
-        Ok(None)
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
+        Ok(self.stop.is_none().then_some(ChildCompletion::Terminated))
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         unreachable!("a shared child must not wait under its control lock")
     }
 
     fn kill(&mut self) -> Result<(), Self::Error> {
-        self.stop.send(()).unwrap();
+        if let Some(stop) = self.stop.take() {
+            stop.send(()).unwrap();
+        }
         Ok(())
     }
 }
@@ -225,7 +226,12 @@ fn persistent_preflight_binds_every_command_setting_and_never_stores_its_values(
 
     let granted = store.get(&request).unwrap().unwrap();
     let approved = request.authorize(granted).unwrap();
+    let immediate = store.get(&request).unwrap().unwrap();
     fs::write(&tool, "changed in place").unwrap();
+    assert!(matches!(
+        request.spawn(immediate),
+        Err(RunError::TargetChanged)
+    ));
     let backend = Admissions::new();
     let failure = approved
         .launch_observed(&backend, None, &mut |_| {})
@@ -358,7 +364,7 @@ fn closing_an_approved_pipe_during_a_write_keeps_lifecycle_control_available() {
     let backend = Admissions::new();
     *backend.child.lock().unwrap() = Some(Box::new(WaitingChild {
         input: Some(BlockedInput { started, stopped }),
-        stop,
+        stop: Some(stop),
     }));
     let sandbox = Sandbox::builder()
         .approval(PermissionMode::Preflight)
@@ -407,4 +413,46 @@ fn closing_an_approved_pipe_during_a_write_keeps_lifecycle_control_available() {
     shared.streams().close();
     shared.kill().unwrap();
     assert_eq!(shared.wait().unwrap(), ChildCompletion::Terminated);
+}
+
+#[test]
+fn observed_stop_flushes_a_single_terminal_event_before_the_next_wait() {
+    let backend = Admissions::new();
+    let (stop, stopped) = mpsc::channel();
+    *backend.child.lock().unwrap() = Some(Box::new(WaitingChild {
+        input: None,
+        stop: Some(stop),
+    }));
+    let launch = Sandbox::builder()
+        .build()
+        .unwrap()
+        .command("reader")
+        .plan()
+        .unwrap()
+        .into_authorized()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.jsonl");
+    let mut child = cageforge::launch_with_journal(
+        &backend,
+        launch.request(),
+        launch.context(),
+        Some(cageforge::TraceJournal::open(&path).unwrap()),
+    )
+    .unwrap();
+    child.kill().unwrap();
+    stopped.try_recv().unwrap();
+    let journal = fs::read_to_string(&path).unwrap();
+    let events: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let last = &events.last().unwrap()["event"];
+    assert_eq!(last["operation"], "workload_terminated");
+    assert!(last.get("exit_code").is_none());
+    assert!(last.get("signal").is_none());
+    child.kill().unwrap();
+    assert_eq!(child.try_wait().unwrap(), Some(ChildCompletion::Terminated));
+    drop(child);
+    assert_eq!(fs::read_to_string(path).unwrap(), journal);
 }

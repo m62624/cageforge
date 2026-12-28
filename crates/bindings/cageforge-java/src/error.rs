@@ -17,6 +17,7 @@ pub(crate) struct BindingError {
 pub(crate) enum BindingErrorKind {
     Internal,
     Configuration,
+    Encoding,
     Initialization,
     Launch,
     Permission,
@@ -90,11 +91,8 @@ impl BindingError {
         let mut report =
             cageforge::native_diagnostic_report_with_source(source, Some(program), error);
         if report.field.is_none() || report.hint.is_none() {
-            let metadata = cageforge::config_diagnostic_for_runtime_failure(
-                source,
-                Some(&program.to_string_lossy()),
-                error,
-            );
+            let metadata =
+                cageforge::config_diagnostic_for_runtime_failure(source, program.to_str(), error);
             report.field = report.field.or_else(|| metadata.field().map(str::to_owned));
             report.hint = report.hint.or_else(|| metadata.hint().map(str::to_owned));
         }
@@ -137,6 +135,9 @@ impl BindingErrorKind {
     fn class<'local>(self, env: &mut Env<'local>) -> jni::errors::Result<JClass<'local>> {
         match self {
             Self::Internal => env.find_class(jni::jni_str!("ai/cageforge/CageforgeException")),
+            Self::Encoding => {
+                env.find_class(jni::jni_str!("ai/cageforge/CageforgeEncodingException"))
+            }
             Self::Configuration => env.find_class(jni::jni_str!(
                 "ai/cageforge/CageforgeConfigurationException"
             )),

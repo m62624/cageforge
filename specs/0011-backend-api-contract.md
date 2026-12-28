@@ -197,14 +197,21 @@ identity; cloning preserves identity and does not create a shared boundary.
 `Backend::launch` returns a type-erased child with the same destructor.
 `SandboxExecutionError` retains the source error for each failed operation.
 
+`SandboxChild::wait` returns `ChildCompletion`. Use `Exited(status)` for a native
+command status, including a nonzero exit code or a Unix signal. A confirmed
+forced stop without a native command status returns `Terminated`. It has no
+code or signal. A running child gives `None` from `try_wait` or an expired
+`wait_timeout`. A zero wait polls once. A command deadline, failed wait or
+failed cleanup returns a typed error. Keep execution resources until the
+backend confirms that the process tree stopped.
+
 Use `SharedChild` to share a dynamic child. Poll and kill take exclusive
 ownership for one operation. They release the slot mutex before calling the
 backend. A guard returns the child and wakes a waiter on exit. A wait releases
 the child between polls. A concurrent `try_wait` returns the first confirmed
 result, or `None` if another operation is still checking or stopping the child.
-Only a confirmed exit or successful kill is cached.
-A failed operation can be retried. `ChildCompletion::Terminated` has no
-numeric exit code.
+Cache the first confirmed completion. A later kill or a second handle must
+preserve an observed status or command timeout. Failed cleanup can be retried.
 
 `ChildStreams::take` transfers the available pipes out of the child. Each
 operation owns one pipe during I/O. Concurrent use of the same pipe returns
@@ -218,7 +225,8 @@ and `codex-rs/sandboxing/src/spawn.rs::spawn_process` in the checkout named by
 UPSTREAM.md. Upstream selects a native launch path using its product request;
 Cageforge retains composed policies and instance-bound preparation and exposes
 library-owned execution traits instead of product request or PTY types.
-This adapter does not change native enforcement, setup, or cleanup behavior.
+For process results, compare `codex-rs/core/src/exec.rs::consume_output`.
+Cageforge keeps timeout errors and confirmed stops separate from exit codes.
 
 ## Native helper distribution
 

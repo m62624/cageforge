@@ -40,9 +40,10 @@ ready
 done
 ```
 
-Run either example from that directory. The first search uses the command in
-`search.toml`. The second changes the arguments in the same session.
-Both can read the whole directory and use the system search tool. Network access is off.
+Use `Search.java` for Java or `SearchLog.kt` for Kotlin. Run either program
+from the directory containing both files. The first search uses the profile
+command. The second searches for `done` in the same session. Both can read
+the whole directory and use the system search tool. Network access is off.
 
 ## Run a profile from Java
 
@@ -88,6 +89,7 @@ arguments grant no access.
 
 ```kotlin
 import ai.cageforge.Cageforge
+import ai.cageforge.CommandRequest
 import ai.cageforge.RuntimeContext
 import ai.cageforge.WindowsSetup
 import java.nio.file.Files
@@ -104,9 +106,10 @@ fun main() {
     }
     Cageforge.fromToml(policy, context = context).use { sandbox ->
         sandbox.start().use { session ->
-            for (argv in listOf(emptyList(), done)) {
-                val result = session.command(argv).output()
-                check(result.exitCode == 0)
+            val search = CommandRequest.of(done).currentDir(context.currentDirectory)
+            for (command in listOf(session.command(), session.command(search))) {
+                val result = command.output()
+                check(result.status.exitCode == 0)
                 print(result.stdout.decodeToString())
             }
         }
@@ -114,21 +117,32 @@ fun main() {
 }
 ```
 
-Expect `2:ready` and `3:done`. An empty list selects the profile command.
-Use `sandbox.oneShot().launch()` for a single run with the original policy.
+Expect `2:ready` and `3:done`. Call `command()` to select the profile command.
+The Java example changes only the program and arguments. Kotlin passes a
+complete `CommandRequest` with its own working directory. For a single run
+with the original policy, use `sandbox.oneShot().command().output()`.
 For repeated commands, reuse a session. [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings)
 can slow the first launch on large trees.
 
 ## Configure one command
 
-Use `session.command(argv)` or `sandbox.oneShot().command(argv)`. Leave out
-`argv` to run the profile command. Each list item is one argument. Use
-`currentDir`, `env` and `envRemove` to change a single invocation.
-Choose `StdioMode.PIPE`, `NULL` or `INHERIT` for each stream.
+Use `session.command(argv)` to replace the program and arguments while
+keeping the profile's other command settings. Use `currentDir`, `env` or
+`envRemove` to change this invocation. Choose `StdioMode.PIPE`, `NULL` or
+`INHERIT` for each stream. Windows MXC requires all three streams to inherit
+together. For a silent `status()`, set all three to `StdioMode.NULL`.
+
+Use `CommandRequest.of("git", "status")` for a command with its own settings.
+It starts with the core environment, null input, piped output and the backend
+timeout. Each setter returns a new description. Pass it to `session.command`
+or `sandbox.oneShot().command` as often as needed. Each launch uses its own
+sandbox permissions and requires its own approval when the policy calls for one.
 
 - Call `check()` to validate the command without launching it.
 - Call `spawn()` to handle the streams yourself. Use `status()` to wait
   without capture or `output()` to close input and read both outputs.
+  Leave streams unset to use each operation's defaults. Explicit pipes
+  require `spawn()` or compatible capture settings for `output()`.
   Check the truncation flags for the separate 1 MiB capture limits.
 - Set `timeout(Duration.ofSeconds(10))` on the command to limit its lifetime.
   Durations must fit a positive signed 64-bit count of whole milliseconds.
@@ -140,6 +154,10 @@ Choose `StdioMode.PIPE`, `NULL` or `INHERIT` for each stream.
   with `waitForAsync` also terminates the tree.
   [Closing the child](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#concurrency-and-lifecycle) stops any remaining processes in its sandbox.
 
+Read `result.getStatus()` on captured output or use `result.status` in Kotlin.
+A finished process has an exit code, a Unix signal or a confirmed termination
+without a native status. Only the last case sets `terminated`.
+
 A OneShot can supply several builders, but only the first execution or
 approval request can use it. Create a new OneShot for each independent job.
 
@@ -147,12 +165,15 @@ approval request can use it. Create a new OneShot for each independent job.
 
 Open a session with [on-demand approval](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml).
 The profile allows writes in its directory. On Windows it requires ACL.
-Set `reports` to a separate directory the user can approve.
-Import `Access`, `PermissionApprover` and `PermissionScope` from `ai.cageforge`.
+For this Java snippet, pass the open `session` and an absolute `Path reports`
+outside that directory. Your app supplies `boolean confirm(SessionRequest request)`.
+Import `Access`, `PermissionApprover`, `PermissionScope` and `SessionRequest`
+from `ai.cageforge`.
 
 ```java
 var host = new PermissionApprover();
 try (var request = session.request().path(reports, Access.READ).build()) {
+    request.check();
     if (confirm(request)) {
         try (var grant = host.approve(request, PermissionScope.SESSION)) {
             session.apply(grant);
@@ -161,7 +182,10 @@ try (var request = session.request().path(reports, Access.READ).build()) {
 }
 ```
 
-`apply` keeps the session open. It does not wait for commands to finish.
+If the user declines, access stays unchanged. After approval, future
+commands in this session can read `reports`. Other sessions keep their own
+rules. `apply` keeps the session open and returns without waiting for
+commands to finish.
 A waiting script and any children it starts later keep the original rights.
 To use new rights, stop the service when safe and start it again with
 `session.launch(argv)`. Cageforge does not repeat failed work.
@@ -173,8 +197,14 @@ call `shutdown()`. Java try-with-resources and Kotlin `use` call `close()`
 without a timeout. This calls `shutdown()` to stop remaining commands.
 See the [session example](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
 
-The application supplies `confirm`. Compare `request.getCurrent()` and `request.getProposed()`, including the
-network route. Display `getAdditional()`, `getRevoked()`, `getChanges()`
+The approval mode determines when to ask. `ApprovalPersistence` limits how
+long a decision may be kept. `PermissionScope` selects the lifetime of this
+grant. The default ten-second approval window starts after Cageforge records
+the request's targets. It includes checks, time spent asking the user and
+the final identity check in `approve`. It does not limit process runtime.
+
+In `confirm`, compare `request.getCurrent()` and `request.getProposed()`,
+including the network route. Display `getAdditional()`, `getRevoked()`, `getChanges()`
 and `getScopes()` before asking for approval. In Kotlin, use the matching
 properties. Call `narrow` to reduce a proposal, then review it again.
 Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in the host.
@@ -192,30 +222,41 @@ The profile limits the scope. Read `grant.getScope()` before launch (`grant.scop
 
 See the complete [Java](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/examples/SessionPolicy.java)
 and [Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/examples/SessionPolicy.kt)
-programs. Both accept the path to
-[permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml).
-They create and remove temporary directories with separate application, report
-and private files. On Windows, prepare the selected backend before running them.
+programs. In your application, run `ai.cageforge.examples.SessionPolicy`
+or `ai.cageforge.examples.SessionPolicyKt` with the path to
+[permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+as the first argument. On Windows, prepare the selected backend first.
+
+Each program creates temporary logs, approves a single read, grants and
+revokes session access, then removes the logs. The last line should be
+`java-session-policy=ok` or `kotlin-session-policy=ok`. The private log
+stays blocked throughout.
 
 ## Select paths
 
+This Java snippet lets a tool edit the current directory except for
+`secrets`. It prepares a profile without running a command. On Windows it
+selects ACL for offline writes and delegates named pipes to Windows.
+
 ```java
-var policy = Cageforge.builder()
+var builder = Cageforge.builder()
     .system(SystemPaths.STANDARD)
     .path(Path.of("."), Access.READ_WRITE)
     .path(Path.of("secrets"), Access.DENY)
     .temp(Temp.PRIVATE)
-    .description("Edit the project offline")
-    .toToml();
+    .description("Edit the project offline");
+if (WindowsSetup.isSupported()) {
+    builder.windowsBackend(WindowsBackendMode.ACL).windowsOsPipes();
+}
+var policy = builder.toToml();
 System.out.println(Cageforge.profileDescription(policy));
 ```
 
 Import `java.nio.file.Path` and the policy types from `ai.cageforge`.
-Use `Cageforge.templateToml("read-only")` to inspect a sample.
+Expect `Edit the project offline`. Use `builder.build()` to open this sandbox
+directly. Use `Cageforge.templateToml("read-only")` to inspect a sample.
 Use `system(List.of(path))` to replace the standard system paths with absolute read-only paths.
-Call `build()` to open the sandbox directly.
-On Windows, use `windowsOsPipes()` if you accept OS pipe permissions.
-Offline writes with sockets disabled require `windowsBackend(WindowsBackendMode.ACL)`.
+
 Commands under the same session policy share a private directory.
 After `apply`, new commands get a new directory. Each OneShot gets its own.
 For a tool that requires the shared directory, use `path(Path.of("/tmp"), Access.READ_WRITE)` instead.
@@ -223,6 +264,9 @@ This exposes other files in that directory.
 
 Use `net("example.org:443", DomainAccess.ALLOW)` or `DomainAccess.DENY` for a
 domain rule. The default policy is offline.
+For proxy timeouts and size limits, use the
+[gateway profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
+Read the resolved settings with `sandbox.getGateway()` or `session.gateway` in Kotlin.
 
 - On Linux, use `cageforge-cli doctor` to check kernel support for
   [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
@@ -234,8 +278,13 @@ domain rule. The default policy is offline.
 Use `PolicyCeiling.builder()` or load a separate trusted policy with
 `PolicyCeiling.fromTomlFile(file, name)`. Pass it to `builder.ceiling(limits)`
 or the matching TOML loader. A limit alone grants no rights. Keep it open
-until the sandbox has been created. The host chooses the limits and the
-approval mode. Never let a plugin replace them.
+until the sandbox has been created. With multiple owners, call
+`builder.ceiling(first).ceiling(second)` to enforce both limits. Use
+`first.intersect(second)` to reuse the combination. Inspect `getLayers()`
+or `layers` in Kotlin to see which rules came from each owner. A platform
+override adds a separate layer. Match it by source name, such as
+`owner.platforms.windows` for this example.
+The host chooses the limits and the approval mode. Never let a plugin replace them.
 
 ## Check Windows setup
 
@@ -354,7 +403,9 @@ Removing a managed set leaves Windows setup unchanged.
 
 ## Diagnose a failed command
 
-Catch `CageforgeConfigurationException` for profile errors.
+Use `Cageforge.checkTomlFile(file)` to validate a profile without running it.
+Catch `CageforgeConfigurationException` for profile errors. If the JVM cannot
+represent a path or argument exactly, the binding raises `CageforgeEncodingException`.
 Read `getCode()` and `getCategory()` on any `CageforgeException`. Each
 returns `null` if the value is unavailable. Use `getDiagnostic()` for the
 stage, field and nested causes. Use `getDiagnosticJson()` for the full report.

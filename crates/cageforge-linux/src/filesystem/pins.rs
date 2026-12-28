@@ -92,6 +92,19 @@ fn mask_error(path: &Path, source: io::Error) -> LinuxBackendError {
     }
 }
 
+/// A regular file cannot contain protected children. Keep the exact source
+/// for its bind so a replacement directory cannot inherit that exception.
+pub(super) fn pin_writable_file(path: &Path) -> Result<Option<File>, LinuxBackendError> {
+    let expected = fs::symlink_metadata(path).map_err(|e| mask_error(path, e))?;
+    if !expected.is_file() {
+        return Ok(None);
+    }
+    let file = super::open_mount_source(path)?;
+    let actual = file.metadata().map_err(|e| mask_error(path, e))?;
+    MaskPins::check(path, &actual, &expected)?;
+    Ok(Some(file))
+}
+
 pub(super) fn anchor_nested_writes(
     mounts: &mut BTreeMap<PathBuf, Mount>,
     roots: &[PathBuf],
@@ -141,6 +154,24 @@ pub(super) fn anchor_nested_writes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_grant_cannot_turn_into_a_directory_bind() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("output");
+        fs::write(&target, b"original").unwrap();
+        let source = pin_writable_file(&target).unwrap().unwrap();
+        fs::rename(&target, root.path().join("old")).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(pin_writable_file(&target).unwrap().is_none());
+        let pinned = source.metadata().unwrap();
+        assert!(pinned.is_file());
+        let original = fs::metadata(root.path().join("old")).unwrap();
+        assert_eq!(
+            (pinned.dev(), pinned.ino()),
+            (original.dev(), original.ino())
+        );
+    }
 
     #[test]
     fn mask_tracks_the_directory_even_when_both_names_refer_to_the_same_file() {

@@ -37,7 +37,9 @@ fn main() {
 ## Which copy runs?
 
 By default, [cageforge-linux](https://crates.io/crates/cageforge-linux) checks the [system copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#runtime-selection) first.
-If the system copy is missing or incompatible, the backend checks the [packaged copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#security-invariants) against its SHA-256 digest.
+If the system copy is missing or incompatible, the backend can use a
+[packaged copy](https://github.com/m62624/cageforge/blob/main/specs/0015-bundled-bubblewrap.md#security-invariants) after verifying its SHA-256 digest.
+Enable `bundled-bubblewrap` on `cageforge-linux` to include that fallback.
 If the namespace check fails, the backend stops.
 
 The [Bubblewrap source](https://github.com/containers/bubblewrap/tree/v0.13.1)

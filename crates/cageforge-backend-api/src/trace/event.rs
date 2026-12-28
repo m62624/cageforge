@@ -101,6 +101,8 @@ pub enum TraceOperation {
     },
     /// Recorded child exit status.
     WorkloadExit(TraceExit),
+    /// Confirmed stop without a native command status.
+    WorkloadTerminated,
     /// Persistent permission-store operation.
     PermissionStore,
     /// Configuration schema operation.
@@ -395,6 +397,7 @@ impl TraceOperation {
             | Self::SpawnWorkload
             | Self::Wait
             | Self::WorkloadExit(_)
+            | Self::WorkloadTerminated
             | Self::PermissionStore
             | Self::Schema
             | Self::Setup
@@ -437,6 +440,7 @@ impl TraceOperation {
             }
             Self::WindowsOutboundConnection { .. } => "outbound connection (Windows Security 5157)",
             Self::WorkloadExit(_) => "workload exit",
+            Self::WorkloadTerminated => "workload terminated",
             Self::PermissionStore => "permission store",
             Self::Schema => "configuration schema",
             Self::Setup => "backend setup",

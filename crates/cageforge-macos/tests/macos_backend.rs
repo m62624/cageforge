@@ -51,7 +51,7 @@ struct LaunchdTestJob {
 struct FixtureParent(std::process::Child);
 
 struct RuntimeLaunchOutcome {
-    status: std::process::ExitStatus,
+    status: cageforge_macos::ChildCompletion,
     stdout: String,
     stderr: String,
 }
@@ -1959,6 +1959,11 @@ fn timeout_terminates_the_complete_seatbelt_process_group() {
     let mut child = backend.spawn(prepared).expect("spawn");
     let error = child.wait().expect_err("timeout");
     assert!(matches!(error, MacosBackendError::ProcessTimedOut));
+    child.kill().unwrap();
+    assert!(matches!(
+        child.try_wait(),
+        Err(MacosBackendError::ProcessTimedOut)
+    ));
 }
 
 #[test]
@@ -1974,6 +1979,15 @@ fn explicit_kill_terminates_the_complete_seatbelt_process_group() {
         child.id()
     );
     child.kill().expect("kill");
+    assert_eq!(
+        child.try_wait().unwrap(),
+        Some(cageforge_macos::ChildCompletion::Terminated)
+    );
+    child.kill().unwrap();
+    assert_eq!(
+        child.wait().unwrap(),
+        cageforge_macos::ChildCompletion::Terminated
+    );
     thread::sleep(Duration::from_secs(2));
     assert!(
         !marker.exists(),

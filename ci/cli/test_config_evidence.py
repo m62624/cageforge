@@ -223,7 +223,8 @@ class EvidenceChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong Rust target or revision"):
             GATE["verify_rust"](report, "windows", "another")
         mxc = next(row for row in results if row["id"] == "windows_launch_mxc")
-        mxc.update(backend="acl", actual="Acl exit 7", expected="Acl exit 7")
+        acl = next(row for row in results if row["id"] == "windows_launch_acl")
+        mxc.update(backend="acl", actual=acl["actual"], expected=acl["expected"])
         with self.assertRaisesRegex(ValueError, "windows_launch_mxc"):
             GATE["verify_rust"](report, "windows", "test")
         results.remove(mxc)

@@ -36,14 +36,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+Use `host.layers()` to inspect each owner's declaration and
+`host.workspace_roots()` to see the allowed roots. The
+[ceiling example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
+combines separate file and network limits.
+
 ## Reject a workspace outside the limit
 
-Use the same root checks when a tool selects its own working directory.
+The host permits `project`. A tool that requests the sibling directory
+`private` as its workspace gets a specific error before launch.
 
 ```rust
 use cageforge_command::EnvironmentSpec;
 use cageforge_policy::SandboxPolicy;
-use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
+use cageforge_policy_compose::{CompositionError, CompositionRequest, PolicyCeiling, compose};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let base = std::env::current_dir()?;
@@ -53,33 +59,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_workspace_roots([base.join("project")])?;
     let other = CompositionRequest::new(&policy, &env, &host)
         .with_workspace_roots([base.join("private")])?;
-    assert!(compose(other).is_err());
+    assert!(matches!(compose(other), Err(CompositionError::WorkspaceRootNotGranted { .. })));
     Ok(())
 }
 ```
 
 ## Combine independent limits
 
-An omitted area leaves the request and other limits in force. A closed
-list with no entries allows no project paths. Attach each limit before
-preparing a command. Resolve built-in system sets through the trusted
-runtime when a filesystem limit includes them.
+One owner allows only reads in the project. Another disables networking.
+Check both decisions against a tool that requests full access.
 
 ```rust
-use cageforge_policy::Access;
-use cageforge_policy_compose::PolicyCeiling;
+use cageforge_command::EnvironmentSpec;
+use cageforge_policy::{
+    Access, FilesystemDecision, NetworkDecision, PathResolutionContext, SandboxPolicy,
+};
+use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let project = std::env::current_dir()?;
     let files = PolicyCeiling::builder().path(&project, Access::Read).build()?;
     let offline = PolicyCeiling::builder().offline().build()?;
     let host = files.intersect(&offline);
-    assert_eq!(host.sources().len(), 2);
+    let request = SandboxPolicy::full_access();
+    let env = EnvironmentSpec::inherit_core();
+    let effective = compose(CompositionRequest::new(&request, &env, &host))?;
+    let context = effective.path_context(&PathResolutionContext::new())?;
+    let access = effective.filesystem().access_for_path(&project, &context)?;
+    assert_eq!(access, FilesystemDecision::Read);
+    assert_eq!(effective.network().decision_for_domain("example.org")?, NetworkDecision::Deny);
     Ok(())
 }
 ```
 
 For [external enforcement](https://github.com/m62624/cageforge/blob/main/specs/0010-policy-composition.md#ownership-boundary), all policies must name the same owner.
 
-Pass the combined limit to `compose`. Keep the resulting `EffectiveSandbox`
-and its path context together when you [prepare a command](https://crates.io/crates/cageforge-backend-api).
+Resolve built-in system sets with the host's trusted paths before launch.
+Keep the `EffectiveSandbox` and its path context together when you [prepare a command](https://crates.io/crates/cageforge-backend-api).

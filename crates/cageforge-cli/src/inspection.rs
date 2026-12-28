@@ -7,15 +7,12 @@ mod ceilings;
 
 #[cfg(target_os = "linux")]
 mod host {
-    use super::{CliError, MessageStyle, native_config, probe_program};
+    use super::{CliError, MessageStyle, probe_program};
     use cageforge::{
-        BubblewrapOrigin, Config, GatewayConfig, LinuxBackend, ResourceDirectorySource, Sandbox,
+        Backend, BackendRequest, BubblewrapOrigin, Config, LinuxBackend, ResourceDirectorySource,
+        Sandbox,
     };
     use std::io::Write;
-
-    pub(super) fn backend(gateway: GatewayConfig) -> Result<LinuxBackend, CliError> {
-        Ok(LinuxBackend::new(native_config(gateway)?)?)
-    }
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
         // The version is useful even before the user prepares the helpers.
@@ -62,12 +59,18 @@ mod host {
         // establish support for a specific right, including on backports.
         let config = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?;
         let cwd = std::env::current_dir()?;
-        let plan = |name| -> Result<_, CliError> {
+        // Probe the very helper paths printed above, even for a custom installation.
+        let check = |name| -> Result<_, CliError> {
             let profile = config.resolve_for_platform(name, cageforge::PlatformId::Linux)?;
-            Ok(Sandbox::from_profile(&profile, &cwd, None)?.plan(vec![probe_program()?])?)
+            let plan = Sandbox::from_profile(&profile, &cwd, None)?
+                .command(probe_program()?)
+                .plan()?;
+            let policy = plan.effective_policy()?;
+            Ok(backend
+                .check_session_policy(BackendRequest::new(plan.command(), &policy), plan.context()))
         };
-        plan("offline")?.check(&backend)?;
-        offline_report(out, plan("probe")?.check(&backend))
+        check("offline")??;
+        offline_report(out, check("probe")?)
     }
 
     // Linux UAPI on the two supported LP64 targets (asm-generic and x86-64).
@@ -183,13 +186,9 @@ mod host {
 
 #[cfg(target_os = "macos")]
 mod host {
-    use super::{CliError, MessageStyle, native_config};
-    use cageforge::{GatewayConfig, MacosBackend};
+    use super::{CliError, MessageStyle};
+    use cageforge::MacosBackend;
     use std::io::Write;
-
-    pub(super) fn backend(gateway: GatewayConfig) -> Result<MacosBackend, CliError> {
-        Ok(MacosBackend::new(native_config(gateway)?)?)
-    }
 
     pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
         MacosBackend::new(super::inspect_config(out)?)?;
@@ -204,20 +203,9 @@ mod host {
 
 #[cfg(target_os = "windows")]
 mod host {
-    use super::{CliError, MessageStyle, native_config};
-    use cageforge::{
-        Cageforge, GatewayConfig, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupDetails,
-    };
+    use super::{CliError, MessageStyle};
+    use cageforge::{Cageforge, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupDetails};
     use std::io::Write;
-
-    pub(super) fn backend(
-        gateway: GatewayConfig,
-        mode: cageforge::WindowsBackendMode,
-    ) -> Result<WindowsBackend, CliError> {
-        Ok(WindowsBackend::new(
-            native_config(gateway)?.with_backend(mode),
-        )?)
-    }
 
     pub(super) fn diagnose(
         out: &mut impl Write,
@@ -744,16 +732,13 @@ pub(crate) fn check(
     policy_only: bool,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
-    let backend = host::backend(
-        plan.gateway().clone(),
-        #[cfg(target_os = "windows")]
-        plan.windows_backend(),
-    )?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    Cageforge::helpers().prepare()?;
     if let Some(request) = request {
-        request.check(&backend)?;
+        request.check()?;
         describe_request(presentation.terminal_stdout().lock(), request)?;
     } else {
-        plan.check(&backend)?;
+        plan.check()?;
     }
     let scope = if policy_only {
         "policy (system program probe)"

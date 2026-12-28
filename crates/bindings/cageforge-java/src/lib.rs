@@ -9,6 +9,7 @@
 #![deny(missing_docs)]
 
 mod access;
+mod ceiling;
 mod command;
 mod error;
 mod grants;
@@ -25,7 +26,7 @@ use std::{
 };
 
 use jni::objects::{JClass, JObjectArray, JString};
-use jni::sys::{jlong, jobjectArray, jstring};
+use jni::sys::{jboolean, jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
@@ -83,16 +84,27 @@ use cageforge::binding::Runtime as RuntimeState;
 type ChildState = cageforge::SharedChild;
 
 fn java_string(env: &mut Env<'_>, value: JString<'_>, name: &str) -> Result<String, BindingError> {
+    if value.is_null() {
+        return Err(BindingError::new(
+            BindingErrorKind::Configuration,
+            format!("Missing {name}"),
+        ));
+    }
     let chars = value
         .mutf8_chars(env)
         .map_err(|_| format!("invalid {name}"))?;
     let text = chars.to_str();
     // JNI accepts unpaired surrogates. Reject a lossy modified UTF-8 decode
     // before it can select a different file, argument or environment name.
-    if text.contains('\0')
-        || (text.contains('\u{fffd}')
-            && jni::strings::JNIString::new(text.as_ref()).to_bytes() != chars.to_bytes())
+    if text.contains('\u{fffd}')
+        && jni::strings::JNIString::new(text.as_ref()).to_bytes() != chars.to_bytes()
     {
+        return Err(BindingError::new(
+            BindingErrorKind::Encoding,
+            format!("Cannot decode {name} as Unicode"),
+        ));
+    }
+    if text.contains('\0') {
         return Err(BindingError::new(
             BindingErrorKind::Configuration,
             format!("invalid {name}"),
@@ -391,17 +403,19 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckToml<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     toml: JString<'caller>,
+    file: jboolean,
     profile: JString<'caller>,
     current_directory: JString<'caller>,
     minimal_directory: JString<'caller>,
     ceiling: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
-        let config = config_from_toml(&java_string(env, toml, "TOML")?)?;
+        let config = config_source(&java_string(env, toml, "TOML")?, file)?;
         let profile = resolve_profile(&config, optional_profile(env, profile)?.as_deref())?;
         let current_directory = policy::profile_base(
             &profile,
-            optional_path(env, current_directory, "current directory")?,
+            optional_path(env, current_directory, "current directory")?
+                .or_else(|| config.base_directory().map(Path::to_owned)),
         )?;
         let ceiling = policy::ceiling_ref(ceiling)?;
         let minimal_directory = optional_path(env, minimal_directory, "minimal directory")?;

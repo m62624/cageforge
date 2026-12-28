@@ -5,9 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cageforge::{
-    ApprovalConfig, ApprovalPersistence, BindingProfile, Config, PermissionScope as Scope,
-};
+use cageforge::{ApprovalConfig, BindingProfile, Config};
 use pyo3::prelude::{
     Bound, PyModule, PyModuleMethods, PyRefMut, PyResult, Python, pyclass, pymethods,
 };
@@ -20,8 +18,8 @@ use crate::{
         runtime_input_error,
     },
     options::{
-        Access, Builtin, DomainAccess, Integer, PermissionMode, PermissionScope, SystemPaths, Temp,
-        WindowsBackend,
+        Access, ApprovalPersistence, Builtin, DomainAccess, Integer, PermissionMode, SystemPaths,
+        Temp, WindowsBackend,
     },
 };
 
@@ -145,21 +143,19 @@ declarations!(
         slf.backend = backend;
         slf
     },
-    /// Set host approval. The timeout is in milliseconds, independent of process time.
+    /// Use ApprovalPersistence to limit how long the host can remember a decision.
+    /// The approval timeout counts milliseconds from the first target fingerprint,
+    /// including the review and the target recheck before approval.
+    /// It is independent of command and wait timeouts.
     #[pyo3(signature = (mode, *, timeout_ms=None, persistence=None))]
     fn approval(
         mut slf: PyRefMut<'_, Self>,
         mode: PermissionMode,
         timeout_ms: Option<Integer>,
-        persistence: Option<PermissionScope>,
+        persistence: Option<ApprovalPersistence>,
     ) -> PyResult<PyRefMut<'_, Self>> {
         let default = ApprovalConfig::default();
-        let persistence = match persistence.map(|p| p.0) {
-            Some(Scope::Launch) => ApprovalPersistence::Launch,
-            Some(Scope::Session) => ApprovalPersistence::Session,
-            Some(Scope::Persistent) => ApprovalPersistence::Persistent,
-            None => default.persistence(),
-        };
+        let persistence = persistence.map_or(default.persistence(), |p| p.0);
         slf.approval = ApprovalConfig::new(
             mode.0,
             timeout_ms.map_or(default.timeout_ms(), |n| n.0),
@@ -169,16 +165,13 @@ declarations!(
         .map_err(permission_model_error)?;
         Ok(slf)
     },
-    /// Bind mandatory limits supplied by the trusted host.
-    fn ceiling<'py>(
-        mut slf: PyRefMut<'py, Self>,
-        limits: &PolicyCeiling,
-    ) -> PyResult<PyRefMut<'py, Self>> {
-        if slf.ceiling.is_some() {
-            return Err(configuration_error("An owner ceiling is already bound"));
-        }
-        slf.ceiling = Some(limits.clone());
-        Ok(slf)
+    /// Intersect these owner limits with every previously supplied layer.
+    fn ceiling<'py>(mut slf: PyRefMut<'py, Self>, limits: &PolicyCeiling) -> PyRefMut<'py, Self> {
+        slf.ceiling = Some(match slf.ceiling.take() {
+            Some(first) => first.intersect(limits),
+            None => limits.clone(),
+        });
+        slf
     },
     /// Use an independently verified helper set for this sandbox.
     fn helpers<'py>(mut slf: PyRefMut<'py, Self>, helpers: &NativeHelpers) -> PyRefMut<'py, Self> {
@@ -192,7 +185,7 @@ declarations!(
             paths: rules
                 .paths
                 .iter()
-                .map(|(p, access)| Ok((text(p)?, access.value().to_owned())))
+                .map(|(p, access)| Ok((text(p, "filesystem.paths")?, access.value().to_owned())))
                 .collect::<PyResult<_>>()?,
             domains: rules.domains.clone(),
             offline: rules.offline,
@@ -201,7 +194,12 @@ declarations!(
             system_paths: rules
                 .system_paths
                 .as_ref()
-                .map(|paths| paths.iter().map(|p| text(p)).collect::<PyResult<_>>())
+                .map(|paths| {
+                    paths
+                        .iter()
+                        .map(|p| text(p, "filesystem.system"))
+                        .collect::<PyResult<_>>()
+                })
                 .transpose()?,
             temp: rules
                 .temp
@@ -295,6 +293,30 @@ impl Declarations {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PolicyCeiling {
+    /// Combine mandatory restrictions in declaration order. The inputs stay unchanged.
+    fn intersect(&self, other: &Self) -> Self {
+        Self {
+            inner: self.inner.intersect(&other.inner),
+        }
+    }
+
+    /// Inspect declarations in order. Returned collections are separate snapshots.
+    #[getter]
+    fn layers(&self, py: Python<'_>) -> Vec<crate::review::CeilingLayer> {
+        py.detach(|| {
+            self.inner
+                .layers()
+                .map(crate::review::CeilingLayer::from)
+                .collect()
+        })
+    }
+
+    /// None means no workspace limit. An empty list means no allowed roots.
+    #[getter]
+    fn workspace_roots(&self) -> Option<Vec<PathBuf>> {
+        self.inner.workspace_roots().map(<[_]>::to_vec)
+    }
+
     /// Start an independent maximum with its own path base.
     #[staticmethod]
     #[pyo3(signature = (context=None))]
@@ -350,10 +372,17 @@ impl PolicyCeiling {
     }
 }
 
-fn text(path: &Path) -> PyResult<String> {
-    path.to_str()
-        .map(str::to_owned)
-        .ok_or_else(|| configuration_error("filesystem.paths must be representable as TOML text"))
+pub(super) fn text(path: &Path, field: &'static str) -> PyResult<String> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        let mut report = cageforge::DiagnosticReport::new(
+            cageforge::DiagnosticCategory::Configuration,
+            "config_path_encoding",
+            cageforge::DiagnosticStage::ConfigLoad,
+            "TOML paths must be Unicode.",
+        );
+        report.field = Some(field.to_owned());
+        crate::error::configuration_report(report)
+    })
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

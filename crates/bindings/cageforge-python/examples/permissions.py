@@ -13,6 +13,7 @@ from cageforge import (
     Access,
     Cageforge,
     CageforgePermissionError,
+    CommandRequest,
     FilesystemOperation,
     Output,
     PermissionApprover,
@@ -20,14 +21,16 @@ from cageforge import (
     PolicyCeiling,
     RuntimeContext,
     Session,
-    StdioMode,
 )
 
 
 def check_read(result: Output, marker: bytes, allowed: bool) -> None:
     assert result.exit_code is not None
     assert (result.exit_code == 0) == allowed
-    assert (marker in result.stdout) == allowed
+    if allowed:
+        assert marker in result.stdout
+    else:
+        assert result.stdout == b""
     assert not result.stdout_truncated and not result.stderr_truncated
 
 
@@ -35,17 +38,12 @@ def report_access(sandbox: Cageforge, session: Session, root: Path, tool: str) -
     """Approve only a read of this sample's report directory."""
     reports = root / "reports"
     argv = [tool, "error", str(reports / "job.log")]
+    # This request carries its own arguments and working directory. Each
+    # session supplies the policy that applies when the command runs.
+    command = CommandRequest(argv).current_dir(root / "app")
     marker = b"report marker"
-    check_read(session.command(argv).output(), marker, False)
-    request = (
-        session.command(argv)
-        .stdin(StdioMode.NULL)
-        .stdout(StdioMode.PIPE)
-        .stderr(StdioMode.PIPE)
-        .request()
-        .path("reports", Access.READ)
-        .build()
-    )
+    check_read(session.command(command).output(), marker, False)
+    request = session.command(command).request().path("reports", Access.READ).build()
     request.check()
     if (
         request.argv() != argv
@@ -58,20 +56,23 @@ def report_access(sandbox: Cageforge, session: Session, root: Path, tool: str) -
     host = PermissionApprover()
     result = request.run(host.approve(request, PermissionScope.LAUNCH))
     check_read(result, marker, True)
-    check_read(session.command(argv).output(), marker, False)
+    check_read(session.command(command).output(), marker, False)
     print("one-launch-read=ok")
 
     # A separate review changes future commands in this session.
-    grant = session.request().path("reports", Access.READ).build()
+    change = session.request().path("reports", Access.READ).build()
     if (
-        grant.scopes() != [PermissionScope.SESSION]
-        or grant.additional().filesystem != [(FilesystemOperation.READ, reports)]
-        or grant.additional().network
+        change.scopes() != [PermissionScope.SESSION]
+        or change.additional().filesystem != [(FilesystemOperation.READ, reports)]
+        or change.additional().network
+        or change.revoked().filesystem
+        or change.revoked().network
     ):
         raise PermissionError("Unexpected scope or session permissions")
-    session.apply(host.approve(grant, PermissionScope.SESSION))
-    check_read(session.command(argv).output(), marker, True)
-    check_read(sandbox.one_shot().command(argv).output(), marker, False)
+    grant = host.approve(change, PermissionScope.SESSION)
+    session.apply(grant)
+    check_read(session.command(command).output(), marker, True)
+    check_read(sandbox.one_shot().command(command).output(), marker, False)
 
     revoke = session.request().path("reports", Access.DENY).build()
     if (
@@ -81,7 +82,7 @@ def report_access(sandbox: Cageforge, session: Session, root: Path, tool: str) -
     ):
         raise PermissionError("Expected only a report read revocation")
     session.apply(host.approve(revoke, PermissionScope.SESSION))
-    check_read(session.command(argv).output(), marker, False)
+    check_read(session.command(command).output(), marker, False)
     print("session-read-revoked=ok")
 
 
@@ -100,6 +101,12 @@ def main(source: Path) -> None:
         shutil.copyfile(source, profile)
         tool = r"C:\Windows\System32\findstr.exe" if os.name == "nt" else "/usr/bin/grep"
         limits = PolicyCeiling.from_toml_file(profile, "owner")
+        # A platform overlay adds its own layer alongside the shared rules.
+        layers = {layer.source.name: layer for layer in limits.layers}
+        owner = layers["owner"]
+        assert owner.source.filesystem and owner.source.network
+        if os.name == "nt":
+            assert layers["owner.platforms.windows"].source.local_ipc
         with (
             Cageforge.from_toml_file(profile, ceiling=limits) as sandbox,
             sandbox.start() as session,

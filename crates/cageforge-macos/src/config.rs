@@ -111,7 +111,8 @@ impl MacosBackendConfig {
         self.default_timeout
     }
 
-    pub(crate) const fn network_gateway(&self) -> &GatewayConfig {
+    /// Return the resource limits used for restricted networking.
+    pub const fn network_gateway_config(&self) -> &GatewayConfig {
         &self.network_gateway
     }
 }

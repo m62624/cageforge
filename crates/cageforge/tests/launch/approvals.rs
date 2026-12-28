@@ -16,6 +16,60 @@ fn reviewed(mode: PermissionMode, lifetime: ApprovalPersistence) -> Sandbox {
 }
 
 #[test]
+fn owner_assignments_are_private_but_bound_to_each_approval() {
+    use cageforge::{EnvironmentSpec, PolicyCeiling, SandboxPolicy};
+    use std::ffi::OsString;
+
+    let build = |value: OsString| {
+        let owner = PolicyCeiling::new(
+            SandboxPolicy::full_access(),
+            EnvironmentSpec::inherit_all()
+                .with_var("TOKEN", value)
+                .unwrap(),
+        );
+        let layer = owner.layers().next().unwrap();
+        assert!(!format!("{owner:?} {layer:#?}").contains("owner-secret"));
+        let request = Sandbox::builder()
+            .ceiling(&owner)
+            .approval(PermissionMode::Preflight)
+            .build()
+            .unwrap()
+            .command("reader")
+            .request()
+            .build()
+            .unwrap();
+        assert!(!request.review_json().unwrap().contains("owner-secret"));
+        request
+    };
+    let first = build("owner-secret-a".into());
+    assert_eq!(
+        first.permissions().grant_id(),
+        build("owner-secret-a".into()).permissions().grant_id()
+    );
+    assert_ne!(
+        first.permissions().grant_id(),
+        build("owner-secret-b".into()).permissions().grant_id()
+    );
+    #[cfg(unix)]
+    let native = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(vec![0xff])
+    };
+    #[cfg(windows)]
+    let native = {
+        use std::os::windows::ffi::OsStringExt;
+        OsString::from_wide(&[0xd800])
+    };
+    #[cfg(any(unix, windows))]
+    assert_ne!(
+        build(native.clone()).permissions().grant_id(),
+        build(native.to_string_lossy().into_owned().into())
+            .permissions()
+            .grant_id()
+    );
+}
+
+#[test]
 fn a_program_name_alone_can_only_receive_a_launch_grant() {
     let sandbox = reviewed(PermissionMode::Preflight, ApprovalPersistence::Persistent);
     let request = sandbox
@@ -49,6 +103,13 @@ fn a_queued_request_keeps_its_approval_deadline() {
         .unwrap();
     let pending = sandbox.command("reader").request().build().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(5));
+    let narrow = pending
+        .narrow(pending.permissions().capabilities().clone())
+        .unwrap();
+    assert!(matches!(
+        GrantAuthority::new().approve(&narrow, PermissionScope::Launch),
+        Err(RunError::Preflight(PreflightError::ApprovalTimeout))
+    ));
     assert!(matches!(
         GrantAuthority::new().approve(&pending, PermissionScope::Launch),
         Err(RunError::Preflight(PreflightError::ApprovalTimeout))

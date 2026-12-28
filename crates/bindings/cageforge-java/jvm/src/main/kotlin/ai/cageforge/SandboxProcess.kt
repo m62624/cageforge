@@ -88,13 +88,7 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
     /** Return null when the wait expires. A wait timeout leaves the process running. */
     fun waitFor(timeout: Duration): ProcessResult? {
         val millis = timeout.exactMillis(allowZero = true)
-        val start = System.nanoTime()
-        while (true) {
-            tryWait()?.let { return it }
-            val elapsed = (System.nanoTime() - start) / 1_000_000
-            if (elapsed >= millis) return null
-            Thread.sleep(minOf(millis - elapsed, 10L))
-        }
+        return withHandle { NativeBridge.nativeWaitTimeout(it, millis) }
     }
 
     /**
@@ -251,10 +245,24 @@ class SandboxProcess private constructor(private var handle: Long) : Closeable {
     }
 }
 
-/** Completed process status; null exitCode means the OS reported termination without an exit code. */
-data class ProcessResult(val exitCode: Int?, val warnings: List<LaunchWarning>) {
-    internal constructor(exitCode: Int?, warningValues: Array<String>) : this(exitCode, warningValues.launchWarnings())
+/**
+ * The native result. A Unix signal is different from a confirmed stop
+ * without a native exit status. Only the latter sets [terminated].
+ */
+data class ProcessResult(
+    val exitCode: Int?,
+    val signal: Int?,
+    val terminated: Boolean,
+    val warnings: List<LaunchWarning>,
+) {
+    internal constructor(
+        exitCode: Int?,
+        signal: Int?,
+        terminated: Boolean,
+        warningValues: Array<String>,
+    ) : this(exitCode, signal, terminated, warningValues.launchWarnings())
 }
 
 @JvmSynthetic
-internal fun Array<String>.launchWarnings(): List<LaunchWarning> = asList().chunked(2) { (code, message) -> LaunchWarning(code, message) }
+internal fun Array<String>.launchWarnings(): List<LaunchWarning> =
+    java.util.List.copyOf(asList().chunked(2) { (code, message) -> LaunchWarning(code, message) })

@@ -5,7 +5,11 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
-Each `cageforge-cli run` starts a separate `OneShot` sandbox.
+Each `cageforge-cli run` starts a separate `OneShot` sandbox on your computer
+without a virtual machine. The command can use installed tools and libraries
+within the permissions you grant. In the examples below, files written to
+`out` stay there after the command exits.
+
 [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
 Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
@@ -133,10 +137,10 @@ rules still use the launch directory. When migrating a global file, replace
 relative project grants with trusted absolute paths. Review any saved decisions
 against the new paths before approving a command.
 
-Use [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
-to review a request without launching a command. Put `app/job.log`,
-`reports/job.log` and `private/job.log` next to the configuration as shown
-in the [guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
+Save [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+in `policies/`. Inside that directory, create `app/job.log`, `reports/job.log`
+and `private/job.log` as shown in the [guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
+From the parent directory, preview a request to read the reports.
 
 ```sh
 cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
@@ -266,7 +270,7 @@ The program keeps its standard output and error streams.
 Use `--diagnostic-file PATH` for a new report or `--diagnostic-log PATH` to append [live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace).
 Keep logs outside directories the program can change.
 See [how to read a failure report](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#reading-a-failure).
-On Windows, [set up auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) to check file access and blocked connections.
+With the Windows ACL backend, [set up auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) to check file access and blocked connections.
 
 ## Manage approvals
 
@@ -277,8 +281,10 @@ or `--request-net DOMAIN` to one command. Use `--reason TEXT` for an optional
 explanation. Review the result with `check` or `explain`. The `--approve` flag
 covers only the base preflight. Extra access requires a separate decision.
 
-To preview a request, save [permission-on-demand.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
-in the project. Set `REPORT` to an existing file outside the project.
+Save [permission-on-demand.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
+in an empty directory and run the preview there. The profile already permits
+reads and writes in that directory. Set `REPORT` to the absolute path of an
+existing file outside it.
 
 ```sh
 cageforge-cli explain --config permission-on-demand.toml --request-read "$REPORT" -- /bin/cat "$REPORT"

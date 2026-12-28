@@ -34,8 +34,12 @@ from ._cageforge import (
     CageforgeStoreWriteError,
     CageforgeStreamError,
     CageforgeWindowsSetupError,
+    CeilingLayer,
+    CeilingSource,
     Command,
+    CommandRequest,
     DomainChange,
+    GatewayConfig,
     GrantId,
     GrantPage,
     GrantPageCursor,
@@ -187,6 +191,59 @@ class TimeoutMode(_StringOption):
     DISABLED = "disabled"
 
 
+class ApprovalPersistence(_StringOption):
+    """Maximum lifetime the host may select for an approval."""
+
+    LAUNCH = "launch"
+    SESSION = "session"
+    PERSISTENT = "persistent"
+
+
+class EnvironmentBase(_StringOption):
+    """Variables inherited before command filters and overrides apply."""
+
+    ALL = "all"
+    CORE = "core"
+    NONE = "none"
+
+
+class EnvironmentFilterAction(_StringOption):
+    """Include or exclude environment names matching a pattern."""
+
+    INCLUDE = "include"
+    EXCLUDE = "exclude"
+
+
+class FilesystemMode(_StringOption):
+    """Enforcement mode of one filesystem declaration."""
+
+    RESTRICTED = "restricted"
+    UNRESTRICTED = "unrestricted"
+    EXTERNAL = "external"
+
+
+class LocalNetworkAccess(_StringOption):
+    """Whether the policy permits non-public IP destinations."""
+
+    ALLOW = "allow"
+    DENY = "deny"
+
+
+class UnixSocketMode(_StringOption):
+    """Treatment of Unix sockets outside explicit rules."""
+
+    DISABLED = "disabled"
+    ENABLED = "enabled"
+    RESTRICTED = "restricted"
+
+
+class WindowsNamedPipeMode(_StringOption):
+    """Whether to accept Windows process and pipe permissions."""
+
+    STRICT = "strict"
+    OS_POLICY = "os_policy"
+
+
 class PermissionScope(_StringOption):
     """Select the lifetime explicitly when the host approves a request."""
 
@@ -303,6 +360,7 @@ class Temp(_StringOption):
 
 __all__ = [
     "Access",
+    "ApprovalPersistence",
     "Cageforge",
     "CageforgeConfigurationError",
     "CageforgeError",
@@ -325,11 +383,18 @@ __all__ = [
     "CageforgeStoreWriteError",
     "CageforgeStreamError",
     "CageforgeWindowsSetupError",
+    "CeilingLayer",
+    "CeilingSource",
     "Command",
+    "CommandRequest",
     "DomainAccess",
     "DomainChange",
     "DomainMode",
+    "EnvironmentBase",
+    "EnvironmentFilterAction",
+    "FilesystemMode",
     "FilesystemOperation",
+    "GatewayConfig",
     "GrantId",
     "GrantPage",
     "GrantPageCursor",
@@ -342,6 +407,7 @@ __all__ = [
     "LaunchRequest",
     "LaunchWarning",
     "LocalIpcEndpoint",
+    "LocalNetworkAccess",
     "NativeHelpers",
     "NetworkMode",
     "NetworkRoute",
@@ -374,10 +440,12 @@ __all__ = [
     "SystemPaths",
     "Temp",
     "TimeoutMode",
+    "UnixSocketMode",
     "UnsupportedPlatformError",
     "WindowsBackend",
     "WindowsMaintenanceSettings",
     "WindowsMaintenanceStatus",
+    "WindowsNamedPipeMode",
     "WindowsSetup",
     "WindowsSetupStatus",
     "WindowsUninstallReport",

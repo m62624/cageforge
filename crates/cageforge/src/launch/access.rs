@@ -45,7 +45,7 @@ pub struct SessionRequest(Arc<Review>);
 pub struct LaunchRequest {
     plan: LaunchPlan,
     review: Arc<Review>,
-    request: PermissionRequest,
+    request: Arc<PermissionRequest>,
 }
 
 /// A single publication, bound to one session and its current policy.
@@ -291,7 +291,7 @@ impl Review {
         })
     }
 
-    fn check(&self, command: Option<&CommandRequest>) -> Result<(), RunError> {
+    fn check_current(&self) -> Result<(), RunError> {
         if let Some(owner) = &self.owner {
             owner
                 .upgrade()
@@ -301,9 +301,14 @@ impl Review {
         if self.expiry.is_some_and(|time| time <= now()) {
             return Err(PreflightError::GrantExpired.into());
         }
+        Ok(())
+    }
+
+    fn check(&self, command: Option<&CommandRequest>) -> Result<(), RunError> {
+        self.check_current()?;
         // A missing program at this point was present at the initial review.
         match Fingerprint::read(&self.next, &self.changes, command) {
-            Ok(current) if current == self.objects => Ok(()),
+            Ok(current) if current == self.objects => self.check_current(),
             Ok(_) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
             Err(error) => Err(error),
         }
@@ -429,13 +434,15 @@ impl SessionRequest {
         if !subset.is_subset_of(self.additional()) {
             return Err(RunError::AccessConflict);
         }
-        Ok(Self(Arc::new(Review::new(
+        let mut review = Review::new(
             self.0.owner.clone(),
             self.0.base.clone(),
             self.0.narrow_changes(&subset)?,
             self.reason(),
             None,
-        )?)))
+        )?;
+        review.created = self.0.created;
+        Ok(Self(Arc::new(review)))
     }
 }
 
@@ -529,7 +536,7 @@ impl LaunchRequest {
             .command()
             .program()
             .to_str()
-            .ok_or(PreflightAccessError::CommandMismatch)?;
+            .ok_or(crate::PreflightError::PathEncoding)?;
         let capabilities = review.next.resolved_permissions()?.with_child_process(
             crate::ProcessCapability::new(program).map_err(PreflightError::from)?,
         );
@@ -546,7 +553,7 @@ impl LaunchRequest {
         Ok(Self {
             plan,
             review: Arc::new(review),
-            request,
+            request: Arc::new(request),
         })
     }
 
@@ -575,20 +582,15 @@ impl LaunchRequest {
     pub fn reason(&self) -> Option<&str> {
         self.review.reason.as_deref()
     }
-    pub(crate) fn check_on(&self, backend: &dyn crate::Backend) -> Result<(), RunError> {
+    pub(crate) fn check_on(&self, packaged: Option<&dyn crate::Backend>) -> Result<(), RunError> {
         self.review.check(Some(self.command()))?;
-        let mut view = self.plan.clone();
-        view.runtime = self.review.next.clone();
-        // The original version belongs to the session. The proposed
-        // version has not been published yet.
-        view.session = None;
-        view.check_on(backend)
+        self.plan.check_policy(&self.review.next, packaged)?;
+        self.review.check_current()
     }
 
     /// Check the proposed policy without granting access or starting the command.
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    pub fn check(&self, backend: &crate::NativeBackend) -> Result<(), RunError> {
-        self.check_on(backend)
+    pub fn check(&self) -> Result<(), RunError> {
+        self.check_on(None)
     }
 
     /// The exact, stable approval target.
@@ -606,13 +608,18 @@ impl LaunchRequest {
             return Err(RunError::ScopeMismatch);
         }
         review.expiry = Some(expires_at);
-        Self::from_review(self.plan.clone(), review)
+        review.check_current()?;
+        Ok(Self {
+            plan: self.plan.clone(),
+            review: Arc::new(review),
+            request: self.request.clone(),
+        })
     }
     /// Remove additions, or limit the original capabilities of a preflight.
     /// The host must review the resulting request again.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
         self.review.check(Some(self.command()))?;
-        let narrowed = if self.changes().is_empty() {
+        let mut narrowed = if self.changes().is_empty() {
             let original = self.request.capabilities();
             if !subset.is_subset_of(original)
                 || subset.child_processes() != original.child_processes()
@@ -626,13 +633,7 @@ impl LaunchRequest {
                     return Err(RunError::AccessConflict);
                 }
             }
-            let mut review = Review::new(
-                self.plan.session.clone(),
-                self.plan.runtime.clone(),
-                Changes::default(),
-                self.reason(),
-                Some(self.command()),
-            )?;
+            let mut review = (*self.review).clone();
             let current = &self.review.next.0;
             let policy =
                 crate::preflight::narrow_policy(&current.policy, &current.context, &subset)?;
@@ -664,10 +665,13 @@ impl LaunchRequest {
                 self.reason(),
             )?
         };
-        match self.review.expiry {
-            Some(time) => narrowed.with_expiry(time),
-            None => Ok(narrowed),
-        }
+        // Reducing a request cannot restart its approval window. The new
+        // review already captured the identity of the narrower proposal.
+        let review = Arc::make_mut(&mut narrowed.review);
+        review.expiry = self.review.expiry;
+        review.created = self.review.created;
+        review.check_current()?;
+        Ok(narrowed)
     }
 
     pub(crate) fn owns_grant(&self, grant: &LaunchGrant) -> bool {
@@ -679,19 +683,24 @@ impl LaunchRequest {
     /// Consume this grant and retain the exact plan for a native adapter.
     #[doc(hidden)]
     pub fn authorize(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
+        let launch = self.prepare_grant(grant)?;
+        self.review.check(Some(self.command()))?;
+        Ok(launch)
+    }
+
+    // Immediate callers go straight to launch_on, which revalidates the
+    // executable and decision. Adapters may hold an authorization for later.
+    pub(crate) fn prepare_grant(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
         if !self.owns_grant(&grant) {
             return Err(RunError::ForeignGrant);
         }
         if !grant.decision.is_valid_at(now()) {
             return Err(PreflightError::GrantExpired.into());
         }
-        self.review.check(Some(self.command()))?;
         let state = &self.review.next.0;
         let launch = AuthorizedLaunch {
             approval: Some(grant),
             effective: state.for_environment(self.plan.command.environment())?,
-            expanded_context: (!self.review.base.same_version(&self.review.next))
-                .then(|| state.context.clone()),
             plan: self.plan.clone(),
         };
         Ok(launch)
@@ -699,7 +708,7 @@ impl LaunchRequest {
 
     /// Start this command exactly once and return its process handle.
     pub fn spawn(&self, grant: LaunchGrant) -> Result<Child, RunError> {
-        self.authorize(grant)?.launch()
+        self.prepare_grant(grant)?.launch()
     }
 
     /// Run the approved command once and collect its bounded output.
@@ -720,6 +729,10 @@ impl LaunchRequest {
 }
 
 impl LaunchGrant {
+    pub(super) fn expanded_context(&self) -> Option<&crate::PathResolutionContext> {
+        (!self.review.base.same_version(&self.review.next)).then(|| self.review.next.context())
+    }
+
     /// Return the earliest deadline of the request and its decision, in Unix seconds.
     /// A shorter request does not change the expiry in the persistent store.
     pub fn expires_at(&self) -> Option<u64> {
@@ -739,7 +752,11 @@ impl LaunchGrant {
         if !self.decision.is_valid_at(now()) {
             return Err(PreflightError::GrantExpired.into());
         }
-        self.review.check(Some(command))
+        self.review.check(Some(command))?;
+        if !self.decision.is_valid_at(now()) {
+            return Err(PreflightError::GrantExpired.into());
+        }
+        Ok(())
     }
 }
 
@@ -767,7 +784,7 @@ impl ApprovalRequest for LaunchRequest {
                 .with_expiry(time)
                 .map_err(PreflightError::from)?
         } else {
-            (&self.request).into()
+            self.request.as_ref().into()
         };
         let decision = Issuer::new()
             .approve(selection, scope)

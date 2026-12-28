@@ -38,7 +38,7 @@ mod model;
 mod ownership;
 
 pub use cageforge_command::{CoreEnvironment, EnvironmentInput};
-pub use ceiling::{CeilingSource, PolicyCeiling, PolicyCeilingBuilder};
+pub use ceiling::{CeilingLayer, CeilingSource, PolicyCeiling, PolicyCeilingBuilder};
 pub use compose::compose;
 pub use context::EffectivePathContext;
 pub use environment::{EffectiveEnvironment, EffectiveEnvironmentRequirements};

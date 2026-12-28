@@ -247,13 +247,27 @@ Use `Cageforge.builder()` for a compact policy. The default network is offline.
 Use `net(domain, DomainAccess.ALLOW)` or `DomainAccess.DENY` for a domain rule.
 Use `offline()` to disable IP access. Select the approval mode with `approval`.
 The defaults disable approval, deny on timeout after 10 seconds and allow
-session persistence. The approval deadline is independent of the process timeout.
+session persistence. The mode decides when a request is needed.
+`ApprovalPersistence` bounds how long a decision may be kept.
+`PermissionScope` selects one allowed lifetime for the actual grant.
+The approval window starts after the initial target fingerprints are read.
+Time spent checking the request, waiting for the host and revalidating the
+targets in `approve` counts toward that deadline. A grant expiry is an
+independent Unix timestamp. Neither timer limits command execution or waits.
 
 Use `PolicyCeiling.builder()` or select a trusted definition with
 `PolicyCeiling.fromTomlFile(file, name)` or `fromToml(text, name, context)`.
 Pass the result to `builder.ceiling(limits)`, `Cageforge.fromToml` or
 `Cageforge.fromTomlFile`. Close the ceiling after the last construction.
 Each sandbox keeps a snapshot. A profile cannot replace a host limit.
+Repeated `ceiling` calls intersect the limits in order. Use `a.intersect(b)`
+for a separately owned handle, then close it after building the sandboxes.
+`PolicyCeiling.layers` and `workspaceRoots` are immutable snapshots that
+survive close. A null root list leaves roots unconstrained. An empty list
+excludes all of them. Consult each layer's `source` flags to distinguish an
+omitted area from an explicit setting. A layer exposes path selectors,
+network and IPC rules, removed variable names and filters. It carries no
+grants, tokens or environment values.
 The file parent is the default base for each file independently. The
 compact ceiling builder accepts paths, system paths, temporary storage
 and network limits. On Windows, set `windowsOsPipes()` explicitly where
@@ -262,15 +276,38 @@ the policy and all applicable limits. These settings never install a backend.
 Use `explain()` to inspect the resolved runtime. Serializing a profile
 with an external ceiling fails to prevent loss of owner restrictions.
 
-Use `session.command(argv)` or `sandbox.oneShot().command(argv)`.
-Omit argv to select the profile command. Arguments retain their exact boundaries.
+Use `Cageforge.checkTomlFile(file)` or `checkToml(text, …)` for profile
+validation. Read `gateway` on a sandbox or session to inspect all ten
+resolved gateway limits. Durations use whole milliseconds. A null
+`relayByteLimit` means unlimited. Configure the limits in TOML.
+The settings alone cannot enable a network route. A session grant changes
+access without changing these limits. To use new limits, open a new sandbox.
+
+Use `command()` for the template, or `command(argv)` to replace its program
+and arguments. An explicit list must have a nonempty program. Empty later
+arguments retain their positions. To bypass the command template, call
+`CommandRequest.of(argv)` and pass the resulting value to `command` on
+a sandbox, OneShot or session. The defaults are the core environment, null
+input, piped stdout and stderr, and the backend timeout. The request keeps
+no native handle or approval. Setters return new descriptions. Each binding
+creates an independent invocation and applies that owner's mandatory limits.
+
+`environmentBase` selects the inherited variables. Use `envFilter` for
+include or exclude rules. The `overrides` list records the declared edits
+in order. Only the last edit for a variable applies. An empty value sets
+the variable and a null value removes it. Keep the explicit values private.
+A string or path that cannot cross the JVM boundary losslessly raises
+`CageforgeEncodingException`. A native approval path encoding error retains
+diagnostic code `approval_path_encoding`.
 Set `currentDir`, `env`, `envRemove`, `stdin`, `stdout`, `stderr` and
 `timeout` on the command. A positive duration must fit a signed 64-bit
 count of whole milliseconds. Select `backendDefaultTimeout()` or
 `disableTimeout()` explicitly to override a template limit.
 Call `check()` to validate without execution or approval.
 
-- `spawn()` returns a managed process. `status()` waits without capture.
+- `spawn()` returns a managed process. `status()` waits without capture and
+  uses terminal defaults for unspecified streams. Explicit pipes are incompatible
+  with `status()`. The operation never changes a signed request.
 - `output()` closes input and reads both pipes concurrently. Check
   `stdoutTruncated` and `stderrTruncated` for the separate 1 MiB limits.
 - `request()` snapshots the command for approval. Select compatible streams
@@ -309,7 +346,13 @@ one lock and releases the lock before I/O, calls to Java or final cleanup.
 Closed identifiers are never reassigned.
 
 [SharedChild and ChildStreams](0011-backend-api-contract.md) own polling, termination and detached pipes.
-After a successful explicit kill, `ProcessResult.exitCode` can be null.
+`status()`, `Output.status` and all completed `SandboxProcess` waits use
+`ProcessResult`. Exactly one outcome is present. A normal exit provides
+`exitCode`, a native Unix signal provides `signal`, and confirmed termination
+without native status sets `terminated`. Repeated waits preserve that outcome.
+A null result from `tryWait()` or a timed wait means the process is still
+running. The standard Java `Process` adapter returns -1 when a native exit
+code is unavailable. Use the typed wait methods to distinguish outcomes.
 Closing stdin sends EOF after any active write. Use `waitForAsync(Executor)`
 and worker threads for blocking I/O on UI applications. Cancelling that
 future terminates the associated boundary.

@@ -19,10 +19,27 @@ class PolicyCeiling private constructor(id: Long) : AutoCloseable {
     @JvmSynthetic
     internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
 
+    /** Each source remains visible in declaration order. The snapshot survives close. */
+    val layers: List<CeilingLayer>
+        get() = useNative { NativeBridge.nativeCeilingLayers(it).ceilingLayers() }
+
+    /** Null means no root limit. An empty list excludes every workspace root. */
+    val workspaceRoots: List<Path>?
+        get() = useNative { id -> NativeBridge.nativeCeilingRoots(id)?.let { java.util.List.copyOf(it.map(Path::of)) } }
+
+    /** Keep the restrictions of both owners in a separately owned ceiling. */
+    fun intersect(other: PolicyCeiling): PolicyCeiling = intersection(listOf(this, other))
+
     override fun close() = cleanup.clean()
 
     companion object {
         private val cleaner = Cleaner.create()
+
+        @JvmSynthetic
+        internal fun intersection(sources: List<PolicyCeiling>): PolicyCeiling =
+            NativeHandle.useAll(sources.map { it.native }) { ids ->
+                fromHandle(NativeBridge.nativeIntersectCeilings(ids))
+            }
 
         @JvmStatic
         fun builder(): PolicyCeilingBuilder = PolicyCeilingBuilder()
@@ -36,7 +53,7 @@ class PolicyCeiling private constructor(id: Long) : AutoCloseable {
             context: RuntimeContext? = null,
         ): PolicyCeiling {
             NativeLoader.load()
-            return PolicyCeiling(NativeBridge.nativeReadCeiling(toml, false, name, context?.currentDirectory?.nativePath()))
+            return fromHandle(NativeBridge.nativeReadCeiling(toml, false, name, context?.currentDirectory?.nativePath()))
         }
 
         /** Resolve against this file's directory, independently of the profile. */
@@ -48,13 +65,19 @@ class PolicyCeiling private constructor(id: Long) : AutoCloseable {
             context: RuntimeContext? = null,
         ): PolicyCeiling {
             NativeLoader.load()
-            return PolicyCeiling(
+            return fromHandle(
                 NativeBridge.nativeReadCeiling(file.toAbsolutePath().nativePath(), true, name, context?.currentDirectory?.nativePath()),
             )
         }
 
         @JvmSynthetic
-        internal fun fromHandle(id: Long): PolicyCeiling = PolicyCeiling(id)
+        internal fun fromHandle(id: Long): PolicyCeiling =
+            try {
+                PolicyCeiling(id)
+            } catch (error: Throwable) {
+                NativeBridge.nativeFreeAccess(id)
+                throw error
+            }
     }
 }
 

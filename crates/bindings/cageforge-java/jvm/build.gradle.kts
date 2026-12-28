@@ -62,6 +62,8 @@ tasks.named<Jar>("javadocJar") {
             val methods =
                 listOf(
                     "apply(ai.cageforge.SessionGrant)",
+                    "command(ai.cageforge.CommandRequest)",
+                    "getGateway()",
                     "isIdle()",
                     "shutdown()",
                     "close()",

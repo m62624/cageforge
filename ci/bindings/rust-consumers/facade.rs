@@ -3,12 +3,11 @@
 #![deny(warnings)]
 
 use cageforge::{
-    Access, Cageforge, Child, CompositionRequest, DiagnosticReport, DomainAccess, GrantAuthority,
-    LaunchGrant, LaunchRequest, PathResolutionContext, PermissionMode, PermissionScope,
-    PolicyCeiling, RunError, Sandbox, SandboxExecutionError, Session, StdioMode,
+    Access, Cageforge, Child, ChildCompletion, CompositionRequest, DiagnosticReport, DomainAccess,
+    GrantAuthority, LaunchGrant, LaunchRequest, PathResolutionContext, PermissionMode,
+    PermissionScope, PolicyCeiling, RunError, Sandbox, SandboxExecutionError, Session, StdioMode,
 };
 use std::path::Path;
-use std::process::ExitStatus;
 
 pub fn embedded(
     request: CompositionRequest<'_>,
@@ -39,6 +38,6 @@ pub fn launch(session: &Session, program: &Path) -> Result<Child, DiagnosticRepo
         .map_err(|error| cageforge::native_diagnostic_report(&error))
 }
 
-pub fn finish(mut child: Child) -> Result<ExitStatus, SandboxExecutionError> {
+pub fn finish(mut child: Child) -> Result<ChildCompletion, SandboxExecutionError> {
     child.wait()
 }

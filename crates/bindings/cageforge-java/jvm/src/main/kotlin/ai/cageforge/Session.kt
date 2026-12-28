@@ -19,7 +19,7 @@ class Session private constructor(runtime: Cageforge) : Closeable {
 
     @JvmOverloads
     fun launch(
-        argv: List<String> = emptyList(),
+        argv: List<String>? = null,
         diagnosticLog: Path? = null,
     ): SandboxProcess {
         val session = owner.get() ?: throw CageforgeLaunchException("Session is closed")
@@ -28,11 +28,14 @@ class Session private constructor(runtime: Cageforge) : Closeable {
 
     @JvmOverloads
     fun launchProcess(
-        argv: List<String> = emptyList(),
+        argv: List<String>? = null,
         diagnosticLog: Path? = null,
     ): CageforgeProcess = launch(argv, diagnosticLog).asJavaProcess()
 
     private fun current() = owner.get() ?: throw CageforgeLaunchException("Session is closed")
+
+    /** The resolved gateway settings for this session. */
+    val gateway: GatewayConfig get() = current().gateway
 
     /** Inspect the current version of the policy for future commands. */
     fun explain(): String = current().explain()
@@ -40,9 +43,14 @@ class Session private constructor(runtime: Cageforge) : Closeable {
     /** Prepare a request for future commands. The host must approve it before [apply]. */
     fun request(): RequestBuilder<SessionRequest> = RequestBuilder.session(current())
 
-    /** Configure one invocation. An empty list selects the profile command. */
-    @JvmOverloads
-    fun command(argv: List<String> = emptyList()): Command = current().command(argv)
+    /** Bind a fresh invocation with the supplied arguments and profile settings. */
+    fun command(argv: List<String>): Command = current().command(argv)
+
+    /** Bind the profile's command template. */
+    fun command(): Command = current().command()
+
+    /** Reuse a complete command under this session's policy. */
+    fun command(request: CommandRequest): Command = current().command(request)
 
     /**
      * Give future commands in this session the approved access.
@@ -116,14 +124,21 @@ class OneShot private constructor(private val runtime: Cageforge) {
 
     @JvmOverloads
     fun launch(
-        argv: List<String> = emptyList(),
+        argv: List<String>? = null,
         diagnosticLog: Path? = null,
-    ): SandboxProcess = command(argv).spawn(diagnosticLog)
+    ): SandboxProcess = (if (argv == null) command() else command(argv)).spawn(diagnosticLog)
+
+    private fun current(): Cageforge {
+        if (used.get()) throw CageforgeLaunchException("One-shot already used")
+        return runtime
+    }
 
     /** All builders from this selection share one launch or approval request. */
-    @JvmOverloads
-    fun command(argv: List<String> = emptyList()): Command {
-        if (used.get()) throw CageforgeLaunchException("One-shot already used")
-        return Command(runtime, argv, used)
-    }
+    fun command(argv: List<String>): Command = Command(current(), argv, used)
+
+    /** Bind the profile's command template. */
+    fun command(): Command = Command(current(), oneShot = used)
+
+    /** Bind a complete description to this single-use selection. */
+    fun command(request: CommandRequest): Command = Command(current(), request, used)
 }

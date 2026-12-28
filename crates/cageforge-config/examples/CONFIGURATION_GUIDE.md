@@ -51,7 +51,8 @@ Set `description` on each profile to describe its use in one line of up to 160 c
 A file can omit the command. Supply the program and its arguments after `--`.
 This also replaces a command in the file. The permissions and time limit still apply.
 For [multiple profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml), `inherits` selects parent profiles.
-Cageforge applies the selected system's settings after inheritance.
+Cageforge reads parents from left to right, then the child. For each profile,
+it applies common settings first and the selected system's settings next.
 It checks executable roots for every system in the file. Use absolute macOS
 paths in the macOS section even if you load the file on Windows.
 
@@ -87,7 +88,7 @@ separate trusted limit, even when a user supplies the profile.
 | `filesystem` | `mode = "restricted"` closes the list. `paths = []` grants no project files. Add `system = "standard"`, `"minimal"` or an absolute list for read-only runtime paths. The default `temp = "disabled"` blocks private storage. Keep the default protection for `.git`. Use `additional_protected_paths`, `security` and `glob_scan_max_depth` as in a profile. |
 | `network` | Use `mode = "disabled"` to require offline operation. A `domains` list defaults to `domain_mode = "restricted"`. An empty restricted list permits no domains. `local_network_access` defaults to `"deny"` for IP rules. The socket settings are `unix_socket_mode` and `unix_sockets`. |
 | `local_ipc` | Use `unix_sockets` for individual paths or `windows_named_pipe_mode` on Windows. For a Windows proxy, explicitly select compatible Unix socket delegation in both the profile and the ceiling. A domain request cannot supply it. |
-| `environment` | `inherit` is a maximum. Omitting it keeps the requested base. `filters` and `remove` only reduce the result. `set` belongs in the command. |
+| `environment` | `inherit` is a maximum. Omitting it keeps the requested base. `filters` and `remove` restrict variables. If the final command explicitly sets a blocked variable, planning fails before launch. |
 | `platforms.linux`, `platforms.macos`, `platforms.windows` | Include applicable limit tables on that platform. An explicit common restriction remains in effect. |
 
 An unknown ceiling name identifies the profile field to fix. Remove

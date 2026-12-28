@@ -196,14 +196,16 @@ class SessionRequest private constructor(id: Long) : AccessRequest<SessionReques
 
 /** Capture at most 1 MiB per stream. */
 class Output(
-    val exitCode: Int?,
+    val status: ProcessResult,
     val stdout: ByteArray,
     val stderr: ByteArray,
     val stdoutTruncated: Boolean,
     val stderrTruncated: Boolean,
-    warningValues: Array<String>,
 ) {
-    val warnings: List<LaunchWarning> = warningValues.launchWarnings()
+    val exitCode: Int? get() = status.exitCode
+    val signal: Int? get() = status.signal
+    val terminated: Boolean get() = status.terminated
+    val warnings: List<LaunchWarning> get() = status.warnings
 }
 
 /** A grant for this invocation does not change the session policy. */

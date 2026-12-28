@@ -15,6 +15,18 @@ To review every command, use `preflight` with launch scope. Select
 Keep the queue in the host. Build the request when the user can review it.
 Discard a denied request. Ask again if the request expires.
 
+## Review deadlines
+
+The approval mode selects which actions need a decision. Persistence limits
+which decisions the host can remember. Scope selects a lifetime for one grant.
+
+| Limit | Clock | Effect |
+| --- | --- | --- |
+| Approval timeout | From completion of the initial identity snapshot through host review and the identity check in `approve` | Deny a late decision. Time spent in `check` and the host queue counts. Narrowing does not reset the clock. |
+| Grant expiry | Absolute Unix seconds | Reject a grant after its deadline, including a delayed launch. |
+| Command timeout | Native execution limit | Stop the workload and report a timeout. |
+| Wait timeout | One caller's wait | Return control to the caller. The process can continue. |
+
 ## Binding contract
 
 Python and JVM bindings must use the [public Rust API](https://docs.rs/cageforge/latest/cageforge/)
@@ -121,6 +133,13 @@ Bind each grant to its request and current policy. Check the process identity,
 arguments, environment, working directory, backend and approved objects
 again before use. Reject foreign, expired and stale decisions. Two concurrent
 users of the same grant cannot both succeed. Diagnostic reports omit secrets.
+
+Hash an absolute program in bounded chunks when building a request, checking
+it, approving it and admitting the launch. A delayed authorization still
+requires a fresh check at launch. Never trust a cached digest across those
+calls. Bind native arguments byte for byte. When a program or permission
+path cannot be represented in the Unicode permission record, report
+`approval_path_encoding` before issuing a grant.
 
 Publish a new session policy only after preparation and a second version
 check. A concurrent update or close cancels publication. On failure keep the

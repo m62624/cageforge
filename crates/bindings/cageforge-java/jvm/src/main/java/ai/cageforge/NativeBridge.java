@@ -6,7 +6,8 @@ final class NativeBridge {
     private NativeBridge() {}
 
     record Options(String[] argv, String cwd, String[] names, String[] values,
-                   String stdin, String stdout, String stderr, String timeoutMode, long timeoutMillis) {}
+                   String stdin, String stdout, String stderr, String timeoutMode, long timeoutMillis,
+                   String base, String[] filters) {}
 
     static native long nativeManageHelpers(
             String operation, String directory, String source, boolean replace, byte[] manifest, String manifestFile);
@@ -38,6 +39,14 @@ final class NativeBridge {
             String system, String[] custom, String temp,
             boolean pipes, boolean sockets, String base);
 
+    static native long nativeIntersectCeilings(long[] ceilings);
+
+    static native String[] nativeCeilingLayers(long ceiling);
+
+    static native String[] nativeCeilingRoots(long ceiling);
+
+    static native String[] nativeGateway(long runtime);
+
     static native String nativeExplain(long runtime);
 
     static native long nativeCreate(
@@ -59,7 +68,7 @@ final class NativeBridge {
     static native String[] nativeProfileNames(String toml);
 
     static native void nativeCheckToml(
-            String toml,
+            String toml, boolean file,
             String profile,
             String currentDirectory,
             String minimalDirectory, long ceiling);
@@ -184,6 +193,8 @@ final class NativeBridge {
     static native ProcessResult nativeTryWait(long process);
 
     static native ProcessResult nativeWait(long process);
+
+    static native ProcessResult nativeWaitTimeout(long process, long millis);
 
     static native void nativeKill(long process);
 

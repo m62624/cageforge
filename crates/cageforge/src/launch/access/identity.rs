@@ -20,6 +20,22 @@ fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+// Debug output omits values. Bind each assignment's native bytes to the
+// approval without copying those bytes into a diagnostic or a store record.
+fn overrides(hash: &mut Sha256, env: &crate::EnvironmentSpec) {
+    hash.update((env.overrides().len() as u64).to_le_bytes());
+    for (key, value) in env.overrides() {
+        field(hash, key.as_encoded_bytes());
+        match value {
+            crate::EnvironmentOverride::Remove => hash.update([0]),
+            crate::EnvironmentOverride::Set(text) => {
+                hash.update([1]);
+                field(hash, text.as_encoded_bytes());
+            }
+        }
+    }
+}
+
 fn name(hash: &mut Sha256, path: &Path) {
     field(hash, path.as_os_str().as_encoded_bytes());
 }
@@ -66,7 +82,12 @@ pub(super) fn objects(set: &PermissionSet) -> Result<[u8; 32], RunError> {
 }
 
 fn digest(hash: Sha256) -> String {
-    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    use std::fmt::Write;
+    let mut text = String::with_capacity(64);
+    for byte in hash.finalize() {
+        write!(text, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    text
 }
 
 fn executable(hash: &mut Sha256, path: &Path) -> Result<(), RunError> {
@@ -80,7 +101,7 @@ fn executable(hash: &mut Sha256, path: &Path) -> Result<(), RunError> {
         return Err(RunError::TargetChanged);
     }
     let mut content = Sha256::new();
-    let mut buffer = [0u8; 32768];
+    let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let n = std::io::Read::read(&mut input, &mut buffer)?;
         if n == 0 {
@@ -137,7 +158,7 @@ impl Fingerprint {
         field(&mut hash, format!("{:?}", state.policy).as_bytes());
         field(&mut hash, format!("{:?}", state.approval).as_bytes());
         field(&mut hash, format!("{:?}", state.temp).as_bytes());
-        field(&mut hash, format!("{:?}", state.gateway).as_bytes());
+        field(&mut hash, format!("{:?}", sandbox.gateway()).as_bytes());
         #[cfg(windows)]
         {
             let selected = cageforge_windows::WindowsBackend::select_mode(state.config.backend())
@@ -146,6 +167,11 @@ impl Fingerprint {
         }
         field(&mut hash, format!("{:?}", state.system).as_bytes());
         field(&mut hash, format!("{:?}", state.ceiling).as_bytes());
+        let layers = state.ceiling.layers();
+        hash.update((layers.len() as u64).to_le_bytes());
+        for layer in layers {
+            overrides(&mut hash, layer.environment());
+        }
         let context = &state.context;
         optional_name(&mut hash, context.current_directory());
         optional_name(&mut hash, context.tmpdir());
@@ -183,17 +209,7 @@ impl Fingerprint {
             let env = request.environment();
             field(&mut hash, format!("{:?}", env.base()).as_bytes());
             field(&mut hash, format!("{:?}", env.filters()).as_bytes());
-            hash.update((env.overrides().len() as u64).to_le_bytes());
-            for (key, value) in env.overrides() {
-                field(&mut hash, key.as_encoded_bytes());
-                match value {
-                    crate::EnvironmentOverride::Remove => hash.update([0]),
-                    crate::EnvironmentOverride::Set(text) => {
-                        hash.update([1]);
-                        field(&mut hash, text.as_encoded_bytes());
-                    }
-                }
-            }
+            overrides(&mut hash, env);
             if env.base() != crate::EnvironmentBase::None {
                 for (key, value) in
                     std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>()

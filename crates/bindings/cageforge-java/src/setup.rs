@@ -367,7 +367,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStats<'caller
             for p in stats.projects {
                 fields.extend([
                     p.id,
-                    p.root.to_string_lossy().into_owned(),
+                    crate::review::native_text(p.root.as_os_str(), "project root")?,
                     p.profiles.to_string(),
                 ]);
             }
