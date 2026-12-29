@@ -23,6 +23,19 @@ import org.junit.jupiter.api.io.TempDir;
 
 class JavaApiTest {
     @Test
+    void explicitWindowsPairIsOptionalAndCheckedBeforeJniLoads() {
+        if (WindowsSetup.isSupported()) return;
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.install(WindowsSetupTarget.ACL, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.status(WindowsBackendMode.ACL, false, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.verify(null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.stats(null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.maintenance(null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.prune("project", true, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.pruneAll(true, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.uninstall(null));
+    }
+
+    @Test
     void missingPackagedResourceHasReportBeforeJniLoads(@TempDir Path directory) {
         String key = "cageforge.native.cache";
         String previous = System.getProperty(key);

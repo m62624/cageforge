@@ -237,6 +237,48 @@ fn proc_mount_probe_failure_identifies_the_exact_flag() {
 }
 
 #[test]
+fn bundled_snapshot_must_match_the_selected_hash_before_probing() {
+    let temp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let root = temp.path();
+    let launcher = root.join("bwrap");
+    let digest = root.join("bwrap.sha256");
+    fs::copy("/bin/true", root.join("cageforge-linux-helper")).unwrap();
+    fs::copy("/bin/true", &launcher).unwrap();
+    fs::write(&digest, super::sha256_file(&launcher).unwrap()).unwrap();
+    let files = ["cageforge-linux-helper", "bwrap", "bwrap.sha256"].map(|name| {
+        let path = root.join(name);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        serde_json::json!({"name": name, "sha256": super::sha256_file(&path).unwrap()})
+    });
+    let pins = serde_json::json!({
+        "schema": 1, "version": env!("CARGO_PKG_VERSION"), "target": env!("CAGEFORGE_TARGET"),
+        "source": "custom", "files": files,
+    });
+    let selected = crate::helpers()
+        .directory(root)
+        .trusted_manifest(&serde_json::to_vec(&pins).unwrap())
+        .resolve()
+        .unwrap();
+    let config = crate::LinuxBackendConfig::new()
+        .with_bundled_bubblewrap()
+        .with_helpers(&selected)
+        .unwrap();
+
+    // The neighboring checksum now agrees with a different executable.
+    // Reject its sealed bytes before any namespace or help probe can run.
+    fs::copy("/bin/false", &launcher).unwrap();
+    fs::write(&digest, super::sha256_file(&launcher).unwrap()).unwrap();
+    verify_bundled_digest(&launcher).unwrap();
+    assert!(matches!(
+        crate::LinuxBackend::new(config),
+        Err(LinuxBackendError::NativeHelpers(crate::HelperError::Checksum(name))) if name == "bwrap"
+    ));
+}
+
+#[test]
 fn bundled_bubblewrap_requires_a_matching_digest_manifest() {
     let temporary = tempfile::tempdir().expect("temporary root");
     let binary = temporary.path().join("bwrap");

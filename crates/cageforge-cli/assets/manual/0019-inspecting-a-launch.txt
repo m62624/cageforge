@@ -33,6 +33,15 @@ later launch will succeed. On Windows, check and run must report the same
 private Temp conflict. Preserve the profile, field and source location. Use
 switches for inline requests and profile settings for TOML inputs.
 
+To select native helpers for one invocation, pass --helpers-dir PATH to
+check, run or doctor. For your own build, add --trusted-manifest FILE. Keep
+this file outside the selected directory. Both paths must be absolute. With
+only a manifest, the CLI checks the default directory against those pins. An
+explicit selection never prepares files or falls back to another set. A
+profile cannot select these paths. The options leave the profile's gateway,
+Windows engine and approval rules intact and grant no file access. Omit both
+options for the policy preview with explain.
+
 Run doctor to inspect the current helper set and host prerequisites. It
 never prepares, replaces or downloads helpers, repairs Windows setup or
 recovers a journal. On Windows, setup status uses the same read-only check.

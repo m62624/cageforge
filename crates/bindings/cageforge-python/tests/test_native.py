@@ -31,23 +31,16 @@ from cageforge import (
     CageforgeWindowsSetupError,
     CommandRequest,
     GrantPageCursor,
-    NetworkLimits,
-    NetworkLimitsChange,
-    NetworkRoute,
-    NetworkUsage,
     OneShot,
     PermissionApprover,
-    PermissionMode,
     PermissionScope,
     PermissionStore,
-    PolicyCeiling,
     RevokeResult,
     RuntimeContext,
     SandboxProcess,
     Session,
     StdioMode,
     Temp,
-    WindowsBackend,
     WindowsMaintenanceSettings,
     WindowsMaintenanceStatus,
     WindowsProject,
@@ -145,7 +138,7 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
     assert WindowsSetup.prune_recovery().unresolved == 0
     assert WindowsSetup.status().state == "ready"
     assert WindowsSetup.stats().objects == objects
-    report = WindowsSetup.uninstall()
+    report = WindowsSetup.uninstall(helpers=Cageforge.packaged_helpers())
     assert review.argv() == original.argv() == timed.argv()
     assert isinstance(report, WindowsUninstallReport)
     assert report.restored >= 0 and report.unresolved >= 0
@@ -161,11 +154,12 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
 def ensure_windows_setup() -> None:
     if sys.platform == "win32":
         # The Windows smoke profile explicitly selects ACL, even on an MXC host.
-        status = WindowsSetup.status(backend="acl")
+        helpers = Cageforge.packaged_helpers()
+        status = WindowsSetup.status(backend="acl", helpers=helpers)
         assert status.state != "stale", status.hint
         if status.install_target is not None:
-            WindowsSetup.install(backend=status.install_target)
-        WindowsSetup.verify()
+            WindowsSetup.install(backend=status.install_target, helpers=helpers)
+        WindowsSetup.verify(helpers=helpers)
 
 
 def runtime_context(tmp_path: Path) -> RuntimeContext:
@@ -357,13 +351,13 @@ def test_windows_setup_is_clean_with_faulthandler_enabled() -> None:
     # returns successfully. Observe that handle in a separate interpreter.
     probe = """
 import faulthandler
-from cageforge import WindowsSetup
+from cageforge import Cageforge, WindowsSetup
 
 assert faulthandler.is_enabled()
 status = WindowsSetup.status(backend="acl")
 assert status.state != "stale", status.hint
 if status.install_target is not None:
-    WindowsSetup.install(backend=status.install_target)
+    WindowsSetup.install(backend=status.install_target, helpers=Cageforge.packaged_helpers())
 ready = WindowsSetup.status(backend="acl", uses_proxy=True)
 assert ready.state == "ready" and ready.stale_reason is None and ready.hint is None
 assert "acl" in ready.installed_backends and ready.selected_backend == "acl"
@@ -392,7 +386,8 @@ print("setup verified")
 )
 def test_windows_maintenance_rejects_invalid_and_stale_edits() -> None:
     ensure_windows_setup()
-    current = WindowsSetup.maintenance()
+    helpers = Cageforge.packaged_helpers()
+    current = WindowsSetup.maintenance(helpers=helpers)
     assert isinstance(current, WindowsMaintenanceStatus)
     assert current.path.is_absolute() and current.path.name == "maintenance.toml"
     assert current.path.is_file() and not current.uses_defaults and current.issue is None
@@ -423,7 +418,7 @@ def test_windows_maintenance_rejects_invalid_and_stale_edits() -> None:
         .with_idle_seconds(90)
     )
     assert original.enabled and original.unused_days == 30
-    saved = WindowsSetup.update_maintenance(proposal)
+    saved = WindowsSetup.update_maintenance(proposal, helpers=helpers)
     assert saved.path == current.path and not saved.uses_defaults and saved.issue is None
     with pytest.raises(CageforgeWindowsSetupError) as conflict:
         WindowsSetup.update_maintenance(original.with_unused_days(2))
@@ -652,14 +647,15 @@ def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:
         with pytest.raises(CageforgeError):
             second.launch(argv)
         if WindowsSetup.is_supported():
-            before = WindowsSetup.stats()
+            helpers = Cageforge.packaged_helpers()
+            before = WindowsSetup.stats(helpers=helpers)
             assert isinstance(before, WindowsSetupStats)
             assert before.database_bytes > 0 and not before.unassigned
             assert before.projects
             for project in before.projects:
                 assert isinstance(project, WindowsProject)
                 assert project.id and project.root.is_absolute() and project.profiles > 0
-            preview = WindowsSetup.prune(all=True, dry_run=True)
+            preview = WindowsSetup.prune(all=True, dry_run=True, helpers=helpers)
             assert isinstance(preview, WindowsPruneReport)
             assert preview.restored == before.objects and preview.shared == 0
             assert WindowsSetup.stats() == before
@@ -676,7 +672,7 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     profile = tmp_path / "smoke.toml"
     profile.write_bytes(toml.encode("utf-8"))
     runtime = Cageforge.from_toml_file(
-        profile, context=context
+        profile, context=context, helpers=Cageforge.packaged_helpers()
     )
     try:
         process = approved_launch(runtime, argv)
@@ -1008,55 +1004,6 @@ def test_explicit_session_access(tmp_path: Path) -> None:
         mxc = tmp_path / "mxc"
         mxc.mkdir()
         verify_session_access(mxc, "mxc")
-
-
-def test_session_network_limits(tmp_path: Path) -> None:
-    ensure_windows_setup()
-    context = RuntimeContext(tmp_path)
-    initial = NetworkLimits(bytes=100, connections=2)
-    maximum = NetworkLimits(bytes=1024, connections=4)
-    owner = PolicyCeiling.builder(context).network_limits(maximum).build()
-    builder = (
-        Cageforge.builder(context)
-        .path(tmp_path, Access.READ)
-        .approval(PermissionMode.ON_DEMAND)
-        .network_limits(initial)
-        .ceiling(owner)
-    )
-    if sys.platform == "win32":
-        builder.windows_os_pipes().windows_backend(WindowsBackend.ACL)
-    with builder.build() as sandbox, sandbox.start() as session, sandbox.start() as sibling:
-        assert session.network_route is sandbox.network_route is NetworkRoute.OFFLINE
-        usage = session.network_usage
-        assert isinstance(usage, NetworkUsage) and usage.bytes == usage.connections == 0
-        for rejected, field in (
-            (NetworkLimits(bytes=1025, connections=4), "network_limits.bytes"),
-            (NetworkLimits(bytes=1024, connections=5), "network_limits.connections"),
-            (NetworkLimits(), "network_limits.bytes"),
-        ):
-            with pytest.raises(CageforgePermissionError) as error:
-                session.request().network_limits(rejected).build()
-            assert error.value.code == "approval_ceiling_exceeded"
-            assert error.value.field == field
-        request = session.request().network_limits(maximum).build()
-        assert request.current_network_limits() == request.current().network_limits == initial
-        assert request.proposed_network_limits() == request.proposed().network_limits == maximum
-        change = request.changes().network_limits
-        assert isinstance(change, NetworkLimitsChange)
-        assert change.before == initial and change.after == maximum
-        assert json.loads(request.review_json())["changes"] == [
-            {"network_limits": {
-                "before": {"bytes": 100, "connections": 2},
-                "after": {"bytes": 1024, "connections": 4},
-            }}
-        ]
-        grant = PermissionApprover().approve(request, PermissionScope.SESSION)
-        assert session.network_limits == initial
-        session.apply(grant)
-        assert session.network_limits == maximum
-        assert session.network_usage == usage
-        assert session.gateway.relay_byte_limit == sandbox.gateway.relay_byte_limit
-        assert sibling.network_limits == sandbox.network_limits == initial
 
 
 def test_installed_examples(tmp_path: Path, windows_process_fixture: Path | None) -> None:

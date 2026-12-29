@@ -62,10 +62,14 @@ class WindowsMaintenanceSettings private constructor(
     ) = WindowsMaintenanceSettings(revision, enabled, checkIntervalHours, unusedDays, maxDatabaseMib, targetDatabaseMib, idleSeconds)
 
     @JvmSynthetic
-    internal fun update(directory: String): WindowsMaintenanceStatus =
+    internal fun update(
+        directory: String?,
+        helpers: Long,
+    ): WindowsMaintenanceStatus =
         decode(
             NativeBridge.nativeWindowsUpdateMaintenance(
                 directory,
+                helpers,
                 revision,
                 enabled,
                 checkIntervalHours,

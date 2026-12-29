@@ -1865,43 +1865,46 @@ class WindowsSetup:
         Returns whether this interpreter runs on Windows.
         """
     @staticmethod
-    def install(*, backend: builtins.str = ...) -> None:
+    def install(*, backend: builtins.str = ..., helpers: typing.Optional[NativeHelpers] = None) -> None:
         r"""
         Install Windows components. Auto prefers MXC.
+        Pass helpers to install a verified pair instead of the wheel's binaries.
+        Reuse it for setup checks, sandbox creation and removal. A mismatch stops
+        installation before elevation. Only one installation exists per user.
         ACL can start large projects more slowly than MXC. ACL and both create two accounts.
         See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
         """
     @staticmethod
-    def status(*, backend: builtins.str = ..., uses_proxy: builtins.bool = ...) -> WindowsSetupStatus:
+    def status(*, backend: builtins.str = ..., uses_proxy: builtins.bool = ..., helpers: typing.Optional[NativeHelpers] = None) -> WindowsSetupStatus:
         r"""
         Check setup without installing or repairing it. Select auto, acl or mxc.
         Set uses_proxy=True for Proxy. Offline and Direct use the default.
         """
     @staticmethod
-    def verify() -> None:
+    def verify(*, helpers: typing.Optional[NativeHelpers] = None) -> None:
         r"""
         Requires a ready setup and allows recovery of interrupted state updates.
         """
     @staticmethod
-    def maintenance() -> WindowsMaintenanceStatus:
+    def maintenance(*, helpers: typing.Optional[NativeHelpers] = None) -> WindowsMaintenanceStatus:
         r"""
         Read automatic ACL cleanup settings without changing the installation.
         Check issue before editing. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance
         """
     @staticmethod
-    def update_maintenance(settings: WindowsMaintenanceSettings) -> WindowsMaintenanceStatus:
+    def update_maintenance(settings: WindowsMaintenanceSettings, *, helpers: typing.Optional[NativeHelpers] = None) -> WindowsMaintenanceStatus:
         r"""
         Atomically update ACL cleanup for every project in this installation.
         Pass a copy of maintenance().settings. If another application has edited
         the file, read it again and review the changes before retrying.
         """
     @staticmethod
-    def stats() -> WindowsSetupStats:
+    def stats(*, helpers: typing.Optional[NativeHelpers] = None) -> WindowsSetupStats:
         r"""
         Return the database size, object count, legacy flag and project IDs with paths.
         """
     @staticmethod
-    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ...) -> WindowsPruneReport:
+    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ..., helpers: typing.Optional[NativeHelpers] = None) -> WindowsPruneReport:
         r"""
         Select one project ID or all projects. Return restored and shared object counts.
         """
@@ -1912,7 +1915,7 @@ class WindowsSetup:
         Use dry_run=True to count records. discard=True permanently forgets them without restoring permissions.
         """
     @staticmethod
-    def uninstall() -> WindowsUninstallReport:
+    def uninstall(*, helpers: typing.Optional[NativeHelpers] = None) -> WindowsUninstallReport:
         r"""
         Remove Windows setup, including any ACL accounts. Stop all sandboxes first.
         A repeat call retries saved permissions, even after setup is gone.

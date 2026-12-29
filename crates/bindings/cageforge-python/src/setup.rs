@@ -2,8 +2,6 @@
 
 //! Windows provisioning stays separate from sandbox creation.
 
-#[cfg(target_os = "windows")]
-use std::path::Path;
 use std::path::PathBuf;
 
 use pyo3::prelude::{PyResult, Python, pyclass, pymethods};
@@ -11,9 +9,7 @@ use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 #[cfg(not(target_os = "windows"))]
 use super::UnsupportedPlatformError;
-use super::WindowsSetup;
-#[cfg(target_os = "windows")]
-use super::module_native_directory;
+use super::{NativeHelpers, WindowsSetup};
 #[cfg(target_os = "windows")]
 use crate::error::{setup_check_error, setup_error};
 
@@ -267,11 +263,14 @@ impl WindowsSetup {
     }
 
     /// Install Windows components. Auto prefers MXC.
+    /// Pass helpers to install a verified pair instead of the wheel's binaries.
+    /// Reuse it for setup checks, sandbox creation and removal. A mismatch stops
+    /// installation before elevation. Only one installation exists per user.
     /// ACL can start large projects more slowly than MXC. ACL and both create two accounts.
     /// See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
     #[staticmethod]
-    #[pyo3(signature=(*, backend="auto"))]
-    fn install(py: Python<'_>, backend: &str) -> PyResult<()> {
+    #[pyo3(signature=(*, backend="auto", helpers=None))]
+    fn install(py: Python<'_>, backend: &str, helpers: Option<&NativeHelpers>) -> PyResult<()> {
         let operation = match backend {
             "auto" => WindowsSetupOperation::Install,
             "mxc" => WindowsSetupOperation::InstallMxc,
@@ -283,29 +282,36 @@ impl WindowsSetup {
                 ));
             }
         };
-        windows_setup_call(py, operation)
+        windows_setup_call(py, operation, helpers)
     }
 
     /// Check setup without installing or repairing it. Select auto, acl or mxc.
     /// Set uses_proxy=True for Proxy. Offline and Direct use the default.
     #[staticmethod]
-    #[pyo3(signature = (*, backend="auto", uses_proxy=false))]
-    fn status(py: Python<'_>, backend: &str, uses_proxy: bool) -> PyResult<WindowsSetupStatus> {
+    #[pyo3(signature = (*, backend="auto", uses_proxy=false, helpers=None))]
+    fn status(
+        py: Python<'_>,
+        backend: &str,
+        uses_proxy: bool,
+        helpers: Option<&NativeHelpers>,
+    ) -> PyResult<WindowsSetupStatus> {
         let mode = cageforge::WindowsBackendMode::named(backend).ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err("Select auto, acl or mxc for a launch.")
         })?;
         #[cfg(target_os = "windows")]
         {
-            let setup = windows_setup(&module_native_directory(py)?)?;
+            let setup = windows_setup(py, helpers)?;
             let status = py
                 .detach(move || {
                     cageforge::BindingWindowsSetupStatus::read(&setup, mode, uses_proxy)
                 })
-                .map_err(setup_check_error)?;
+                .map_err(|error| setup_check_error(error, helpers.is_some()))?;
             Ok(WindowsSetupStatus {
                 state: status.state.into(),
                 stale_reason: status.stale_reason.map(String::from),
-                hint: status.hint.map(String::from),
+                hint: status
+                    .hint
+                    .map(|hint| crate::error::setup_hint(hint, helpers.is_some())),
                 installed_backends: status
                     .installed_backends
                     .iter()
@@ -319,7 +325,7 @@ impl WindowsSetup {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (py, mode, uses_proxy);
+            let _ = (py, mode, uses_proxy, helpers);
             Err(UnsupportedPlatformError::new_err(
                 "Windows setup is available only on Windows",
             ))
@@ -328,35 +334,45 @@ impl WindowsSetup {
 
     /// Requires a ready setup and allows recovery of interrupted state updates.
     #[staticmethod]
-    fn verify(py: Python<'_>) -> PyResult<()> {
-        windows_setup_call(py, WindowsSetupOperation::Verify)
+    #[pyo3(signature = (*, helpers=None))]
+    fn verify(py: Python<'_>, helpers: Option<&NativeHelpers>) -> PyResult<()> {
+        windows_setup_call(py, WindowsSetupOperation::Verify, helpers)
     }
 
     /// Read automatic ACL cleanup settings without changing the installation.
     /// Check issue before editing. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance
     #[staticmethod]
-    fn maintenance(py: Python<'_>) -> PyResult<WindowsMaintenanceStatus> {
-        windows_maintenance(py, None)
+    #[pyo3(signature = (*, helpers=None))]
+    fn maintenance(
+        py: Python<'_>,
+        helpers: Option<&NativeHelpers>,
+    ) -> PyResult<WindowsMaintenanceStatus> {
+        windows_maintenance(py, None, helpers)
     }
 
     /// Atomically update ACL cleanup for every project in this installation.
     /// Pass a copy of maintenance().settings. If another application has edited
     /// the file, read it again and review the changes before retrying.
     #[staticmethod]
+    #[pyo3(signature = (settings, *, helpers=None))]
     fn update_maintenance(
         py: Python<'_>,
         settings: WindowsMaintenanceSettings,
+        helpers: Option<&NativeHelpers>,
     ) -> PyResult<WindowsMaintenanceStatus> {
-        windows_maintenance(py, Some(settings))
+        windows_maintenance(py, Some(settings), helpers)
     }
 
     /// Return the database size, object count, legacy flag and project IDs with paths.
     #[staticmethod]
-    fn stats(py: Python<'_>) -> PyResult<WindowsSetupStats> {
+    #[pyo3(signature = (*, helpers=None))]
+    fn stats(py: Python<'_>, helpers: Option<&NativeHelpers>) -> PyResult<WindowsSetupStats> {
         #[cfg(target_os = "windows")]
         {
-            let setup = windows_setup(&module_native_directory(py)?)?;
-            let stats = py.detach(move || setup.stats()).map_err(setup_error)?;
+            let setup = windows_setup(py, helpers)?;
+            let stats = py
+                .detach(move || setup.stats())
+                .map_err(|error| setup_error(error, helpers.is_some()))?;
             let projects = stats
                 .projects
                 .into_iter()
@@ -375,7 +391,7 @@ impl WindowsSetup {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = py;
+            let _ = (py, helpers);
             Err(UnsupportedPlatformError::new_err(
                 "Windows setup is available only on Windows",
             ))
@@ -384,12 +400,13 @@ impl WindowsSetup {
 
     /// Select one project ID or all projects. Return restored and shared object counts.
     #[staticmethod]
-    #[pyo3(signature = (*, project=None, all=false, dry_run=false))]
+    #[pyo3(signature = (*, project=None, all=false, dry_run=false, helpers=None))]
     fn prune(
         py: Python<'_>,
         project: Option<String>,
         all: bool,
         dry_run: bool,
+        helpers: Option<&NativeHelpers>,
     ) -> PyResult<WindowsPruneReport> {
         if project.is_some() == all {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -398,10 +415,10 @@ impl WindowsSetup {
         }
         #[cfg(target_os = "windows")]
         {
-            let setup = windows_setup(&module_native_directory(py)?)?;
+            let setup = windows_setup(py, helpers)?;
             let changes = py
                 .detach(move || setup.prune(project.as_deref(), dry_run))
-                .map_err(setup_error)?;
+                .map_err(|error| setup_error(error, helpers.is_some()))?;
             Ok(WindowsPruneReport {
                 restored: changes.restored,
                 shared: changes.shared,
@@ -409,7 +426,7 @@ impl WindowsSetup {
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (py, dry_run);
+            let _ = (py, dry_run, helpers);
             Err(UnsupportedPlatformError::new_err(
                 "Windows setup is available only on Windows",
             ))
@@ -427,10 +444,10 @@ impl WindowsSetup {
     ) -> PyResult<WindowsUninstallReport> {
         #[cfg(target_os = "windows")]
         {
-            let setup = windows_setup(&module_native_directory(py)?)?;
+            let setup = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new());
             py.detach(move || setup.prune_recovery(discard, dry_run))
                 .map(Into::into)
-                .map_err(setup_error)
+                .map_err(|error| setup_error(error, false))
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -444,17 +461,21 @@ impl WindowsSetup {
     /// Remove Windows setup, including any ACL accounts. Stop all sandboxes first.
     /// A repeat call retries saved permissions, even after setup is gone.
     #[staticmethod]
-    fn uninstall(py: Python<'_>) -> PyResult<WindowsUninstallReport> {
+    #[pyo3(signature = (*, helpers=None))]
+    fn uninstall(
+        py: Python<'_>,
+        helpers: Option<&NativeHelpers>,
+    ) -> PyResult<WindowsUninstallReport> {
         #[cfg(target_os = "windows")]
         {
-            let setup = windows_setup(&module_native_directory(py)?)?;
+            let setup = windows_setup(py, helpers)?;
             py.detach(move || setup.uninstall())
                 .map(Into::into)
-                .map_err(setup_error)
+                .map_err(|error| setup_error(error, helpers.is_some()))
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = py;
+            let _ = (py, helpers);
             Err(UnsupportedPlatformError::new_err(
                 "Windows setup is available only on Windows",
             ))
@@ -465,31 +486,36 @@ impl WindowsSetup {
 fn windows_maintenance(
     py: Python<'_>,
     settings: Option<WindowsMaintenanceSettings>,
+    helpers: Option<&NativeHelpers>,
 ) -> PyResult<WindowsMaintenanceStatus> {
     #[cfg(target_os = "windows")]
     {
-        let setup = windows_setup(&module_native_directory(py)?)?;
+        let setup = windows_setup(py, helpers)?;
         py.detach(move || match settings {
             Some(settings) => setup.update_maintenance(settings.into()),
             None => setup.maintenance(),
         })
         .map(Into::into)
-        .map_err(setup_check_error)
+        .map_err(|error| setup_check_error(error, helpers.is_some()))
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (py, settings);
+        let _ = (py, settings, helpers);
         Err(UnsupportedPlatformError::new_err(
             "Windows setup is available only on Windows",
         ))
     }
 }
 
-fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyResult<()> {
+fn windows_setup_call(
+    py: Python<'_>,
+    operation: WindowsSetupOperation,
+    helpers: Option<&NativeHelpers>,
+) -> PyResult<()> {
     #[cfg(target_os = "windows")]
     {
         use cageforge::WindowsSetupTarget;
-        let setup = windows_setup(&module_native_directory(py)?)?;
+        let setup = windows_setup(py, helpers)?;
         let checking = matches!(operation, WindowsSetupOperation::Verify);
         let result = py.detach(move || match operation {
             WindowsSetupOperation::InstallMxc => {
@@ -505,14 +531,14 @@ fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyRes
             WindowsSetupOperation::Verify => setup.verify().map(|_| ()),
         });
         if checking {
-            result.map_err(setup_check_error)
+            result.map_err(|error| setup_check_error(error, helpers.is_some()))
         } else {
-            result.map_err(setup_error)
+            result.map_err(|error| setup_error(error, helpers.is_some()))
         }
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (py, operation);
+        let _ = (py, operation, helpers);
         Err(UnsupportedPlatformError::new_err(
             "Windows setup is available only on Windows",
         ))
@@ -520,15 +546,22 @@ fn windows_setup_call(py: Python<'_>, operation: WindowsSetupOperation) -> PyRes
 }
 
 #[cfg(target_os = "windows")]
-fn windows_setup(native_directory: &Path) -> PyResult<cageforge::WindowsSetup> {
-    let setup_config = cageforge::WindowsSetupConfig::new()
-        .with_setup_helper_path(
-            native_directory.join(cageforge::PackagedNativeResource::WindowsSetup.file_name()),
-        )
-        .map_err(setup_error)?
-        .with_command_runner_path(
-            native_directory.join(cageforge::PackagedNativeResource::WindowsRunner.file_name()),
-        )
-        .map_err(setup_error)?;
-    Ok(cageforge::WindowsSetup::new(setup_config))
+fn windows_setup(
+    py: Python<'_>,
+    helpers: Option<&NativeHelpers>,
+) -> PyResult<cageforge::WindowsSetup> {
+    let packaged;
+    let selected = match helpers {
+        Some(set) => set,
+        None => {
+            packaged = super::resolve_default_helpers(py, crate::error::setup_exception)?;
+            &packaged
+        }
+    };
+    let config = py
+        .detach(|| cageforge::WindowsSetupConfig::new().with_helpers(&selected.inner))
+        .map_err(|error| {
+            crate::error::setup_exception(cageforge::binding::helper_report(&error))
+        })?;
+    Ok(cageforge::WindowsSetup::new(config))
 }

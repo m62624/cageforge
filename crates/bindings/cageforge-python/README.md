@@ -328,14 +328,18 @@ pass `project=project.id` instead of `all=True`.
 
 ## Verify native helpers
 
-Use `Cageforge.packaged_helpers().verify()` to verify the wheel's native
-helpers. A system installation works too. The helpers can belong to
-Administrators on Windows or root on Linux and macOS. If another user
-can change the files, verification fails with `helper_unsafe_path`.
-Check `error.hint` or install the wheel in a private virtual environment.
+Cageforge checks the wheel's helpers when it prepares the backend.
+Call `Cageforge.packaged_helpers()` to check them earlier. System installations
+can belong to Administrators on Windows or root on Linux and macOS. For
+`helper_unsafe_path`, check `error.hint` before reinstalling.
 
-Hosts managing a separate cache can select an absolute directory
-with `Cageforge.helpers().directory(path)`. Inspect `status()` before
-choosing `download()` or `build_from_source()` explicitly. Pass the verified
-selection as `helpers=selection` when loading a profile. See
+For your own build, start with `manager = Cageforge.helpers().directory(path)`
+in a private directory. Use `pair = manager.source(checkout).build_from_source()`
+and save `pair.manifest()` separately. To reuse it later, load
+`pair = manager.trusted_manifest_file(manifest_path).resolve()`.
+
+Pass `helpers=pair` when loading the profile. On Windows, use the same
+selection for `WindowsSetup.install(backend="acl", helpers=pair)`,
+`WindowsSetup.verify(helpers=pair)` and `WindowsSetup.uninstall(helpers=pair)`.
+See
 [helper distribution](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).

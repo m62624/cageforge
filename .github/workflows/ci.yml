@@ -478,17 +478,24 @@ jobs:
         if: matrix.target != 'Linux'
         working-directory: crates/bindings/cageforge-java/jvm/smoke
         env:
-          NATIVE_CACHE: ${{ runner.temp }}/cageforge-java-native-cache
           CAGEFORGE_JVM_EXPECTED_BACKEND: ${{ matrix.backend }}
           CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP: ${{ matrix.target == 'Windows' && '1' || '' }}
           CAGEFORGE_TEST_EXPECT_NO_PSEC: ${{ matrix.target == 'Windows' && '1' || '' }}
         run: |
           set -euo pipefail
+          repo_root="$(git rev-parse --show-toplevel)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cache="$RUNNER_TEMP/cageforge-java-native-cache"
+            pwsh -NoProfile -NonInteractive -File "$repo_root/ci/bindings/windows-private-dir.ps1" "$cache"
+          else
+            # macOS aliases /tmp and /var. Provide the physical path to the verifier.
+            cache=$(mktemp -d /tmp/cageforge-java-cache.XXXXXXXX)
+            cache=$(cd "$cache" && pwd -P)
+          fi
           smoke_log="$RUNNER_TEMP/cageforge-java-smoke.log"
           gradle --no-daemon run \
             -PbindingVersion="$CAGEFORGE_JVM_VERSION" \
-            -PnativeCache="$NATIVE_CACHE" 2>&1 | tee "$smoke_log"
-          repo_root="$(git rev-parse --show-toplevel)"
+            -PnativeCache="$cache" 2>&1 | tee "$smoke_log"
           "$repo_root/ci/vm/suites/java/verify-output.sh" "$smoke_log"
           process=build/fixtures/binding-process
           if [[ "$RUNNER_OS" == Windows ]]; then process+=.exe; fi
@@ -582,11 +589,7 @@ jobs:
         working-directory: crates/bindings/cageforge-python
         shell: pwsh
         run: |
-          # Windows Python 3.10.11 ignores mkdir(mode=0o700). Protect the wheel and test pins.
-          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          New-Item -ItemType Directory -Path .venv | Out-Null
-          icacls.exe .venv /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:GITHUB_WORKSPACE/ci/bindings/windows-private-dir.ps1" .venv
           "PYTEST_ADDOPTS=--basetemp=.venv/test-tmp" >> $env:GITHUB_ENV
       - name: Install maturin and Python test tools
         working-directory: crates/bindings/cageforge-python

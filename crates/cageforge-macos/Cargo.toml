@@ -33,6 +33,7 @@ cageforge-backend-api.workspace = true
 cageforge-command.workspace = true
 cageforge-network-proxy = { workspace = true, features = ["runtime"] }
 cageforge-path.workspace = true
+cageforge-permissions.workspace = true
 cageforge-policy.workspace = true
 cageforge-policy-compose.workspace = true
 getrandom.workspace = true
@@ -46,7 +47,6 @@ tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 cageforge-config.workspace = true
-cageforge-permissions.workspace = true
 
 [lints]
 workspace = true

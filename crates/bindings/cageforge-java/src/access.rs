@@ -64,6 +64,7 @@ pub(super) fn runtime_error(error: RunError) -> BindingError {
             BindingError::with_report(BindingErrorKind::Configuration, e.diagnostic_report())
         }
         RunError::Inputs(e) => super::runtime_input_binding_error(e),
+        RunError::Helpers(e) => super::helpers::helper_error(e),
         RunError::Native(e) => BindingError::initialization(e),
         RunError::Execution(e) => BindingError::with_report(
             BindingErrorKind::Launch,

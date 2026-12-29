@@ -4,6 +4,7 @@ package ai.cageforge.smoke;
 
 import ai.cageforge.Access;
 import ai.cageforge.Cageforge;
+import ai.cageforge.NativeHelpers;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeException;
 import ai.cageforge.CageforgeLaunchException;
@@ -195,8 +196,8 @@ final class RuntimeContract {
     }
 
     // Only called for the installation created by this consumer.
-    static void checkMaintenance() {
-        var current = WindowsSetup.maintenance();
+    static void checkMaintenance(NativeHelpers helpers) {
+        var current = WindowsSetup.maintenance(helpers);
         var original = current.getSettings();
         if (!current.getPath().isAbsolute() || !Files.isRegularFile(current.getPath())
                 || !"maintenance.toml".equals(current.getPath().getFileName().toString())
@@ -221,7 +222,7 @@ final class RuntimeContract {
             }
         }
         var updated = WindowsSetup.updateMaintenance(original.withEnabled(false).withCheckIntervalHours(12)
-                .withUnusedDays(14).withMaxDatabaseMib(1024).withTargetDatabaseMib(768).withIdleSeconds(90));
+                .withUnusedDays(14).withMaxDatabaseMib(1024).withTargetDatabaseMib(768).withIdleSeconds(90), helpers);
         try {
             WindowsSetup.updateMaintenance(original.withUnusedDays(2));
             throw new AssertionError("a stale edit replaced newer settings");

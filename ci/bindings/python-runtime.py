@@ -21,11 +21,17 @@ from cageforge import (
     EnvironmentFilterAction,
     LaunchRequest,
     NetworkLimits,
+    NetworkLimitsChange,
+    NetworkRoute,
+    NetworkUsage,
     PermissionApprover,
+    PermissionMode,
     PermissionScope,
+    PolicyCeiling,
     RuntimeContext,
     Session,
     StdioMode,
+    WindowsBackend,
     native_target,
 )
 
@@ -388,6 +394,58 @@ def close_retry(session: Session, tool: str) -> None:
     session.close(30_000)
 
 
+def session_network_limits(tmp_path: Path, backend: str) -> None:
+    context = RuntimeContext(tmp_path)
+    initial = NetworkLimits(bytes=100, connections=2)
+    maximum = NetworkLimits(bytes=1024, connections=4)
+    owner = PolicyCeiling.builder(context).network_limits(maximum).build()
+    builder = (
+        Cageforge.builder(context)
+        .path(tmp_path, Access.READ)
+        .approval(PermissionMode.ON_DEMAND)
+        .network_limits(initial)
+        .ceiling(owner)
+    )
+    if sys.platform == "win32":
+        mode = WindowsBackend.MXC if backend == "mxc" else WindowsBackend.ACL
+        builder.windows_os_pipes().windows_backend(mode)
+    with builder.build() as sandbox, sandbox.start() as session, sandbox.start() as sibling:
+        assert session.network_route is sandbox.network_route is NetworkRoute.OFFLINE
+        usage = session.network_usage
+        assert isinstance(usage, NetworkUsage) and usage.bytes == usage.connections == 0
+        for rejected, field in (
+            (NetworkLimits(bytes=1025, connections=4), "network_limits.bytes"),
+            (NetworkLimits(bytes=1024, connections=5), "network_limits.connections"),
+            (NetworkLimits(), "network_limits.bytes"),
+        ):
+            try:
+                session.request().network_limits(rejected).build()
+            except CageforgePermissionError as error:
+                assert error.code == "approval_ceiling_exceeded"
+                assert error.field == field
+            else:
+                raise AssertionError(f"accepted a request above {field}")
+        request = session.request().network_limits(maximum).build()
+        assert request.current_network_limits() == request.current().network_limits == initial
+        assert request.proposed_network_limits() == request.proposed().network_limits == maximum
+        change = request.changes().network_limits
+        assert isinstance(change, NetworkLimitsChange)
+        assert change.before == initial and change.after == maximum
+        assert json.loads(request.review_json())["changes"] == [
+            {"network_limits": {
+                "before": {"bytes": 100, "connections": 2},
+                "after": {"bytes": 1024, "connections": 4},
+            }}
+        ]
+        grant = PermissionApprover().approve(request, PermissionScope.SESSION)
+        assert session.network_limits == initial
+        session.apply(grant)
+        assert session.network_limits == maximum
+        assert session.network_usage == usage
+        assert session.gateway.relay_byte_limit == sandbox.gateway.relay_byte_limit
+        assert sibling.network_limits == sandbox.network_limits == initial
+
+
 def main(binary: Path, backend: str) -> None:
     if not __debug__:
         raise RuntimeError("native assertions must be enabled")
@@ -397,13 +455,16 @@ def main(binary: Path, backend: str) -> None:
         app.mkdir()
         reports.mkdir()
         preflight_effective(base)
+        session_network_limits(base, backend)
         report = reports / "job.log"
         report.write_bytes(MARKER)
         program = Path(shutil.copy2(binary, app / binary.name))
         profile = settings(program, backend)
         Cageforge.check_toml(profile, context=RuntimeContext(base))
         with (
-            Cageforge.from_toml(profile, context=RuntimeContext(base)) as sandbox,
+            Cageforge.from_toml(
+                profile, context=RuntimeContext(base), helpers=Cageforge.packaged_helpers()
+            ) as sandbox,
             sandbox.start() as session,
         ):
             check_gateway(sandbox)
@@ -418,6 +479,7 @@ def main(binary: Path, backend: str) -> None:
         print("python-timeout=ok")
         print("python-permission-lifetime=ok")
         print("python-close-retry=ok")
+        print("python-session-network-limits=ok")
 
 
 if __name__ == "__main__":

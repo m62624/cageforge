@@ -449,9 +449,16 @@ impl Cageforge {
         helpers: Option<&NativeHelpers>,
     ) -> PyResult<Self> {
         let (profile, context) = bind_profile(py, &config, name, context)?;
-        let directory = match helpers {
-            Some(helpers) => helpers.inner.directory().to_owned(),
-            None => module_native_directory(py)?,
+        // An override is a caller-controlled directory, even if it points
+        // to the wheel. An explicit selection always takes precedence.
+        let selected;
+        let (directory, helpers) = if let Some(set) = helpers {
+            (set.inner.directory().to_owned(), Some(set))
+        } else if let Some(directory) = native_override(py)? {
+            selected = Self::helpers().directory(directory.clone()).resolve(py)?;
+            (directory, Some(&selected))
+        } else {
+            (wheel_directory(py)?, None)
         };
         let state = py
             .detach(|| {
@@ -464,7 +471,12 @@ impl Cageforge {
                     helpers.map(|set| &set.inner),
                 )
             })
-            .map_err(access::runtime_error)?;
+            .map_err(|error| match error {
+                cageforge::RunError::Helpers(error) if helpers.is_none() => {
+                    helpers::packaged_helper_error(error)
+                }
+                error => access::runtime_error(error),
+            })?;
         Ok(Self {
             state: Arc::new(Mutex::new(Some(Arc::new(state)))),
         })
@@ -485,13 +497,7 @@ impl Cageforge {
     /// Verify packaged binaries against this build's trusted release pins.
     #[staticmethod]
     fn packaged_helpers(py: Python<'_>) -> PyResult<NativeHelpers> {
-        if let Some(directory) = native_override(py)? {
-            return Self::helpers().directory(directory).resolve(py);
-        }
-        let directory = wheel_directory(py)?;
-        py.detach(|| cageforge::Cageforge::helpers().resolve_packaged(&directory))
-            .map(|inner| NativeHelpers { inner })
-            .map_err(helpers::packaged_helper_error)
+        resolve_default_helpers(py, helpers::initialization_error)
     }
 
     /// Build a simple sandbox. Capture the host path base once.
@@ -931,6 +937,25 @@ fn native_target_value() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
+fn resolve_default_helpers(
+    py: Python<'_>,
+    exception: fn(cageforge::DiagnosticReport) -> PyErr,
+) -> PyResult<NativeHelpers> {
+    let inner = if let Some(directory) = native_override(py)? {
+        py.detach(|| {
+            cageforge::Cageforge::helpers()
+                .directory(directory)
+                .resolve()
+        })
+        .map_err(|error| exception(cageforge::binding::helper_report(&error)))?
+    } else {
+        let directory = wheel_directory(py)?;
+        py.detach(|| cageforge::Cageforge::helpers().resolve_packaged(&directory))
+            .map_err(|error| exception(helpers::packaged_helper_report(&error)))?
+    };
+    Ok(NativeHelpers { inner })
+}
+
 fn native_override(py: Python<'_>) -> PyResult<Option<PathBuf>> {
     let Some(path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") else {
         return Ok(None);
@@ -983,13 +1008,6 @@ fn validate_native_resources(directory: &Path) -> Result<(), cageforge::NativeSa
         }
     }
     Ok(())
-}
-
-fn module_native_directory(py: Python<'_>) -> PyResult<PathBuf> {
-    match native_override(py)? {
-        Some(directory) => Ok(directory),
-        None => wheel_directory(py),
-    }
 }
 
 fn config_from_file(py: Python<'_>, file: PathBuf) -> PyResult<cageforge::Config> {

@@ -603,8 +603,8 @@
     "WindowsPruneReport.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
     "WindowsPruneReport.restored": "@property def restored(self) -> builtins.int",
     "WindowsPruneReport.shared": "@property def shared(self) -> builtins.int",
-    "WindowsSetup.maintenance": "@staticmethod def maintenance() -> WindowsMaintenanceStatus",
-    "WindowsSetup.update_maintenance": "@staticmethod def update_maintenance(settings: WindowsMaintenanceSettings) -> WindowsMaintenanceStatus",
+    "WindowsSetup.maintenance": "@staticmethod def maintenance(*, helpers: typing.Optional[NativeHelpers]=None) -> WindowsMaintenanceStatus",
+    "WindowsSetup.update_maintenance": "@staticmethod def update_maintenance(settings: WindowsMaintenanceSettings, *, helpers: typing.Optional[NativeHelpers]=None) -> WindowsMaintenanceStatus",
     "WindowsSetupStats": "@typing.final class WindowsSetupStats()",
     "WindowsSetupStats.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
     "WindowsSetupStats.database_bytes": "@property def database_bytes(self) -> builtins.int",
@@ -613,12 +613,12 @@
     "WindowsSetupStats.unassigned": "@property def unassigned(self) -> builtins.bool"
   },
   "windows.setup.install": {
-    "WindowsSetup.install": "@staticmethod def install(*, backend: builtins.str=...) -> None"
+    "WindowsSetup.install": "@staticmethod def install(*, backend: builtins.str=..., helpers: typing.Optional[NativeHelpers]=None) -> None"
   },
   "windows.setup.uninstall": {
-    "WindowsSetup.prune": "@staticmethod def prune(*, project: typing.Optional[builtins.str]=None, all: builtins.bool=..., dry_run: builtins.bool=...) -> WindowsPruneReport",
+    "WindowsSetup.prune": "@staticmethod def prune(*, project: typing.Optional[builtins.str]=None, all: builtins.bool=..., dry_run: builtins.bool=..., helpers: typing.Optional[NativeHelpers]=None) -> WindowsPruneReport",
     "WindowsSetup.prune_recovery": "@staticmethod def prune_recovery(*, discard: builtins.bool=..., dry_run: builtins.bool=...) -> WindowsUninstallReport",
-    "WindowsSetup.uninstall": "@staticmethod def uninstall() -> WindowsUninstallReport",
+    "WindowsSetup.uninstall": "@staticmethod def uninstall(*, helpers: typing.Optional[NativeHelpers]=None) -> WindowsUninstallReport",
     "WindowsUninstallReport": "@typing.final class WindowsUninstallReport()",
     "WindowsUninstallReport.restored": "@property def restored(self) -> builtins.int",
     "WindowsUninstallReport.unresolved": "@property def unresolved(self) -> builtins.int"
@@ -630,9 +630,9 @@
     "WindowsBackend.MXC": "MXC = 'mxc'",
     "WindowsSetup": "@typing.final class WindowsSetup()",
     "WindowsSetup.is_supported": "@staticmethod def is_supported() -> builtins.bool",
-    "WindowsSetup.stats": "@staticmethod def stats() -> WindowsSetupStats",
-    "WindowsSetup.status": "@staticmethod def status(*, backend: builtins.str=..., uses_proxy: builtins.bool=...) -> WindowsSetupStatus",
-    "WindowsSetup.verify": "@staticmethod def verify() -> None",
+    "WindowsSetup.stats": "@staticmethod def stats(*, helpers: typing.Optional[NativeHelpers]=None) -> WindowsSetupStats",
+    "WindowsSetup.status": "@staticmethod def status(*, backend: builtins.str=..., uses_proxy: builtins.bool=..., helpers: typing.Optional[NativeHelpers]=None) -> WindowsSetupStatus",
+    "WindowsSetup.verify": "@staticmethod def verify(*, helpers: typing.Optional[NativeHelpers]=None) -> None",
     "WindowsSetupStatus": "@typing.final class WindowsSetupStatus()",
     "WindowsSetupStatus.hint": "@property def hint(self) -> typing.Optional[builtins.str]",
     "WindowsSetupStatus.install_target": "@property def install_target(self) -> typing.Optional[builtins.str]",

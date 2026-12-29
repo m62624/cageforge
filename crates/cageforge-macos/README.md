@@ -36,6 +36,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Expect `Seatbelt ready` and the path to the verified files.
+The source directory can be read-only. For each command, Cageforge checks
+the helper and starts a [private copy](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#native-helper-distribution)
+through launchd. For a custom build, supply [your own trusted manifest](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#building-trusted-helpers).
 
 ## Run a session
 

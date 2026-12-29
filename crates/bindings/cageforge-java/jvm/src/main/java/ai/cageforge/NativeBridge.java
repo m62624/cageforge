@@ -236,25 +236,26 @@ final class NativeBridge {
 
     static native void nativeCloseProcess(long process);
 
-    static native void nativeWindowsInstall(String nativeDirectory, String target);
+    static native void nativeWindowsInstall(String nativeDirectory, long helpers, String target);
 
     static native String[] nativeWindowsSetupStatus(
-            String nativeDirectory, String backend, boolean usesProxy);
+            String nativeDirectory, long helpers, String backend, boolean usesProxy);
 
-    static native void nativeWindowsVerify(String nativeDirectory);
+    static native void nativeWindowsVerify(String nativeDirectory, long helpers);
 
-    static native String[] nativeWindowsMaintenance(String nativeDirectory);
+    static native String[] nativeWindowsMaintenance(String nativeDirectory, long helpers);
 
     static native String[] nativeWindowsUpdateMaintenance(
-            String nativeDirectory, String revision, boolean enabled,
+            String nativeDirectory, long helpers, String revision, boolean enabled,
             long checkIntervalHours, long unusedDays, long maxDatabaseMib,
             long targetDatabaseMib, long idleSeconds);
 
-    static native String[] nativeWindowsStats(String nativeDirectory);
+    static native String[] nativeWindowsStats(String nativeDirectory, long helpers);
 
-    static native String[] nativeWindowsPrune(String nativeDirectory, String project, boolean all, boolean dryRun);
+    static native String[] nativeWindowsPrune(
+            String nativeDirectory, long helpers, String project, boolean all, boolean dryRun);
 
-    static native String[] nativeWindowsUninstall(String nativeDirectory);
+    static native String[] nativeWindowsUninstall(String nativeDirectory, long helpers);
 
-    static native String[] nativeWindowsPruneRecovery(String nativeDirectory, boolean discard, boolean dryRun);
+    static native String[] nativeWindowsPruneRecovery(boolean discard, boolean dryRun);
 }

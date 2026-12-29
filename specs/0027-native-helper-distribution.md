@@ -6,6 +6,19 @@ For Rust applications, see [how to supply helpers](#supplying-helpers-from-rust)
 On Windows, the [protected installation](0016-windows-backend-implementation.md#windows-setup-selection)
 has a separate lifetime from the helper cache.
 
+## Choosing helpers
+
+| Source | What authorizes the files | How to select them |
+| --- | --- | --- |
+| Embedded or packaged release | SHA-256 values compiled into the consumer | Use the defaults. |
+| Official files in a private directory | The same release hashes | Select the directory. |
+| Your own binaries | A manifest you trust independently of the directory | Supply both the directory and the manifest. |
+| Build from trusted source | Hashes recorded by the build | Keep the returned set. Save its manifest separately for the next process. |
+
+All four paths check the version, target and selected files. An explicit
+choice that fails verification stops the operation. A custom manifest changes
+the expected hashes. It cannot disable file checks or change the target.
+
 ## Managing helpers
 
 If you installed the CLI, start with `cageforge-cli helpers`. A missing cache
@@ -53,6 +66,11 @@ SHA-256 of your build. Keep its `manifest.json` in a separately protected
 location at build time. In a later process use
 `helpers verify --directory PATH --trusted-manifest FILE`. Copying a manifest
 from an untrusted directory after the fact cannot establish trust.
+
+For a launch, pass `--helpers-dir PATH --trusted-manifest FILE` to `run`.
+Repeat the options for `check` and `doctor` or when managing Windows setup.
+They apply to that invocation only. Omit `--trusted-manifest` for the
+official release files.
 
 A repeat build can reuse verified files when the recorded inputs, target and
 compiler match. Across CLI invocations pass the saved manifest again. After
@@ -180,20 +198,29 @@ another account fails ownership checks, even if you can read the files.
 Choose an empty directory under your own account to recover. Cageforge
 leaves ownership and permissions on existing entries unchanged.
 
-Use `setup install --helpers-dir PATH` to select a verified official pair in
-an absolute directory for this operation. The path selects the source of the
-two executables. Protected copies go under `%ProgramData%\Cageforge`.
-You can also select a verified pair for `setup uninstall`. Neither operation
-registers PATH as a new default. Ordinary runs use the protected installation.
+Use `setup install --helpers-dir PATH` for a verified official pair. Add
+`--trusted-manifest FILE` for your own build. Setup copies both executables
+to protected storage under `%ProgramData%\Cageforge`. Keep the original pair
+and manifest for checks, updates and removal. Later calls that omit your
+selection expect the official hashes.
 
 ## Installed packages
 
-A binding can verify the helpers shipped with its package in place. Use only
-the compiled release manifest. Reject cache records, pending transactions,
-links and unsafe write access. Check the directory and each open file.
-Accept the current user as owner on every platform. Also accept root on
-Linux and macOS or the built-in Administrators group on Windows. Keep the
-usual restrictions on who can change the files.
+The Python wheel and JVM package use release hashes embedded in the
+native library. Creating a backend verifies its selection even if the
+caller never requested a separate integrity check. A configuration review
+can finish before the backend exists.
+
+Check the directory and each open file. Reject links, cache records and
+pending transactions in a package. The owner can be the current user,
+root on Unix or the built-in Administrators group on Windows.
+
+On Linux and macOS, a package installed with `umask 002` can contain
+group-writable helpers (`0775`). Accept them only as input to a private
+copy checked against the compiled hashes. Reject world-writable inputs.
+Keep macOS ACL checks and Windows access checks. These rules assume that
+the host trusts its interpreter and native library. They authenticate the
+helpers only.
 
 This selection is read-only. Cloning the selection preserves its checks.
 Exporting the manifest transfers only the pins. Explicit directories, cache
@@ -231,12 +258,15 @@ files, the lock, other versions and unrelated directories.
 
 ## Native boundaries
 
-Linux retains system Bubblewrap selection and checks managed executables on
-sealed descriptors. macOS supplies a private copy of the authenticated helper
-to launchd. Windows verifies both source executables before elevation and the
-protected installed copies before use. Only explicit setup can change the
-owner's Windows installation. Removing a cache must preserve an independently
-trusted path to uninstall. MSI owns its application files separately.
+| System | What runs |
+| --- | --- |
+| Linux | The backend hashes sealed copies of the hardening helper and any selected bundled Bubblewrap before use. A compatible system Bubblewrap still takes precedence by default. |
+| macOS | `launchd` starts a verified copy from a private directory outside the source directory. The package can be read-only. |
+| Windows | Setup verifies both source executables before elevation. The elevated helper checks them again. Launches that need setup check the protected copies against the selected hashes. |
+
+Only explicit setup can change the owner's Windows installation. Removing
+a cache must preserve an independently trusted path to uninstall. MSI owns
+its application files separately.
 
 See [Linux](0014-linux-backend-implementation.md),
 [Bubblewrap](0015-bundled-bubblewrap.md),

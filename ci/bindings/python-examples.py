@@ -38,6 +38,7 @@ OPERATIONS = [
     "python-timeout",
     "python-permission-lifetime",
     "python-close-retry",
+    "python-session-network-limits",
 ]
 
 BLOCKS = {

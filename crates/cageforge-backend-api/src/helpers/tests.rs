@@ -335,6 +335,43 @@ fn package_checks_never_use_cache_records_or_caller_pins() {
     ));
 }
 
+#[cfg(unix)]
+#[test]
+fn only_release_inputs_accept_group_write_and_still_require_the_original_bytes() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let mut m = manager(&root);
+    let installed = m.embedded().unwrap();
+    let path = installed.directory();
+    let name = installed.files()[0].name();
+    let file = path.join(name);
+    let bytes = installed.verified_bytes(name).unwrap();
+    let explicit = m.clone().trusted_manifest(&installed.manifest().unwrap());
+    fs::remove_file(path.join(RECORD)).unwrap();
+    m.directory = None;
+    for item in [file.as_path(), path] {
+        fs::set_permissions(item, fs::Permissions::from_mode(0o775)).unwrap();
+        let package = m.clone().resolve_packaged(path).unwrap();
+        assert_eq!(package.verified_bytes(name).unwrap(), bytes);
+        assert!(explicit.resolve().is_err());
+        assert!(installed.verify().is_err());
+        fs::write(&file, b"changed").unwrap();
+        assert!(matches!(
+            package.verified_bytes(name),
+            Err(HelperError::Checksum(_))
+        ));
+        fs::write(&file, &bytes).unwrap();
+        fs::set_permissions(item, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(matches!(
+            package.verify(),
+            Err(HelperError::Permissions(_, _))
+        ));
+        fs::set_permissions(item, fs::Permissions::from_mode(0o700)).unwrap();
+        explicit.resolve().unwrap();
+    }
+}
+
 #[test]
 fn replacement_rejects_linked_files_and_both_records_before_commit() {
     let temp = private_directory();

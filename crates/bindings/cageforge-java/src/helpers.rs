@@ -19,7 +19,7 @@ use super::{
     review::native_text,
 };
 
-fn helper_error(error: HelperError) -> BindingError {
+pub(super) fn helper_error(error: HelperError) -> BindingError {
     BindingError::with_report(
         BindingErrorKind::Initialization,
         cageforge::binding::helper_report(&error),

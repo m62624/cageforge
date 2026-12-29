@@ -57,7 +57,8 @@ def test_network_limits_validate_and_round_trip_profiles(tmp_path: Path) -> None
     assert PolicyCeiling.builder(context).network_limits(large).build().network_limits == large
     limits_text = f"bytes = {large.bytes}\nconnections = {large.connections}"
     source = (
-        'default_profile = "demo"\n[profiles.demo.network_limits]\n'
+        'default_profile = "demo"\n[profiles.demo.approval]\nmode = "preflight"\n'
+        '[profiles.demo.network_limits]\n'
         f"{limits_text}\n[ceilings.owner.network_limits]\n{limits_text}\n"
     )
     Cageforge.check_toml(source)
@@ -203,6 +204,18 @@ def test_windows_setup_matches_native_platform_behavior() -> None:
     assert callable(cageforge.WindowsSetup.update_maintenance)
     if cageforge.WindowsSetup.is_supported():
         return
+    helpers = cageforge.Cageforge.packaged_helpers()
+    for operation in (
+        lambda: cageforge.WindowsSetup.install(helpers=helpers),
+        lambda: cageforge.WindowsSetup.status(helpers=helpers),
+        lambda: cageforge.WindowsSetup.verify(helpers=helpers),
+        lambda: cageforge.WindowsSetup.stats(helpers=helpers),
+        lambda: cageforge.WindowsSetup.maintenance(helpers=helpers),
+        lambda: cageforge.WindowsSetup.prune(all=True, dry_run=True, helpers=helpers),
+        lambda: cageforge.WindowsSetup.uninstall(helpers=helpers),
+    ):
+        with pytest.raises(cageforge.UnsupportedPlatformError):
+            operation()
     for backend in ("auto", "mxc", "acl", "both"):
         with pytest.raises(cageforge.UnsupportedPlatformError):
             cageforge.WindowsSetup.install(backend=backend)
@@ -315,6 +328,10 @@ def test_windows_setup_verify_reports_missing_without_installing() -> None:
         cageforge.WindowsSetup.maintenance()
     with pytest.raises(cageforge.CageforgeWindowsSetupError) as caught:
         cageforge.WindowsSetup.verify()
+    with pytest.raises(cageforge.CageforgeWindowsSetupError) as explicit:
+        cageforge.WindowsSetup.verify(helpers=cageforge.Cageforge.packaged_helpers())
+    assert explicit.value.code == "windows_setup_missing"
+    assert "WindowsSetup.install(helpers=helpers)" in str(explicit.value)
     with pytest.raises(cageforge.CageforgeInitializationError) as init:
         cageforge.Cageforge.from_toml(
             'default_profile = "smoke"\n[profiles.smoke.platforms.windows]\nbackend = "acl"\n'
@@ -775,6 +792,45 @@ def test_host_checks_release_and_independent_pins(helper_copy: tuple[Path, Path,
         assert mismatch.value.code == "helper_checksum_mismatch"
 
 
+def test_independent_selection_is_rechecked_before_setup_or_launch(
+    helper_copy: tuple[Path, Path, bool], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory, pins, _ = helper_copy
+    selected = cageforge.Cageforge.helpers().directory(directory).trusted_manifest_file(pins).resolve()
+    setup = cageforge.WindowsSetup
+    windows = setup.is_supported()
+    if windows:
+        assert setup.status(helpers=selected).state == setup.status().state
+    # Keep an intact wheel available. It must never replace a rejected selection.
+    for name, _ in selected.files:
+        path = directory / name
+        original = selected.verified_bytes(name)
+        path.write_bytes(original + b"!")
+        with pytest.raises(cageforge.CageforgeInitializationError) as failed:
+            cageforge.Cageforge.builder().helpers(selected).build()
+        assert failed.value.code == "helper_checksum_mismatch"
+        if windows:
+            with pytest.raises(cageforge.CageforgeWindowsSetupError) as rejected:
+                setup.status(helpers=selected)
+            assert rejected.value.code == "helper_checksum_mismatch"
+            # Only the disposable CI machine may attempt installation.
+            if os.environ.get("CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP") == "1":
+                with pytest.raises(cageforge.CageforgeWindowsSetupError) as rejected:
+                    setup.install(backend="acl", helpers=selected)
+                assert rejected.value.code == "helper_checksum_mismatch"
+                assert setup.status().state == "missing"
+        path.write_bytes(original)
+    # Explicit selection wins even when the environment names a missing directory.
+    monkeypatch.setenv("CAGEFORGE_NATIVE_DIR", str(directory / "missing"))
+    if windows:
+        setup.status(helpers=selected)
+    with cageforge.Cageforge.from_toml(
+        'default_profile = "p"\n[profiles.p.approval]\nmode = "preflight"',
+        helpers=selected,
+    ):
+        selected.verify()
+
+
 def test_packaged_helpers_recheck_the_selected_files(
     helper_copy: tuple[Path, Path, bool], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -805,6 +861,8 @@ def test_packaged_helpers_recheck_the_selected_files(
     def check_rejected(name: str, code: str, *, writable: bool = False) -> None:
         for verify in (
             cageforge.Cageforge.packaged_helpers,
+            lambda: cageforge.Cageforge.builder().offline().build(),
+            lambda: cageforge.Cageforge.builder().helpers(helpers).build(),
             helpers.verify,
             lambda: helpers.verified_bytes(name),
             lambda: manager.validate(helpers),
@@ -848,7 +906,15 @@ def test_packaged_helpers_recheck_the_selected_files(
             check_rejected(name, "helper_unsafe_path", writable=True)
             _icacls(path, "/remove:g", "*S-1-5-32-545")
         else:
-            path.chmod(0o720)
+            path.chmod(0o775)
+            cageforge.Cageforge.packaged_helpers().verify()
+            with monkeypatch.context() as override:
+                override.setenv("CAGEFORGE_NATIVE_DIR", str(directory))
+                for inspect in (cageforge.Cageforge.packaged_helpers, cageforge.Cageforge.builder().build):
+                    with pytest.raises(cageforge.CageforgeInitializationError) as denied:
+                        inspect()
+                    assert denied.value.code == "helper_unsafe_path"
+            path.chmod(0o777)
             check_rejected(name, "helper_unsafe_path", writable=True)
             path.chmod(0o700)
         helpers.verify()

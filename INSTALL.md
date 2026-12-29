@@ -98,6 +98,14 @@ Run `cageforge-cli doctor` to check the selected backend. MXC runs as the curren
 For ACL or the MXC proxy, run setup once as the user who will run the commands.
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) before you choose a network or temporary storage mode.
 
+| Task | Administrator rights |
+| --- | --- |
+| Install the CLI with PowerShell in `%USERPROFILE%\.cargo\bin` or install the Python wheel in your own virtual environment | No |
+| Install the system-wide MSI | Yes |
+| Run MXC offline or with direct networking | No setup required |
+| Install ACL, the MXC proxy or both | Approve the Windows prompt during setup |
+| Run commands after setup | No |
+
 <details>
 <summary>Windows — install and check the sandbox in PowerShell</summary>
 

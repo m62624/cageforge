@@ -10,14 +10,16 @@ Options:
       --diagnostic-format <FORMAT>    Report as human or json [default: human]
       --state-dir <PATH>              Use the absolute parent of the owner's setup directory
       --diagnostic-trace[=<MODE>]     Trace failures (compact) or all events (full)
+      --helpers-dir <PATH>            Use verified native helpers from this absolute directory for this invocation
+      --diagnostic-file <PATH>        Write reports to a new file instead of stderr
+      --trusted-manifest <PATH>       Use independent SHA-256 pins from an absolute path outside the helper directory
+      --diagnostic-log <PATH>         Append live events as JSON Lines
       --enabled <BOOL>                Turn automatic cleanup on or off. Manual pruning stays available [possible values: true, false]
       --check-interval-hours <HOURS>  Hours between checks for unused permissions
-      --diagnostic-file <PATH>        Write reports to a new file instead of stderr
-      --diagnostic-log <PATH>         Append live events as JSON Lines
-      --unused-days <DAYS>            Days to keep unused permissions
       --color <COLOR>                 Color (auto, always or never) [default: auto]
-      --max-database-mib <MIB>        Start size-based cleanup above this soft limit
       --acl-warning <MODE>            Legacy Windows ACL warning (auto, always or never) [default: auto]
+      --unused-days <DAYS>            Days to keep unused permissions
+      --max-database-mib <MIB>        Start size-based cleanup above this soft limit
       --target-database-mib <MIB>     Aim for this size below the database limit
       --idle-seconds <SECONDS>        Prefer cleanup after this many idle seconds
   -h, --help                          Print help

@@ -28,6 +28,8 @@ pub(crate) enum Action {
 impl Action {
     pub(crate) fn for_command(command: &Command) -> Self {
         match command {
+            Command::Run(args) | Command::Check(args) if args.helpers.explicit() => Self::Explicit,
+            Command::Doctor(args) if args.helpers.explicit() => Self::Explicit,
             Command::Helpers {
                 directory: Some(_), ..
             }
@@ -47,14 +49,9 @@ impl Action {
             #[cfg(target_os = "windows")]
             Command::Doctor(args) if args.state_dir.is_some() => Self::CustomState,
             #[cfg(target_os = "windows")]
+            Command::Setup(setup) if setup.helpers().explicit() => Self::Explicit,
+            #[cfg(target_os = "windows")]
             Command::Setup(setup) => match setup {
-                crate::SetupCommand::Install {
-                    helpers_dir: Some(_),
-                    ..
-                }
-                | crate::SetupCommand::Uninstall {
-                    helpers_dir: Some(_),
-                } => Self::Explicit,
                 crate::SetupCommand::Install { .. } => Self::Install,
                 crate::SetupCommand::Uninstall { .. } => Self::Uninstall,
                 crate::SetupCommand::Prune { recovery: true, .. }
@@ -62,13 +59,21 @@ impl Action {
                     discard_recovery: true,
                     ..
                 } => Self::Recovery,
-                crate::SetupCommand::Status { state_dir: Some(_) }
-                | crate::SetupCommand::Stats { state_dir: Some(_) }
+                crate::SetupCommand::Status {
+                    state_dir: Some(_), ..
+                }
+                | crate::SetupCommand::Stats {
+                    state_dir: Some(_), ..
+                }
                 | crate::SetupCommand::Maintenance {
                     state_dir: Some(_), ..
                 } => Self::CustomState,
-                crate::SetupCommand::Status { state_dir: None }
-                | crate::SetupCommand::Stats { state_dir: None }
+                crate::SetupCommand::Status {
+                    state_dir: None, ..
+                }
+                | crate::SetupCommand::Stats {
+                    state_dir: None, ..
+                }
                 | crate::SetupCommand::Maintenance {
                     state_dir: None, ..
                 }
@@ -240,6 +245,9 @@ impl Action {
                 report.message = helper.to_string();
                 self.cache_hint(helper, report, command)
             }
+            E::Missing { .. } if matches!(self, Self::Explicit) => Some(format!(
+                "Stop active sandboxes and run {CLI_NAME} setup install with the same helper options."
+            )),
             E::Missing { .. } => Some(format!(
                 "{}\nFor an explicit ACL launch, run\n  {CLI_NAME} setup install --windows-backend acl",
                 setup_hint()
@@ -258,12 +266,12 @@ impl Action {
             }
             E::UninstallFilesystemCleanup { .. } => {
                 let selection = if matches!(self, Self::Explicit) {
-                    " --helpers-dir PATH"
+                    " with the same helper options"
                 } else {
                     ""
                 };
                 Some(format!(
-                    "Keep the CLI and its permissions journal. Close apps using managed files.\nRetry as the same Windows user in an elevated terminal.\n  {CLI_NAME} setup uninstall{selection}"
+                    "Keep the CLI and its permissions journal. Close apps using managed files.\nRetry as the same Windows user in an elevated terminal{selection}.\n  {CLI_NAME} setup uninstall"
                 ))
             }
             _ => None,

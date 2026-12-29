@@ -89,9 +89,38 @@ pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
     report.hint = Some(hint.to_owned());
 }
 
+pub(super) fn setup_hint(hint: &str, explicit: bool) -> String {
+    if !explicit {
+        return hint.to_owned();
+    }
+    hint.replace(
+        "WindowsSetup.install()",
+        "WindowsSetup.install(helpers=helpers)",
+    )
+    .replace(
+        "WindowsSetup.uninstall()",
+        "WindowsSetup.uninstall(helpers=helpers)",
+    )
+    .replace(
+        "WindowsSetup.status()",
+        "WindowsSetup.status(helpers=helpers)",
+    )
+    .replace(
+        r#"WindowsSetup.install(backend="acl")"#,
+        r#"WindowsSetup.install(backend="acl", helpers=helpers)"#,
+    )
+    .replace(
+        r#"WindowsSetup.install(backend="mxc")"#,
+        r#"WindowsSetup.install(backend="mxc", helpers=helpers)"#,
+    )
+}
+
 // During status, verify and runtime initialization the digests come from
 // the protected installation. Install and uninstall check the package itself.
-fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::DiagnosticReport {
+fn checked_setup_report(
+    mut report: cageforge::DiagnosticReport,
+    explicit: bool,
+) -> cageforge::DiagnosticReport {
     if report.platform.as_deref() != Some("windows") {
         return report;
     }
@@ -101,14 +130,22 @@ fn checked_setup_report(mut report: cageforge::DiagnosticReport) -> cageforge::D
         (Some("verify_native_helpers"), "helper_checksum_mismatch") => {
             report.message = "Windows sandbox setup requires an update.".into();
         }
-        _ => return report,
+        _ => {
+            if explicit && let Some(hint) = report.hint.as_mut() {
+                *hint = setup_hint(hint, true);
+            }
+            return report;
+        }
     }
-    report.hint = Some("Stop active sandboxes and call WindowsSetup.install().".into());
+    report.hint = Some(setup_hint(
+        "Stop active sandboxes and call WindowsSetup.install().",
+        explicit,
+    ));
     report
 }
 
 pub(super) fn initialization_diagnostic_error(error: cageforge::NativeSandboxError) -> PyErr {
-    let report = checked_setup_report(cageforge::native_diagnostic_report(&error));
+    let report = checked_setup_report(cageforge::native_diagnostic_report(&error), false);
     attach_diagnostic_report(
         CageforgeInitializationError::new_err(report.render_human()),
         &report,
@@ -258,22 +295,26 @@ pub(super) fn process_error(error: ProcessAccessError) -> PyErr {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn setup_check_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
-    setup_exception(checked_setup_report(error.diagnostic_report()))
+pub(super) fn setup_check_error(error: impl cageforge::BackendDiagnostic, explicit: bool) -> PyErr {
+    setup_exception(checked_setup_report(error.diagnostic_report(), explicit))
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn setup_error(error: impl cageforge::BackendDiagnostic) -> PyErr {
+pub(super) fn setup_error(error: impl cageforge::BackendDiagnostic, explicit: bool) -> PyErr {
     let mut report = error.diagnostic_report();
     if report.operation.as_deref() == Some("verify_native_helpers") {
-        report.message =
-            "The native helpers in the Cageforge package could not be verified.".into();
+        report.message = if explicit {
+            "The selected Windows helpers could not be verified."
+        } else {
+            "The native helpers in the Cageforge package could not be verified."
+        }
+        .into();
     }
     setup_exception(report)
 }
 
 #[cfg(target_os = "windows")]
-fn setup_exception(report: cageforge::DiagnosticReport) -> PyErr {
+pub(super) fn setup_exception(report: cageforge::DiagnosticReport) -> PyErr {
     attach_diagnostic_report(
         CageforgeWindowsSetupError::new_err(report.render_human()),
         &report,
@@ -332,7 +373,7 @@ mod tests {
             report.platform = Some("windows".into());
             report.operation = Some("verify_setup".into());
             report.hint = Some("WindowsSetupTarget::Acl".into());
-            let report = checked_setup_report(report);
+            let report = checked_setup_report(report, false);
             assert_eq!(
                 report.hint.unwrap(),
                 format!("Stop active sandboxes and call {expected}.")
@@ -368,10 +409,18 @@ mod tests {
             );
             report.platform = Some("windows".into());
             report.operation = Some("verify_setup".into());
-            let checked = checked_setup_report(report.clone());
+            let checked = checked_setup_report(report.clone(), false);
             let hint = checked.hint.as_deref().unwrap();
             assert!(hint.contains(action));
             assert_eq!(hint.contains("WindowsSetup.install"), reinstall);
+            let explicit = checked_setup_report(report.clone(), true);
+            assert_eq!(
+                explicit
+                    .hint
+                    .unwrap()
+                    .contains("WindowsSetup.install(helpers=helpers)"),
+                reinstall
+            );
             assert!(!hint.contains("WindowsSetup.uninstall"));
             assert!(checked.render_human().contains(hint));
             let json: serde_json::Value =
@@ -379,7 +428,7 @@ mod tests {
             assert_eq!(json["code"], code);
             assert_eq!(json["hint"], hint);
             report.operation = Some("install_setup".into());
-            assert_eq!(checked_setup_report(report.clone()), report);
+            assert_eq!(checked_setup_report(report.clone(), false), report);
         }
     }
 
@@ -393,7 +442,14 @@ mod tests {
         );
         report.platform = Some("windows".into());
         report.operation = Some("verify_native_helpers".into());
-        let update = checked_setup_report(report.clone());
+        let explicit = checked_setup_report(report.clone(), true);
+        assert!(
+            explicit
+                .hint
+                .unwrap()
+                .contains("WindowsSetup.install(helpers=helpers)")
+        );
+        let update = checked_setup_report(report.clone(), false);
         assert_eq!(update.code, report.code);
         assert_eq!(update.message, "Windows sandbox setup requires an update.");
         assert_eq!(
@@ -402,9 +458,9 @@ mod tests {
         );
 
         report.platform = Some("linux".into());
-        assert_eq!(checked_setup_report(report.clone()), report);
+        assert_eq!(checked_setup_report(report.clone(), false), report);
         report.platform = Some("windows".into());
         report.code = "helper_unsafe_path".into();
-        assert_eq!(checked_setup_report(report.clone()), report);
+        assert_eq!(checked_setup_report(report.clone(), false), report);
     }
 }

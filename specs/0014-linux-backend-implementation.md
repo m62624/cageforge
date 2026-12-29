@@ -298,7 +298,11 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 Codex's Linux launcher can dispatch through its current executable. Cageforge
 uses the separate `cageforge-linux-helper` executable for the CLI and facade.
 Keep the authenticated handoff, sealed snapshots, seccomp and namespace checks.
-Verify managed snapshots against the selected digests before use.
+For an installed binding, use the release digests compiled into the native
+library. For a trusted local build, use the host's selected digests. Check
+the sealed helper before launch and the sealed bundled Bubblewrap before
+probing it. Its adjacent `bwrap.sha256` alone cannot authorize a replacement.
+Keep using the same sealed files for the lifetime of that backend.
 See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ### Shared deny scans

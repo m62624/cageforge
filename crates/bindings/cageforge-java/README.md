@@ -379,7 +379,8 @@ A ready installation can lack the selected backend. To prepare both, call
 After a package upgrade, the protected helpers may still belong to the previous
 release. If the setup check reports `helper_checksum_mismatch` with a
 `WindowsSetup.install()` hint, stop active sandboxes and call that method
-once with the user's approval. No prior uninstall is required.
+once with the user's approval. If you selected your own pair, pass it again
+with `WindowsSetup.install(target, set)`. No prior uninstall is required.
 To remove setup and its accounts, stop all sessions and call
 `var report = WindowsSetup.uninstall();` before removing the package.
 Offer to retry [saved permissions](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#setup-removal)
@@ -429,10 +430,17 @@ If you get `helper_unsafe_path`, read `getDiagnostic().getHint()` on the
 exception. On Windows, create the directory from a regular terminal so your
 account owns it. Other users must not be able to change the helpers.
 Call `download()` or `buildFromSource()` only when provisioning that directory.
-Pass the verified set to `builder.helpers(set)` and close it after construction.
-Use `releaseManifest()` to inspect the package's trusted pins when available.
-Keep manifests for a local build outside the directory they authenticate.
-Removing a managed set leaves Windows setup unchanged.
+For a local build, keep the trusted manifest outside the helper directory.
+Use `Cageforge.helpers().directory(dir).trustedManifestFile(pins).resolve()`
+to open the set and pass it to `builder.helpers(set)`.
+
+On Windows, use the same set for setup and launch. For example, call
+`WindowsSetup.status(WindowsBackendMode.ACL, false, set)` before
+`WindowsSetup.install(WindowsSetupTarget.ACL, set)`. In Kotlin, you can
+write `WindowsSetup.status(helpers = set)` to use automatic backend selection.
+Pass the set to [later setup calls](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#custom-windows-helpers),
+including `WindowsSetup.uninstall(set)`. Close it after your last call.
+Removing the source files leaves the Windows installation in place.
 
 ## Diagnose a failed command
 

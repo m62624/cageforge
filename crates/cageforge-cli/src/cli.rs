@@ -61,7 +61,8 @@ pub enum Command {
     /// Show permissions and limits. Omit --profile to list profiles too.
     #[command(after_help = launch_help("explain"),
         override_usage = format!("{CLI_NAME} explain [OPTIONS] [-- PROGRAM [ARGS...]]"),
-        mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
+        mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)),
+        mut_arg("helpers_dir", |a| a.hide(true)), mut_arg("trusted_manifest", |a| a.hide(true)))]
     Explain(RunArgs),
     /// Check the native backend and host prerequisites.
     #[command(
@@ -134,9 +135,24 @@ pub enum PermissionsCommand {
     RevokeAll(PermissionsRevokeAllArgs),
 }
 
+/// Select native helpers for one operation independently of the sandbox policy.
+#[derive(Debug, Default, Eq, PartialEq, clap::Args)]
+pub struct HelperArgs {
+    /// Use verified native helpers from this absolute directory for this invocation.
+    #[arg(long, value_name = "PATH")]
+    pub helpers_dir: Option<PathBuf>,
+
+    /// Use independent SHA-256 pins from an absolute path outside the helper directory.
+    #[arg(long, value_name = "PATH")]
+    pub trusted_manifest: Option<PathBuf>,
+}
+
 /// Read-only inspection. No native setup is required to select a profile.
 #[derive(Debug, clap::Args)]
 pub struct DoctorArgs {
+    /// Select host-owned native files.
+    #[command(flatten)]
+    pub helpers: HelperArgs,
     /// Inspect a TOML configuration without preparing or launching a command.
     #[arg(long)]
     pub config: Option<PathBuf>,
@@ -272,9 +288,9 @@ pub enum SetupCommand {
         /// Add a backend or both. ACL creates two users and can start more slowly than MXC.
         #[arg(long, value_name = "BACKEND", value_parser = ["mxc", "acl", "both"])]
         windows_backend: Option<String>,
-        /// Read a verified pair from this absolute path for this operation only.
-        #[arg(long, value_name = "PATH")]
-        helpers_dir: Option<PathBuf>,
+        /// Select host-owned native files.
+        #[command(flatten)]
+        helpers: HelperArgs,
     },
     /// Check setup without elevation or recovery. Read the state even on success.
     #[command(after_help = format!("For ACL settings, use {CLI_NAME} setup maintenance."))]
@@ -282,12 +298,18 @@ pub enum SetupCommand {
         /// Use the absolute parent of the owner's setup directory.
         #[arg(long, value_name = "PATH")]
         state_dir: Option<PathBuf>,
+        /// Select host-owned native files.
+        #[command(flatten)]
+        helpers: HelperArgs,
     },
     /// Show project IDs, database size and automatic ACL cleanup status.
     Stats {
         /// Use the absolute parent of the owner's setup directory.
         #[arg(long, value_name = "PATH")]
         state_dir: Option<PathBuf>,
+        /// Select host-owned native files.
+        #[command(flatten)]
+        helpers: HelperArgs,
     },
     /// Show or change automatic ACL cleanup for all projects in this installation.
     #[command(after_help = format!("Omit the settings to read the current values.\nExample: {CLI_NAME} setup maintenance --unused-days 14"))]
@@ -295,6 +317,9 @@ pub enum SetupCommand {
         /// Use the absolute parent of the owner's setup directory.
         #[arg(long, value_name = "PATH")]
         state_dir: Option<PathBuf>,
+        /// Select host-owned native files.
+        #[command(flatten)]
+        helpers: HelperArgs,
         /// Change only the settings supplied by the user.
         #[command(flatten)]
         edits: MaintenanceArgs,
@@ -311,22 +336,39 @@ pub enum SetupCommand {
         #[arg(long)]
         all: bool,
         /// Retry pending cleanup from earlier installations.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["helpers_dir", "trusted_manifest"])]
         recovery: bool,
         /// Permanently delete recovery records without restoring permissions.
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["helpers_dir", "trusted_manifest"])]
         discard_recovery: bool,
         /// Count the selected records without making changes.
         #[arg(long)]
         dry_run: bool,
+        /// Select host-owned native files.
+        #[command(flatten)]
+        helpers: HelperArgs,
     },
     /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.
     #[command(after_help = format!("Run before removing the CLI. Retry pending cleanup with {CLI_NAME} setup prune --recovery. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
     Uninstall {
-        /// Read a verified pair from this absolute path for this operation only.
-        #[arg(long, value_name = "PATH")]
-        helpers_dir: Option<PathBuf>,
+        /// Select host-owned native files.
+        #[command(flatten)]
+        helpers: HelperArgs,
     },
+}
+
+#[cfg(target_os = "windows")]
+impl SetupCommand {
+    pub(crate) fn helpers(&self) -> &HelperArgs {
+        match self {
+            Self::Install { helpers, .. }
+            | Self::Status { helpers, .. }
+            | Self::Stats { helpers, .. }
+            | Self::Maintenance { helpers, .. }
+            | Self::Prune { helpers, .. }
+            | Self::Uninstall { helpers } => helpers,
+        }
+    }
 }
 
 /// Changes to the current user's Windows ACL maintenance settings.
@@ -370,6 +412,10 @@ pub struct RunArgs {
     /// Select a named profile. This overrides default_profile in the TOML file.
     #[arg(long, requires = "config", value_name = "NAME")]
     pub profile: Option<String>,
+
+    /// Select host-owned native files.
+    #[command(flatten)]
+    pub helpers: HelperArgs,
 
     /// Select read-only system files. The default is standard.
     #[arg(long, conflicts_with_all = ["config", "system_path"], value_parser=["standard","minimal"])]

@@ -1005,6 +1005,12 @@ a verified set or independent host digests. A mismatch stops before UAC.
 The elevated process rechecks both files. Verify protected installed digests
 against the expected pair before accepting a ready installation. A different
 pair requires an explicit `setup install` after stopping active sandboxes.
+Use the same verified pair for setup and launches in every consumer.
+Rust accepts `WindowsSetupConfig::with_helpers`. Python accepts
+`WindowsSetup.install(backend="acl", helpers=pair)`. Java and Kotlin accept
+`WindowsSetup.install(WindowsSetupTarget.ACL, pair)`. In the CLI, repeat
+`--helpers-dir PATH --trusted-manifest FILE` for a custom build.
+Keep both files and the independent manifest for verification and removal.
 Cache removal and MSI uninstall do not remove protected setup state.
 See the [resource lifecycle](0027-native-helper-distribution.md).
 

@@ -99,9 +99,15 @@ fn check(
         if !dir && m.nlink() != 1 {
             return Err(HelperError::Unsafe(path.into()));
         }
+        // Package input is never a cache or a trust root. Authenticate the
+        // private executable copy even if the installer used umask 002.
+        let forbidden = match access {
+            Access::Read(Layout::Package) => 0o002,
+            Access::Read(Layout::Managed) | Access::Write => 0o022,
+        };
         let reason = if m.uid() != uid() && m.uid() != 0 && !system {
             cageforge_permissions::OwnerDirectoryError::OwnerMismatch
-        } else if !sticky && m.mode() & 0o022 != 0 {
+        } else if !sticky && m.mode() & forbidden != 0 {
             cageforge_permissions::OwnerDirectoryError::ExcessAccess
         } else {
             return Ok(());

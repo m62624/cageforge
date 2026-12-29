@@ -164,15 +164,13 @@ impl Package {
             return Ok(backend);
         }
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        if let Some(helpers) = &self.helpers {
-            let config = crate::NativeSandboxConfig::new()
-                .with_network_gateway(self.gateway.clone())
-                .with_helpers(helpers)?;
-            #[cfg(target_os = "windows")]
-            let config = config.with_backend(self.windows);
-            let backend = crate::native_sandbox_with(config)?;
-            return Ok(self.loaded.get_or_init(|| backend.into()));
-        }
+        let backend = crate::native_sandbox_with(crate::native::binding_config(
+            &self.directory,
+            self.helpers.as_ref(),
+            self.gateway.clone(),
+            self.windows,
+        )?)?;
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let backend = crate::packaged_sandbox_with_backend(
             &self.directory,
             self.gateway.clone(),

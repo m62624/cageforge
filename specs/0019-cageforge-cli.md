@@ -111,6 +111,15 @@ On Windows, check and run must report the same private Temp conflict.
 Preserve the profile, field and source location. Use switches for inline
 requests and profile settings for TOML inputs.
 
+To select native helpers for one invocation, pass `--helpers-dir PATH`
+to `check`, `run` or `doctor`. For your own build, add `--trusted-manifest FILE`.
+Keep this file outside the selected directory. Both paths must be absolute.
+With only a manifest, the CLI checks the default directory against those pins.
+An explicit selection never prepares files or falls back to another set.
+A profile cannot select these paths. The options leave the profile's
+gateway, Windows engine and approval rules intact and grant no file access.
+Omit both options for the policy preview with `explain`.
+
 Run `doctor` to inspect the current helper set and host prerequisites.
 It never prepares, replaces or downloads helpers, repairs Windows setup or
 recovers a journal. On Windows, `setup status` uses the same read-only
@@ -246,7 +255,7 @@ status 2. The CLI retains the native setup commands on Windows.
 4. For preflight, identify the tool and the parsed document, then validate
    the grant for the selected program. A missing grant stops the launch.
 5. Pass the `AuthorizedLaunch` request and context to the native backend
-   with the selected gateway and embedded helper where applicable.
+   with the selected gateway, engine and verified helper set where applicable.
 6. Wait for the native child and preserve its exit status and diagnostics.
 
 ## Exit status
@@ -262,6 +271,7 @@ on a signal or stopped without a reported status.
 
 For `Command::Profile { command }`, `None` and `Some(ProfileCommand::List)` both list templates.
 Use `RunArgs::config` for the file and `RunArgs::profile` for the profile name.
+Use `None` for `helpers_dir` and `trusted_manifest` to keep the default helper selection.
 
 On Windows, pass `state_dir: None` to `SetupCommand::Status`,
 `SetupCommand::Stats` or `SetupCommand::Maintenance` for the default location.
@@ -275,6 +285,14 @@ embedding helpers return an eight-bit status for compatibility.
 Only Windows has a `setup` command. See the [Windows
 requirements](0016-windows-backend-implementation.md#first-run) for
 provisioning and removal.
+
+Use the same `--helpers-dir` and `--trusted-manifest` options for
+`setup install`, `status`, `stats`, `maintenance`, project `prune` and
+`uninstall`. The CLI checks the chosen pair before elevation. Omit these
+options for `setup prune --recovery` and `--discard-recovery`, which work
+on earlier installations. For a read-only file check, use
+`helpers verify --directory PATH --trusted-manifest FILE`.
+See [custom builds](0027-native-helper-distribution.md#building-trusted-helpers).
 
 For an installation with ACL, `doctor` and `setup status` show the
 [automatic cleanup](0016-windows-backend-implementation.md#automatic-acl-maintenance)

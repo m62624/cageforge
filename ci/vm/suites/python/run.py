@@ -17,6 +17,7 @@ from pathlib import Path
 from cageforge import (
     Access,
     Cageforge,
+    CageforgeInitializationError,
     CageforgeLaunchError,
     CageforgePermissionError,
     CageforgeProcessError,
@@ -48,6 +49,50 @@ paths = [
 mode = "disabled"
 """
 
+def check_helper_copies() -> None:
+    # Only the disposable fixture is writable. Force bundled Bubblewrap even
+    # if the guest image also includes a compatible system installation.
+    import cageforge._cageforge as extension
+    from unittest.mock import patch
+
+    packaged = Cageforge.packaged_helpers()
+    directory = smoke_directory / "native" / Cageforge.native_target()
+    directory.parent.mkdir(mode=0o700)
+    shutil.copytree(packaged.directory, directory)
+    directory.chmod(0o700)
+    for file in directory.iterdir():
+        file.chmod(file.stat().st_mode & ~0o022)
+    selected = Cageforge.helpers().directory(directory).trusted_manifest(packaged.manifest()).resolve()
+    with patch.dict(os.environ, {"PATH": str(smoke_directory)}):
+        with Cageforge.builder().helpers(selected).build() as custom:
+            assert custom.command(["/bin/true"]).status().exit_code == 0
+        directory.chmod(0o775)
+        for file in ("bwrap", "cageforge-linux-helper"):
+            (directory / file).chmod(0o775)
+        try:
+            selected.verify()
+        except CageforgeInitializationError as error:
+            assert error.code == "helper_unsafe_path"
+        else:
+            raise AssertionError("accepted a group-writable custom directory")
+        with patch.object(extension, "__file__", str(smoke_directory / "module.so")):
+            with Cageforge.builder().build() as sandbox:
+                for file in ("bwrap", "cageforge-linux-helper"):
+                    path = directory / file
+                    original = path.read_bytes()
+                    path.write_bytes(b"changed after backend creation")
+                    assert sandbox.command(["/bin/true"]).status().exit_code == 0
+                    try:
+                        Cageforge.builder().build()
+                    except CageforgeInitializationError as error:
+                        assert error.code == "helper_checksum_mismatch"
+                    else:
+                        raise AssertionError(f"accepted changed package file {file}")
+                    path.write_bytes(original)
+    print("python-sealed-helpers=ok")
+
+
+check_helper_copies()
 Cageforge.check_toml(
     config, context=RuntimeContext(smoke_directory)
 )

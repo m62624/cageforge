@@ -204,6 +204,77 @@ fn command_and_facade() {
             assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "from-file");
         }
     }
+    // Keep the source and the independent manifest outside both workspaces.
+    // The selected helpers must work even if the default cache is unusable.
+    let resources = super::helpers::private_directory()
+        .tempdir_in(path.parent().unwrap())
+        .unwrap();
+    let (selected, pins) = super::helpers::unpacked_helpers(resources.path());
+    #[cfg(unix)]
+    let blocked = resources.path().join("not-a-directory");
+    #[cfg(unix)]
+    fs::write(&blocked, b"unavailable").unwrap();
+    let selected_cli = |action: &str| {
+        let mut command = cli(action);
+        #[cfg(unix)]
+        command.env("HOME", &blocked).env("XDG_DATA_HOME", &blocked);
+        command
+            .arg("--helpers-dir")
+            .arg(selected.directory())
+            .arg("--trusted-manifest")
+            .arg(&pins);
+        command
+    };
+    let result = selected_cli("doctor").output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains(selected.directory().to_str().unwrap()),
+        "{result:?}"
+    );
+    let review = settings.path().join("review.toml");
+    fs::write(
+        &review,
+        concat!(
+            include_str!("../../../cageforge-config/examples/minimal-policy.toml"),
+            "\n[profiles.read-only.approval]\nmode = \"on-demand\"\n"
+        ),
+    )
+    .unwrap();
+    let result = selected_cli("check")
+        .arg("--config")
+        .arg(&review)
+        .arg("--request-read")
+        .arg(path.join("input"))
+        .args(["--", PROGRAM])
+        .args(read)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("No workload started"));
+    let result = selected_cli("run")
+        .arg("--config")
+        .arg(&config)
+        .args(["--", PROGRAM])
+        .args(read)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), "from-file");
+    fs::write(&pins, b"{}").unwrap();
+    for action in ["check", "run"] {
+        let result = selected_cli(action)
+            .args(OPTIONS)
+            .args(["--", PROGRAM])
+            .args(OUTPUT)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("helper_invalid_manifest"),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty());
+    }
     let denied_write = cli("run")
         .env("CAGEFORGE_CONFIG", &config)
         .args(["--", PROGRAM])
@@ -272,10 +343,6 @@ fn command_and_facade() {
             .path(path, cageforge::Access::Read),
     );
     let runtime = builder.build_with(config).unwrap();
-    let selected = Cageforge::helpers()
-        .directory(settings.path().join("selected"))
-        .embedded()
-        .unwrap();
     let inline = Cageforge::command(PROGRAM).helpers(&selected).args(OUTPUT);
     #[cfg(windows)]
     let inline = inline.windows_os_pipes();

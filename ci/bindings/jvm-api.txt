@@ -45,7 +45,7 @@
 @JvmSynthetic Session$Companion  public final Session invoke(Cageforge)
 @JvmSynthetic SessionGrant$Companion  public final SessionGrant fromHandle(long)
 @JvmSynthetic SessionRequest$Companion  public final SessionRequest fromHandle(long)
-@JvmSynthetic WindowsMaintenanceSettings  public final WindowsMaintenanceStatus update$cageforge_java(java.lang.String)
+@JvmSynthetic WindowsMaintenanceSettings  public final WindowsMaintenanceStatus update$cageforge_java(java.lang.String, long)
 @JvmSynthetic WindowsMaintenanceSettings$Companion  public final WindowsMaintenanceStatus decode(java.lang.String[])
 Access  public static Access valueOf(java.lang.String)
 Access  public static Access[] values()
@@ -599,13 +599,13 @@ NativeBridge  static native java.lang.String[] nativePermissionRequestNetwork(lo
 NativeBridge  static native java.lang.String[] nativePermissionStoreListPage(long, int, java.lang.String) (JILjava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeProfileNames(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWarnings(long) (J)[Ljava/lang/String;
-NativeBridge  static native java.lang.String[] nativeWindowsMaintenance(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
-NativeBridge  static native java.lang.String[] nativeWindowsPrune(java.lang.String, java.lang.String, boolean, boolean) (Ljava/lang/String;Ljava/lang/String;ZZ)[Ljava/lang/String;
-NativeBridge  static native java.lang.String[] nativeWindowsPruneRecovery(java.lang.String, boolean, boolean) (Ljava/lang/String;ZZ)[Ljava/lang/String;
-NativeBridge  static native java.lang.String[] nativeWindowsSetupStatus(java.lang.String, java.lang.String, boolean) (Ljava/lang/String;Ljava/lang/String;Z)[Ljava/lang/String;
-NativeBridge  static native java.lang.String[] nativeWindowsStats(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
-NativeBridge  static native java.lang.String[] nativeWindowsUninstall(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
-NativeBridge  static native java.lang.String[] nativeWindowsUpdateMaintenance(java.lang.String, java.lang.String, boolean, long, long, long, long, long) (Ljava/lang/String;Ljava/lang/String;ZJJJJJ)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsMaintenance(java.lang.String, long) (Ljava/lang/String;J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsPrune(java.lang.String, long, java.lang.String, boolean, boolean) (Ljava/lang/String;JLjava/lang/String;ZZ)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsPruneRecovery(boolean, boolean) (ZZ)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsSetupStatus(java.lang.String, long, java.lang.String, boolean) (Ljava/lang/String;JLjava/lang/String;Z)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsStats(java.lang.String, long) (Ljava/lang/String;J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsUninstall(java.lang.String, long) (Ljava/lang/String;J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeWindowsUpdateMaintenance(java.lang.String, long, java.lang.String, boolean, long, long, long, long, long) (Ljava/lang/String;JLjava/lang/String;ZJJJJJ)[Ljava/lang/String;
 NativeBridge  static native long nativeAccessRequest(long, NativeBridge$Options, java.lang.String[], java.lang.String[], boolean, long[], java.lang.String) (JLai/cageforge/NativeBridge$Options;[Ljava/lang/String;[Ljava/lang/String;Z[JLjava/lang/String;)J
 NativeBridge  static native long nativeApproveAccess(long, java.lang.String) (JLjava/lang/String;)J
 NativeBridge  static native long nativeApprovePermissionRequest(long, java.lang.String) (JLjava/lang/String;)J
@@ -649,8 +649,8 @@ NativeBridge  static native void nativeShutdownSession(long) (J)V
 NativeBridge  static native void nativeValidateHelpers(long) (J)V
 NativeBridge  static native void nativeVerifyHelpers(long) (J)V
 NativeBridge  static native void nativeVerifyOwnerDirectory(java.lang.String, boolean) (Ljava/lang/String;Z)V
-NativeBridge  static native void nativeWindowsInstall(java.lang.String, java.lang.String) (Ljava/lang/String;Ljava/lang/String;)V
-NativeBridge  static native void nativeWindowsVerify(java.lang.String) (Ljava/lang/String;)V
+NativeBridge  static native void nativeWindowsInstall(java.lang.String, long, java.lang.String) (Ljava/lang/String;JLjava/lang/String;)V
+NativeBridge  static native void nativeWindowsVerify(java.lang.String, long) (Ljava/lang/String;J)V
 NativeBridge$Options  NativeBridge$Options(java.lang.String[], java.lang.String, java.lang.String[], java.lang.String[], java.lang.String, java.lang.String, java.lang.String, java.lang.String, long, java.lang.String, java.lang.String[]) ([Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;[Ljava/lang/String;)V
 NativeBridge$Options  public final boolean equals(java.lang.Object) (Ljava/lang/Object;)Z
 NativeBridge$Options  public final int hashCode() ()I
@@ -1097,23 +1097,32 @@ WindowsPruneReport  public final long getShared()
 WindowsPruneReport  public int hashCode()
 WindowsPruneReport  public java.lang.String toString() [return!]
 WindowsSetup  public static final WindowsMaintenanceStatus maintenance() [return!]
+WindowsSetup  public static final WindowsMaintenanceStatus maintenance(NativeHelpers) [return!,0?]
 WindowsSetup  public static final WindowsMaintenanceStatus updateMaintenance(WindowsMaintenanceSettings) [return!,0!]
+WindowsSetup  public static final WindowsMaintenanceStatus updateMaintenance(WindowsMaintenanceSettings, NativeHelpers) [return!,0!,1?]
 WindowsSetup  public static final WindowsPruneReport prune(java.lang.String) [return!,0!]
 WindowsSetup  public static final WindowsPruneReport prune(java.lang.String, boolean) [return!,0!]
+WindowsSetup  public static final WindowsPruneReport prune(java.lang.String, boolean, NativeHelpers) [return!,0!,2?]
 WindowsSetup  public static final WindowsPruneReport pruneAll() [return!]
 WindowsSetup  public static final WindowsPruneReport pruneAll(boolean) [return!]
+WindowsSetup  public static final WindowsPruneReport pruneAll(boolean, NativeHelpers) [return!,1?]
 WindowsSetup  public static final WindowsSetup INSTANCE [return!]
 WindowsSetup  public static final WindowsSetupStats stats() [return!]
+WindowsSetup  public static final WindowsSetupStats stats(NativeHelpers) [return!,0?]
 WindowsSetup  public static final WindowsSetupStatus status() [return!]
 WindowsSetup  public static final WindowsSetupStatus status(WindowsBackendMode) [return!,0!]
 WindowsSetup  public static final WindowsSetupStatus status(WindowsBackendMode, boolean) [return!,0!]
+WindowsSetup  public static final WindowsSetupStatus status(WindowsBackendMode, boolean, NativeHelpers) [return!,0!,2?]
 WindowsSetup  public static final WindowsUninstallReport pruneRecovery() [return!]
 WindowsSetup  public static final WindowsUninstallReport pruneRecovery(boolean, boolean) [return!]
 WindowsSetup  public static final WindowsUninstallReport uninstall() [return!]
+WindowsSetup  public static final WindowsUninstallReport uninstall(NativeHelpers) [return!,0?]
 WindowsSetup  public static final boolean isSupported()
 WindowsSetup  public static final void install()
 WindowsSetup  public static final void install(WindowsSetupTarget) [0!]
+WindowsSetup  public static final void install(WindowsSetupTarget, NativeHelpers) [0!,1?]
 WindowsSetup  public static final void verify()
+WindowsSetup  public static final void verify(NativeHelpers) [0?]
 WindowsSetupStaleReason  public static WindowsSetupStaleReason valueOf(java.lang.String)
 WindowsSetupStaleReason  public static WindowsSetupStaleReason[] values()
 WindowsSetupStaleReason  public static final WindowsSetupStaleReason ACCOUNT_IDENTITY

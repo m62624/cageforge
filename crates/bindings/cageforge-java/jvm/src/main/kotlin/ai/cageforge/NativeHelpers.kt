@@ -13,7 +13,10 @@ enum class HelperSource {
 
 data class HelperFile(val name: String, val sha256: String)
 
-/** A verified set selected by the host. Close after constructing the required sandboxes. */
+/**
+ * Verified files selected by the host. Pass the same set to [WindowsSetup] and
+ * [SandboxBuilder.helpers]. Close it after building the sandboxes and completing setup calls.
+ */
 class NativeHelpers private constructor(id: Long, fields: Array<String>) : AutoCloseable {
     private val native =
         NativeHandle(id, NativeBridge::nativeCloseHelpers) {

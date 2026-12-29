@@ -46,7 +46,8 @@ pub fn open_owner_directory(
     open_directory(path, policy, Ownership::CurrentUser)
 }
 
-/// Inspect a read-only package that may have been installed system-wide.
+/// Inspect an installed package for read-only, independently authenticated copies.
+/// Unix group write is allowed. Never execute files directly from this directory.
 #[doc(hidden)]
 pub fn open_package_directory(path: &Path) -> Result<File, OwnerDirectoryError> {
     open_directory(
@@ -115,8 +116,7 @@ fn verify_directory(
     Err(OwnerDirectoryError::Unsupported)
 }
 
-/// Verify a regular file on a persistent Windows ACL volume by its open handle.
-#[cfg(windows)]
+/// Verify ownership and access on a regular file by its open handle.
 pub fn verify_owner_file(
     file: &File,
     policy: OwnerDirectoryPolicy,
@@ -124,7 +124,8 @@ pub fn verify_owner_file(
     verify_file(file, policy, Ownership::CurrentUser)
 }
 
-/// Inspect a regular file shipped with a read-only package.
+/// Inspect a regular package file before authenticating a private copy.
+/// The handle alone does not authorize execution.
 #[doc(hidden)]
 pub fn verify_package_file(file: &File) -> Result<(), OwnerDirectoryError> {
     verify_file(

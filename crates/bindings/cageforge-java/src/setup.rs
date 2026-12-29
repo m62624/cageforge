@@ -2,9 +2,6 @@
 
 //! Owner-scoped setup and the unsupported-platform replies for other hosts.
 
-#[cfg(target_os = "windows")]
-use std::path::Path;
-
 use jni::EnvUnowned;
 use jni::objects::{JClass, JString};
 use jni::sys::jobjectArray;
@@ -14,26 +11,46 @@ use super::{java_string, java_string_array, path};
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 
 #[cfg(target_os = "windows")]
-fn windows_setup_error(error: impl cageforge::BackendDiagnostic) -> BindingError {
+fn windows_setup_error(error: impl cageforge::BackendDiagnostic, explicit: bool) -> BindingError {
     let mut report = error.diagnostic_report();
     if report.operation.as_deref() == Some("verify_native_helpers") {
-        report.message =
-            "The native helpers in the Cageforge package could not be verified.".into();
+        report.message = if explicit {
+            "The selected Windows helpers could not be verified."
+        } else {
+            "The native helpers in the Cageforge package could not be verified."
+        }
+        .into();
     }
     BindingError::with_report(BindingErrorKind::WindowsSetup, report)
 }
 
 #[cfg(target_os = "windows")]
-fn windows_setup(native_directory: &Path) -> Result<cageforge::WindowsSetup, BindingError> {
+fn windows_setup(
+    env: &mut jni::Env<'_>,
+    native_directory: JString<'_>,
+    helpers: jni::sys::jlong,
+) -> Result<cageforge::WindowsSetup, BindingError> {
+    let helper_error = |error: cageforge::HelperError| {
+        BindingError::with_report(
+            BindingErrorKind::WindowsSetup,
+            cageforge::binding::helper_report(&error),
+        )
+    };
+    let set = if helpers != 0 {
+        crate::helpers::helper_ref(helpers)?
+    } else {
+        let directory = path(
+            java_string(env, native_directory, "native resource directory")?,
+            "native resource directory",
+        )?;
+        cageforge::Cageforge::helpers()
+            .resolve_packaged(&directory)
+            .map_err(helper_error)?
+            .into()
+    };
     let setup = cageforge::WindowsSetupConfig::new()
-        .with_setup_helper_path(
-            native_directory.join(cageforge::PackagedNativeResource::WindowsSetup.file_name()),
-        )
-        .map_err(windows_setup_error)?
-        .with_command_runner_path(
-            native_directory.join(cageforge::PackagedNativeResource::WindowsRunner.file_name()),
-        )
-        .map_err(windows_setup_error)?;
+        .with_helpers(&set)
+        .map_err(helper_error)?;
     Ok(cageforge::WindowsSetup::new(setup))
 }
 
@@ -43,6 +60,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
     target: JString<'caller>,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
@@ -50,12 +68,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
         let _ = env;
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
             use cageforge::WindowsSetupTarget;
-            let setup = windows_setup(&directory)?;
+            let setup = windows_setup(env, native_directory, helpers)?;
             match java_string(env, target, "Windows setup target")?.as_str() {
                 "AUTO" => setup.install(),
                 "MXC" => setup.install_for(WindowsSetupTarget::Mxc),
@@ -67,12 +81,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsInstall<'call
                     ));
                 }
             }
-            .map_err(windows_setup_error)?;
+            .map_err(|error| windows_setup_error(error, helpers != 0))?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (native_directory, target);
+            let _ = (native_directory, helpers, target);
             Err::<(), _>(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
@@ -86,39 +100,39 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsSetupStatus<'
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
     backend: JString<'caller>,
     uses_proxy: jni::sys::jboolean,
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
             let requested = java_string(env, backend, "Windows backend")?;
             let mode = cageforge::WindowsBackendMode::named(&requested)
                 .ok_or_else(|| BindingError::from("Invalid Windows backend".to_string()))?;
             let status = cageforge::BindingWindowsSetupStatus::read(
-                &windows_setup(&directory)?,
+                &windows_setup(env, native_directory, helpers)?,
                 mode,
                 uses_proxy,
             )
-            .map_err(BindingError::setup_check)?;
+            .map_err(|error| BindingError::setup_check(error, helpers != 0))?;
             let mut fields = vec![
                 status.state.to_owned(),
                 status.stale_reason.unwrap_or_default().to_owned(),
                 status.selected_backend.to_owned(),
                 status.requires_setup.to_string(),
                 status.install_target.unwrap_or_default().to_owned(),
-                status.hint.unwrap_or_default().to_owned(),
+                match status.hint {
+                    Some(hint) if helpers != 0 => super::error::selected_setup_hint(hint),
+                    hint => hint.unwrap_or_default().to_owned(),
+                },
             ];
             fields.extend(status.installed_backends.iter().copied().map(String::from));
             java_string_array(env, fields)
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (env, native_directory, backend, uses_proxy);
+            let _ = (env, native_directory, helpers, backend, uses_proxy);
             Err(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
@@ -132,24 +146,21 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsVerify<'calle
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(not(target_os = "windows"))]
         let _ = env;
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
-            windows_setup(&directory)?
+            windows_setup(env, native_directory, helpers)?
                 .verify()
-                .map_err(BindingError::setup_check)?;
+                .map_err(|error| BindingError::setup_check(error, helpers != 0))?;
             Ok(())
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = native_directory;
+            let _ = (native_directory, helpers);
             Err::<(), _>(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
@@ -163,17 +174,14 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUninstall<'ca
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
-            let report = windows_setup(&directory)?
+            let report = windows_setup(env, native_directory, helpers)?
                 .uninstall()
-                .map_err(windows_setup_error)?;
+                .map_err(|error| windows_setup_error(error, helpers != 0))?;
             java_string_array(
                 env,
                 [report.restored.to_string(), report.unresolved.to_string()],
@@ -181,7 +189,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUninstall<'ca
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (env, native_directory);
+            let _ = (env, native_directory, helpers);
             Err(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
@@ -194,20 +202,15 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUninstall<'ca
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPruneRecovery<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
-    native_directory: JString<'caller>,
     discard: jni::sys::jboolean,
     dry_run: jni::sys::jboolean,
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
-            let report = windows_setup(&directory)?
+            let report = cageforge::WindowsSetup::new(cageforge::WindowsSetupConfig::new())
                 .prune_recovery(discard, dry_run)
-                .map_err(windows_setup_error)?;
+                .map_err(|error| windows_setup_error(error, false))?;
             java_string_array(
                 env,
                 [report.restored.to_string(), report.unresolved.to_string()],
@@ -215,7 +218,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPruneRecovery
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (env, native_directory, discard, dry_run);
+            let _ = (env, discard, dry_run);
             Err(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
@@ -260,22 +263,19 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsMaintenance<'
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
-            let status = windows_setup(&directory)?
+            let status = windows_setup(env, native_directory, helpers)?
                 .maintenance()
-                .map_err(BindingError::setup_check)?;
+                .map_err(|error| BindingError::setup_check(error, helpers != 0))?;
             maintenance_status(env, status)
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (env, native_directory);
+            let _ = (env, native_directory, helpers);
             Err(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
@@ -289,6 +289,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUpdateMainten
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
     revision: JString<'caller>,
     enabled: jni::sys::jboolean,
     check_interval_hours: jni::sys::jlong,
@@ -300,10 +301,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUpdateMainten
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
             let revision = java_string(env, revision, "maintenance revision")?;
             let number = |name: &str, value: i64| {
                 u32::try_from(value).map_err(|_| {
@@ -317,9 +314,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUpdateMainten
                 .with_max_database_mib(number("maxDatabaseMib", max_database_mib)?)
                 .with_target_database_mib(number("targetDatabaseMib", target_database_mib)?)
                 .with_idle_seconds(number("idleSeconds", idle_seconds)?);
-            let status = windows_setup(&directory)?
+            let status = windows_setup(env, native_directory, helpers)?
                 .update_maintenance(settings)
-                .map_err(BindingError::setup_check)?;
+                .map_err(|error| BindingError::setup_check(error, helpers != 0))?;
             maintenance_status(env, status)
         }
         #[cfg(not(target_os = "windows"))]
@@ -327,6 +324,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsUpdateMainten
             let _ = (
                 env,
                 native_directory,
+                helpers,
                 revision,
                 enabled,
                 check_interval_hours,
@@ -348,17 +346,14 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStats<'caller
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
 ) -> jobjectArray {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
-            let stats = windows_setup(&directory)?
+            let stats = windows_setup(env, native_directory, helpers)?
                 .stats()
-                .map_err(windows_setup_error)?;
+                .map_err(|error| windows_setup_error(error, helpers != 0))?;
             let mut fields = vec![
                 stats.database_bytes.to_string(),
                 stats.objects.to_string(),
@@ -375,7 +370,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsStats<'caller
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (env, native_directory);
+            let _ = (env, native_directory, helpers);
             Err(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))
@@ -389,6 +384,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPrune<'caller
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     native_directory: JString<'caller>,
+    helpers: jni::sys::jlong,
     project: JString<'caller>,
     all: jni::sys::jboolean,
     dry_run: jni::sys::jboolean,
@@ -396,10 +392,6 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPrune<'caller
     ffi_call_kind(&mut unowned_env, BindingErrorKind::WindowsSetup, |env| {
         #[cfg(target_os = "windows")]
         {
-            let directory = path(
-                java_string(env, native_directory, "native resource directory")?,
-                "native resource directory",
-            )?;
             if project.is_null() != all {
                 return Err(BindingError::from(
                     "Select a project ID or all projects".to_string(),
@@ -410,9 +402,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPrune<'caller
             } else {
                 Some(java_string(env, project, "project ID")?)
             };
-            let report = windows_setup(&directory)?
+            let report = windows_setup(env, native_directory, helpers)?
                 .prune(id.as_deref(), dry_run)
-                .map_err(windows_setup_error)?;
+                .map_err(|error| windows_setup_error(error, helpers != 0))?;
             java_string_array(
                 env,
                 [report.restored.to_string(), report.shared.to_string()],
@@ -420,7 +412,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsPrune<'caller
         }
         #[cfg(not(target_os = "windows"))]
         {
-            let _ = (env, native_directory, project, all, dry_run);
+            let _ = (env, native_directory, helpers, project, all, dry_run);
             Err(BindingError::from(
                 "Windows setup is available only on Windows".to_string(),
             ))

@@ -58,11 +58,12 @@ impl BindingError {
     }
 
     #[cfg(target_os = "windows")]
-    pub(crate) fn setup_check(error: impl cageforge::BackendDiagnostic) -> Self {
-        Self::with_report(
-            BindingErrorKind::WindowsSetup,
-            checked_setup_report(error.diagnostic_report()),
-        )
+    pub(crate) fn setup_check(error: impl cageforge::BackendDiagnostic, explicit: bool) -> Self {
+        let mut report = checked_setup_report(error.diagnostic_report());
+        if explicit && let Some(hint) = report.hint.as_mut() {
+            *hint = selected_setup_hint(hint);
+        }
+        Self::render_report(BindingErrorKind::WindowsSetup, report)
     }
 
     pub(crate) fn with_report(
@@ -70,6 +71,10 @@ impl BindingError {
         mut report: cageforge::DiagnosticReport,
     ) -> Self {
         windows_advice(&mut report);
+        Self::render_report(kind, report)
+    }
+
+    fn render_report(kind: BindingErrorKind, report: cageforge::DiagnosticReport) -> Self {
         Self {
             kind,
             message: report.render_human(),
@@ -272,6 +277,32 @@ pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
         _ => return,
     };
     report.hint = Some(hint.to_owned());
+}
+
+// The shared hints use the automatic pair. Keep the Java signatures valid
+// when the caller must pass the same explicitly selected files on retry.
+#[cfg(any(target_os = "windows", test))]
+pub(super) fn selected_setup_hint(hint: &str) -> String {
+    hint.replace(
+        "WindowsSetup.install()",
+        "WindowsSetup.install(WindowsSetupTarget.AUTO, helpers)",
+    )
+    .replace(
+        "WindowsSetup.install(WindowsSetupTarget.ACL)",
+        "WindowsSetup.install(WindowsSetupTarget.ACL, helpers)",
+    )
+    .replace(
+        "WindowsSetup.install(WindowsSetupTarget.MXC)",
+        "WindowsSetup.install(WindowsSetupTarget.MXC, helpers)",
+    )
+    .replace(
+        "WindowsSetup.uninstall()",
+        "WindowsSetup.uninstall(helpers)",
+    )
+    .replace(
+        "WindowsSetup.status()",
+        "WindowsSetup.status(WindowsBackendMode.AUTO, false, helpers)",
+    )
 }
 
 // During status, verify and runtime initialization the digests come from
@@ -562,6 +593,29 @@ mod tests {
             assert_eq!(json["hint"], hint);
             report.operation = Some("install_setup".into());
             assert_eq!(checked_setup_report(report.clone()), report);
+        }
+    }
+
+    #[test]
+    fn custom_windows_setup_guidance_keeps_the_selection_and_target() {
+        for (default, selected) in [
+            ("install()", "install(WindowsSetupTarget.AUTO, helpers)"),
+            (
+                "install(WindowsSetupTarget.MXC)",
+                "install(WindowsSetupTarget.MXC, helpers)",
+            ),
+            (
+                "install(WindowsSetupTarget.ACL)",
+                "install(WindowsSetupTarget.ACL, helpers)",
+            ),
+            ("uninstall()", "uninstall(helpers)"),
+            (
+                "status()",
+                "status(WindowsBackendMode.AUTO, false, helpers)",
+            ),
+        ] {
+            let hint = super::selected_setup_hint(&format!("Call WindowsSetup.{default}."));
+            assert_eq!(hint, format!("Call WindowsSetup.{selected}."));
         }
     }
 

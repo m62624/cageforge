@@ -41,6 +41,9 @@ fn check_mode(
         return Err(OwnerDirectoryError::OwnerMismatch);
     }
     let forbidden = match policy {
+        // Package files are only inputs to a private copy authenticated against
+        // the compiled release pins. Managed directories keep exclusive write.
+        OwnerDirectoryPolicy::ExclusiveWrite if ownership == Ownership::InstalledPackage => 0o002,
         OwnerDirectoryPolicy::ExclusiveWrite => 0o022,
         OwnerDirectoryPolicy::ExclusiveAccess => 0o077,
     };
@@ -56,7 +59,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn system_install_does_not_grant_cache_ownership_or_group_write() {
+    fn only_package_inputs_accept_installer_ownership_and_group_write() {
         let check = |owner, mode, ownership| {
             check_mode(
                 owner,
@@ -68,13 +71,18 @@ mod tests {
         };
         for owner in [0, 501] {
             check(owner, 0o755, Ownership::InstalledPackage).unwrap();
-            for mode in [0o775, 0o757] {
+            check(owner, 0o775, Ownership::InstalledPackage).unwrap();
+            for mode in [0o757, 0o777] {
                 assert!(matches!(
                     check(owner, mode, Ownership::InstalledPackage),
                     Err(OwnerDirectoryError::ExcessAccess)
                 ));
             }
         }
+        assert!(matches!(
+            check(501, 0o775, Ownership::CurrentUser),
+            Err(OwnerDirectoryError::ExcessAccess)
+        ));
         assert!(matches!(
             check(502, 0o755, Ownership::InstalledPackage),
             Err(OwnerDirectoryError::OwnerMismatch)

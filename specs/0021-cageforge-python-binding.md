@@ -247,9 +247,9 @@ and the source distribution member set before publication.
 ## Native helper distribution
 
 Stage the verified native set for the wheel target and keep executable
-permissions on Unix. The Python extension uses its packaged resources.
-Use `Cageforge.packaged_helpers()` to verify the complete set against the
-release hashes compiled into the extension. The wheel directory and helpers
+permissions on Unix. The default backend verifies the complete set against
+the release hashes compiled into the extension. `Cageforge.packaged_helpers()`
+lets the application perform that check before creating the backend. The wheel directory and helpers
 may belong to the current user or the system installer. On Windows this means
 the built-in Administrators group. On Linux and macOS it means root.
 The [package checks](0027-native-helper-distribution.md#installed-packages)
@@ -260,7 +260,15 @@ When available, the first cause in `diagnostic_json` distinguishes
 `owner_directory_owner_mismatch` from `owner_directory_excess_access`.
 When `CAGEFORGE_NATIVE_DIR` is set, `packaged_helpers()` applies the owner
 checks of `Cageforge.helpers().directory(path)` even for the wheel path.
-Installing the Windows backend is a separate operation and can require elevation.
+An explicit `helpers` argument takes precedence over both sources. Failed
+verification stops the operation without selecting a different set.
+
+Pass the same `helpers=pair` to `WindowsSetup.install`, `status`, `verify`,
+`maintenance`, `update_maintenance`, `stats`, `prune` and `uninstall` when
+using a custom Windows build. `prune_recovery` operates on recovery data
+even if setup and its binaries are gone. Only setup operations that change
+the protected installation can request elevation.
+
 `Cageforge.helpers()` manages an independent directory. Inspection,
 resolution and verification do not download binaries or build from source.
 Only explicit `download()` and `build_from_source()` calls perform those

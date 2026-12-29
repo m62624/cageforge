@@ -68,8 +68,8 @@ See [the native example](https://github.com/m62624/cageforge/blob/main/crates/ca
 ## First run
 
 Run the CLI as your regular user in a session with a user launchd domain.
-Each command has its own temporary service for supervising descendants.
-The next command creates a fresh service and can reuse the verified executable.
+Each command starts a private copy of the verified helper. Its temporary
+service supervises the command and its descendants.
 
 If `doctor` reports a missing `/usr/bin/sandbox-exec` or unsupported process
 identity checks, reinstalling the cached helper cannot supply these OS
@@ -278,10 +278,24 @@ profiles. Scratch grants remain explicit in Cageforge.
 ## Native helper distribution
 
 Retain the trusted `/usr/bin/sandbox-exec` boundary used by Codex.
-Cageforge registers a separate helper with launchd. For a managed set,
-copy authenticated Mach-O bytes to a private executable for the initial
-handshake. Preserve code signatures, coalition checks and Seatbelt policy.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+Cageforge also registers a helper with launchd. For a managed set,
+verify the Mach-O image against the [selected manifest](0027-native-helper-distribution.md)
+at every launch. Use the same procedure for packaged helpers and custom builds
+with independent pins. The source directory can be read-only.
+
+Create a private registration directory (0700) under the signed-in user's
+system temporary directory. Use `_CS_DARWIN_USER_TEMP_DIR` independently
+of the caller's `TMPDIR`. Create a new executable (0500) and keep the
+property list in the same directory. Check ownership, modes and extended
+ACLs. Before bootstrap, compare the executable byte for byte with the
+verified image and confirm its file identity. Preserve the embedded code
+signature. Reject a mismatch without falling back to the source path.
+
+After XPC authentication and coalition adoption, unlink the temporary
+executable before sending the command. Cleanup checks the recorded file
+identities and leaves replacements and unrelated entries untouched.
+An application using `with_helper_executable` supplies its own trusted
+standalone program. Keep the same XPC and Seatbelt checks for that program.
 
 ### Profile-local expressions
 

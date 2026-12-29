@@ -10,11 +10,8 @@ use std::{
     fs::{self, File},
     io,
     os::fd::{AsRawFd, OwnedFd},
-    os::unix::{
-        fs::{OpenOptionsExt, PermissionsExt},
-        process::{CommandExt, ExitStatusExt},
-    },
-    path::Path,
+    os::unix::process::{CommandExt, ExitStatusExt},
+    path::{Path, PathBuf},
     process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitCode, ExitStatus, Stdio},
     sync::mpsc,
     thread,
@@ -45,6 +42,11 @@ const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RECOVERY_INTERVAL: Duration = Duration::from_secs(1);
 const RECOVERY_THREAD_NAME: &str = "cageforge-macos-coalition-recovery";
+
+pub(crate) enum Helper {
+    Managed(Vec<u8>),
+    Standalone(PathBuf),
+}
 
 pub(crate) struct Session {
     resources: Option<Resources>,
@@ -109,7 +111,7 @@ struct HelperBoundary {
 
 impl Session {
     pub(crate) fn launch(
-        helper: &Path,
+        helper: Helper,
         command: &Command,
         timeout: Option<Duration>,
         stdio: &StdioSpec,
@@ -131,6 +133,9 @@ impl Session {
         if !matches!(decode_response(&hello)?, Response::Ready) {
             return Err(LaunchError::UnexpectedResponse);
         }
+        // Only the authenticated helper can now accept the launch. Remove
+        // the temporary executable before starting the untrusted process.
+        job.root.retire_helper()?;
         let mut session = Self {
             resources: Some(Resources {
                 connection: Some(connection),
@@ -328,22 +333,8 @@ impl Streams {
 }
 
 impl Job {
-    fn start(helper: &Path, owner: &ProcessIdentity) -> Result<Self, LaunchError> {
-        let metadata = fs::symlink_metadata(helper)
-            .map_err(|source| fail(Operation::Configuration, source))?;
-        let helper_text = helper
-            .to_str()
-            .filter(|_| {
-                helper.is_absolute() && metadata.is_file() && !metadata.file_type().is_symlink()
-            })
-            .ok_or_else(|| LaunchError::HelperPath {
-                path: helper.to_path_buf(),
-            })?;
-        let root = tempfile::Builder::new()
-            .prefix("cageforge-macos-launch-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .map_err(|source| fail(Operation::Bootstrap, source))?;
+    fn start(helper: Helper, owner: &ProcessIdentity) -> Result<Self, LaunchError> {
+        let root = storage::Directory::create(matches!(helper, Helper::Managed(_)))?;
         let suffix = root
             .path()
             .file_name()
@@ -354,14 +345,41 @@ impl Job {
             CString::new(service_text.as_bytes()).map_err(|_| LaunchError::UnexpectedResponse)?;
         #[allow(unsafe_code)]
         let target = format!("user/{}/{service_text}", unsafe { libc::geteuid() });
+        // Cleanup owns the private directory even if staging fails before
+        // bootstrap. No job is registered until we invoke launchctl below.
+        let mut job = Self {
+            root,
+            target,
+            service,
+            removed: true,
+        };
+        let snapshot;
+        let executable = match &helper {
+            Helper::Managed(bytes) => {
+                snapshot = job.root.write(HELPER_NAME, bytes)?;
+                &snapshot
+            }
+            Helper::Standalone(path) => path,
+        };
+        let metadata = fs::symlink_metadata(executable)
+            .map_err(|source| fail(Operation::Configuration, source))?;
+        let helper_text = executable
+            .to_str()
+            .filter(|_| {
+                executable.is_absolute() && metadata.is_file() && !metadata.file_type().is_symlink()
+            })
+            .ok_or_else(|| LaunchError::HelperPath {
+                path: executable.clone(),
+            })?;
         let args = [
             helper_text.to_owned(),
             MACOS_HELPER_ARGUMENT.to_owned(),
             service_text.clone(),
             owner.pid().to_string(),
             owner.version().to_string(),
-            target.clone(),
-            root.path()
+            job.target.clone(),
+            job.root
+                .path()
                 .to_str()
                 .ok_or(LaunchError::UnexpectedResponse)?
                 .to_owned(),
@@ -370,48 +388,29 @@ impl Job {
             .iter()
             .map(|arg| format!("<string>{}</string>", xml(arg)))
             .collect::<String>();
-        let log = root.path().join(storage::LOG_NAME);
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&log)
-            .map_err(|source| fail(Operation::Bootstrap, source))?;
+        let log = job.root.write(storage::LOG_NAME, &[])?;
         let log = log.to_str().ok_or(LaunchError::UnexpectedResponse)?;
         let plist = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>Label</key><string>{service_text}</string><key>ProgramArguments</key><array>{arguments}</array><key>MachServices</key><dict><key>{service_text}</key><true/></dict><key>LimitLoadToSessionType</key><string>Background</string><key>RunAtLoad</key><true/><key>StandardOutPath</key><string>{}</string><key>StandardErrorPath</key><string>{}</string></dict></plist>",
             xml(log),
             xml(log)
         );
-        let path = root.path().join(storage::PLIST_NAME);
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|source| fail(Operation::Bootstrap, source))?;
-        io::Write::write_all(&mut file, plist.as_bytes())
-            .map_err(|source| fail(Operation::Bootstrap, source))?;
-        let directory = storage::Directory::capture(root.path())?;
-        // From this point cleanup is non-recursive and checks recorded inode
-        // identities. TempDir must not remove unexpected command-created data.
-        let _ = root.keep();
-        let mut job = Self {
-            root: directory,
-            target,
-            service,
-            removed: false,
-        };
+        let path = job.root.write(storage::PLIST_NAME, plist.as_bytes())?;
+        if let Helper::Managed(bytes) = helper {
+            job.root.verify_registration(&bytes, plist.as_bytes())?;
+        }
         let domain = job
             .target
             .rsplit_once('/')
             .ok_or(LaunchError::UnexpectedResponse)?
             .0;
+        job.removed = false;
         let result = launchctl(
             &["bootstrap".as_ref(), domain.as_ref(), path.as_os_str()],
             Operation::Bootstrap,
         );
         if result.is_err() {
+            let _ = job.root.retire_helper();
             let _ = job.remove();
         }
         result?;

@@ -790,6 +790,10 @@
       "cageforge_backend_api::HelperManager.embedded",
       "cageforge_backend_api::HelperManager.download",
       "cageforge_backend_api::HelperManager.prepare",
+      "cageforge_backend_api::HelperManager.build_from_source",
+      "cageforge_backend_api::HelperManager.trusted_manifest",
+      "cageforge_backend_api::NativeHelpers.verified_bytes",
+      "verify_owner_file",
       "ProfileFile.with_helpers"
     ],
     "inputs": "source, explicit replacement",
@@ -806,7 +810,7 @@
       "SandboxBuilder.windows_backend",
       "LaunchPlan.windows_backend"
     ],
-    "inputs": "target and network",
+    "inputs": "target, network and optional verified helper pair",
     "default": "auto, read only",
     "result": "ready, missing or stale",
     "errors": "setup error",
@@ -849,7 +853,7 @@
       "cageforge_windows::WindowsSetupError.MaintenanceInvalid",
       "cageforge_windows::WindowsSetupError.MaintenanceConflict"
     ],
-    "inputs": "ACL installation and optional settings from a previous read",
+    "inputs": "ACL installation, optional verified helper pair and settings from a previous read",
     "default": "read only, use built-in settings if maintenance.toml is absent",
     "result": "path, settings, issue and last cleanup counters",
     "errors": "missing ACL setup, invalid settings, unsafe file or stale edit",
@@ -863,10 +867,11 @@
     "rust": [
       "cageforge_windows::WindowsSetup.install",
       "cageforge_windows::WindowsSetup.install_for",
+      "cageforge_windows::WindowsSetupConfig.with_helpers",
       "cageforge_windows::WindowsSetup.verify"
     ],
-    "inputs": "target",
-    "default": "auto",
+    "inputs": "target and optional verified setup and runner pair",
+    "default": "auto with packaged helpers",
     "result": "prepared components",
     "errors": "unavailable backend or elevation",
     "test": "windows_installation",
@@ -887,7 +892,7 @@
       "cageforge_windows::WindowsSetup.prune",
       "cageforge_windows::WindowsSetup.prune_recovery"
     ],
-    "inputs": "installation, selected projects or saved recovery records with discard and dry-run options",
+    "inputs": "installation with optional verified helper pair, selected projects or saved recovery records with discard and dry-run options",
     "default": "remove all backends on uninstall, retry saved records on recovery",
     "result": "processed and pending cleanup counts or a project cleanup report",
     "errors": "busy, invalid recovery state or incomplete setup removal",

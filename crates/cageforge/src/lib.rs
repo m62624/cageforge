@@ -99,10 +99,10 @@ pub use cageforge_permissions::{
     PermissionDiagnosticMetadata, PermissionError, PermissionEscalationRequest, PermissionGrant,
     PermissionMode, PermissionRequest, PermissionScope, PermissionSet,
     PermissionStore as HostPermissionStore, PlatformError, PlatformId, ProcessCapability,
-    RevokeResult, StoreError, open_owner_directory, verify_owner_directory,
+    RevokeResult, StoreError, open_owner_directory, verify_owner_directory, verify_owner_file,
 };
 #[cfg(windows)]
-pub use cageforge_permissions::{create_owner_directory, create_owner_file, verify_owner_file};
+pub use cageforge_permissions::{create_owner_directory, create_owner_file};
 pub use cageforge_policy::{
     AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
     DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,

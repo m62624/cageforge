@@ -225,6 +225,23 @@ This preview needs no toolchain. For a real build, add the
 [toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace).
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
 
+## Use your own helpers
+
+Use `--helpers-dir PATH` with `check`, `run` or `doctor` to select a verified
+directory for one command. For a [custom build](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#building-trusted-helpers),
+also supply `--trusted-manifest FILE` from a separate trusted location.
+Use absolute paths. On Windows, repeat these options for every `setup`
+command except `prune --recovery` and `prune --discard-recovery`.
+
+```text
+cageforge-cli helpers verify --directory PATH --trusted-manifest FILE
+cageforge-cli doctor --helpers-dir PATH --trusted-manifest FILE
+cageforge-cli check --helpers-dir PATH --trusted-manifest FILE --config sandbox.toml -- git status
+cageforge-cli run --helpers-dir PATH --trusted-manifest FILE --config sandbox.toml -- git status
+```
+
+These options grant no file access to the command. If verification fails, the CLI stops.
+
 ## Windows setup and cleanup
 
 ACL requires at least Windows 10 or Windows Server 2016.

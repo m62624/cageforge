@@ -70,7 +70,9 @@ fallback. A JVM loader selects the host OS and architecture,
 extracts the selected resources into a versioned cache, verifies cached bytes
 before reuse, marks POSIX helpers executable, and calls `System.load` on the
 selected JNI library. The loader passes the resulting absolute resource
-directory to Rust. `current_exe()` must never be used as a helper path from the
+directory to Rust. The native backend checks these files against its own
+release manifest before use. A failed check cannot select a managed cache
+or a different helper directory. `current_exe()` must never be used as a helper path from the
 JVM binding because it identifies `java`/`javaw`, not a Cageforge helper.
 
 `Cageforge.verifyPackagedHelpers()` checks the selected resources and existing
@@ -88,7 +90,8 @@ selected by the application, independently of the JAR cache.
 Choose `prepare()`, `download()` or `buildFromSource()` explicitly when
 provisioning. Keep trusted manifests outside that directory.
 Select a verified set with
-`SandboxBuilder.helpers(set)` or the matching TOML loader, then close the set.
+`SandboxBuilder.helpers(set)` or the matching TOML loader. Close the set
+after building the sandbox and any [Windows setup calls](#custom-windows-helpers).
 Use `releaseUrl()`, `releaseManifest()` and `verifyReleaseFile` to inspect
 the current release pins. A missing manifest is distinct from a verified
 file. `hasEmbedded()` describes the JNI binary. JAR resources remain separate.
@@ -465,6 +468,28 @@ Ship the same verified per-target executables as the release bundles.
 Keep native resources inside the JAR and preserve the existing host resource
 selection. The binding does not enable a second embedded payload.
 See the [resource lifecycle](0027-native-helper-distribution.md).
+
+### Custom Windows helpers
+
+Without an explicit set, `WindowsSetup` uses the JAR pair. For a host build,
+open `Cageforge.helpers().directory(dir).trustedManifestFile(pins).resolve()`.
+Keep the trusted manifest separate from the two executables and their cache.
+
+Pass the open `NativeHelpers` as the final argument to `install(backend, set)`,
+`status(backend, usesProxy, set)`, `verify(set)`, `maintenance(set)`,
+`updateMaintenance(settings, set)`, `stats(set)`, `prune(project, dryRun, set)`,
+`pruneAll(dryRun, set)` or `uninstall(set)`. Kotlin can omit the usual default
+arguments, for example `WindowsSetup.status(helpers = set)`. To launch commands
+with this pair, select the same set on the sandbox builder or TOML loader.
+
+Each setup call borrows the set, verifies both files and uses their digests
+to check the protected copies. A different directory does not create another
+installation. If a file has changed since selection, setup throws
+`CageforgeWindowsSetupException`. A closed set raises
+`CageforgeInitializationException`. Neither case falls back to the JAR pair.
+If the protected installation needs an update, setup hints keep the explicit
+selection. Repeat `WindowsSetup.install(target, set)` with the user's approval.
+`pruneRecovery` only handles archived permissions and needs no selected pair.
 
 ## Session lifecycle
 

@@ -617,6 +617,34 @@ impl LaunchPlan {
         self.check_policy(&self.runtime, Some(packaged))
     }
 
+    /// CLI-only native check for a standalone command with explicit host files.
+    /// Keep the resolved profile's gateway and Windows engine on both paths.
+    #[cfg(all(
+        feature = "config",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    #[doc(hidden)]
+    pub fn check_with_helpers(
+        &self,
+        request: Option<&LaunchRequest>,
+        helpers: &crate::NativeHelpers,
+    ) -> Result<(), RunError> {
+        if self.session.is_some() {
+            return Err(RunError::LockedProfile);
+        }
+        if request.is_some_and(|request| {
+            !std::ptr::eq(self.policy(), request.policy()) || self.command() != request.command()
+        }) {
+            return Err(RunError::ForeignGrant);
+        }
+        let config = self.runtime.0.config.clone().with_helpers(helpers)?;
+        let backend = crate::native_sandbox_with(config)?;
+        match request {
+            Some(request) => request.check_on(Some(backend.as_ref())),
+            None => self.check_on(backend.as_ref()),
+        }
+    }
+
     /// Check a command against the current policy and any remembered preflight.
     /// This does not grant permissions. If the command needs a new decision,
     /// use [GrantAuthority::approve] and [LaunchRequest::spawn].

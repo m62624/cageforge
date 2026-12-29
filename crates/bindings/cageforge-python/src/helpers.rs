@@ -233,7 +233,9 @@ impl NativeHelpers {
     }
 }
 
-fn packaged_helper_report(error: &cageforge::HelperError) -> cageforge::DiagnosticReport {
+pub(super) fn packaged_helper_report(
+    error: &cageforge::HelperError,
+) -> cageforge::DiagnosticReport {
     use cageforge::{HelperError, OwnerDirectoryError};
 
     let mut report = cageforge::binding::helper_report(error);
@@ -267,7 +269,7 @@ pub(super) fn helper_error(error: cageforge::HelperError) -> PyErr {
     initialization_error(cageforge::binding::helper_report(&error))
 }
 
-fn initialization_error(report: cageforge::DiagnosticReport) -> PyErr {
+pub(super) fn initialization_error(report: cageforge::DiagnosticReport) -> PyErr {
     attach_diagnostic_report(
         CageforgeInitializationError::new_err(report.render_human()),
         &report,

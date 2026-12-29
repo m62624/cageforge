@@ -24,9 +24,12 @@ pub struct MacosBackendConfig {
 
 impl MacosBackendConfig {
     /// Bind the verified native files before creating a backend.
+    ///
+    /// Each launch checks the selected manifest again and stages a private
+    /// executable for launchd. The source directory can be read-only.
     pub fn with_helpers(mut self, set: &crate::NativeHelpers) -> Result<Self, crate::HelperError> {
         crate::helpers().validate(set)?;
-        self.helper_executable = Some(set.directory().join("cageforge-macos-helper"));
+        self.helper_executable = None;
         self.automatic = false;
         self.helpers = Some(set.clone());
         Ok(self)

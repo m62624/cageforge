@@ -27,7 +27,10 @@ use cageforge_backend_api::{
 };
 use cageforge_command::{CommandRequest, CommandSpec, EnvironmentSpec, StdioMode, StdioSpec};
 use cageforge_config::Config;
-use cageforge_macos::{MacosBackend, MacosBackendConfig, MacosBackendError, MacosFilesystemError};
+use cageforge_macos::{
+    HelperError, HelperSource, MacosBackend, MacosBackendConfig, MacosBackendError,
+    MacosFilesystemError, helpers,
+};
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{
     Access, DomainAccess, DomainMode, FilesystemPolicy, FilesystemRule, LocalIpcEndpoint,
@@ -398,6 +401,71 @@ fn backend_config() -> MacosBackendConfig {
 
 fn backend() -> MacosBackend {
     MacosBackend::new(backend_config()).expect("macOS Seatbelt is available")
+}
+
+#[test]
+fn managed_launch_accepts_independent_pins_and_a_read_only_source_then_rechecks_it() {
+    const NAME: &str = "cageforge-macos-helper";
+    let original = env!("CARGO_BIN_EXE_cageforge-macos-helper");
+    // Pin the Cargo-built executable, independently of the user-selected directory.
+    let sum = Command::new("/usr/bin/shasum")
+        .args(["-a", "256", original])
+        .output()
+        .expect("digest of the trusted build");
+    assert!(sum.status.success());
+    let digest = std::str::from_utf8(&sum.stdout)
+        .expect("shasum output")
+        .split_whitespace()
+        .next()
+        .expect("SHA-256");
+    let pins = serde_json::json!({
+        "schema": 1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "target": env!("CAGEFORGE_TARGET"),
+        "source": "custom",
+        "files": [{"name": NAME, "sha256": digest}]
+    });
+    let workspace = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .expect("fixture");
+    let root = workspace.path().canonicalize().expect("physical path");
+    let manifest = root.join("pins.json");
+    fs::write(&manifest, pins.to_string()).unwrap();
+    fs::set_permissions(&manifest, fs::Permissions::from_mode(0o400)).unwrap();
+    let source = root.join("read-only");
+    fs::create_dir(&source).unwrap();
+    let file = source.join(NAME);
+    fs::copy(original, &file).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o555)).unwrap();
+    let set = helpers()
+        .directory(&source)
+        .trusted_manifest_file(&manifest)
+        .expect("independent manifest")
+        .resolve()
+        .expect("read-only source");
+    assert_eq!(set.source(), HelperSource::Custom);
+    let backend = MacosBackend::new(MacosBackendConfig::new().with_helpers(&set).unwrap())
+        .expect("custom backend");
+    let program = CommandSpec::new("/usr/bin/true").unwrap();
+    let (command, policy, context) = request_for(&root, &restricted_policy(&root), program);
+    let launch = || {
+        let prepared = backend.prepare(BackendRequest::new(&command, &policy), &context)?;
+        backend.spawn(prepared)
+    };
+    let mut child = launch().expect("start through launchd without writing to the source");
+    assert!(child.wait().unwrap().success());
+    assert_eq!(fs::read_dir(&source).unwrap().count(), 1);
+
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, b"changed after configuration").unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o500)).unwrap();
+    assert!(matches!(
+        launch(),
+        Err(MacosBackendError::NativeHelpers(HelperError::Checksum(name))) if name == NAME
+    ));
 }
 
 #[test]

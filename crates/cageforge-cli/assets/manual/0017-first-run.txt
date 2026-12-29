@@ -1,6 +1,6 @@
 Run the CLI as your regular user in a session with a user launchd domain.
-Each command has its own temporary service for supervising descendants. The
-next command creates a fresh service and can reuse the verified executable.
+Each command starts a private copy of the verified helper. Its temporary
+service supervises the command and its descendants.
 
 If doctor reports a missing /usr/bin/sandbox-exec or unsupported process
 identity checks, reinstalling the cached helper cannot supply these OS
