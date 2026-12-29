@@ -51,6 +51,7 @@ python3 ci/checks/test-check-links.py
 bash ci/checks/cargo-common.sh doc --no-deps
 python3 ci/checks/check-links.py --rustdoc target/doc
 python3 ci/cli/cli-manual.py
+python3 ci/cli/test_config_evidence.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py

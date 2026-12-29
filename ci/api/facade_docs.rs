@@ -31,6 +31,21 @@ mod helpers {
     }
 }
 
+mod journal {
+    include!("journal.rs");
+
+    pub(super) fn check() -> super::Outcome {
+        let sandbox = super::sandbox(cageforge::PermissionMode::Disabled)?;
+        let session = sandbox.start()?;
+        let project = std::env::current_dir()?;
+        let log = project.parent().unwrap().join("trace.jsonl");
+        let status = trace_version(&session, &super::tool()?, &log)?;
+        assert!(status.success(), "version check: {status:?}");
+        session.shutdown()?;
+        Ok(())
+    }
+}
+
 mod one_shot {
     include!("one_shot.rs");
 
@@ -256,6 +271,7 @@ fn probe() -> Outcome {
             env::var("MODE").unwrap_or_else(|_| "default".into()),
             env::var_os("DEBUG").is_some()
         ),
+        Some("--version") => println!("readme-probe 1.0"),
         Some("read") => match std::fs::read(env::args_os().nth(2).ok_or("missing report")?) {
             Ok(data) => io::stdout().write_all(&data)?,
             Err(_) => std::process::exit(7),
@@ -283,6 +299,7 @@ fn main() -> Outcome {
         Some("paths") => paths::check(),
         Some("plan") => plan::check(),
         Some("helpers") => helpers::check(),
+        Some("journal") => journal::check(),
         #[cfg(windows)]
         Some("setup") => setup::check(),
         #[cfg(windows)]

@@ -10,6 +10,7 @@ import sys
 
 import binding_evidence
 import facade
+import facade_docs
 import jvm_api
 import python_api
 import rust_api
@@ -106,6 +107,9 @@ def verify(operations, rust, python, jvm, tests, configs, inventory):
 
 
 def main():
+    # Check snippet registration locally without building native consumers.
+    for system in ("linux", "darwin", "windows"):
+        facade_docs.discover(system)
     operations = read(HERE / "operations.json")
     inventory = read(rust_api.CONTRACT)
     python, jvm = python_api.check(), jvm_api.check()

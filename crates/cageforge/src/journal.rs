@@ -24,19 +24,21 @@ const BATCH_BYTES: usize = 32 * 1024;
 /// use [crate::LaunchRequest::spawn_with_journal].
 ///
 /// ```no_run
-/// use cageforge::{Session, StdioMode, TraceJournal};
+/// use cageforge::{ChildCompletion, Session, StdioMode, TraceJournal};
 /// use std::path::Path;
 ///
-/// fn trace_version(session: &Session, tool: &Path, log: &Path) -> Result<(), Box<dyn std::error::Error>> {
+/// fn trace_version(
+///     session: &Session,
+///     tool: &Path,
+///     log: &Path,
+/// ) -> Result<ChildCompletion, Box<dyn std::error::Error>> {
 ///     let mut child = session.command(tool)
 ///         .arg("--version")
 ///         .stdin(StdioMode::Inherit)
 ///         .stdout(StdioMode::Inherit)
 ///         .stderr(StdioMode::Inherit)
 ///         .spawn_with_journal(TraceJournal::open(log)?)?;
-///     let status = child.wait()?;
-///     println!("{status:?}");
-///     Ok(())
+///     Ok(child.wait()?)
 /// }
 /// ```
 pub struct TraceJournal {

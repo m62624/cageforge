@@ -175,7 +175,10 @@ class EvidenceChecks(unittest.TestCase):
         for system in ["windows", "linux", "darwin"]:
             samples = docs.readme(published, system)
             self.assertIn("run_tool(", samples["command_options"]["code"])
-            self.assertIn("helpers", docs.discover(system))
+            discovered = docs.discover(system)
+            self.assertIn("helpers", discovered)
+            self.assertEqual(discovered["journal"]["origin"], "src/journal.rs")
+            self.assertIn("spawn_with_journal(", discovered["journal"]["code"])
             self.assertEqual("proxy" in samples, system == "windows")
             orphan = published + "\n### Unassigned\n\n```rust,ignore\nfn new_api() {}\n```\n"
             with self.assertRaisesRegex(ValueError, "Unclassified"):
@@ -190,6 +193,22 @@ class EvidenceChecks(unittest.TestCase):
             rows[0]["source"] = "wrong"
             with self.assertRaisesRegex(ValueError, "inconsistent"):
                 docs.validate(rows, system)
+
+    def test_facade_journal_requires_one_successful_exit(self):
+        docs = GATE["FACADE"]["facade_docs"]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.jsonl"
+            for codes in ([], [7], [0, 0], [0]):
+                with self.subTest(codes=codes):
+                    events = [{"operation": "spawn_workload"}]
+                    events.extend({"operation": "workload_exit", "exit_code": code} for code in codes)
+                    path.write_text("".join(json.dumps({"event": event}) + "\n" for event in events),
+                                    encoding="utf-8")
+                    if codes == [0]:
+                        docs.check_journal(path)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "successful workload exit"):
+                            docs.check_journal(path)
 
     def test_each_os_guide_has_standalone_facade_and_native_programs(self):
         rust = GATE["RUST"]
