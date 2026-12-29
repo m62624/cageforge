@@ -20,7 +20,7 @@ to the backend.
 
 ## Independent ceilings
 
-See [what an agent can request](0025-dynamic-permission-escalation.md#what-can-an-agent-request)
+See [which permissions can change](0025-dynamic-permission-escalation.md#which-permissions-can-change)
 with and without an owner ceiling.
 
 Use `PolicyCeiling::builder` for a small owner policy. A path list also

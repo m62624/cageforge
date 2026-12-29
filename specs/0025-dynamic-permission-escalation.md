@@ -11,11 +11,11 @@ Choose what the host must approve before it starts a process.
 
 Use `on-demand` to run commands within the policy without a prompt.
 To review every command, use `preflight` with launch scope. Select
-`preflight-and-on-demand` if the agent can also request more access.
+`preflight-and-on-demand` to also allow requests for more access.
 Keep the queue in the host. Build the request when the user can review it.
 Discard a denied request. Ask again if the request expires.
 
-## What can an agent request?
+## Which permissions can change?
 
 | Control | What it decides |
 | --- | --- |
@@ -23,7 +23,7 @@ Discard a denied request. Ask again if the request expires.
 | `PolicyCeiling` | Which limits the host must respect, even when approving more access. |
 | `approve()` | Whether the host agrees to this specific request. It returns a grant. |
 
-Suppose an AI agent starts offline with `on-demand` approval. It can read
+For example, an AI agent starts offline with `on-demand` approval. It can read
 `/project`. The initial policy explicitly denies access to `/secrets`.
 The owner sets a ceiling that allows the agent to ask for writes to
 `/project`, reads from `/reports` and connections to `github.com:443`.
@@ -62,8 +62,8 @@ within the same limits.
 An offline **profile** starts with no IP access. An offline **ceiling**
 keeps it that way. A ceiling that lists only paths adds no network limit.
 
-Each column shows whether the host can approve that destination for an
-offline agent in `on-demand` mode. Assume no other limits or explicit denies.
+Each column shows whether the host can approve that destination for a
+session that starts offline in `on-demand` mode. Assume no other limits or explicit denies.
 
 | Owner ceiling | `github.com:443` | `github.com:80` | `google.com:443` |
 | --- | --- | --- | --- |
@@ -86,7 +86,7 @@ for a profile that starts offline and can request one destination.
 Set `NetworkLimits` to cap total proxy payload and simultaneous connections
 across commands. A budget grants no access to destinations. In the
 [TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml)
-an agent starts with 100 MiB. The host sets a 1 GiB ceiling.
+the session starts with 100 MiB. The host sets a 1 GiB ceiling.
 
 | Requested total | Decision in on-demand mode |
 | --- | --- |
@@ -107,8 +107,8 @@ Use `session.request().network_limits(limits).build()?`, check the
 request and approve it for the session. Only `session.apply(grant)?`
 changes the totals. A command grant cannot change them. Check
 `session.network_usage()?` for bytes admitted so far and connections
-currently open. If the agent spent 80 MiB before the increase to 500 MiB,
-it has 420 MiB left.
+currently open. If the session used 80 MiB before the increase to 500 MiB,
+420 MiB remain.
 
 - All gateways count against the same session, including commands with
   one-time grants. Going offline and reopening a destination keeps

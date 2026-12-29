@@ -98,7 +98,8 @@ impl GrantAuthority {
     ///
     /// Approval alone starts no process and changes no permissions. Pass a
     /// session grant to [Session::apply] or a launch grant to [LaunchRequest::run]
-    /// or [LaunchRequest::spawn]. A grant cannot override the owner's limits.
+    /// or [LaunchRequest::spawn]. The owner's limits determine
+    /// [what the host can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
     pub fn approve<R: ApprovalRequest>(
         &self,
         request: &R,
@@ -172,6 +173,9 @@ impl Session {
     /// Request a change for future commands in this session.
     ///
     /// Both granting and revoking access require on-demand approval.
+    /// `build()` rejects changes that conflict with an initial deny or exceed
+    /// the owner's ceiling. See [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
+    ///
     /// Review the request, call [GrantAuthority::approve] with session scope,
     /// then pass the grant to [Session::apply].
     pub fn request(&self) -> RequestBuilder<&Self> {
@@ -181,10 +185,9 @@ impl Session {
     /// Apply an approved change to future commands in this session.
     ///
     /// [GrantAuthority::approve] alone leaves the session unchanged.
-    /// If a previous `apply` closed `api.example.org:443`, a fresh grant for
-    /// that endpoint can reopen it. A file or host denied at creation or
-    /// excluded by the owner fails request validation before approval.
-    /// See [changing access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access).
+    /// A fresh grant can [reopen a port](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
+    /// closed by a previous `apply`. Initial denies and owner limits still
+    /// determine [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
     ///
     /// [Session::network_usage] includes all running commands. A lower budget
     /// applies to their next payload chunk or new connection. A higher budget

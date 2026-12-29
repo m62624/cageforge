@@ -751,6 +751,10 @@ impl GrantAuthority {
     }
 
     /// Approve an exact request or its reviewed subset for the selected lifetime.
+    ///
+    /// The host checks [which permissions it can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change)
+    /// before issuing a grant. This method records the decision without
+    /// changing a running session.
     pub fn approve<'a>(
         &self,
         request: impl Into<PermissionReview<'a>>,

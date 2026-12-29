@@ -30,7 +30,7 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 
 ## Approval and connections
 
-Compare [what an agent can request](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request) with and without a ceiling.
+Compare [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) with and without a ceiling.
 
 | Example | When to use it |
 | --- | --- |

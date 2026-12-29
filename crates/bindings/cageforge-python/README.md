@@ -157,7 +157,7 @@ commands and waits. On timeout, active commands continue. Retry `close(ms)` or
 call `shutdown()` to stop them. Leaving the session's `with` block calls
 `shutdown()`. See the [session example](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
 
-Set an optional [owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request) with `PolicyCeiling.from_toml_file(owner_file, "owner")`
+Set an optional [owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) with `PolicyCeiling.from_toml_file(owner_file, "owner")`
 and pass it as `ceiling=limits`. Inspect `limits.layers` to see which owner
 restricts each resource. Repeated `builder.ceiling(limits)` calls enforce all
 the limits together. A limit alone grants no access.

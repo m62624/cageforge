@@ -173,7 +173,7 @@ Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
 Call `allow_reports(&session, &host, reports, confirm)?` with the directory and your approval function.
 The host calls `approve` only after confirmation.
 An optional [ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
-limits [what an agent can request](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request). Use `Access::Read` to remove write
+limits [what the host can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change). Use `Access::Read` to remove write
 access or `Access::Deny` to block the path for [future commands](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs).
 
 ```rust,no_run

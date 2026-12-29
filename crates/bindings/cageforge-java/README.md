@@ -289,7 +289,7 @@ usual approval flow. A null field requests unlimited use of that resource.
   `windowsOsPipes()` and `windowsOsSockets()` in the policy and applicable limits.
   Use ACL for Proxy with private temp. Check [backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 
-To [limit what an agent can request](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request),
+To [limit what the host can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change),
 use `PolicyCeiling.builder()` or load a separate trusted policy with
 `PolicyCeiling.fromTomlFile(file, name)`. Pass it to `builder.ceiling(limits)`
 or the matching TOML loader. A limit alone grants no rights. Keep it open

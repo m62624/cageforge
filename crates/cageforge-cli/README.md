@@ -146,7 +146,7 @@ From the parent directory, preview a request to read the reports.
 cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
 ```
 
-The profile starts offline. It can read the app log. An [owner ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request)
+The profile starts offline. It can read the app log. An [owner ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change)
 permits a request to read reports and forbids writing them. The preview
 shows the current permissions, the source of each limit and the proposed
 change. A ceiling never opens a path by itself.

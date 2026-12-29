@@ -18,14 +18,21 @@ use cageforge_policy::{
 use crate::model::{normalize_roots, validate_root};
 use crate::{CompositionError, ExternalOwner};
 
-/// A reusable maximum policy chosen by the owner of the sandbox.
+/// The maximum access the sandbox owner allows.
+///
+/// A ceiling grants no access by itself. It limits both the initial policy
+/// and [what the host can approve later](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyCeiling {
     pub(crate) layers: Vec<Arc<CeilingLayer>>,
     workspace_roots: Option<Vec<PathBuf>>,
 }
 
-/// A compact owner policy. Omitted areas add no restriction.
+/// Build a [`PolicyCeiling`] for the areas the owner wants to restrict.
+///
+/// A ceiling that lists only paths leaves network access unchanged.
+/// Use [`Self::offline`] to rule out IP access even after approval.
+/// See [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
 #[derive(Debug, Default)]
 #[must_use]
 pub struct PolicyCeilingBuilder {
