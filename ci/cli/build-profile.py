@@ -193,6 +193,58 @@ def build_workspace(root):
         shutil.rmtree(work, onerror=retry_pack)
 
 
+def inline_build(cli, root, cert, index, index_log, archive, archive_log):
+    """Use the README argv with one dependency and two independent HTTPS origins."""
+    script = readme_examples.discover()["cold-build"]
+    write(root / "public/index/config.json", json.dumps({"dl": f"https://{archive}/{{crate}}-{{version}}.crate"}))
+    sysroot = run("rustc", "--print", "sysroot")
+    environment = os.environ.copy()
+    environment.pop("CAGEFORGE_CONFIG", None)
+
+    def build(work, *, deny=None, offline=False):
+        args = readme_examples.build_command(script, sysroot, cert, work, index, archive)
+        if not Path("/etc/alternatives").is_dir():
+            position = args.index("/etc/alternatives")
+            del args[position - 1:position + 1]
+        for host in ((index, archive) if offline else (deny,) if deny else ()):
+            position = args.index(host)
+            assert args[position - 1] == "--net"
+            del args[position - 1:position + 1]
+        if offline:
+            split = args.index("--")
+            args[split:split] = ["--env", "CARGO_NET_OFFLINE=true",
+                                 "--env", f"CARGO_TARGET_DIR={work}/target/offline-build"]
+        index_log.clear()
+        archive_log.clear()
+        result = subprocess.run([cli, *args], cwd=work, env=environment, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, errors="replace", timeout=120)
+        assert (work / "crates/cageforge-linux/native-assets/prepared").exists(), result.stderr
+        assert bool(index_log) == (not offline and deny != index), (index_log, result.stderr)
+        if deny:
+            assert result.returncode == 101 and "403" in result.stderr and not archive_log, result
+        else:
+            assert result.returncode == 0, result.stderr
+            assert archive_log == ([] if offline else ["/build-dep-0.1.0.crate"]), archive_log
+            target = work / ("target/offline-build" if offline else "target")
+            assert (target / "debug/libbuild_probe.rlib").is_file()
+
+    for name, blocked in (("missing-index", index), ("missing-archive", archive), ("allowed", None)):
+        work = root / name
+        shutil.copytree(root / "source", work, ignore=shutil.ignore_patterns(".git"))
+        registry = (root / "work/.cargo/config.toml").read_text(encoding="utf-8")
+        write(work / ".cargo/config.toml", registry + "\n[net]\nretry=0\n")
+        # The real checkout is tested separately. Exercise the same two write grants here.
+        write(work / "ci/dist/prepare-native-helpers.py",
+              "from pathlib import Path\nPath('crates/cageforge-linux/native-assets/prepared').touch()\n")
+        (work / "crates/cageforge-linux/native-assets").mkdir(parents=True)
+        (work / "target").mkdir()
+        assert not (work / "target/cargo-home").exists()
+        build(work, deny=blocked)
+        if blocked is None:
+            assert (work / "target/cargo-home/registry/cache").is_dir()
+            build(work, offline=True)
+
+
 def main(cli):
     start = monotonic()
     with ExitStack() as stack:
@@ -218,7 +270,9 @@ def main(cli):
         with host.open(f"https://{bad}/repo.git/HEAD", timeout=5) as response:
             assert response.status == 200
         bad_log.clear()
-        documentation = readme_examples.https(cli, work, good, cert, good_log) if OS == "linux" else []
+        documentation = []
+        if OS == "linux":
+            readme_examples.https(cli, work, good, cert, good_log)
         # Compare file contents independently of Git attributes and core.autocrlf.
         hash_file = (git, "hash-object", "--no-filters")
         private_hash = run(*hash_file, personal, cwd=work)
@@ -247,6 +301,10 @@ def main(cli):
         assert observed == expected, f"certificate blob: expected {expected!r}, got {observed!r}"
         denied = sandbox(*hash_file, personal, expected=128)
         assert personal.name in denied.stderr and private_hash not in denied.stdout, denied.stderr
+        if OS == "linux":
+            # After the profile's denial check, use its second server for crate downloads.
+            inline_build(cli, root, cert, good, good_log, bad, bad_log)
+            documentation = readme_examples.expected("linux", "build")
     results = []
     record(results, "build.toml", None, review)
     save(cli, "build", results, documentation)

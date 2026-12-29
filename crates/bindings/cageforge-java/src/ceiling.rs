@@ -6,9 +6,8 @@
 
 use std::path::Path;
 
-use cageforge::{
-    CeilingLayer, EnvironmentOverride, PolicyCeiling, SystemPaths, binding::ceiling_paths,
-};
+use cageforge::{CeilingLayer, EnvironmentOverride, PolicyCeiling, SystemPaths};
+use cageforge_bindings_core::ceiling_paths;
 use jni::{
     EnvUnowned,
     objects::{JClass, JLongArray},

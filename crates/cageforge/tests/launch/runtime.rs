@@ -27,6 +27,18 @@ fn terminal_inherits_implicit_input_but_keeps_explicit_null() {
     assert_eq!(streams.stdin(), StdioMode::Null);
     assert_eq!(streams.stdout(), StdioMode::Inherit);
     assert_eq!(streams.stderr(), StdioMode::Inherit);
+    let explicit = sandbox
+        .command("tool")
+        .stdin(StdioMode::Pipe)
+        .stdout(StdioMode::Null)
+        .stderr(StdioMode::Pipe)
+        .plan()
+        .unwrap()
+        .terminal();
+    assert_eq!(
+        explicit.command().stdio(),
+        cageforge::StdioSpec::new(StdioMode::Pipe, StdioMode::Null, StdioMode::Pipe)
+    );
 }
 
 #[cfg(feature = "config")]
@@ -816,6 +828,7 @@ fn complete_command_owns_its_fields_and_obeys_host_limits() {
         )
     );
     assert_eq!(plan.command().stdio(), command.stdio());
+    assert_eq!(second.terminal().command().stdio(), command.stdio());
     assert_eq!(plan.command().timeout_policy(), command.timeout_policy());
     assert!(std::ptr::eq(command.command(), plan.command().command()));
     assert!(

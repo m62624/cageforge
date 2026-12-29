@@ -7,9 +7,11 @@
 //! layers. Runtime path discovery remains outside this module.
 
 mod ceiling;
+mod native;
 mod validation;
 
 pub use ceiling::LoadPolicyCeiling;
+pub use native::NativePaths;
 
 use validation::{build_approval, path_dialect, validate_raw_config};
 
@@ -47,6 +49,8 @@ pub struct ResolvedProfile {
     policy: SandboxPolicy,
     command: build::ProfileCommand,
     stdin_explicit: bool,
+    stdout_explicit: bool,
+    stderr_explicit: bool,
     network_gateway: GatewayConfig,
     approval: ApprovalConfig,
     source_context: ProfileSourceContext,
@@ -119,7 +123,7 @@ impl Config {
 
     /// Parses TOML and retains a safe excerpt if a source error occurs.
     pub fn from_toml_reported(source: &str) -> Result<Self, ReportedConfigError> {
-        Self::from_source(source.to_owned(), None)
+        Self::from_source(source.to_owned(), None, None)
     }
 
     /// Reads and parses a Cageforge TOML document from a file.
@@ -159,7 +163,7 @@ impl Config {
         })?;
         // Preserve the supplied spelling for load diagnostics. A successful
         // document retains the captured absolute path through later cwd changes.
-        let mut config = Self::from_source(source, Some(original.to_owned()))?;
+        let mut config = Self::from_source(source, Some(original.to_owned()), None)?;
         config.source.path = Some(path);
         Ok(config)
     }
@@ -170,12 +174,16 @@ impl Config {
         digest(self.source.text.as_bytes())
     }
 
-    fn from_source(source: String, path: Option<PathBuf>) -> Result<Self, ReportedConfigError> {
+    fn from_source(
+        source: String,
+        path: Option<PathBuf>,
+        native: Option<&NativePaths>,
+    ) -> Result<Self, ReportedConfigError> {
         let source = match canonical_source(&source) {
             std::borrow::Cow::Borrowed(_) => source,
             std::borrow::Cow::Owned(normalized) => normalized,
         };
-        let raw = toml::from_str(&source).map_err(|error| {
+        let mut raw = toml::from_str(&source).map_err(|error| {
             let location = error.span().map(|span| source_location(&source, span));
             ReportedConfigError::with_source(
                 ConfigError::InvalidToml {
@@ -191,6 +199,9 @@ impl Config {
             )
         })?;
         use sha2::Digest;
+        if let Some(paths) = native {
+            paths.bind(&mut raw);
+        }
         let config = Self {
             raw,
             source: SourceDocument {
@@ -295,11 +306,10 @@ impl Config {
             name,
         )?;
         let command = build::build_command(merged.command.as_ref(), name)?;
-        let stdin_explicit = merged
+        let stdio = merged
             .command
             .as_ref()
-            .and_then(|command| command.stdio.as_ref())
-            .is_some_and(|stdio| stdio.stdin.is_some());
+            .and_then(|command| command.stdio.as_ref());
         let network_gateway = build::build_gateway_config(
             merged
                 .network
@@ -345,7 +355,9 @@ impl Config {
             windows_backend: merged.windows_backend,
             policy,
             command,
-            stdin_explicit,
+            stdin_explicit: stdio.is_some_and(|s| s.stdin.is_some()),
+            stdout_explicit: stdio.is_some_and(|s| s.stdout.is_some()),
+            stderr_explicit: stdio.is_some_and(|s| s.stderr.is_some()),
             network_gateway,
             approval,
             source_context,
@@ -585,6 +597,20 @@ impl ResolvedProfile {
             .map(|request| request.stdio().stdin())
     }
 
+    /// Returns the merged stdout mode. An implicit output pipe returns `None`.
+    pub fn configured_stdout(&self) -> Option<StdioMode> {
+        self.command()
+            .filter(|_| self.stdout_explicit)
+            .map(|request| request.stdio().stdout())
+    }
+
+    /// Returns the merged stderr mode. An implicit error pipe returns `None`.
+    pub fn configured_stderr(&self) -> Option<StdioMode> {
+        self.command()
+            .filter(|_| self.stderr_explicit)
+            .map(|request| request.stdio().stderr())
+    }
+
     /// Returns the validated outbound gateway runtime configuration.
     pub fn network_gateway(&self) -> &GatewayConfig {
         &self.network_gateway
@@ -612,6 +638,8 @@ impl PartialEq for ResolvedProfile {
             && self.policy == other.policy
             && self.command == other.command
             && self.stdin_explicit == other.stdin_explicit
+            && self.stdout_explicit == other.stdout_explicit
+            && self.stderr_explicit == other.stderr_explicit
             && self.network_gateway == other.network_gateway
             && self.approval == other.approval
     }

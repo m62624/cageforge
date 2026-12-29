@@ -24,24 +24,25 @@ See [Windows backend compatibility](0016-windows-backend-implementation.md#windo
 
 ## Choosing a profile
 
-With no configuration, the CLI uses standard system paths and disables IP access.
-No template is active. Grant project paths explicitly.
-Use `cageforge-cli profile list` to see the available templates.
-Use `cageforge-cli profile export read-only` to print one as TOML.
-The CLI never searches the project for configuration files.
+By default the CLI allows standard system files and blocks IP access.
+Choose one policy for each run. The CLI never searches the project for a file.
 
-Point `--config PATH` at a trusted TOML file. You can set `CAGEFORGE_CONFIG`
-instead. A command-line path takes priority. Use `--profile NAME` to override
-`default_profile`. If both are absent, `explain` lists the profiles.
-`check` and `run` require a selection.
+An explicit `--config PATH` selects a trusted TOML file. Otherwise
+`CAGEFORGE_CONFIG`, when set, selects the file. With a file,
+`--profile NAME` searches only that file. A missing name, unreadable file
+or invalid document stops the command. Omit the name to use the file's
+`default_profile`. If there is no default, `explain` lists the profiles
+and `check` and `run` require a name.
 
-A file supplies the base policy. Do not combine it with inline path,
-network or environment rules. For extra access, use an on-demand profile
-and request approval for one command.
+Without a file, `--profile NAME` selects a built-in TOML template.
+Without either, supply rules such as `--read .` directly. A file or
+template already supplies the base policy. Use `--request-read PATH`
+with on-demand approval to ask for extra access for one command.
 
-Relative TOML rules and requests use the directory containing that file.
-For global files that relied on the launch directory, use absolute project
-paths. Select a trusted file explicitly even when it lives in the project.
+Relative paths and requests start in the selected file's directory.
+For built-in profiles and inline rules they start in the launch directory.
+Changing the command's working directory grants no access and leaves
+this base unchanged.
 
 Use `cageforge-cli schema` to get the JSON Schema for your installed version.
 Check field names against it. A matching schema does not guarantee that
@@ -89,14 +90,20 @@ macOS runtime mapping is an additional explicit `runtime.executable_roots`
 declaration described in [Specification 0024](0024-macos-executable-runtime-roots.md);
 it is not implied by a readable filesystem rule.
 
+The `external` mode for files or networking describes an existing external
+boundary. Composition requires a [matching external owner](0010-policy-composition.md).
+Its identity alone proves no isolation. A TOML file cannot provide this
+owner. Neither the CLI nor the native engines can run an external policy.
+
 Network modes are `disabled`, `enabled`, and `external`. Domain and Unix
 socket defaults are `disabled`, `enabled`, or `restricted`.
 `local_network_access` is `deny` by default and can be explicitly set to
 `allow` for resolved non-public destinations. Command stdio
-modes are `inherit`, `null`, and `pipe`. `ResolvedProfile::configured_stdin()`
-distinguishes an omitted setting from an explicit mode after all merges.
-See [CLI input](0008-command-model.md#program-and-arguments) for the
-interactive default. Timeout modes are `backend-default`, `limit`, and `disabled`.
+modes are `inherit`, `null`, and `pipe`. The resolver tracks each stream separately.
+An omitted field inherits its parent's choice. A platform override replaces
+only the specified fields. Preserve explicit `inherit` as well as `pipe` and
+`null` until the caller supplies defaults for the remaining streams.
+See [standard streams](0008-command-model.md#standard-stream-compatibility). Timeout modes are `backend-default`, `limit`, and `disabled`.
 After inheritance, `limit` requires a positive integer in
 `command.timeout.milliseconds`. Omit this field for the other two modes.
 
@@ -200,7 +207,7 @@ tunnel. Each `OneShot` launch has its own allowance. See the
 ## Approval
 
 Set `approval.mode` to `disabled`, `preflight`, `on-demand` or
-`preflight-and-on-demand`. See [when to ask](0025-dynamic-permission-escalation.md).
+`preflight-and-on-demand`. See [approval modes](0025-dynamic-permission-escalation.md#approval-modes).
 `persistence` limits each decision to `launch`, `session` or `persistent`.
 A profile cannot approve a request. Keep the optional profile description
 separate from the optional reason supplied by the application.

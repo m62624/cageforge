@@ -189,6 +189,7 @@ to `session.request().network_limits(...)`. Build, review, approve and apply
 the request as above. Check `session.network_usage` for bytes already
 charged to the [session budget](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
 
+The [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes) determines when to ask.
 Use `ApprovalPersistence` in the policy to limit how long the host can
 remember a decision. Choose a `PermissionScope` for each approval.
 Review `current()`, `additional()`, `revoked()`, `proposed()` and `scopes()`.

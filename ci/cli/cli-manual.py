@@ -15,6 +15,10 @@ ASSETS = CLI / "assets/manual"
 TOPICS = (
     (9, "Choosing a profile", "PROFILES", None),
     (19, "Built-in profiles", "BUILT-IN PROFILES", None),
+    (19, "Filesystem", "FILESYSTEM", None),
+    (19, "Network", "NETWORK", None),
+    (19, "Gateway", "GATEWAY", None),
+    (19, "Ceiling", "CEILING", None),
     (27, "Managing helpers", "NATIVE HELPERS", None),
     (27, "Using a separate directory", "CUSTOM HELPERS", None),
     (27, "Building trusted helpers", "SOURCE BUILDS", None),

@@ -22,7 +22,12 @@ import config_evidence
 
 TARGETS = {"linux", "macos", "windows-acl", "windows-mxc"}
 # Map removals since the baseline to their replacement operations.
-REMOVED = {}
+REMOVED = {
+    # Pre-JNI diagnostics now belong to the JVM loader.
+    "cageforge::PackagedNativeResource.LinuxJvmLibrary": "diagnostics.errors",
+    "cageforge::PackagedNativeResource.MacosJvmLibrary": "diagnostics.errors",
+    "cageforge::PackagedNativeResource.WindowsJvmLibrary": "diagnostics.errors",
+}
 
 
 def read(path):

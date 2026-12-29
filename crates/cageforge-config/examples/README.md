@@ -30,6 +30,7 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 
 ## Approval and connections
 
+Check the [approval modes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes) before requesting access.
 Compare [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) with and without a ceiling.
 
 | Example | When to use it |
@@ -48,6 +49,9 @@ Compare [which permissions can change](https://github.com/m62624/cageforge/blob/
 | [Local services](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) | Select socket paths or Windows pipe permissions with IP disabled. |
 
 ## Build in a separate workspace
+
+For a Linux checkout of Cageforge itself, see [building with an empty Cargo cache](https://docs.rs/cageforge-cli/latest/cageforge_cli/#build-cageforge-with-an-empty-cargo-cache).
+The following template is for cloning and building a project in a new directory.
 
 Keep [build.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/build.toml) beside an empty directory named `work`. The profile selects it for writes and for the command's working directory.
 The profile allows Git metadata changes. It puts the Cargo cache in `.cargo-home`.

@@ -23,10 +23,16 @@ See [Windows backend compatibility](0016-windows-backend-implementation.md#windo
 
 ## User contract
 
-The default policy grants read access to standard system files. It blocks the network.
-Never search the project for a profile. Select a trusted file with `--config`
-or `CAGEFORGE_CONFIG`. A named `--profile` requires a file.
-Keep permission changes in that file. Inline rules apply only without a file.
+Choose a built-in TOML profile, a trusted file or inline options.
+See [profile selection](0009-config-model.md#choosing-a-profile) for the
+order of `--config`, `CAGEFORGE_CONFIG`, `--profile` and inline settings.
+Do not mix base policy options with a file or template, even if they match.
+A selected file has no fallback to a built-in profile.
+
+You can still replace the program, request extra permissions, select
+a Windows engine or choose verified helpers where the command supports it.
+An explicit `--windows-backend` overrides the profile's engine but leaves
+its restrictions in force. Diagnostics never change access.
 
 For a first run, use the test directory and `job.log` from the
 [CLI example](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
@@ -56,27 +62,147 @@ affect unrelated processes.
 
 ### Built-in profiles
 
-The CLI selects no template by default. Use `cageforge-cli profile list`
-to list templates, `profile show NAME` to inspect one and `profile export NAME`
-to copy its TOML. Select the exported file with `--config FILE`.
+A built-in profile uses the same TOML format as a profile in your own file.
+Use `cageforge-cli profile list` for the catalog,
+`cageforge-cli profile show build` to inspect a template and
+`cageforge-cli profile export build` to print its TOML.
+With no configuration file selected, try this preview.
 
-Use `--read PATH`, `--read-write PATH` and `--deny PATH` for inline rules.
-Each option takes one path. Repeat an option to select more paths.
-A deny also blocks descendants. The launch directory and command arguments grant no access.
-Use `--read .` to read the launch directory. A grant cannot cover a volume root.
+`cageforge-cli explain --profile read-only`
 
-`--system standard` is the default. Use `--system minimal` for fewer paths.
-Use repeated `--system-path PATH` options instead to set your own absolute read-only paths.
-Use `--temp private` for a new temporary directory. The command receives `TEMP`, `TMP` and `TMPDIR`.
+The read-only template lets the command read the current directory offline.
+Pass a program after `--` to run it. The proxy and direct templates also
+need a program. The first restricts destinations and shortens the DNS
+timeout. The second permits any IP destination, including local addresses.
 
-Use `--net HOST` for restricted networking. Check the local IPC rules for your system.
-On Windows, choose `--windows-backend auto`, `mxc` or `acl`. Auto prefers MXC when available.
-A policy error stops the launch. Check `doctor` for the selected backend.
-Enable OS pipe or socket access only when the program needs it.
+The development template grants writes in the current tree, denies
+`project/secrets` and runs `cargo test --workspace` in `project`.
+The build template grants writes in `work`, including Git metadata.
+It permits three HTTPS destinations and runs `cargo build --locked`
+there. Prepare these directories and check your toolchain paths first.
+
+Each template loads its default profile in memory. After export, select
+the name inside the file. For development this is `workspace-dev`.
+For proxy it is `restricted-network`. All five templates disable approval.
+To change their rules, export the TOML and edit your copy.
+
+### Filesystem
+
+Start with a readable directory. To let a tool write only under `out`,
+create that directory first. This preview also blocks a private subtree.
+
+`cageforge-cli explain --read . --read-write out --deny private`
+
+Repeat an option to grant another path. A deny covers descendants.
+Use `--deny-glob PATTERN` for exclusions and quote the pattern in the shell.
+A grant cannot cover a volume root. To keep `out/cache` read-only, give
+both paths relative to the same directory.
+
+`cageforge-cli explain --read-write out --read-only-subpath out out/cache`
+
+Cageforge protects `.git` by default. Use `--missing-path private skip` only if the rule may
+be omitted when the path is absent. Both modifiers require an unambiguous
+path rule. Neither grants access.
+
+Relative rules start in the launch directory for flags and built-ins,
+or beside a selected TOML file. The working directory and arguments grant
+no access. `--system standard` is the default. Use `--system minimal` for
+fewer system files or `--system none` to omit optional system paths.
+To replace the set, use repeated absolute `--system-path PATH` options
+instead of `--system`.
+
+`--temp private` creates a directory for one command and sets `TEMP`,
+`TMP` and `TMPDIR`. On Windows, MXC requires OS control of pathname
+sockets for writes, including private temp. Use ACL for Proxy with
+private temp.
+
+### Network
+
+Cageforge blocks IP access by default. Use `--net index.crates.io:443`
+to allow one destination, or choose a profile that permits the connections
+you need. This preview allows access to the index on port 443.
+
+`cageforge-cli explain --net index.crates.io:443`
+
+Repeat `--net` for another destination. Omitting the port covers every
+port on that host. `--deny-net index.crates.io:80` blocks one port even
+if another rule allows the host. A deny alone never enables IP.
+
+`--net` selects restricted domains. `--network-mode enabled`
+alone enables domains, denies local network access and disables pathname
+sockets. To allow public hosts except for a blocked destination, set both
+`--network-mode enabled` and `--domain-mode enabled` with `--deny-net`.
+Use `--local-network-access allow` only if local destinations are intended.
+An exact local IP rule can grant that address. An exact localhost rule
+permits loopback.
+
+Offline has no IP access. Proxy checks destinations and requires a client
+that uses the proxy. Direct allows unrestricted IP, including private
+networks. Check the effective route with `explain` and use `check` for
+native support. Local IPC has separate rules.
+
+On Windows, use `doctor` to see which engine Auto selected. Both engines
+require the Windows pipe policy. Proxy requires setup. On MXC, start the
+proxy client directly. Choose ACL if a child needs the proxy.
+Use `--windows-backend acl` or `--windows-backend mxc` to require one engine.
+An incompatible policy stops the launch.
+
+### Gateway
+
+Proxy settings do not grant network access. To give one command and its
+descendants a combined 100 MiB allowance, use this preview.
+
+`cageforge-cli explain --net index.crates.io:443 --network-bytes 104857600`
+
+The default has no aggregate cap. `--network-bytes` counts payload in
+both directions. `--network-connections` caps simultaneous connections
+from 1 to 4294967295. Each run starts a new allowance. Use Offline or Proxy
+for finite limits. Direct bypasses the proxy and rejects them.
+
+For each HTTP exchange or tunnel, `--gateway-relay-byte-limit` defaults to
+1073741824 bytes. Only this option accepts `unlimited`. The aggregate
+limits still apply.
+
+The proxy defaults to 128 concurrent connections
+(`--gateway-max-concurrent-connections`), 64 requests per connection
+(`--gateway-max-requests-per-connection`) and 64 addresses per DNS lookup
+(`--gateway-max-resolved-addresses`). `--gateway-http-header-bytes`
+defaults to 32768 bytes and requires at least 8192.
+
+Use positive whole numbers. The largest TOML integer is 2^63 - 1.
+Buffer sizes and counts must also fit the host's address size. A proxy
+accepts up to 2^61 - 1 concurrent connections on 64-bit systems.
+
+Deadlines use milliseconds. The defaults are 10000 for `--gateway-handshake-timeout-ms`,
+`--gateway-dns-timeout-ms` and `--gateway-connect-timeout-ms`, 30000 for
+`--gateway-response-header-timeout-ms` and 300000 for
+`--gateway-relay-idle-timeout-ms`. These deadlines leave the command
+timeout unchanged.
+
+### Ceiling
+
+The base policy sets current permissions. A ceiling limits which
+permissions the owner can approve. It grants no access on its own.
+For example, to let a tool ask for read access to an existing reports
+directory, preview this request.
+
+`cageforge-cli explain --approval-mode on-demand --ceiling-read reports --request-read reports -- tool`
+
+A request to write there fails before a prompt. Initial denials also
+remain in force. Use `--ceiling-filesystem-mode restricted` with no
+project paths to allow none. A missing filesystem section adds no limit.
+
+A ceiling on paths alone leaves network requests open for review.
+`--ceiling-network-mode disabled` keeps the command offline.
+`--ceiling-net index.crates.io:443` limits requests to that destination.
+An empty restricted list permits no destinations. A profile can inherit
+multiple ceilings. The command must satisfy all of them.
 
 ### Inspecting a launch
 
-Use `doctor` or `doctor --config PATH` to check the runtime. On Windows, the report includes the requested and selected backend.
+Use `doctor` alone to check the host. Use `doctor --config PATH` for
+a specific file or `doctor --profile NAME` for the same profile selection
+as `run`. On Windows, the report includes the requested and selected backend.
 
 Start with `cageforge-cli explain` to preview the default policy. If
 `CAGEFORGE_CONFIG` is set, this previews the selected file instead.
@@ -87,18 +213,15 @@ An explicit `--config` overrides `CAGEFORGE_CONFIG`. Relative rules and
 permission requests use the selected file's directory. Inline rules use
 the launch directory. The command working directory grants no access.
 
-When a profile selects an owner ceiling, review both the requested and
-effective rules. Each ancestor keeps its own limits. A ceiling can remove
-write access, keep a command offline or filter inherited variables.
-An omitted section adds no limit. An empty path list grants no project files.
-Use `mode = "disabled"` under the ceiling's network table to require offline
-execution. The preview shows proposed changes before approval.
+Check the source, base directory and selected profile. Compare the
+requested rules with the effective ones after owner limits apply.
+The preview shows proposed changes before approval.
 
 If a profile or ceiling sets `network_limits`, look for `Proxy bytes` and
 `Connections`. The effective policy shows the lowest limit on each.
 
 Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
-environment mode, stdin, approval and access rules.
+environment mode, stdin, stdout, stderr, approval and access rules.
 Argument and environment values stay hidden. Paths, domains and the program
 name remain visible. A policy preview cannot predict every native denial.
 
@@ -132,31 +255,104 @@ you intend to run.
 
 ### Approval
 
-Use `preflight` to require approval for a command. Use `on-demand` for
-explicit additions. Combine both with `preflight-and-on-demand`.
-Review the exact command with `check` or `explain`. Neither issues a grant.
+The default `disabled` mode turns off prompts and extra requests. The
+sandbox still enforces its rules. With `preflight`, review each command
+without adding permissions. Use `on-demand` to review only requests
+for more access. With `preflight-and-on-demand`, review the command
+and any additions together.
 
-Repeat `--request-read PATH`, `--request-read-write PATH` or
-`--request-net DOMAIN` for extra access. Use `--reason TEXT` for one
-optional line. These options require a compatible profile.
-A request outside an owner ceiling fails before any prompt.
-`--approve` covers only the original preflight. A change needs a
-matching saved decision or separate terminal confirmation. Otherwise
-refuse the launch. Save a new decision only with persistent approval,
-a verified program and an explicit `--permission-store PATH`.
-Each invocation starts one command.
+`cageforge-cli explain --read . --approval-mode preflight -- git status`
+
+Use `--approval-persistence launch` for a fresh decision every time.
+The default `session` lasts at most one session. Each CLI invocation
+starts one command. For `persistent` approval, saving a new decision
+requires a verified program and an explicit `--permission-store PATH`.
+A matching saved decision can replace a prompt.
+
+Use `--request-read PATH`, `--request-read-write PATH` or
+`--request-net HOST` for additional access. Include an optional
+`--reason TEXT` of up to 160 characters on one line. A request outside
+an owner ceiling or against an explicit deny fails before any prompt.
+Review with `check` or `explain`. Neither issues a grant.
+
+For `run`, `--approve` covers only the original preflight. An addition
+needs its own decision. Interactive confirmation requires a terminal on
+stdin and stderr. Refusal, end-of-file or an expired deadline stops the
+launch. The default deadline is 10000 milliseconds.
+Use `--approval-timeout-ms` to change it for an inline policy.
 
 ### Standard input
 
-The CLI honors explicit `stdin = "null"` in the resolved command, including
-an inherited value or platform override. With `inherit`, `pipe` or no setting,
-it connects the child to CLI stdin. The CLI always connects both output
-streams to its own. See [stream modes](0008-command-model.md#program-and-arguments).
+The CLI inherits each stream unless the caller specifies a mode.
+An explicit mode in a profile, parent or platform section survives
+program replacement. See [standard stream compatibility](0008-command-model.md#standard-stream-compatibility).
+Set `--stdin`, `--stdout` and `--stderr` independently in inline mode.
+`null` supplies EOF or discards that output. `inherit` passes the host
+stream through. `pipe` forwards bytes through a separate channel.
+
+Ask for approval before forwarding input. Keep prompts and diagnostics
+separate from program output. Pump both outputs concurrently while
+forwarding input. Bound memory, preserve bytes and close the child's input
+at EOF. Drain remaining output and release all channels on exit, cancellation
+or timeout, even if the caller has left stdin open. Report transfer errors.
+Never change the requested modes or switch engines to work around a refusal.
 
 ### Platform overlays
 
 See [local IPC](0023-local-ipc-capability.md) for Unix socket rules and
 Windows pipe modes. An explicit pipe list fails resolution on Windows.
+
+### Inline policy options
+
+Use these options with `run`, `check` or `explain` when no file or template
+is selected. Paths in the first column are relative to `profiles.NAME`.
+Repeat an option for additional list entries. Check `run --help` on the
+target system for value choices.
+
+| Profile setting | Option |
+| --- | --- |
+| `filesystem.mode`, `system`, `temp` | `--filesystem-mode`, `--system` or repeated `--system-path`, `--temp` |
+| `filesystem.paths` | `--read`, `--read-write`, `--deny`, `--deny-glob` |
+| Path entry's `missing_path`, `read_only_subpaths` | `--missing-path PATH MODE`, `--read-only-subpath ROOT SUBPATH` |
+| `filesystem.glob_scan_max_depth`, `additional_protected_paths` | `--glob-scan-max-depth`, `--protect` |
+| `filesystem.security.dangerously_allow_git_write` | `--dangerously-allow-git-write` |
+| `network.mode`, `domain_mode`, `local_network_access` | `--network-mode`, `--domain-mode`, `--local-network-access` |
+| `network.domains` | `--net`, `--deny-net` |
+| `network.unix_socket_mode`, `unix_sockets` | `--unix-socket-mode`, `--allow-unix-socket`, `--deny-unix-socket` |
+| `local_ipc.unix_sockets` | `--ipc-unix-socket` |
+| `local_ipc.windows_named_pipe_mode` | `--windows-os-pipes` selects `os_policy` on Windows |
+| `network_limits.bytes`, `connections` | `--network-bytes`, `--network-connections` |
+| `network.gateway` fields | [Gateway options](#gateway) |
+| `command.program`, `args`, `working_directory` | `-- PROGRAM [ARGS...]` and `--cwd` |
+| `command.environment.inherit`, `filters`, `set`, `remove` | `--env-inherit`, `--env-include`, `--env-exclude`, `--env NAME=VALUE`, `--env-remove` |
+| `command.timeout.mode`, `milliseconds` | `--timeout-mode`, `--timeout-ms` |
+| `command.stdio` fields | `--stdin`, `--stdout`, `--stderr` |
+| `approval.mode`, `timeout_ms`, `persistence` | `--approval-mode`, `--approval-timeout-ms`, `--approval-persistence`. A timeout always denies the request. |
+| `runtime.executable_roots` | `--executable-root` on macOS |
+| `platforms.windows.backend` | `--windows-backend` on Windows, also available with a profile |
+
+On Windows, `--windows-os-sockets` means `--unix-socket-mode enabled`.
+Choose one spelling. It does not enable IP access. On macOS, executable
+roots allow mapping code. Grant read access separately.
+
+For one inline [owner limit](0009-config-model.md#owner-limits), add
+`ceiling-` to filesystem, network, IPC, network limit and environment
+options, as in `--ceiling-read` and `--ceiling-net`. Ceiling environment
+fields live in `ceilings.NAME.environment` and cannot set variables.
+The ceiling filesystem mode is restricted. For the Git setting supply an
+explicit boolean. On Windows use `--ceiling-windows-pipe-mode` with
+`strict` or `os-policy` and `--ceiling-unix-socket-mode` for pathname sockets.
+
+Use TOML for a description, inheritance, named ceilings or platform
+overrides. An `external` policy requires an [external owner](0010-policy-composition.md).
+The CLI cannot supply one. Retired per-pipe lists are unsupported.
+
+Each option for a scalar field sets that field once. Match path modifiers
+to a unique declared path using the host path rules. Use one action per
+environment filter and one assignment per variable. An explicit
+`--timeout-ms` selects `limit` and conflicts with either other timeout mode.
+The program and arguments after `--` remain native values. Options in
+that part of the command belong to the program.
 
 ### Diagnostic options
 
@@ -196,7 +392,13 @@ and stderr. Helpers and system prompts keep their own routing. See
 
 ## Offline manual
 
-`manual` prints text. `manual --format man` writes a section 1 manual page.
+Use `run -h` for common options and `run --help` for the full list
+grouped by purpose. Use the same forms with `check` and `explain`.
+
+`manual` prints the full reference. For one topic, use `manual network`,
+`manual filesystem`, `manual approval`, `manual ceiling` or `manual gateway`.
+Both the full manual and individual topics accept `--format text` (default)
+and `--format man` for a section 1 manual page. Unknown topics return 2.
 Both formats use the compiled Clap command tree and the target's host
 requirements. They work without a profile, installation privileges or
 network access.
@@ -217,6 +419,7 @@ and locations for saved grants.
 | --- | --- |
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
 | Templates and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
+| Policy topics | [Filesystem](#filesystem), [network](#network), [approval](#approval), [ceiling](#ceiling), [gateway](#gateway) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
 | Windows ACL cleanup | [ACL maintenance](#acl-maintenance) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
@@ -227,7 +430,7 @@ and locations for saved grants.
 | Limits and status | [Resource limits](#resource-and-compatibility-boundary), [exit status](#exit-status) |
 
 Code that matches on `cageforge_cli::Command` handles the
-`Command::Manual { format }` variant or delegates the command to `execute`.
+`Command::Manual { topic, format }` variant or delegates the command to `execute`.
 The manual needs no native setup. Its output goes to stdout in both formats.
 
 ## Backend selection and features
@@ -249,11 +452,14 @@ status 2. The CLI retains the native setup commands on Windows.
 
 ## Execution sequence
 
-1. Build the inline policy or read the selected file once and apply its platform overlay.
-2. Bind paths, environment, policy and ceiling in a `Sandbox`.
-3. Select the final argv and terminal streams in a `LaunchPlan`.
-4. For preflight, identify the tool and the parsed document, then validate
-   the grant for the selected program. A missing grant stops the launch.
+1. Resolve one source. For a file or built-in template, apply inheritance
+   and the platform overlay. Reject conflicting base options before launch.
+2. Bind paths, environment, policy and all ceilings in a `Sandbox`.
+3. Select the final argv and all three streams in a `LaunchPlan`.
+4. Check each requested change against the original denials and owner
+   limits. Review the final command and changes together under the selected
+   [approval mode](0025-dynamic-permission-escalation.md#approval-modes).
+   A missing or mismatched grant stops a launch that requires approval.
 5. Pass the `AuthorizedLaunch` request and context to the native backend
    with the selected gateway, engine and verified helper set where applicable.
 6. Wait for the native child and preserve its exit status and diagnostics.
@@ -271,6 +477,11 @@ on a signal or stopped without a reported status.
 
 For `Command::Profile { command }`, `None` and `Some(ProfileCommand::List)` both list templates.
 Use `RunArgs::config` for the file and `RunArgs::profile` for the profile name.
+When constructing a `RunArgs` literal, move inline settings into
+`policy: Box<PolicyArgs>`. For example, set `args.policy.files.read`,
+`args.policy.network.net` and `args.policy.command.cwd` on
+`RunArgs::default()`. Leave the entire policy at its default when selecting
+a document or template. Keep native paths and arguments as OS strings.
 Use `None` for `helpers_dir` and `trusted_manifest` to keep the default helper selection.
 
 On Windows, pass `state_dir: None` to `SetupCommand::Status`,
@@ -333,6 +544,7 @@ the last cleanup time in UTC and the number of deferred records.
 ## Resource and compatibility boundary
 
 The default command timeout is 300 seconds. To set a different limit,
+pass `--timeout-ms` with a positive value for inline rules or
 use `mode = "limit"` and a positive `milliseconds` value in the profile's
 `command.timeout` table. The approval timeout is separate.
 

@@ -162,6 +162,17 @@ fn command_and_facade() {
         .unwrap();
     assert!(colored.status.success(), "{colored:?}");
     assert!(String::from_utf8_lossy(&colored.stdout).contains("\x1b[32mOK\x1b[0m"));
+    let preflight = cli("check")
+        .args(OPTIONS)
+        .args(["--approval-mode", "preflight", "--", PROGRAM])
+        .args(OUTPUT)
+        .output()
+        .unwrap();
+    assert!(preflight.status.success(), "{preflight:?}");
+    insta::assert_snapshot!(String::from_utf8(preflight.stdout).unwrap(), @r"
+    Approval required for this command.
+    OK: native preparation for command. No workload started or permission granted.
+    ");
     let child = cli("run")
         .args(["--color", "always"])
         .args(OPTIONS)

@@ -33,7 +33,7 @@ mod schema;
 
 pub use diagnostics::{ConfigDiagnostic, DiagnosticSeverity};
 pub use error::{ConfigError, ConfigErrorContext, ReportedConfigError, SourceLocation};
-pub use resolve::{Config, LoadPolicyCeiling, ProfileSourceContext, ResolvedProfile};
+pub use resolve::{Config, LoadPolicyCeiling, NativePaths, ProfileSourceContext, ResolvedProfile};
 pub use schema::config_schema_json;
 /// An error that occurred while encoding the generated JSON Schema.
 pub use serde_json::Error as ConfigSchemaError;

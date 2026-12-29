@@ -118,8 +118,9 @@ If Windows must block Unix sockets, use Offline. For writes, select ACL.
 
 Both engines require `windows_named_pipe_mode = "os_policy"` for Windows launches.
 The sandbox token and each pipe's permissions control access. This is separate
-from Unix sockets and from the standard streams. See [requirements](#requirements)
-for the Windows APIs and versions that each mode needs.
+from Unix sockets and [standard streams](0008-command-model.md#standard-stream-compatibility).
+See [requirements](#requirements) for the Windows APIs and versions that
+each mode needs.
 
 ### Resolve a conflict
 

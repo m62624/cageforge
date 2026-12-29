@@ -1,0 +1,35 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: section
+---
+.TH CAGEFORGE-CLI 1 "" "Cageforge <version>"
+.SH GATEWAY
+\&Proxy settings do not grant network access. To give one command and its
+\&descendants a combined 100 MiB allowance, use this preview.
+.PP
+\&cageforge\-cli explain \-\-net index.crates.io:443 \-\-network\-bytes 104857600
+.PP
+\&The default has no aggregate cap. \-\-network\-bytes counts payload in both
+\&directions. \-\-network\-connections caps simultaneous connections from 1 to
+\&4294967295. Each run starts a new allowance. Use Offline or Proxy for finite
+\&limits. Direct bypasses the proxy and rejects them.
+.PP
+\&For each HTTP exchange or tunnel, \-\-gateway\-relay\-byte\-limit defaults to
+\&1073741824 bytes. Only this option accepts unlimited. The aggregate limits
+\&still apply.
+.PP
+\&The proxy defaults to 128 concurrent connections
+\&(\-\-gateway\-max\-concurrent\-connections), 64 requests per connection
+\&(\-\-gateway\-max\-requests\-per\-connection) and 64 addresses per DNS lookup
+\&(\-\-gateway\-max\-resolved\-addresses). \-\-gateway\-http\-header\-bytes defaults to
+\&32768 bytes and requires at least 8192.
+.PP
+\&Use positive whole numbers. The largest TOML integer is 2^63 \- 1. Buffer
+\&sizes and counts must also fit the host's address size. A proxy accepts up
+\&to 2^61 \- 1 concurrent connections on 64\-bit systems.
+.PP
+\&Deadlines use milliseconds. The defaults are 10000 for
+\&\-\-gateway\-handshake\-timeout\-ms, \-\-gateway\-dns\-timeout\-ms and
+\&\-\-gateway\-connect\-timeout\-ms, 30000 for \-\-gateway\-response\-header\-timeout\-ms
+\&and 300000 for \-\-gateway\-relay\-idle\-timeout\-ms. These deadlines leave the
+\&command timeout unchanged.

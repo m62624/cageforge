@@ -198,6 +198,8 @@ jobs:
               "Cargo.toml",
               "pyproject.toml",
               "README.md",
+              "crates/bindings/cageforge-bindings-core/Cargo.toml",
+              "crates/bindings/cageforge-bindings-core/src/lib.rs",
               "crates/bindings/cageforge-python/src/lib.rs",
               "python/cageforge/__init__.py",
               "python/cageforge/_cageforge.pyi",

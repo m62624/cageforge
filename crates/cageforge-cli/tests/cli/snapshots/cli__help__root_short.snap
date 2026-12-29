@@ -1,13 +1,13 @@
 ---
-source: crates/cageforge-cli/tests/cli.rs
-expression: help
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
 ---
 Run a program with system files only and no network by default
 
 Usage: cageforge-cli [OPTIONS] <COMMAND>
 
 Commands:
-  run          Run a program in a separate OneShot sandbox
+  run          Run a program in a sandbox
   check        Check sandbox support for a policy without launching
   explain      Show permissions and limits. Omit --profile to list profiles too
   doctor       Check the native backend and host prerequisites
@@ -19,13 +19,8 @@ Commands:
   help         Print this message or the help of the given subcommand(s)
 
 Options:
-      --diagnostic-format <FORMAT>  Report as human or json [default: human]
-      --diagnostic-trace[=<MODE>]   Trace failures (compact) or all events (full)
-      --diagnostic-file <PATH>      Write reports to a new file instead of stderr
-      --diagnostic-log <PATH>       Append live events as JSON Lines
-      --color <COLOR>               Color (auto, always or never) [default: auto]
-  -h, --help                        Print help
-  -V, --version                     Print version
+  -h, --help     Print help (see more with '--help')
+  -V, --version  Print version
 
 Examples:
   cageforge-cli run -- echo hello

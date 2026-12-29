@@ -460,22 +460,6 @@ fn packaged_native_resource_reports_identify_only_known_basename() {
         DiagnosticCategory, DiagnosticDecisionSource, DiagnosticResourceKind, NativeResourceError,
         NativeSandboxError, PackagedNativeResource as R,
     };
-    // The JVM loader cannot call Rust before its native library is loaded.
-    // Its packaged data must be the same owner-generated report contract.
-    let properties = include_str!(
-        "../../../bindings/cageforge-java/jvm/src/main/resources/META-INF/cageforge/native-resource-reports.properties"
-    );
-    let mut jvm_reports = std::collections::BTreeMap::new();
-    for line in properties
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
-    {
-        let (name, json) = line.split_once('=').unwrap();
-        assert!(
-            jvm_reports.insert(name, json).is_none(),
-            "duplicate resource report {name}"
-        );
-    }
     for (name, resource) in [
         ("linux_helper", R::LinuxHelper),
         ("linux_bubblewrap", R::Bubblewrap),
@@ -484,9 +468,6 @@ fn packaged_native_resource_reports_identify_only_known_basename() {
         ("macos_helper", R::MacosHelper),
         ("windows_setup", R::WindowsSetup),
         ("windows_runner", R::WindowsRunner),
-        ("linux_jvm_library", R::LinuxJvmLibrary),
-        ("macos_jvm_library", R::MacosJvmLibrary),
-        ("windows_jvm_library", R::WindowsJvmLibrary),
     ] {
         let error = NativeResourceError::Unavailable { resource };
         let report = error.diagnostic_report();
@@ -501,13 +482,6 @@ fn packaged_native_resource_reports_identify_only_known_basename() {
         assert_eq!(known.kind, DiagnosticResourceKind::Path);
         assert_eq!(known.value.as_deref(), Some(resource.file_name()));
         assert!(report.native.is_empty());
-        let jvm: serde_json::Value = serde_json::from_str(
-            jvm_reports
-                .remove(resource.file_name())
-                .expect("JVM resource report"),
-        )
-        .unwrap();
-        assert_eq!(jvm, serde_json::to_value(&report).unwrap());
         assert_eq!(cageforge::native_diagnostic_report(&error), report);
         let wrapped = NativeSandboxError::Initialization {
             source: Box::new(error),
@@ -521,7 +495,6 @@ fn packaged_native_resource_reports_identify_only_known_basename() {
         assert_eq!(CliError::NativeSandbox(wrapped).diagnostic_report(), report);
         snapshot(&format!("native_resource_{name}"), &report);
     }
-    assert!(jvm_reports.is_empty(), "unexpected JVM resource reports");
 }
 
 #[test]

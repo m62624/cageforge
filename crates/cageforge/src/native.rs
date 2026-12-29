@@ -28,7 +28,7 @@ pub use cageforge_macos::MacosBackendConfig as NativeSandboxConfig;
 #[cfg(target_os = "windows")]
 pub use cageforge_windows::WindowsBackendConfig as NativeSandboxConfig;
 
-/// Public native resource filenames used by packaged bindings.
+/// Public native resource filenames for packaged helpers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PackagedNativeResource {
@@ -46,12 +46,6 @@ pub enum PackagedNativeResource {
     WindowsSetup,
     /// Windows command runner executable.
     WindowsRunner,
-    /// Linux JVM native library.
-    LinuxJvmLibrary,
-    /// macOS JVM native library.
-    MacosJvmLibrary,
-    /// Windows JVM native library.
-    WindowsJvmLibrary,
 }
 
 /// Backwards-compatible facade name for the shared backend diagnostic type.
@@ -68,9 +62,6 @@ impl PackagedNativeResource {
             Self::MacosHelper => "cageforge-macos-helper",
             Self::WindowsSetup => "cageforge-windows-setup.exe",
             Self::WindowsRunner => "cageforge-windows-command-runner.exe",
-            Self::LinuxJvmLibrary => "libcageforge_java.so",
-            Self::MacosJvmLibrary => "libcageforge_java.dylib",
-            Self::WindowsJvmLibrary => "cageforge_java.dll",
         }
     }
 
@@ -80,10 +71,9 @@ impl PackagedNativeResource {
             Self::LinuxHelper
             | Self::Bubblewrap
             | Self::BubblewrapDigest
-            | Self::BubblewrapLicense
-            | Self::LinuxJvmLibrary => "linux",
-            Self::MacosHelper | Self::MacosJvmLibrary => "macos",
-            Self::WindowsSetup | Self::WindowsRunner | Self::WindowsJvmLibrary => "windows",
+            | Self::BubblewrapLicense => "linux",
+            Self::MacosHelper => "macos",
+            Self::WindowsSetup | Self::WindowsRunner => "windows",
         }
     }
 }
@@ -554,7 +544,7 @@ pub fn packaged_sandbox(
     )
 }
 
-/// Uses the profile's Windows engine selection for packaged language bindings.
+/// Uses the profile's Windows engine selection for packaged helpers.
 /// On other platforms the Windows setting has no effect.
 pub fn packaged_sandbox_with_backend(
     native_directory: &std::path::Path,
@@ -568,10 +558,11 @@ pub fn packaged_sandbox_with_backend(
     })?;
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
-        let config = binding_config(native_directory, None, network_gateway, windows_backend)
-            .map_err(|source| NativeSandboxError::Initialization {
+        let config = packaged_config(native_directory, network_gateway, windows_backend).map_err(
+            |source| NativeSandboxError::Initialization {
                 source: Box::new(source),
-            })?;
+            },
+        )?;
         native_sandbox_with(config)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
@@ -583,27 +574,19 @@ pub fn packaged_sandbox_with_backend(
     }
 }
 
-// A binding package never selects the managed cache, a local build, or
+// A release package never selects the managed cache, a local build, or
 // an adjacent manifest. Keep the pins through the final native handoff.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-pub(crate) fn binding_config(
+fn packaged_config(
     directory: &std::path::Path,
-    selection: Option<&crate::NativeHelpers>,
     gateway: crate::GatewayConfig,
     windows: crate::WindowsBackendMode,
 ) -> Result<NativeSandboxConfig, crate::HelperError> {
-    let package;
-    let set = match selection {
-        Some(set) => set,
-        None => {
-            package = crate::helpers().resolve_packaged(directory)?;
-            &package
-        }
-    };
+    let set = crate::Cageforge::packaged_helpers(directory)?;
     let config = NativeSandboxConfig::new().with_network_gateway(gateway);
     #[cfg(target_os = "windows")]
     let config = config.with_backend(windows);
     #[cfg(not(target_os = "windows"))]
     let _ = windows;
-    config.with_helpers(set)
+    config.with_helpers(&set)
 }

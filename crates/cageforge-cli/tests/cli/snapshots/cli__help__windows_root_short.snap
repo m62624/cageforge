@@ -1,0 +1,34 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Run a program with system files only and no network by default
+
+Usage: cageforge-cli [OPTIONS] <COMMAND>
+
+Commands:
+  run          Run a program in a sandbox
+  check        Check sandbox support for a policy without launching
+  explain      Show permissions and limits. Omit --profile to list profiles too
+  doctor       Check the native backend and host prerequisites
+  profile      List, inspect or export TOML templates
+  schema       Print the JSON schema for Cageforge TOML profiles
+  manual       Read the offline manual for this operating system
+  permissions  Inspect and revoke host-owned persistent permission grants
+  helpers      Inspect, verify or prepare native sandbox helpers
+  setup        Manage the protected Windows sandbox installation
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help (see more with '--help')
+  -V, --version  Print version
+
+Examples:
+  cageforge-cli run --windows-os-pipes -- C:\Windows\System32\cmd.exe /d /c echo hello
+  cageforge-cli explain --config sandbox.toml
+  cageforge-cli profile list
+  cageforge-cli setup status
+
+Run `cageforge-cli doctor` to check the Windows backend. ACL and the MXC proxy require `cageforge-cli setup install`.
+
+Use cageforge-cli run --help for launch options or cageforge-cli manual for the full guide.

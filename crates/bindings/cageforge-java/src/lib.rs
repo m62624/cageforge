@@ -79,7 +79,7 @@ pub use setup::{
     Java_ai_cageforge_NativeBridge_nativeWindowsVerify,
 };
 
-use cageforge::binding::Runtime as RuntimeState;
+use cageforge_bindings_core::Runtime as RuntimeState;
 
 type ChildState = cageforge::SharedChild;
 
@@ -186,7 +186,7 @@ fn runtime_from_config(
         &native_directory,
         ceiling.as_deref(),
         helpers.as_deref(),
-        |sandbox| policy::check_limits(sandbox.network_limits()),
+        policy::check_limits,
     )?;
     handles::RUNTIMES.insert(state)
 }
@@ -377,7 +377,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
                 "Expected environment name/value pairs",
             ));
         }
-        let profile = cageforge::BindingProfile {
+        let profile = cageforge_bindings_core::BindingProfile {
             current_dir: if current_directory.is_null() {
                 None
             } else {

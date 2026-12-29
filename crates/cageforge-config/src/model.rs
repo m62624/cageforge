@@ -14,6 +14,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -103,7 +104,7 @@ pub(crate) struct CeilingFilesystem {
     pub(crate) mode: Option<RawFilesystemMode>,
     #[schemars(range(min = 1))]
     pub(crate) glob_scan_max_depth: Option<usize>,
-    pub(crate) additional_protected_paths: Option<Vec<String>>,
+    pub(crate) additional_protected_paths: Option<Vec<PathBuf>>,
     pub(crate) security: Option<RawFilesystemSecurity>,
     /// A closed list. An empty list grants no project paths.
     pub(crate) paths: Option<Vec<RawFilesystemRule>>,
@@ -129,7 +130,7 @@ pub(crate) struct CeilingNetwork {
 #[schemars(extend("minProperties" = 1))]
 pub(crate) struct CeilingIpc {
     pub(crate) windows_named_pipe_mode: Option<RawWindowsNamedPipeMode>,
-    pub(crate) unix_sockets: Option<Vec<String>>,
+    pub(crate) unix_sockets: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -177,7 +178,7 @@ pub(crate) struct RawFilesystem {
     #[schemars(range(min = 1))]
     pub(crate) glob_scan_max_depth: Option<usize>,
     #[serde(default)]
-    pub(crate) additional_protected_paths: Vec<String>,
+    pub(crate) additional_protected_paths: Vec<PathBuf>,
     pub(crate) security: Option<RawFilesystemSecurity>,
     #[serde(default)]
     pub(crate) paths: Vec<RawFilesystemRule>,
@@ -214,9 +215,9 @@ pub(crate) struct RawGatewayConfig {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawCommand {
-    pub(crate) program: Option<String>,
+    pub(crate) program: Option<PathBuf>,
     pub(crate) args: Option<Vec<String>>,
-    pub(crate) working_directory: Option<String>,
+    pub(crate) working_directory: Option<PathBuf>,
     pub(crate) environment: Option<RawEnvironment>,
     pub(crate) stdio: Option<RawStdio>,
     pub(crate) timeout: Option<RawTimeout>,
@@ -226,13 +227,13 @@ pub(crate) struct RawCommand {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawFilesystemRule {
-    pub(crate) path: Option<String>,
+    pub(crate) path: Option<PathBuf>,
     pub(crate) glob: Option<String>,
     #[serde(default)]
     pub(crate) access: RawAccessMode,
     pub(crate) missing_path: Option<RawMissingPathBehavior>,
     #[serde(default)]
-    pub(crate) read_only_subpaths: Vec<String>,
+    pub(crate) read_only_subpaths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -241,7 +242,7 @@ pub(crate) struct RawFilesystemRule {
 pub(crate) struct RawLocalIpc {
     pub(crate) windows_named_pipe_mode: Option<RawWindowsNamedPipeMode>,
     #[serde(default)]
-    pub(crate) unix_sockets: Vec<String>,
+    pub(crate) unix_sockets: Vec<PathBuf>,
     // Recognize the retired field for a targeted error after platform selection.
     #[serde(default)]
     #[schemars(skip)]
@@ -267,7 +268,7 @@ pub(crate) struct RawDomainRule {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawUnixSocketRule {
-    pub(crate) path: String,
+    pub(crate) path: PathBuf,
     pub(crate) access: RawDomainAccess,
 }
 
@@ -306,7 +307,7 @@ pub(crate) struct RawTimeout {
 #[serde(untagged)]
 pub(crate) enum RawSystemPaths {
     Builtin(RawSystemSet),
-    Custom(Vec<String>),
+    Custom(Vec<PathBuf>),
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
@@ -414,7 +415,7 @@ pub(crate) enum RawMissingPathBehavior {
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawRuntime {
     #[serde(default)]
-    pub(crate) executable_roots: Vec<String>,
+    pub(crate) executable_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]

@@ -1,0 +1,25 @@
+[package]
+name = "cageforge-bindings-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Shared Rust adapter for the Cageforge Python and JVM bindings"
+readme = "README.md"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+cageforge = { workspace = true, features = ["config"] }
+toml.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

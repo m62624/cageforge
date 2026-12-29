@@ -1,0 +1,21 @@
+---
+source: crates/cageforge-cli/src/execution/approval_tests.rs
+expression: failures
+---
+[cli_permission_denied] The trusted approval host denied the permission request.
+  stage: authorize operation
+  operation: authorize
+  decision source: trusted owner
+  authority: trusted approval host
+  workload: not created
+{"schema_version":1,"category":"policy_denied","code":"cli_permission_denied","severity":"error","message":"The trusted approval host denied the permission request.","stage":"authorize","operation":"authorize","decision_source":"owner","authority":"trusted_owner","workload_state":"not_created"}
+[cli_permission_approval_unavailable] Preflight approval was required but unavailable. No owner decision was recorded.
+  stage: authorize operation
+  operation: authorize
+  decision source: unknown
+  workload: not created
+{"schema_version":1,"category":"permission","code":"cli_permission_approval_unavailable","severity":"error","message":"Preflight approval was required but unavailable. No owner decision was recorded.","stage":"authorize","operation":"authorize","decision_source":"unknown","workload_state":"not_created"}
+[preflight_approval_timeout] The approval host did not respond before the deadline.
+  stage: authorize operation
+  operation: authorize
+{"schema_version":1,"category":"timeout","code":"preflight_approval_timeout","severity":"error","message":"The approval host did not respond before the deadline.","stage":"authorize","operation":"authorize"}

@@ -66,6 +66,12 @@ Use `permissions list` to inspect saved approvals for future launches.
 For the rules of a particular command, use `explain`. An empty store
 prints a short message on a human terminal and no rows in a pipeline.
 
+Select persistent approval in a profile or use
+`--approval-persistence persistent` with inline rules. For a verified
+program, `run` can reuse an exact match in the selected store.
+To save a new approval across invocations, specify the store explicitly.
+Without an explicit path, a new approval lasts for one launch.
+
 Pass the cursor from `permissions list` to
 `--cursor` for the next page. If the store changes, restart at the first
 page. Use an absolute `--permission-store PATH` to override the current

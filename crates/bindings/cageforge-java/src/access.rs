@@ -6,10 +6,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use cageforge::{
-    BackendDiagnostic, PermissionScope, RunError,
-    binding::{Grant, Request, Rules},
-};
+use cageforge::{BackendDiagnostic, PermissionScope, RunError};
+use cageforge_bindings_core::{Grant, Request, Rules};
 use jni::{
     Env, EnvUnowned,
     objects::{JClass, JLongArray, JObject, JObjectArray, JString},

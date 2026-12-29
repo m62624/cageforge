@@ -227,30 +227,37 @@ for the fields and defaults.
 
 ## Command settings
 
+With `--config FILE` or `CAGEFORGE_CONFIG`, the CLI looks up a profile
+only in that file. Without either, `cageforge-cli explain --profile read-only`
+previews a [built-in template](https://docs.rs/cageforge-cli/latest/cageforge_cli/#inspect-and-export-profiles).
+For a single command without a profile, you can also set command options
+such as `--cwd`, `--env` and `--timeout-ms` directly.
+
 Use [environment filters](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/environment-order.toml) to control inherited variables.
 Use `command.timeout` to limit the lifetime of the process tree.
 
 ### Standard input
 
 For a search with closed input, use [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml).
-It searches for `error`. On Windows it selects ACL because it closes stdin.
-Use [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) to keep automatic selection.
+It searches for `error`. On Windows it selects ACL to close stdin while
+inheriting both outputs. Use [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) to keep automatic selection.
 
-Set `stdin = "null"` under `command.stdio` to give the child end-of-file.
-This setting also applies when you replace the program.
-The CLI can still ask for approval. It forwards standard output and error to the terminal.
-Without this setting, the CLI connects the child to its own input.
+By default the CLI inherits stdin, stdout and stderr. Under `command.stdio`,
+set `stdin = "null"` to supply end-of-file or set an output to `"null"` to
+discard it. Use `"pipe"` for a separate channel. The CLI forwards the bytes
+between that channel and its own stream. Approval prompts remain separate.
+Each setting survives replacement of the program and arguments.
 
 On Windows, MXC requires all three streams to inherit together or none of them.
-The CLI examples with closed input select ACL to keep terminal output.
-Run `cageforge-cli setup install --windows-backend acl` before you use them.
-
-Library requests start with closed input and separate output pipes.
-Select `stdin = "pipe"` to send data. Close the pipe after the last byte.
+Use `stdin = "null"`, `stdout = "pipe"` and `stderr = "pipe"` to close input
+and keep both outputs on [all backends](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#standard-stream-compatibility).
+A regular library `spawn` starts with these three modes. To send input,
+set `stdin = "pipe"` and close the pipe after the last byte.
 For large outputs, read both output streams concurrently.
 
 ### Preflight approval and the permission request
 
+Choose an [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes).
 A [preflight profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-preflight.toml) requires approval before launch.
 The request describes the tool, configuration, system, paths and access.
 Only the trusted host can issue a grant. A missing or late decision stops the launch.

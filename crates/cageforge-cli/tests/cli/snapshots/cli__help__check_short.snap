@@ -1,0 +1,37 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Check sandbox support for a policy without launching
+
+Usage: cageforge-cli check [OPTIONS] [-- PROGRAM [ARGS...]]
+       cageforge-cli check --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]
+
+Arguments:
+  [PROGRAM [ARGS...]]...  Put -- before the program and its arguments. No shell is started
+
+Options:
+  -h, --help  Print help (see more with '--help')
+
+Profiles:
+      --config <PATH>   Load trusted TOML. Relative rules start in the file's directory [env: CAGEFORGE_CONFIG]
+      --profile <NAME>  Select a profile in the file, or a built-in template without a file
+
+Filesystem:
+      --temp <MODE>        Choose temporary storage (default disabled) [possible values: disabled, private]
+      --read <PATH>        Read one file or directory. Repeat for more paths
+      --read-write <PATH>  Read and change one file or directory
+      --deny <PATH>        Block a path and its descendants
+
+Network:
+      --net <HOST[:PORT]>       Allow a destination through the gateway. Repeat for more hosts
+      --deny-net <HOST[:PORT]>  Block a destination. This alone does not enable IP access
+
+Environment:
+      --env <NAME=VALUE>  Set one variable for the command. Repeat for more variables
+
+Command:
+      --cwd <PATH>       Set the working directory without granting access
+      --timeout-ms <MS>  Limit execution time in milliseconds (at least 1)
+
+IP access is off by default. Use --help for all options.

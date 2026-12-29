@@ -1,0 +1,386 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Run a program in a sandbox
+
+Usage: cageforge-cli run [OPTIONS] -- PROGRAM [ARGS...]
+       cageforge-cli run --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]
+
+Arguments:
+  [PROGRAM [ARGS...]]...
+          Put -- before the program and its arguments. No shell is started
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Profiles:
+      --config <PATH>
+          Load trusted TOML. Relative rules start in the file's directory
+
+          [env: CAGEFORGE_CONFIG]
+
+      --profile <NAME>
+          Select a profile in the file, or a built-in template without a file
+
+      --windows-backend <WINDOWS_BACKEND>
+          Choose the Windows engine for this invocation (default auto)
+
+          [possible values: auto, mxc, acl]
+
+Filesystem:
+      --filesystem-mode <MODE>
+          Select file access (default restricted)
+
+          [possible values: restricted, unrestricted]
+
+      --system <MODE>
+          Select system files (default standard)
+
+          [possible values: standard, minimal, none]
+
+      --system-path <PATH>
+          Replace system files with absolute read-only paths. Repeat for more paths
+
+      --temp <MODE>
+          Choose temporary storage (default disabled)
+
+          [possible values: disabled, private]
+
+      --read <PATH>
+          Read one file or directory. Repeat for more paths
+
+      --read-write <PATH>
+          Read and change one file or directory
+
+      --deny <PATH>
+          Block a path and its descendants
+
+      --deny-glob <PATTERN>
+          Block files matching a quoted glob pattern
+
+      --missing-path <PATH> <MODE>
+          Handle a missing declared path with error (default) or skip
+
+      --read-only-subpath <ROOT> <SUBPATH>
+          Keep a descendant of a writable directory read-only
+
+      --glob-scan-max-depth <N>
+          Limit the glob scan depth (at least 1)
+
+      --protect <PATH>
+          Protect a relative path under every writable root
+
+      --dangerously-allow-git-write
+          Allow changes to .git under writable roots. Use only in trusted directories
+
+Network:
+      --network-mode <MODE>
+          Select IP access (default disabled). Enabling alone allows public domains, denies local IPs and keeps Unix sockets off
+
+          [possible values: disabled, enabled]
+
+      --domain-mode <MODE>
+          Choose how to apply domain rules. Use restricted for an allowlist
+
+          [possible values: disabled, restricted, enabled]
+
+      --net <HOST[:PORT]>
+          Allow a destination through the gateway. Repeat for more hosts
+
+      --deny-net <HOST[:PORT]>
+          Block a destination. This alone does not enable IP access
+
+      --local-network-access <MODE>
+          Control access to local network addresses (default deny)
+
+          [possible values: deny, allow]
+
+Network limits:
+      --network-bytes <N>
+          Limit total proxy payload bytes for the command tree (at least 1)
+
+      --network-connections <N>
+          Limit simultaneous proxy connections for the command tree (at least 1)
+
+Proxy gateway:
+      --gateway-handshake-timeout-ms <MS>
+          Protocol handshake timeout in ms (10000)
+
+      --gateway-dns-timeout-ms <MS>
+          DNS lookup timeout in ms (10000)
+
+      --gateway-connect-timeout-ms <MS>
+          Connection timeout in ms (10000)
+
+      --gateway-response-header-timeout-ms <MS>
+          Response header timeout in ms (30000)
+
+      --gateway-relay-idle-timeout-ms <MS>
+          Relay idle timeout in ms (300000)
+
+      --gateway-max-concurrent-connections <N>
+          Maximum simultaneous connections to the proxy (128)
+
+      --gateway-max-requests-per-connection <N>
+          Maximum requests on one connection (64)
+
+      --gateway-max-resolved-addresses <N>
+          Maximum addresses per DNS answer (64)
+
+      --gateway-http-header-bytes <N>
+          HTTP header limit in bytes (32768, minimum 8192)
+
+      --gateway-relay-byte-limit <N|unlimited>
+          Payload bytes per exchange or tunnel (1073741824 or unlimited)
+
+Environment:
+      --env-inherit <MODE>
+          Choose the inherited environment (default core)
+
+          [possible values: core, all, none]
+
+      --env-include <PATTERN>
+          Keep only inherited entries matching a pattern
+
+      --env-exclude <PATTERN>
+          Exclude inherited entries matching a pattern
+
+      --env-remove <NAME>
+          Unset one variable by name
+
+      --env <NAME=VALUE>
+          Set one variable for the command. Repeat for more variables
+
+Command:
+      --cwd <PATH>
+          Set the working directory without granting access
+
+      --timeout-mode <MODE>
+          Choose the command timeout policy (default backend-default)
+
+          [possible values: backend-default, limit, disabled]
+
+      --timeout-ms <MS>
+          Limit execution time in milliseconds (at least 1)
+
+Standard streams:
+      --stdin <MODE>
+          Route standard input (default inherit)
+
+          [possible values: inherit, null, pipe]
+
+      --stdout <MODE>
+          Route standard output (default inherit)
+
+          [possible values: inherit, null, pipe]
+
+      --stderr <MODE>
+          Route standard error output (default inherit)
+
+          [possible values: inherit, null, pipe]
+
+Approval:
+      --approval-mode <MODE>
+          Require approval for the command, extra permissions or both (default disabled)
+
+          [possible values: disabled, preflight, on-demand, preflight-and-on-demand]
+
+      --approval-timeout-ms <MS>
+          Time to answer in ms (default 10000). A timeout denies the request
+
+      --approval-persistence <MODE>
+          Limit how long a decision can be reused (default session)
+
+          [possible values: launch, session, persistent]
+
+      --approve
+          Approve the base preflight only. Additional access needs a separate decision
+
+      --permission-store <PATH>
+          Grant store (defaults to the current user's state directory)
+
+Local IPC:
+      --unix-socket-mode <MODE>
+          Select pathname socket access (default disabled)
+
+          [possible values: disabled, restricted, enabled]
+
+      --allow-unix-socket <PATH>
+          Allow one socket in the network policy
+
+      --deny-unix-socket <PATH>
+          Block one socket in the network policy
+
+      --ipc-unix-socket <PATH>
+          Allow one exact local IPC socket
+
+      --windows-os-sockets
+          Delegate pathname sockets to Windows without changing IP access
+
+      --windows-os-pipes
+          Delegate named pipes to the Windows token and pipe ACLs
+
+Owner limits:
+      --ceiling-filesystem-mode <MODE>
+          Limit the command to the listed paths. An empty list grants no project paths
+
+          [possible values: restricted]
+
+      --ceiling-system <MODE>
+          Limit system paths to the selected set
+
+          [possible values: standard, minimal, none]
+
+      --ceiling-system-path <PATH>
+          Owner rule. Replace system files with absolute read-only paths. Repeat for more paths
+
+      --ceiling-temp <MODE>
+          Limit temporary storage
+
+          [possible values: disabled, private]
+
+      --ceiling-read <PATH>
+          Limit a file or directory to read access
+
+      --ceiling-read-write <PATH>
+          Permit up to read and write access to this path
+
+      --ceiling-deny <PATH>
+          Forbid this path and its descendants even after approval
+
+      --ceiling-deny-glob <PATTERN>
+          Owner rule. Block files matching a quoted glob pattern
+
+      --ceiling-missing-path <PATH> <MODE>
+          Owner rule. Handle a missing declared path with error (default) or skip
+
+      --ceiling-read-only-subpath <ROOT> <SUBPATH>
+          Owner rule. Keep a descendant of a writable directory read-only
+
+      --ceiling-glob-scan-max-depth <N>
+          Owner rule. Limit the glob scan depth (at least 1)
+
+      --ceiling-protect <PATH>
+          Owner rule. Protect a relative path under every writable root
+
+      --ceiling-dangerously-allow-git-write <BOOL>
+          Allow the profile to opt into .git writes under writable roots
+
+          [possible values: true, false]
+
+      --ceiling-network-mode <MODE>
+          Require offline execution with disabled, or limit IP access with enabled
+
+          [possible values: disabled, enabled]
+
+      --ceiling-domain-mode <MODE>
+          Limit domain access
+
+          [possible values: disabled, restricted, enabled]
+
+      --ceiling-net <HOST[:PORT]>
+          Limit allowed destinations. Include a port to restrict it
+
+      --ceiling-deny-net <HOST[:PORT]>
+          Forbid this destination even after approval
+
+      --ceiling-local-network-access <MODE>
+          Limit access to local addresses
+
+          [possible values: deny, allow]
+
+      --ceiling-network-bytes <N>
+          Set the maximum total proxy payload in bytes
+
+      --ceiling-network-connections <N>
+          Set the maximum number of simultaneous proxy connections
+
+      --ceiling-env-inherit <MODE>
+          Set the maximum inherited environment
+
+          [possible values: core, all, none]
+
+      --ceiling-env-include <PATTERN>
+          Owner rule. Keep only inherited entries matching a pattern
+
+      --ceiling-env-exclude <PATTERN>
+          Owner rule. Exclude inherited entries matching a pattern
+
+      --ceiling-env-remove <NAME>
+          Owner rule. Unset one variable by name
+
+      --ceiling-unix-socket-mode <MODE>
+          Limit pathname socket access
+
+          [possible values: disabled, restricted, enabled]
+
+      --ceiling-allow-unix-socket <PATH>
+          Owner rule. Allow one socket in the network policy
+
+      --ceiling-deny-unix-socket <PATH>
+          Owner rule. Block one socket in the network policy
+
+      --ceiling-ipc-unix-socket <PATH>
+          Owner rule. Allow one exact local IPC socket
+
+      --ceiling-windows-pipe-mode <MODE>
+          Limit Windows named pipe access
+
+          [possible values: strict, os-policy]
+
+Native helpers:
+      --helpers-dir <PATH>
+          Use verified native helpers from this absolute directory for this invocation
+
+      --trusted-manifest <PATH>
+          Use independent SHA-256 pins from an absolute path outside the helper directory
+
+Permission requests:
+      --request-read <PATH>
+          Ask to read one additional path for this command. Repeat for more paths
+
+      --request-read-write <PATH>
+          Ask to read and write one additional path for this command
+
+      --request-net <HOST[:PORT]>
+          Ask for one additional domain. Repeat for more domains
+
+      --reason <TEXT>
+          Explain a request in one line of up to 160 characters
+
+Diagnostics:
+      --diagnostic-format <FORMAT>
+          Report as human or json
+
+          [default: human]
+
+      --diagnostic-trace[=<MODE>]
+          Trace failures (compact) or all events (full)
+
+      --diagnostic-file <PATH>
+          Write reports to a new file instead of stderr
+
+      --diagnostic-log <PATH>
+          Append live events as JSON Lines
+
+      --color <COLOR>
+          Color (auto, always or never)
+
+          [default: auto]
+
+      --acl-warning <MODE>
+          Legacy Windows ACL warning (auto, always or never)
+
+          [default: auto]
+
+Examples:
+  cageforge-cli run --windows-os-pipes -- C:\Windows\System32\cmd.exe /d /c echo hello
+  cageforge-cli run --config sandbox.toml -- tool arg
+
+Choose one source. Use --profile NAME for a built-in template unless
+--config or CAGEFORGE_CONFIG selects a file. Then NAME must be in that file.
+Without a profile or file, grant project access with --read . or --read-write .
+IP access is off by default. See cageforge-cli manual network for examples.
+With approval.mode = "preflight", review the request before launch.

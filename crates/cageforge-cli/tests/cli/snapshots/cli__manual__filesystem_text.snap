@@ -1,0 +1,32 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: section
+---
+CAGEFORGE-CLI(1)  <version>
+
+FILESYSTEM
+Start with a readable directory. To let a tool write only under out, create
+that directory first. This preview also blocks a private subtree.
+
+cageforge-cli explain --read . --read-write out --deny private
+
+Repeat an option to grant another path. A deny covers descendants. Use
+--deny-glob PATTERN for exclusions and quote the pattern in the shell. A
+grant cannot cover a volume root. To keep out/cache read-only, give both
+paths relative to the same directory.
+
+cageforge-cli explain --read-write out --read-only-subpath out out/cache
+
+Cageforge protects .git by default. Use --missing-path private skip only if
+the rule may be omitted when the path is absent. Both modifiers require an
+unambiguous path rule. Neither grants access.
+
+Relative rules start in the launch directory for flags and built-ins, or
+beside a selected TOML file. The working directory and arguments grant no
+access. --system standard is the default. Use --system minimal for fewer
+system files or --system none to omit optional system paths. To replace the
+set, use repeated absolute --system-path PATH options instead of --system.
+
+--temp private creates a directory for one command and sets TEMP, TMP and
+TMPDIR. On Windows, MXC requires OS control of pathname sockets for writes,
+including private temp. Use ACL for Proxy with private temp.

@@ -1,5 +1,6 @@
-Use doctor or doctor --config PATH to check the runtime. On Windows, the
-report includes the requested and selected backend.
+Use doctor alone to check the host. Use doctor --config PATH for a specific
+file or doctor --profile NAME for the same profile selection as run. On
+Windows, the report includes the requested and selected backend.
 
 Start with {cli} explain to preview the default policy. If
 CAGEFORGE_CONFIG is set, this previews the selected file instead. Use
@@ -10,20 +11,17 @@ explicit --config overrides CAGEFORGE_CONFIG. Relative rules and permission
 requests use the selected file's directory. Inline rules use the launch
 directory. The command working directory grants no access.
 
-When a profile selects an owner ceiling, review both the requested and
-effective rules. Each ancestor keeps its own limits. A ceiling can remove
-write access, keep a command offline or filter inherited variables. An
-omitted section adds no limit. An empty path list grants no project files.
-Use mode = "disabled" under the ceiling's network table to require offline
-execution. The preview shows proposed changes before approval.
+Check the source, base directory and selected profile. Compare the requested
+rules with the effective ones after owner limits apply. The preview shows
+proposed changes before approval.
 
 If a profile or ceiling sets network_limits, look for Proxy bytes and
 Connections. The effective policy shows the lowest limit on each.
 
 Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
-environment mode, stdin, approval and access rules. Argument and environment
-values stay hidden. Paths, domains and the program name remain visible. A
-policy preview cannot predict every native denial.
+environment mode, stdin, stdout, stderr, approval and access rules. Argument
+and environment values stay hidden. Paths, domains and the program name
+remain visible. A policy preview cannot predict every native denial.
 
 Use check to resolve the inputs and attempt native preparation. A policy
 without a program uses a system program as a probe. Neither command runs the

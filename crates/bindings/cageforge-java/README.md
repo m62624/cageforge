@@ -207,7 +207,7 @@ call `shutdown()`. Java try-with-resources and Kotlin `use` call `close()`
 without a timeout. This calls `shutdown()` to stop remaining commands.
 See the [session example](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
 
-The approval mode determines when to ask. `ApprovalPersistence` limits how
+The [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes) determines when to ask. `ApprovalPersistence` limits how
 long a decision may be kept. `PermissionScope` selects the lifetime of this
 grant. The default ten-second approval window starts after Cageforge records
 the request's targets. It includes checks, time spent asking the user and

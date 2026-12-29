@@ -3,6 +3,15 @@
 
 set -euo pipefail
 
+python3 - <<'PYTHON'
+import tomllib
+from pathlib import Path
+
+workspace = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))["workspace"]
+if workspace.get("resolver") != "3":
+    raise SystemExit('Set resolver = "3" in the root [workspace] table.')
+PYTHON
+
 metadata=$(cargo metadata --locked --no-deps --format-version 1)
 
 jq --exit-status '
@@ -13,7 +22,12 @@ jq --exit-status '
       and .rust_version == $reference.rust_version
       and .readme != null)
   and ([.packages[] | select(.publish == []) | .name]
-       == ["cageforge-java", "cageforge-python", "cageforge-upstream-review"])
+       == ["cageforge-bindings-core", "cageforge-java", "cageforge-python", "cageforge-upstream-review"])
+  and ([.packages[] | select(any(.dependencies[]; .name == "cageforge-bindings-core")) | .name] | sort
+       == ["cageforge-java", "cageforge-python"])
+  and (.packages[] | select(.name == "cageforge-bindings-core")
+       | ([.targets[] | select(.kind != ["test"]) | .crate_types[]] == ["lib"])
+       and ([.dependencies[] | select(.name | startswith("cageforge")) | .name] == ["cageforge"]))
   and all(.packages[];
       all(.dependencies[];
           if (.source == null and (.name | startswith("cageforge-")))

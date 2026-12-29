@@ -6,7 +6,17 @@ Omit the program to run the command defined in the profile. An explicit
 program replaces that command and its arguments. The profile still controls
 the working directory, environment and timeout.
 
-The CLI passes its input to the child by default. To give the child EOF, set
-stdin = "null" in the profile's command.stdio table. This also applies after
---. You can still answer approval prompts. The CLI forwards stdout and
-stderr to its own streams. Use a binding or the Rust API for separate pipes.
+The CLI inherits stdin, stdout and stderr on Linux, macOS and Windows. Shell
+pipelines and redirection work with these defaults. A regular spawn in Rust,
+Python, Java or Kotlin starts with closed input and separate output and
+error pipes.
+
+Set --stdin null to give the child end-of-file. Set --stdout null or
+--stderr null to discard that output. With pipe, the CLI forwards bytes
+through a separate channel. Approval prompts and diagnostics still belong to
+the CLI. In a profile, set each stream under command.stdio. A replacement
+command keeps those choices.
+
+On Windows, MXC requires all three streams to inherit together or each
+stream to use null or pipe. To close input and still see the output on MXC,
+use --stdin null --stdout pipe --stderr pipe.

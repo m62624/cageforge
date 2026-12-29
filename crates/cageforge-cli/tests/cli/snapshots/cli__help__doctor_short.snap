@@ -1,0 +1,15 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Check the native backend and host prerequisites
+
+Usage: cageforge-cli doctor [OPTIONS]
+
+Options:
+      --config <CONFIG>    Inspect a TOML configuration without preparing or launching a command
+      --profile <PROFILE>  Select a file profile, or a built-in template without a file
+  -h, --help               Print help (see more with '--help')
+
+Try: cageforge-cli doctor
+Optional features matter only when a profile requests them.

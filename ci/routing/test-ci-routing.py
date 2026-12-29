@@ -202,6 +202,26 @@ class Selection(unittest.TestCase):
         for path in ("specs/0016-new-contract.md", "ci/native/another-probe.py"):
             self.assertEqual(changes.pull_request({path}).native, changes.ALL)
 
+    def test_shared_binding_adapter(self):
+        adapter = "crates/bindings/cageforge-bindings-core/"
+        common = {"changes", "workspace", "common-components", "java-binding",
+                  "python-binding", "java-linux-qemu", "python-linux-qemu"}
+        for file in ("src/lib.rs", "src/profile.rs", "Cargo.toml", "tests/adapter.rs"):
+            with self.subTest(file=file):
+                plan = changes.pull_request({adapter + file})
+                for group in (plan.common, plan.java, plan.python):
+                    self.assertEqual(group, changes.ALL)
+                self.assertEqual(set(plan.outputs()["required"]), common)
+                self.assertTrue(all(row["share"] for row in plan.outputs()["common_matrix"]["include"]))
+        for extra in ("crates/bindings/cageforge-python/src/lib.rs",
+                      "crates/bindings/cageforge-java/src/lib.rs",
+                      "crates/cageforge-windows/src/lib.rs", CLI + "src/lib.rs",
+                      "Cargo.toml", "Cargo.lock", "ci/api/operations.json"):
+            with self.subTest(extra=extra):
+                selected = changes.pull_request({adapter + "src/lib.rs", extra})
+                self.assertEqual(set(selected.outputs()["required"]),
+                                 common | set(changes.pull_request({extra}).outputs()["required"]))
+
     def test_binding_pr_and_mixed_inputs(self):
         java = "crates/bindings/cageforge-java/src/lib.rs"
         python = "crates/bindings/cageforge-python/src/lib.rs"
@@ -308,6 +328,15 @@ class Selection(unittest.TestCase):
                 paths = changes.changed_paths("HEAD^", "HEAD", True)
                 self.assertEqual(paths, {new})
                 self.assertEqual(changes.pull_request(paths).native, {"linux"})
+                adapter = "crates/bindings/cageforge-bindings-core/src/lib.rs"
+                python = "crates/bindings/cageforge-python/src/lib.rs"
+                check_route(repo, [adapter], {"common_components"} | BINDINGS)
+                (repo / python).parent.mkdir(parents=True)
+                git(repo, "mv", adapter, python)
+                git(repo, "commit", "-qm", "move binding source")
+                paths = changes.changed_paths("HEAD^", "HEAD", True)
+                self.assertEqual(paths, {adapter, python})
+                self.assertEqual(changes.pull_request(paths).java, changes.ALL)
             finally:
                 os.chdir(cwd)
 

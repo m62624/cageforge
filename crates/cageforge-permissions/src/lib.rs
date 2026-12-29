@@ -117,7 +117,9 @@ pub enum PlatformId {
     Windows,
 }
 
-/// Controls whether a profile participates in host-mediated approval.
+/// Selects which commands and access requests require host approval.
+/// Compare [approval modes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes).
+/// Disabling approval leaves the sandbox restrictions in force.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize, JsonSchema,
 )]

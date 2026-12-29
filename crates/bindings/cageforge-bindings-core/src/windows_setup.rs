@@ -3,13 +3,12 @@
 //! One read-only setup decision for the Python and JVM packages.
 
 #[cfg(target_os = "windows")]
-use crate::{
+use cageforge::{
     WindowsBackend, WindowsBackendError, WindowsBackendMode, WindowsSetup, WindowsSetupStaleReason,
     WindowsSetupStatus, WindowsSetupTarget,
 };
 
 /// Native setup snapshot for the binding adapters.
-#[doc(hidden)]
 pub struct BindingWindowsSetupStatus {
     pub state: &'static str,
     pub stale_reason: Option<&'static str>,
@@ -29,7 +28,7 @@ impl BindingWindowsSetupStatus {
     const ACCOUNT_HINT: &str = "Stop active sandboxes. Ask an administrator to check the Cageforge accounts. Keep the setup files and permissions journal.";
 
     /// Match the same advice for status, verification and initialization.
-    pub fn stale_hint(report: &crate::DiagnosticReport) -> Option<&'static str> {
+    pub fn stale_hint(report: &cageforge::DiagnosticReport) -> Option<&'static str> {
         if report.platform.as_deref() != Some("windows")
             || report.operation.as_deref() != Some("verify_setup")
         {

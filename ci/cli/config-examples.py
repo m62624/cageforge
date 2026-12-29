@@ -27,7 +27,7 @@ def stage(work, name):
 
 
 def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
-                expected="verified", approve=True, profile=None, denied=False, backend=None):
+                expected="verified", stderr_marker=None, approve=True, profile=None, denied=False, backend=None):
     source = (EXAMPLES / (name + ".toml")).read_text(encoding="utf-8")
     for original, value in replacements:
         assert original in source, (name, original)
@@ -61,6 +61,8 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
         outcome = json.loads(result.stderr)
     else:
         assert result.returncode == 0 and result.stdout.strip() == expected, (name, result)
+        if stderr_marker is not None:
+            assert stderr_marker in result.stderr.splitlines(), (name, result)
         outcome = store
     record(RESULTS, name + ".toml", profile, review, outcome if denied else None)
     return outcome
@@ -696,10 +698,15 @@ def network(cli, root, work):
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(str(sock))
             listener.listen()
+            # The profile discards stdout and pipes stderr even after an argv override.
             run_example(cli, root, work, target,
-                        "echo ok >artifact && ! (echo bad >secrets/blocked) && echo verified", "",
+                        "echo ok >artifact && ! (echo bad >secrets/blocked) && "
+                        "echo discarded && echo verified >&2", "",
+                        expected="", stderr_marker="verified",
                         replacements=[("/work/project", dependency), ("/var/tmp/cageforge-example", root / "site"),
                                       ("/var/run/cageforge-example.sock", sock)])
+        assert (work / "src/artifact").read_text().strip() == "ok"
+        assert not (work / "src/secrets/blocked").exists()
     return documentation
 
 

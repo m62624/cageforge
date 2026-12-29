@@ -33,7 +33,7 @@ All examples support Linux, macOS and Windows. On Windows, launch examples use A
 | --- | --- | --- |
 | [session](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session.rs) | Run two commands with one read rule. | Both lines end in `passed`. |
 | [reusable_command](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/reusable_command.rs) | Bind a `CommandRequest` to two sessions and close the first. | Silent. Only the second plan can run. |
-| [session_preflight](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_preflight.rs) | Check the command, then type `yes` to approve it once. | Prints `Report read` on approval or `Skipped` otherwise. |
+| [session_preflight](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_preflight.rs) | Check the command, then type `yes` to [approve it once](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes). | Prints `Report read` on approval or `Skipped` otherwise. |
 | [session_lifecycle](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_lifecycle.rs) | Poll a running child and stop the session. | Silent. The first reader exits normally. The second reports `Terminated`. |
 | [one_shot](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/one_shot.rs) | Grant read access to a session, then start a separate command. | The session reads the report. OneShot prints `read denied`. |
 | [command_options](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/command_options.rs) | Set the directory, environment, streams and timeout for one command. | Silent. The next command uses the session defaults. |

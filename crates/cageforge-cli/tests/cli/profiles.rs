@@ -367,10 +367,10 @@ fn owner_limits_and_changes_use_the_file_directory() {
     insta::assert_snapshot!(errors.join("\n"), @r#"
     check
     cageforge-cli: [approval_ceiling_exceeded] requested access exceeds the owner limit for filesystem.paths
-      hint: Use explain --config PATH to review owner limits. Approval cannot override them.
+      hint: Use explain to review owner limits. Approval cannot override them.
     explain
     cageforge-cli: [approval_ceiling_exceeded] requested access exceeds the owner limit for filesystem.paths
-      hint: Use explain --config PATH to review owner limits. Approval cannot override them.
+      hint: Use explain to review owner limits. Approval cannot override them.
     run
     cageforge-cli: [approval_access_conflict] the requested access conflicts with the sandbox policy
       hint: Review the original denials with explain and request a compatible change.
@@ -510,4 +510,149 @@ fn request_shows_route_change_without_opening_a_connection() {
     Route         Offline -> Proxy
     Change        Deny -> Allow "github.com:443"
     "#);
+}
+
+#[test]
+fn builtin_and_file_names_are_resolved_in_one_catalog_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    let file = "тест profile.toml";
+    fs::write(base.join(file), "[profiles.read-only]\ndescription='Selected from file'\n[profiles.read-only.command]\nworking_directory='.'\n").unwrap();
+    let export = invoke(base, &["profile", "export", "read-only"], 0);
+    insta::assert_snapshot!("export_read_only", export);
+    insta::assert_snapshot!(
+        "show_read_only",
+        invoke(base, &["profile", "show", "read-only"], 0)
+    );
+    insta::assert_snapshot!("list", invoke(base, &["profile", "list"], 0));
+    let mut sources = vec![];
+    for source in [
+        vec!["--read", "."],
+        vec!["--profile", "read-only"],
+        vec!["--config", file, "--profile", "read-only"],
+    ] {
+        let mut args = vec!["explain"];
+        args.extend(source);
+        args.extend(["--", "reader", "--env", "secret-should-be-hidden"]);
+        let text = invoke(base, &args, 0);
+        assert!(!text.contains("secret-should-be-hidden"));
+        let mut normalized = text;
+        for path in [base.to_owned(), base.canonicalize().unwrap()] {
+            let config = path.join(file);
+            normalized = normalized
+                .replace(&format!("{config:?}"), "<config>")
+                .replace(&format!("{path:?}"), "<base>");
+        }
+        let preview = normalized
+            .lines()
+            .filter(|line| {
+                [
+                    "Source ",
+                    "Description ",
+                    "Program ",
+                    "Path base ",
+                    "Stdin ",
+                    "Stdout ",
+                    "Stderr ",
+                    "Network ",
+                    "Approval ",
+                ]
+                .iter()
+                .any(|key| line.starts_with(key))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        sources.push(preview);
+    }
+    insta::assert_snapshot!("policy_sources", sources.join("\n\n"));
+    for operation in ["explain", "doctor", "run", "check"] {
+        let result = cli(base)
+            .env("CAGEFORGE_CONFIG", file)
+            .args([operation, "--profile", "proxy"])
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{operation}: {result:?}");
+        assert!(message.contains("unknown_profile"), "{message}");
+    }
+    for action in ["run", "check", "explain"] {
+        let result = cli(base)
+            .env("CAGEFORGE_CONFIG", "missing")
+            .args([action, "--profile", "read-only", "--", "does-not-run"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("config_file_unreadable"),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn source_conflicts_and_owner_errors_hide_argument_and_environment_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path();
+    fs::write(
+        base.join("external.toml"),
+        "[profiles.tool.network]\nmode='external'",
+    )
+    .unwrap();
+    let mut diagnostics = vec![];
+    for (name, flags) in [
+        (
+            "inline and environment",
+            &["--env", "KEY=never-print-me"][..],
+        ),
+        (
+            "inline and file",
+            &["--config", "input.toml", "--env", "KEY=never-print-me"],
+        ),
+        (
+            "inline and builtin",
+            &["--profile", "read-only", "--env", "KEY=never-print-me"],
+        ),
+        ("missing profile", &["--profile", "unknown"]),
+        (
+            "external",
+            &["--config", "external.toml", "--profile", "tool"],
+        ),
+        (
+            "owner",
+            &[
+                "--ceiling-network-mode",
+                "disabled",
+                "--approval-mode",
+                "on-demand",
+                "--request-net",
+                "example.org:443",
+            ],
+        ),
+    ] {
+        diagnostics.push(name.to_owned());
+        for format in ["human", "json"] {
+            let mut cmd = cli(base);
+            if name == "inline and environment" {
+                cmd.env("CAGEFORGE_CONFIG", "never-print-me");
+            }
+            let result = cmd
+                .args(["--diagnostic-format", format, "explain"])
+                .args(flags)
+                .args(["--", "reader", "never-print-me"])
+                .output()
+                .unwrap();
+            assert_eq!(result.status.code(), Some(2), "{result:?}");
+            assert!(result.stdout.is_empty());
+            let text = String::from_utf8(result.stderr).unwrap();
+            assert!(!text.contains("never-print-me") && !text.contains('\x1b'));
+            if format == "json" {
+                let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+                assert!(report["code"].is_string() && report["stage"].is_string());
+                diagnostics.push(serde_json::to_string_pretty(&report).unwrap());
+            } else {
+                diagnostics.push(text);
+            }
+        }
+    }
+    insta::assert_snapshot!("selection_errors", diagnostics.join("\n"));
 }

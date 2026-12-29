@@ -6,6 +6,13 @@ set -euo pipefail
 cargo test --locked -p cageforge-cli --no-default-features --features config --test cli native_launch::command_and_facade -- --ignored --exact --color never --format pretty |
     awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
 
+# Auto selects ACL in the Server job and MXC in the Windows 11 ARM64 job.
+if [[ "${OS:-}" == Windows_NT ]]; then
+    python ci/cli/standard_streams.py "${CARGO_TARGET_DIR:-target}/debug/cageforge-cli.exe"
+else
+    python3 ci/cli/standard_streams.py "${CARGO_TARGET_DIR:-target}/debug/cageforge-cli"
+fi
+
 # The trusted native Linux VM calls this hook from the revision under test.
 # All native examples stay inside its network-isolated guest.
 if [[ "$(uname -s)" == Linux && -n "${CAGEFORGE_SOURCE_ROOT:-}" && -z "${CAGEFORGE_CLI_ONLY:-}" ]]; then

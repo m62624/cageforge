@@ -172,6 +172,11 @@ def pull_request(paths):
             plan.full("shared", "API contracts, examples or cross-language checks")
         elif package in SHARED and file == "README.md":
             plan.full("shared", "Shared Rust examples and doctests")
+        elif path.startswith("crates/bindings/cageforge-bindings-core/"):
+            plan.common.update(ALL)
+            plan.java.update(ALL)
+            plan.python.update(ALL)
+            plan.reasons.add("Shared binding adapter")
         elif path.startswith("crates/bindings/cageforge-java/") or path == ".github/workflows/jvm-release.yml":
             plan.java.update(ALL)
             plan.common.update(ALL)

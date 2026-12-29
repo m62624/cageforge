@@ -67,7 +67,7 @@ pub(super) fn initialization_error(error: impl ToString) -> PyErr {
 
 // Adapt both the structured report and the exception to the caller's API.
 pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
-    if let Some(hint) = cageforge::BindingWindowsSetupStatus::stale_hint(report) {
+    if let Some(hint) = cageforge_bindings_core::BindingWindowsSetupStatus::stale_hint(report) {
         report.hint = Some(hint.into());
         return;
     }

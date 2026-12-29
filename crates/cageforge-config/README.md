@@ -66,7 +66,7 @@ Read the [diagnostic report](https://github.com/m62624/cageforge/blob/main/specs
 Select the named ceiling from trusted TOML. The returned object keeps its
 own path base even when the caller attaches it to a different profile.
 Use `PolicyCeiling::from_file(path, name)` for a trusted file.
-Here the [offline ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#offline-profiles-and-network-access) keeps the tool offline even with on-demand approval.
+Here the [offline ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#offline-profiles-and-network-access) keeps the tool offline even with [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes).
 
 ```rust
 use cageforge_config::{LoadPolicyCeiling, PolicyCeiling};

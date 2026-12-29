@@ -8,7 +8,8 @@ use std::{
     time::Duration,
 };
 
-use cageforge::{EnvironmentOverride, EnvironmentSpec, TimeoutPolicy, binding::CommandOptions};
+use cageforge::{EnvironmentOverride, EnvironmentSpec, TimeoutPolicy};
+use cageforge_bindings_core::CommandOptions;
 use pyo3::{
     Borrowed, FromPyObject, PyAny, PyErr, PyResult,
     exceptions::PyValueError,

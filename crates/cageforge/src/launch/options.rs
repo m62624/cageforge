@@ -134,25 +134,18 @@ impl LaunchPlan {
     }
 
     pub(crate) fn for_status(mut self) -> Result<Self, RunError> {
-        let stdio = self.streams.override_modes(self.terminal_streams());
+        // status() has no caller to service pipes. Preserve its interactive
+        // defaults and honor a template's request to close input.
+        let mut base = StdioSpec::inherited();
+        if self.runtime.0.terminal.stdin() == StdioMode::Null {
+            base = base.with_stdin(StdioMode::Null);
+        }
+        let stdio = self.streams.override_modes(base);
         if [stdio.stdin(), stdio.stdout(), stdio.stderr()].contains(&StdioMode::Pipe) {
             return Err(RunError::IncompatibleStreams);
         }
         self.command = self.command.with_stdio(stdio);
         Ok(self)
-    }
-
-    pub(super) fn terminal_streams(&self) -> StdioSpec {
-        let streams = StdioSpec::inherited();
-        let closed_input = match self.streams.stdin {
-            Some(mode) => mode == StdioMode::Null,
-            None => self.runtime.0.closed_input,
-        };
-        if closed_input {
-            streams.with_stdin(StdioMode::Null)
-        } else {
-            streams
-        }
     }
 
     pub(super) fn effective(&self) -> Result<EffectiveSandbox, RunError> {
@@ -175,7 +168,7 @@ impl LaunchPlan {
 }
 
 impl Streams {
-    fn override_modes(self, base: StdioSpec) -> StdioSpec {
+    pub(super) fn override_modes(self, base: StdioSpec) -> StdioSpec {
         StdioSpec::new(
             self.stdin.unwrap_or_else(|| base.stdin()),
             self.stdout.unwrap_or_else(|| base.stdout()),

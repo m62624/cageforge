@@ -15,8 +15,12 @@ README = ROOT / "crates/cageforge-cli/README.md"
 EXAMPLES = ROOT / "crates/cageforge-config/examples"
 # Portable commands run once on Linux. Both Windows routes use the provisioned PSEC host.
 SCENARIOS = {
+    "sources": ("linux", "offline", "--approval-persistence launch"),
+    "review-policy": ("linux", "offline", "[profiles.review]"),
+    "report": ("linux", "offline", "$PWD/reports/result.txt"),
     "sort": ("linux", "offline", "/usr/bin/sort"),
     "https": ("linux", "build", "/usr/bin/curl"),
+    "cold-build": ("linux", "build", "prepare-native-helpers.py"),
     "plist": ("macos", "offline", "/usr/bin/plutil"),
     "windows-sort": ("windows", "network", "sort.exe"),
     "windows-proxy": ("windows", "network", "curl.exe"),
@@ -39,6 +43,31 @@ PREPARATION = {
 }
 
 
+def build_command(script, sysroot, cert, work, index, archive):
+    """Substitute only known paths and origins. Never send arbitrary Markdown to sh."""
+    mkdir, blank, command = script.replace("\\\n", " ").splitlines()
+    prefix = "env -u CAGEFORGE_CONFIG cageforge-cli "
+    if mkdir != "mkdir -p target crates/cageforge-linux/native-assets" or blank or not command.startswith(prefix):
+        raise ValueError("Review the Linux README build preparation")
+    args = shlex.split(command[len(prefix):])
+    rust = "$(rustc --print sysroot)"
+    ca = "$(realpath /etc/ssl/certs/ca-certificates.crt)"
+    shell = "python3 ci/dist/prepare-native-helpers.py && cargo build --workspace --locked"
+    if args != [
+        "run", "--read", ".", "--read", "/etc/alternatives", "--read", rust, "--read", ca,
+        "--read-write", "target", "--read-write", "crates/cageforge-linux/native-assets",
+        "--temp", "private", "--net", "index.crates.io:443", "--net", "static.crates.io:443",
+        "--env", f"PATH={rust}/bin:/usr/bin:/bin", "--env", f"CARGO_HTTP_CAINFO={ca}",
+        "--env", "CARGO_HOME=$PWD/target/cargo-home", "--", "/bin/sh", "-c", shell,
+    ]:
+        raise ValueError("Review the Linux README build arguments")
+    if any(f'"{arg}"' not in command for arg in args if "$" in arg) or f"'{shell}'" not in command:
+        raise ValueError("Quote command substitutions, paths and the build script in the Linux README")
+    values = {"index.crates.io:443": index, "static.crates.io:443": archive}
+    return [values.get(arg, arg).replace(rust, str(sysroot)).replace(ca, str(cert))
+            .replace("$PWD", str(work)) for arg in args]
+
+
 def discover(text=None):
     if text is None:
         text = README.read_text(encoding="utf-8")
@@ -48,9 +77,13 @@ def discover(text=None):
         if len(matches) != 1 or matches[0] in scripts:
             raise ValueError(f"Unclassified or duplicate CLI README block: {code!r}")
         name = matches[0]
-        expected = "toml" if name == "custom" else "powershell" if name.startswith("windows-") else "sh"
+        expected = "toml" if name in ("custom", "review-policy") else "powershell" if name.startswith("windows-") else "sh"
         lines = code.replace("\\\n", " ").splitlines()
-        if language != expected or (language != "toml" and
+        if name == "cold-build" and language == "sh":
+            build_command(code, "sysroot", "cert", "workspace", "index", "archive")
+        elif name == "report" and code.count('"$PWD/reports/result.txt"') != 2:
+            raise ValueError("Quote the report path for both explain and run")
+        elif language != expected or (language != "toml" and
                 [line for line in lines if not line.startswith("cageforge-cli ")] != PREPARATION.get(name, [])):
             raise ValueError(f"CLI README fixture changed for {name}")
         scripts[name] = code
@@ -153,7 +186,39 @@ def selected_helpers(cli, directory, script):
     assert run.splitlines() == ["2:ready"]
 
 
+def approved(cli, work, args):
+    """Run the interactive examples with a real terminal for the question and reply."""
+    from approval_terminal import decide
+
+    code, output, prompt = decide([cli, *args], work, b"yes\n")
+    assert code == 0, (args, code, output, prompt)
+    return output
+
+
+def sources(cli, work, scripts):
+    (work / "src").mkdir(parents=True)
+    (work / "src/demo.txt").touch()
+    (work / "reports").mkdir()
+    (work / "reports/result.txt").write_text("ready\n", encoding="ascii")
+    (work / "sandbox.toml").write_text(scripts["review-policy"], encoding="utf-8")
+    template, configured, preflight = commands(scripts["sources"])
+    assert sorted(invoke(cli, work, template).stdout.splitlines()) == ["reports", "sandbox.toml", "src"]
+    assert invoke(cli, work, configured).stdout.splitlines() == ["demo.txt"]
+    subprocess.run(["git", "init", "-q"], cwd=work, check=True, timeout=30)
+    assert b"sandbox.toml" in approved(cli, work, preflight)
+    explain, run = ([arg.replace("$PWD", str(work)) for arg in args] for args in commands(scripts["report"]))
+    preview = invoke(cli, work, explain)
+    assert "Deny -> Read" in preview.stdout and "reports" in preview.stdout
+    assert approved(cli, work, run) == b"ready\n"
+    denied = ["--request-read-write" if arg == "--request-read" else arg for arg in run]
+    result = subprocess.run([cli, "--diagnostic-format", "json", *denied], cwd=work, capture_output=True,
+                            stdin=subprocess.DEVNULL, timeout=90)
+    assert result.returncode == 2 and not result.stdout, result
+    assert json.loads(result.stderr)["code"] == "approval_ceiling_exceeded", result
+
+
 def portable(cli, directory, scripts):
+    sources(cli, directory / "sources", scripts)
     selected_helpers(cli, directory, scripts["helpers"])
     policies = directory / "policies"
     for folder in ("app", "reports", "private"):
@@ -179,7 +244,11 @@ def portable(cli, directory, scripts):
             assert "read-only" in outputs[0] and "[profiles.build]" in outputs[1]
             assert tomllib.loads(outputs[2])["default_profile"] == "read-only"
         elif name == "help":
-            assert "--read-write" in outputs[0] and "BUILT-IN PROFILES" in outputs[1]
+            brief, full, manual, *pages = outputs
+            assert "--read-write" in brief and "--read-write" in full and "BUILT-IN PROFILES" in manual
+            topics = ("NETWORK", "FILESYSTEM", "APPROVAL", "CEILING", "GATEWAY")
+            for topic, page in zip(topics, pages, strict=True):
+                assert page.splitlines()[2] == topic and page.split("\n", 1)[1] in manual
         elif name == "explain":
             assert 'TOML profile "rust"' in outputs[0] and '"cargo"' in outputs[0]
         else:
@@ -242,4 +311,3 @@ def https(cli, work, address, cert, requests):
     result = invoke(cli, work, [replacements.get(token, token) for token in args])
     assert json.loads(result.stdout)["dl"].startswith(f"https://{address}/") and result.stderr
     assert requests[before:] == ["/index/config.json"]
-    return expected("linux", "build", scripts)

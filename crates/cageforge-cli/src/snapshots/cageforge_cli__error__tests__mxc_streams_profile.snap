@@ -1,0 +1,14 @@
+---
+source: crates/cageforge-cli/src/error.rs
+expression: rendered
+---
+[windows_mxc_streams_unsupported] MXC cannot mix inherited streams with null or pipe. Selected stdin / stdout / stderr: null / inherit / inherit.
+  stage: prepare backend
+  platform: windows
+  profile: batch
+  field: command.stdio
+  operation: prepare_stdio
+  hint: In command.stdio, inherit all three streams or use only null and pipe. For closed input and visible output, use null / pipe / pipe. With ACL installed, --windows-backend acl keeps the selected modes.
+  workload: not created
+
+{"schema_version":1,"category":"unsupported","code":"windows_mxc_streams_unsupported","severity":"error","message":"MXC cannot mix inherited streams with null or pipe. Selected stdin / stdout / stderr: null / inherit / inherit.","stage":"prepare","platform":"windows","profile":"batch","field":"command.stdio","operation":"prepare_stdio","hint":"In command.stdio, inherit all three streams or use only null and pipe. For closed input and visible output, use null / pipe / pipe. With ACL installed, --windows-backend acl keeps the selected modes.","workload_state":"not_created"}

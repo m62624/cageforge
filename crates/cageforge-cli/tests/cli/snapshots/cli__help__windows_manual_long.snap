@@ -1,0 +1,59 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Read the offline manual for this operating system
+
+Usage: cageforge-cli manual [OPTIONS] [TOPIC]
+
+Arguments:
+  [TOPIC]
+          Show one topic. Omit it for the full manual
+
+          Possible values:
+          - network:    Choose the destinations a program can reach
+          - filesystem: Select paths and temporary storage
+          - approval:   Review a command or an access request
+          - ceiling:    Limit the permissions that can be granted
+          - gateway:    Set proxy deadlines and traffic limits
+
+Options:
+      --format <FORMAT>
+          Select text for a terminal or man for a section 1 manual page
+
+          Possible values:
+          - text: Plain text for terminals and pagers
+          - man:  Roff source for the man formatter
+
+          [default: text]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Diagnostics:
+      --diagnostic-format <FORMAT>
+          Report as human or json
+
+          [default: human]
+
+      --diagnostic-trace[=<MODE>]
+          Trace failures (compact) or all events (full)
+
+      --diagnostic-file <PATH>
+          Write reports to a new file instead of stderr
+
+      --diagnostic-log <PATH>
+          Append live events as JSON Lines
+
+      --color <COLOR>
+          Color (auto, always or never)
+
+          [default: auto]
+
+      --acl-warning <MODE>
+          Legacy Windows ACL warning (auto, always or never)
+
+          [default: auto]
+
+Try: cageforge-cli manual network
+Use --format man for a section 1 manual page.

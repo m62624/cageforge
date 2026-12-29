@@ -33,9 +33,17 @@
       "ProfileFile",
       "ProfileFile.config",
       "Sandbox.from_profile",
+      "ProfileInputs.into_sandbox",
       "cageforge_config::Config.base_directory",
       "cageforge_config::ResolvedProfile.requires_base",
       "cageforge_config::ResolvedProfile.environment",
+      "cageforge_config::ResolvedProfile.configured_stdin",
+      "cageforge_config::ResolvedProfile.configured_stdout",
+      "cageforge_config::ResolvedProfile.configured_stderr",
+      "NativePaths",
+      "cageforge_config::NativePaths",
+      "cageforge_config::NativePaths.path",
+      "cageforge_config::NativePaths.resolve",
       "cageforge_config::ResolvedProfile.working_directory"
     ],
     "inputs": "document, optional base and profile",
@@ -407,6 +415,7 @@
     "kind": "runtime",
     "rust": [
       "Command.output",
+      "Output.capture",
       "Output"
     ],
     "inputs": "invocation",
@@ -776,6 +785,7 @@
     "kind": "runtime",
     "rust": [
       "Cageforge.helpers",
+      "Cageforge.packaged_helpers",
       "cageforge_backend_api::HelperManager.status"
     ],
     "inputs": "target and optional directory",

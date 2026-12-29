@@ -1,21 +1,21 @@
-With no configuration, the CLI uses standard system paths and disables IP
-access. No template is active. Grant project paths explicitly. Use
-{cli} profile list to see the available templates. Use
-{cli} profile export read-only to print one as TOML. The CLI never
-searches the project for configuration files.
+By default the CLI allows standard system files and blocks IP access. Choose
+one policy for each run. The CLI never searches the project for a file.
 
-Point --config PATH at a trusted TOML file. You can set CAGEFORGE_CONFIG
-instead. A command-line path takes priority. Use --profile NAME to override
-default_profile. If both are absent, explain lists the profiles. check and
-run require a selection.
+An explicit --config PATH selects a trusted TOML file. Otherwise
+CAGEFORGE_CONFIG, when set, selects the file. With a file, --profile NAME
+searches only that file. A missing name, unreadable file or invalid document
+stops the command. Omit the name to use the file's default_profile. If there
+is no default, explain lists the profiles and check and run require a name.
 
-A file supplies the base policy. Do not combine it with inline path, network
-or environment rules. For extra access, use an on-demand profile and request
-approval for one command.
+Without a file, --profile NAME selects a built-in TOML template. Without
+either, supply rules such as --read . directly. A file or template already
+supplies the base policy. Use --request-read PATH with on-demand approval to
+ask for extra access for one command.
 
-Relative TOML rules and requests use the directory containing that file. For
-global files that relied on the launch directory, use absolute project
-paths. Select a trusted file explicitly even when it lives in the project.
+Relative paths and requests start in the selected file's directory. For
+built-in profiles and inline rules they start in the launch directory.
+Changing the command's working directory grants no access and leaves this
+base unchanged.
 
 Use {cli} schema to get the JSON Schema for your installed version.
 Check field names against it. A matching schema does not guarantee that the

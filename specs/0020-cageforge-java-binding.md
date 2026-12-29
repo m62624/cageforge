@@ -109,6 +109,11 @@ the single artifact, and verifies that all required resources are present.
 Use Central Portal token credentials and PGP signing for publication.
 The private Cargo package has `publish = false`.
 
+The [shared adapter](0018-cageforge-facade.md#managed-applications) owns
+profile serialization, request lifetimes and single-use grants. Cargo links
+`cageforge-bindings-core` into the native library. It has no separate
+distribution or runtime dependency.
+
 ## Configuration and public surface
 
 The JVM API intentionally does not mirror every Rust model or expose native

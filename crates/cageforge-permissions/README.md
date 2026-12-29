@@ -5,6 +5,8 @@
 Review access requests and issue grants for [Cageforge](https://github.com/m62624/cageforge).
 [Review a command in the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals) with a [preflight profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-preflight.toml) first.
 
+The [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes) determines whether
+the host must review each command and whether it may grant additional rights.
 For a one-time change or a session update, [request access in Rust](https://docs.rs/cageforge/latest/cageforge/#approve-a-permission-change).
 An optional [owner ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) limits what the host can approve.
 

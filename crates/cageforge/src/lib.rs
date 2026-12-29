@@ -10,9 +10,6 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
-#[cfg(feature = "config")]
-#[doc(hidden)]
-pub mod binding;
 mod diagnostic;
 mod error;
 mod journal;
@@ -25,7 +22,6 @@ mod profile;
 mod runtime;
 mod session;
 mod temp;
-mod windows_setup;
 
 pub use diagnostic::{
     diagnostic_log_open_report, gateway_config_diagnostic_report,
@@ -125,16 +121,14 @@ pub use preflight::{
     AuthorizedPlan, PermissionEscalationPlan, PreflightIdentity, PreflightPlan, sha256_digest,
 };
 #[cfg(feature = "config")]
-pub use profile::{BindingProfile, ProfileFile, ProfileInputs};
+pub use profile::{ProfileFile, ProfileInputs};
 pub use session::{BackendSession, OneShot, Session};
-#[doc(hidden)]
-pub use windows_setup::BindingWindowsSetupStatus;
 
 #[cfg(feature = "config")]
 pub use cageforge_config::{
     CONFIG_TEMPLATES, Config, ConfigDiagnostic, ConfigError, ConfigErrorContext, ConfigSchemaError,
-    DiagnosticSeverity, LoadPolicyCeiling, MAX_DESCRIPTION_CHARS, ProfileSourceContext,
-    ReportedConfigError, ResolvedProfile, SourceLocation, config_schema_json,
+    DiagnosticSeverity, LoadPolicyCeiling, MAX_DESCRIPTION_CHARS, NativePaths,
+    ProfileSourceContext, ReportedConfigError, ResolvedProfile, SourceLocation, config_schema_json,
 };
 
 #[cfg(target_os = "linux")]

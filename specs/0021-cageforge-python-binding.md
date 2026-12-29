@@ -81,6 +81,11 @@ The Cargo workspace version is the single release version for
 Cargo package version. The Python project name and import package are both
 `cageforge`; the internal Cargo package remains `cageforge-python`.
 
+The [shared adapter](0018-cageforge-facade.md#managed-applications) owns
+profile serialization, request lifetimes and single-use grants. Cargo links
+`cageforge-bindings-core` into the native library. It has no separate
+distribution or runtime dependency.
+
 The release workflow builds the sdist and all wheels from the exact candidate
 commit that receives the final tag after validation. Reject a missing or
 inconsistent version. The wheel and sdist metadata therefore identify the

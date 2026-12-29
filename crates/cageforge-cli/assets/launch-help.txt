@@ -2,8 +2,8 @@ Examples:
   {example}
   {cli} {action} --config sandbox.toml -- tool arg
 
-Use --config for a trusted file and -- before a program.
-Relative TOML paths and requests start in the file’s directory.
-Grant project access with --read . or --read-write .
-Select a profile inside a file with --profile NAME.
+Choose one source. Use --profile NAME for a built-in template unless
+--config or CAGEFORGE_CONFIG selects a file. Then NAME must be in that file.
+Without a profile or file, grant project access with --read . or --read-write .
+IP access is off by default. See {cli} manual network for examples.
 {note}

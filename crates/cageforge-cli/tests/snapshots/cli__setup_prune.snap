@@ -7,19 +7,54 @@ Clean up project permissions or saved recovery records. Keep the current setup
 Usage: cageforge-cli setup prune [OPTIONS] <--project <ID>|--all|--recovery|--discard-recovery>
 
 Options:
-      --diagnostic-format <FORMAT>  Report as human or json [default: human]
-      --project <ID>                Use a project ID from setup stats
-      --all                         Restore all projects, including imported state
-      --diagnostic-trace[=<MODE>]   Trace failures (compact) or all events (full)
-      --diagnostic-file <PATH>      Write reports to a new file instead of stderr
-      --recovery                    Retry pending cleanup from earlier installations
-      --diagnostic-log <PATH>       Append live events as JSON Lines
-      --discard-recovery            Permanently delete recovery records without restoring permissions
-      --color <COLOR>               Color (auto, always or never) [default: auto]
-      --dry-run                     Count the selected records without making changes
-      --acl-warning <MODE>          Legacy Windows ACL warning (auto, always or never) [default: auto]
-      --helpers-dir <PATH>          Use verified native helpers from this absolute directory for this invocation
-      --trusted-manifest <PATH>     Use independent SHA-256 pins from an absolute path outside the helper directory
-  -h, --help                        Print help
+      --project <ID>
+          Use a project ID from setup stats
+
+      --all
+          Restore all projects, including imported state
+
+      --recovery
+          Retry pending cleanup from earlier installations
+
+      --discard-recovery
+          Permanently delete recovery records without restoring permissions
+
+      --dry-run
+          Count the selected records without making changes
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Native helpers:
+      --helpers-dir <PATH>
+          Use verified native helpers from this absolute directory for this invocation
+
+      --trusted-manifest <PATH>
+          Use independent SHA-256 pins from an absolute path outside the helper directory
+
+Diagnostics:
+      --diagnostic-format <FORMAT>
+          Report as human or json
+
+          [default: human]
+
+      --diagnostic-trace[=<MODE>]
+          Trace failures (compact) or all events (full)
+
+      --diagnostic-file <PATH>
+          Write reports to a new file instead of stderr
+
+      --diagnostic-log <PATH>
+          Append live events as JSON Lines
+
+      --color <COLOR>
+          Color (auto, always or never)
+
+          [default: auto]
+
+      --acl-warning <MODE>
+          Legacy Windows ACL warning (auto, always or never)
+
+          [default: auto]
 
 Stop all sandboxes first. Recovery works even after setup removal.

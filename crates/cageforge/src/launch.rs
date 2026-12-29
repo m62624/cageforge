@@ -6,7 +6,7 @@
 mod access;
 mod options;
 
-pub(crate) use options::{Options, Streams};
+use options::{Options, Streams};
 
 pub use access::{
     ApprovalRequest, GrantAuthority, LaunchGrant, LaunchRequest, PermissionChange, PermissionStore,
@@ -24,7 +24,7 @@ use crate::{
     CommandRequest, DomainAccess, DomainMode, EffectiveSandbox, EnvironmentSpec, FilesystemPolicy,
     FilesystemRule, GatewayConfig, NetworkPolicy, PathResolutionContext, PathResolutionError,
     PathSelector, PermissionMode, PolicyCeiling, PreflightAccessError, RunError, SandboxChild,
-    SandboxExecutionError, SandboxPolicy, SystemPaths, Temp, resolve_lexical_path,
+    SandboxExecutionError, SandboxPolicy, StdioSpec, SystemPaths, Temp, resolve_lexical_path,
 };
 #[cfg(feature = "config")]
 use crate::{Config, ProfileFile, ProfileInputs, ResolvedProfile, StdioMode};
@@ -36,7 +36,7 @@ pub struct Command {
     source: CommandSource,
     argv: Vec<OsString>,
     template: bool,
-    pub(crate) options: Options,
+    options: Options,
     once: bool,
 }
 
@@ -73,6 +73,7 @@ pub struct LaunchPlan {
     runtime: Sandbox,
     command: CommandRequest,
     streams: Streams,
+    terminal: StdioSpec,
     one_shot: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
@@ -99,7 +100,7 @@ struct RuntimeState {
     default_directory: Option<PathBuf>,
     system: SystemPaths,
     temp: Temp,
-    closed_input: bool,
+    terminal: StdioSpec,
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     gateway: GatewayConfig,
     approval: ApprovalConfig,
@@ -284,6 +285,7 @@ impl Command {
             }
         };
         let mut plan = runtime.command_plan(command, self.options)?;
+        plan.terminal = runtime.0.terminal;
         plan.session = session;
         if self.once {
             plan = plan.once();
@@ -312,34 +314,39 @@ impl Command {
 
     /// Closes stdin and drains stdout and stderr concurrently, retaining 1 MiB each.
     pub fn output(self) -> Result<Output, RunError> {
-        capture_output(self.plan()?.capture()?.launch()?)
+        Output::capture(self.plan()?.capture()?.launch()?)
     }
 }
 
-pub(crate) fn capture_output(mut child: Child) -> Result<Output, RunError> {
-    drop(child.take_stdin());
-    let stdout = child.take_stdout().ok_or(RunError::MissingPipe)?;
-    let stderr = child.take_stderr().ok_or(RunError::MissingPipe)?;
-    // Own the child inside the scope so an early return closes the
-    // boundary before scoped readers are joined.
-    thread::scope(move |scope| {
-        let out = thread::Builder::new().spawn_scoped(scope, move || drain(stdout))?;
-        let err = thread::Builder::new().spawn_scoped(scope, move || drain(stderr))?;
-        let warnings = child.warnings().to_vec();
-        let status = child.wait()?;
-        let stdout = out.join();
-        let stderr = err.join();
-        let (stdout, stdout_truncated) = stdout.map_err(|_| RunError::ReaderFailed)??;
-        let (stderr, stderr_truncated) = stderr.map_err(|_| RunError::ReaderFailed)??;
-        Ok(Output {
-            status,
-            warnings,
-            stdout,
-            stderr,
-            stdout_truncated,
-            stderr_truncated,
+impl Output {
+    /// Close the child's input pipe and collect up to 1 MiB from each output.
+    /// Both output pipes must still belong to the child. They are drained
+    /// concurrently until EOF, even if the result has been truncated.
+    pub fn capture(mut child: Child) -> Result<Self, RunError> {
+        drop(child.take_stdin());
+        let stdout = child.take_stdout().ok_or(RunError::MissingPipe)?;
+        let stderr = child.take_stderr().ok_or(RunError::MissingPipe)?;
+        // Own the child inside the scope so an early return closes the
+        // boundary before scoped readers are joined.
+        thread::scope(move |scope| {
+            let out = thread::Builder::new().spawn_scoped(scope, move || drain(stdout))?;
+            let err = thread::Builder::new().spawn_scoped(scope, move || drain(stderr))?;
+            let warnings = child.warnings().to_vec();
+            let status = child.wait()?;
+            let stdout = out.join();
+            let stderr = err.join();
+            let (stdout, stdout_truncated) = stdout.map_err(|_| RunError::ReaderFailed)??;
+            let (stderr, stderr_truncated) = stderr.map_err(|_| RunError::ReaderFailed)??;
+            Ok(Output {
+                status,
+                warnings,
+                stdout,
+                stderr,
+                stdout_truncated,
+                stderr_truncated,
+            })
         })
-    })
+    }
 }
 
 impl AuthorizedLaunch {
@@ -404,22 +411,16 @@ impl AuthorizedLaunch {
 
     /// Starts the authorized command on its runtime's native backend.
     pub fn launch(self) -> Result<Child, RunError> {
-        self.launch_on(None, None)
+        self.launch_recorded(None)
     }
 
     /// Launch this exact plan and record diagnostic events until completion.
     /// Keep the journal outside directories writable by the command.
     pub fn launch_with_journal(self, journal: crate::TraceJournal) -> Result<Child, RunError> {
-        self.launch_on(None, Some(journal))
+        self.launch_recorded(Some(journal))
     }
 
-    // Bindings pin their packaged helpers at initialization. Never substitute
-    // resources from a different native installation for an approved launch.
-    pub(crate) fn launch_on(
-        self,
-        packaged: Option<&dyn Backend>,
-        journal: Option<crate::TraceJournal>,
-    ) -> Result<Child, RunError> {
+    fn launch_recorded(self, journal: Option<crate::TraceJournal>) -> Result<Child, RunError> {
         self.plan.consume()?;
         if let Some(grant) = &self.approval {
             grant.validate(&self.plan.command)?;
@@ -441,14 +442,6 @@ impl AuthorizedLaunch {
                     .and_then(LaunchGrant::expanded_context)
                     .is_some(),
             );
-        }
-        if let Some(backend) = packaged {
-            return Ok(crate::launch_with_journal(
-                backend,
-                self.request(),
-                self.context(),
-                journal,
-            )?);
         }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if self
@@ -513,9 +506,11 @@ impl LaunchPlan {
         self.runtime.0.config.backend()
     }
 
-    /// Connects terminal streams while preserving explicit null input.
+    /// Inherit only streams omitted from the command and its profile.
+    /// Explicit pipes must be serviced by the caller. An independent
+    /// [CommandRequest] already supplies all three modes.
     pub fn terminal(mut self) -> Self {
-        let stdio = self.terminal_streams();
+        let stdio = self.streams.override_modes(self.terminal);
         self.command = self.command.with_stdio(stdio);
         self
     }
@@ -806,6 +801,7 @@ impl Sandbox {
             session: None,
             runtime: self.clone(),
             streams: options.streams,
+            terminal: command.stdio(),
             one_shot: None,
             command,
         }
@@ -843,7 +839,18 @@ impl Sandbox {
         _helpers: Option<&crate::NativeHelpers>,
     ) -> Result<Self, RunError> {
         let inputs = ProfileInputs::resolve_with_ceiling(profile, cwd, minimal, ceiling)?;
-        let (context, effective, ceiling) = inputs.into_components();
+        Self::from_inputs(inputs, _helpers)
+    }
+
+    #[cfg(feature = "config")]
+    pub(super) fn from_inputs(
+        inputs: ProfileInputs<'_>,
+        _helpers: Option<&crate::NativeHelpers>,
+    ) -> Result<Self, RunError> {
+        let (profile, context, effective, ceiling) = inputs.into_components();
+        let [cwd] = context.workspace_roots() else {
+            return Err(RunError::MissingBase);
+        };
         let mut template = profile.command().cloned();
         if let Some(command) = template.as_mut()
             && let Some(path) = command.working_directory()
@@ -878,7 +885,11 @@ impl Sandbox {
             template,
             system: profile.system().clone(),
             temp: profile.temp(),
-            closed_input: profile.configured_stdin() == Some(StdioMode::Null),
+            terminal: StdioSpec::new(
+                profile.configured_stdin().unwrap_or(StdioMode::Inherit),
+                profile.configured_stdout().unwrap_or(StdioMode::Inherit),
+                profile.configured_stderr().unwrap_or(StdioMode::Inherit),
+            ),
             #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             gateway: profile.network_gateway().clone(),
             approval: profile.approval(),
@@ -894,6 +905,15 @@ impl Sandbox {
                 }
             },
         })))
+    }
+
+    #[cfg(feature = "config")]
+    pub(super) fn prepare_backend(&self) -> Result<(), RunError> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        self.shared_backend(LauncherLifetime::Configuration)?;
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        self.backend()?;
+        Ok(())
     }
 
     pub(crate) fn session_backend(&self) -> Result<Arc<dyn Backend>, RunError> {
@@ -1336,7 +1356,7 @@ impl SandboxBuilder {
             default_directory,
             system,
             temp,
-            closed_input: false,
+            terminal: StdioSpec::inherited(),
             #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             gateway: GatewayConfig::default(),
             approval,
@@ -1367,6 +1387,13 @@ impl Cageforge {
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     pub fn helpers() -> crate::HelperManager {
         crate::helpers()
+    }
+
+    /// Verify the helpers distributed with an application against this build's
+    /// release hashes. This never downloads files or selects a managed cache.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    pub fn packaged_helpers(directory: &Path) -> Result<crate::NativeHelpers, crate::HelperError> {
+        Self::helpers().resolve_packaged(directory)
     }
 
     /// Start offline with standard system paths. Grant project access explicitly.
@@ -1419,6 +1446,34 @@ fn drain(mut stream: impl Read) -> io::Result<(Vec<u8>, bool)> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[cfg(feature = "config")]
+    #[test]
+    fn terminal_keeps_explicit_profile_streams_without_changing_library_defaults() {
+        use StdioMode::{Inherit, Null, Pipe};
+        let profile = crate::Config::from_toml(
+            "[profiles.batch.command]\nprogram='tool'\nstdio.stdin='pipe'\nstdio.stderr='null'",
+        )
+        .unwrap()
+        .resolve("batch")
+        .unwrap();
+        let runtime =
+            Sandbox::from_profile(&profile, &std::env::current_dir().unwrap(), None).unwrap();
+        let plan = runtime.command("replacement").plan().unwrap();
+        assert_eq!(plan.command().stdio(), StdioSpec::new(Pipe, Pipe, Null));
+        assert_eq!(
+            plan.clone().terminal().command().stdio(),
+            StdioSpec::new(Pipe, Inherit, Null)
+        );
+        assert_eq!(
+            plan.clone().for_status().unwrap().command().stdio(),
+            StdioSpec::inherited()
+        );
+        assert_eq!(
+            plan.capture().unwrap().command().stdio(),
+            StdioSpec::captured()
+        );
+    }
 
     #[test]
     fn capture_only_marks_real_overflow_and_drains_the_tail() {

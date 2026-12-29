@@ -1,20 +1,23 @@
-The CLI selects no template by default. Use {cli} profile list to
-list templates, profile show NAME to inspect one and profile export NAME to
-copy its TOML. Select the exported file with --config FILE.
+A built-in profile uses the same TOML format as a profile in your own file.
+Use {cli} profile list for the catalog,
+{cli} profile show build to inspect a template and
+{cli} profile export build to print its TOML. With no configuration
+file selected, try this preview.
 
-Use --read PATH, --read-write PATH and --deny PATH for inline rules. Each
-option takes one path. Repeat an option to select more paths. A deny also
-blocks descendants. The launch directory and command arguments grant no
-access. Use --read . to read the launch directory. A grant cannot cover a
-volume root.
+{cli} explain --profile read-only
 
---system standard is the default. Use --system minimal for fewer paths. Use
-repeated --system-path PATH options instead to set your own absolute
-read-only paths. Use --temp private for a new temporary directory. The
-command receives TEMP, TMP and TMPDIR.
+The read-only template lets the command read the current directory offline.
+Pass a program after -- to run it. The proxy and direct templates also need
+a program. The first restricts destinations and shortens the DNS timeout.
+The second permits any IP destination, including local addresses.
 
-Use --net HOST for restricted networking. Check the local IPC rules for your
-system. On Windows, choose --windows-backend auto, mxc or acl. Auto prefers
-MXC when available. A policy error stops the launch. Check doctor for the
-selected backend. Enable OS pipe or socket access only when the program
-needs it.
+The development template grants writes in the current tree, denies
+project/secrets and runs cargo test --workspace in project. The build
+template grants writes in work, including Git metadata. It permits three
+HTTPS destinations and runs cargo build --locked there. Prepare these
+directories and check your toolchain paths first.
+
+Each template loads its default profile in memory. After export, select the
+name inside the file. For development this is workspace-dev. For proxy it is
+restricted-network. All five templates disable approval. To change their
+rules, export the TOML and edit your copy.

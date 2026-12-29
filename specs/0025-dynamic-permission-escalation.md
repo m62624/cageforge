@@ -1,19 +1,25 @@
 # Specification 0025: Dynamic permission approval
 
-Choose what the host must approve before it starts a process.
+## Approval modes
 
-| Profile mode | Command within the policy | Additional access |
-| --- | --- | --- |
-| `disabled` | Run | Reject |
-| `preflight` | Require approval | Reject |
-| `on-demand` | Run | Require approval |
-| `preflight-and-on-demand` | Require approval | Require approval |
+`disabled` turns off approval prompts and requests for extra access. The sandbox still enforces the file and network rules.
 
-Use `on-demand` to run commands within the policy without a prompt.
-To review every command, use `preflight` with launch scope. Select
-`preflight-and-on-demand` to also allow requests for more access.
-Keep the queue in the host. Build the request when the user can review it.
-Discard a denied request. Ask again if the request expires.
+Use `preflight` with `persistence = "launch"` to review each command before it starts. For example, you can review each command an AI agent submits to Cageforge. If you approve a script, its child processes run under the same restrictions. Cageforge does not ask about each child separately.
+
+Assume the program can read the repository, the terminal is interactive and the caller supplies no approval in advance. Each command is a separate launch. The last row requests access to an additional directory within the owner's limits.
+
+| Command or request | disabled | preflight | on-demand | preflight-and-on-demand |
+| --- | --- | --- | --- | --- |
+| `ls` | Run | Ask | Run | Ask |
+| `cat README.md` | Run | Ask | Run | Ask |
+| `git status` | Run | Ask | Run | Ask |
+| `--request-read reports` | Reject | Reject | Ask | Ask |
+
+“Run” means the command can start without approval. The program can still fail. For example, if a program tries to open a blocked file, the OS denies the operation. Cageforge does not turn that failure into a permission request.
+
+With `preflight-and-on-demand`, review the command and its requested changes
+together. Keep the queue in the host. Build the request when the user can
+review it. Discard a denied request. Ask again if the request expires.
 
 ## Which permissions can change?
 

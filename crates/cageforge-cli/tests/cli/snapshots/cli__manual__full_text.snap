@@ -1,0 +1,1179 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: full
+---
+CAGEFORGE-CLI(1)  <version>
+
+NAME
+cageforge-cli - run a command and its descendants in a native sandbox
+
+SYNOPSIS
+cageforge-cli [OPTIONS] COMMAND [ARGS]
+
+EXAMPLES
+  cageforge-cli run -- echo hello
+      Start with the default standard policy.
+  cageforge-cli explain --config sandbox.toml
+      Preview the default profile from a trusted file.
+  cageforge-cli explain --read-write ./dist -- tool
+      Preview the build policy without running the program.
+  cageforge-cli profile export read-only > sandbox.toml
+      Save a starting policy for your own tools. Edit it before use.
+  cageforge-cli run --config sandbox.toml -- tool arg
+      Run your program with this file. Put its arguments after the program
+      name.
+  cageforge-cli permissions list --page-size 10
+      Show up to ten saved approvals.
+
+PROFILES
+By default the CLI allows standard system files and blocks IP access. Choose
+one policy for each run. The CLI never searches the project for a file.
+
+An explicit --config PATH selects a trusted TOML file. Otherwise
+CAGEFORGE_CONFIG, when set, selects the file. With a file, --profile NAME
+searches only that file. A missing name, unreadable file or invalid document
+stops the command. Omit the name to use the file's default_profile. If there
+is no default, explain lists the profiles and check and run require a name.
+
+Without a file, --profile NAME selects a built-in TOML template. Without
+either, supply rules such as --read . directly. A file or template already
+supplies the base policy. Use --request-read PATH with on-demand approval to
+ask for extra access for one command.
+
+Relative paths and requests start in the selected file's directory. For
+built-in profiles and inline rules they start in the launch directory.
+Changing the command's working directory grants no access and leaves this
+base unchanged.
+
+Use cageforge-cli schema to get the JSON Schema for your installed version.
+Check field names against it. A matching schema does not guarantee that the
+host can enforce the selected policy.
+
+BUILT-IN PROFILES
+A built-in profile uses the same TOML format as a profile in your own file.
+Use cageforge-cli profile list for the catalog,
+cageforge-cli profile show build to inspect a template and
+cageforge-cli profile export build to print its TOML. With no configuration
+file selected, try this preview.
+
+cageforge-cli explain --profile read-only
+
+The read-only template lets the command read the current directory offline.
+Pass a program after -- to run it. The proxy and direct templates also need
+a program. The first restricts destinations and shortens the DNS timeout.
+The second permits any IP destination, including local addresses.
+
+The development template grants writes in the current tree, denies
+project/secrets and runs cargo test --workspace in project. The build
+template grants writes in work, including Git metadata. It permits three
+HTTPS destinations and runs cargo build --locked there. Prepare these
+directories and check your toolchain paths first.
+
+Each template loads its default profile in memory. After export, select the
+name inside the file. For development this is workspace-dev. For proxy it is
+restricted-network. All five templates disable approval. To change their
+rules, export the TOML and edit your copy.
+
+FILESYSTEM
+Start with a readable directory. To let a tool write only under out, create
+that directory first. This preview also blocks a private subtree.
+
+cageforge-cli explain --read . --read-write out --deny private
+
+Repeat an option to grant another path. A deny covers descendants. Use
+--deny-glob PATTERN for exclusions and quote the pattern in the shell. A
+grant cannot cover a volume root. To keep out/cache read-only, give both
+paths relative to the same directory.
+
+cageforge-cli explain --read-write out --read-only-subpath out out/cache
+
+Cageforge protects .git by default. Use --missing-path private skip only if
+the rule may be omitted when the path is absent. Both modifiers require an
+unambiguous path rule. Neither grants access.
+
+Relative rules start in the launch directory for flags and built-ins, or
+beside a selected TOML file. The working directory and arguments grant no
+access. --system standard is the default. Use --system minimal for fewer
+system files or --system none to omit optional system paths. To replace the
+set, use repeated absolute --system-path PATH options instead of --system.
+
+--temp private creates a directory for one command and sets TEMP, TMP and
+TMPDIR. On Windows, MXC requires OS control of pathname sockets for writes,
+including private temp. Use ACL for Proxy with private temp.
+
+NETWORK
+Cageforge blocks IP access by default. Use --net index.crates.io:443 to
+allow one destination, or choose a profile that permits the connections you
+need. This preview allows access to the index on port 443.
+
+cageforge-cli explain --net index.crates.io:443
+
+Repeat --net for another destination. Omitting the port covers every port on
+that host. --deny-net index.crates.io:80 blocks one port even if another
+rule allows the host. A deny alone never enables IP.
+
+--net selects restricted domains. --network-mode enabled alone enables
+domains, denies local network access and disables pathname sockets. To allow
+public hosts except for a blocked destination, set both
+--network-mode enabled and --domain-mode enabled with --deny-net. Use
+--local-network-access allow only if local destinations are intended. An
+exact local IP rule can grant that address. An exact localhost rule permits
+loopback.
+
+Offline has no IP access. Proxy checks destinations and requires a client
+that uses the proxy. Direct allows unrestricted IP, including private
+networks. Check the effective route with explain and use check for native
+support. Local IPC has separate rules.
+
+On Windows, use doctor to see which engine Auto selected. Both engines
+require the Windows pipe policy. Proxy requires setup. On MXC, start the
+proxy client directly. Choose ACL if a child needs the proxy. Use
+--windows-backend acl or --windows-backend mxc to require one engine. An
+incompatible policy stops the launch.
+
+GATEWAY
+Proxy settings do not grant network access. To give one command and its
+descendants a combined 100 MiB allowance, use this preview.
+
+cageforge-cli explain --net index.crates.io:443 --network-bytes 104857600
+
+The default has no aggregate cap. --network-bytes counts payload in both
+directions. --network-connections caps simultaneous connections from 1 to
+4294967295. Each run starts a new allowance. Use Offline or Proxy for finite
+limits. Direct bypasses the proxy and rejects them.
+
+For each HTTP exchange or tunnel, --gateway-relay-byte-limit defaults to
+1073741824 bytes. Only this option accepts unlimited. The aggregate limits
+still apply.
+
+The proxy defaults to 128 concurrent connections
+(--gateway-max-concurrent-connections), 64 requests per connection
+(--gateway-max-requests-per-connection) and 64 addresses per DNS lookup
+(--gateway-max-resolved-addresses). --gateway-http-header-bytes defaults to
+32768 bytes and requires at least 8192.
+
+Use positive whole numbers. The largest TOML integer is 2^63 - 1. Buffer
+sizes and counts must also fit the host's address size. A proxy accepts up
+to 2^61 - 1 concurrent connections on 64-bit systems.
+
+Deadlines use milliseconds. The defaults are 10000 for
+--gateway-handshake-timeout-ms, --gateway-dns-timeout-ms and
+--gateway-connect-timeout-ms, 30000 for --gateway-response-header-timeout-ms
+and 300000 for --gateway-relay-idle-timeout-ms. These deadlines leave the
+command timeout unchanged.
+
+CEILING
+The base policy sets current permissions. A ceiling limits which permissions
+the owner can approve. It grants no access on its own. For example, to let a
+tool ask for read access to an existing reports directory, preview this
+request.
+
+cageforge-cli explain --approval-mode on-demand --ceiling-read reports --request-read reports -- tool
+
+A request to write there fails before a prompt. Initial denials also remain
+in force. Use --ceiling-filesystem-mode restricted with no project paths to
+allow none. A missing filesystem section adds no limit.
+
+A ceiling on paths alone leaves network requests open for review.
+--ceiling-network-mode disabled keeps the command offline.
+--ceiling-net index.crates.io:443 limits requests to that destination. An
+empty restricted list permits no destinations. A profile can inherit
+multiple ceilings. The command must satisfy all of them.
+
+NATIVE HELPERS
+If you installed the CLI, start with cageforge-cli helpers. A missing cache
+is normal on first use. The command prints the selected directory without
+creating it. Use cageforge-cli helpers verify in a script that must fail if
+any required file is absent or invalid. Neither operation downloads or
+repairs files.
+
+Use doctor to check the current version and target without preparing the
+cache. It lists verified components and checks the protected installation
+separately on Windows. Normal launches can unpack missing embedded
+resources. A version or architecture mismatch requires the matching set in
+its own directory. Keep user-selected directories and trusted manifests
+separate from the default cache. Replacement always requires an explicit
+--replace.
+
+For an offline machine, use cageforge-cli helpers embedded. It writes the
+files shipped in the CLI and verifies them. Repeating it reuses a matching
+set. Use helpers download when you want the official archive for this exact
+version and architecture. A valid matching set satisfies that request even
+offline. An empty cache requires HTTPS access to the release. Ordinary
+launches never download files or run Cargo.
+
+CUSTOM HELPERS
+Use helpers embedded --directory PATH to provision another application. Give
+an absolute path in a private directory outside the workload. Check it with
+helpers verify --directory PATH. This selection lasts for one command. Later
+commands still use their default directory unless you repeat the flag.
+
+If you already have the official helper archive, unpack its contents
+directly into the selected directory. Keep the executable permissions and
+verify the files there. A directory containing just the verified files can
+be used without creating a cache record. You manage removal of that
+directory.
+
+SOURCE BUILDS
+Use helpers build as a regular user to compile the matching native crate
+from crates.io. To build a trusted checkout, pass
+helpers build --source ROOT --directory PATH. ROOT contains the workspace
+Cargo.toml and Cargo.lock. PATH is a separate output directory. Cargo may
+need the network for missing dependencies. Only build sources whose build
+scripts you trust.
+
+Local binaries may differ from the official release. Cageforge records the
+SHA-256 of your build. Keep its manifest.json in a separately protected
+location at build time. In a later process use
+helpers verify --directory PATH --trusted-manifest FILE. Copying a manifest
+from an untrusted directory after the fact cannot establish trust.
+
+For a launch, pass --helpers-dir PATH --trusted-manifest FILE to run. Repeat
+the options for check and doctor or when managing Windows setup. They apply
+to that invocation only. Omit --trusted-manifest for the official release
+files.
+
+A repeat build can reuse verified files when the recorded inputs, target and
+compiler match. Across CLI invocations pass the saved manifest again. After
+changing the toolchain or checkout, choose a fresh directory or explicitly
+replace a known installation. Save new trusted hashes after rebuilding.
+
+REPAIR AND REMOVAL
+If verification fails, first check the reported path and version. Stop
+workloads using the files. To restore the CLI's own cached files, use
+helpers embedded --replace. For an interrupted installation, repeat the
+original preparation command with --replace. Replacement still rejects
+unsafe links, incompatible layouts and unreadable records. For an unknown
+directory, inspect it separately and prepare a fresh private directory.
+
+Use helpers remove --yes to delete a verified managed set. Repeat
+--directory PATH for a custom location and supply independent pins for a
+local build. Removing an absent set succeeds. Other versions, unrelated
+files and the coordination lock can remain. A later launch can recreate
+missing embedded files. Removing the cache does not uninstall the CLI.
+
+HELPER DIRECTORY
+The default is $XDG_DATA_HOME/cageforge/helpers/VERSION/TARGET. Without an
+absolute XDG data directory, use
+$HOME/.local/share/cageforge/helpers/VERSION/TARGET. Run
+cageforge-cli helpers as the account that will launch the workload. A
+service account may have a different home from your interactive shell.
+
+The Linux helper archive contains cageforge-linux-helper, bwrap and
+bwrap.sha256. Keep all three files together. Run doctor to see which bwrap
+the backend selected. It prefers a compatible system copy. If that copy
+fails the compatibility check, the report shows its path. SHA-256 verified
+means the file passed the integrity check. Only the selected copy runs the
+namespace tests.
+
+Verification checks the files. Use doctor on the destination host to test
+the launcher with its system libraries and kernel. If Bubblewrap needs a
+newer glibc, the report identifies the selected launcher and shows both
+versions. Install a compatible Bubblewrap package from your distribution or
+rebuild Bubblewrap for the oldest host you support. Downloading the same
+archive again will keep the same library requirements.
+
+If the help check fails without a confirmed version mismatch, check the
+executable and its runtime libraries, including libcap. Missing command
+options are reported only after the help check succeeds.
+
+INSPECTION
+Use doctor alone to check the host. Use doctor --config PATH for a specific
+file or doctor --profile NAME for the same profile selection as run. On
+Windows, the report includes the requested and selected backend.
+
+Start with cageforge-cli explain to preview the default policy. If
+CAGEFORGE_CONFIG is set, this previews the selected file instead. Use
+explain --config sandbox.toml to see profile descriptions and the default
+policy. Without a default, select a name with --profile NAME to inspect its
+rules. Run and check require a selection or a declared default_profile. An
+explicit --config overrides CAGEFORGE_CONFIG. Relative rules and permission
+requests use the selected file's directory. Inline rules use the launch
+directory. The command working directory grants no access.
+
+Check the source, base directory and selected profile. Compare the requested
+rules with the effective ones after owner limits apply. The preview shows
+proposed changes before approval.
+
+If a profile or ceiling sets network_limits, look for Proxy bytes and
+Connections. The effective policy shows the lowest limit on each.
+
+Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
+environment mode, stdin, stdout, stderr, approval and access rules. Argument
+and environment values stay hidden. Paths, domains and the program name
+remain visible. A policy preview cannot predict every native denial.
+
+Use check to resolve the inputs and attempt native preparation. A policy
+without a program uses a system program as a probe. Neither command runs the
+requested workload, opens the grant store or asks for approval. Omit
+--approve and --permission-store. A successful check cannot guarantee that a
+later launch will succeed. On Windows, check and run must report the same
+private Temp conflict. Preserve the profile, field and source location. Use
+switches for inline requests and profile settings for TOML inputs.
+
+To select native helpers for one invocation, pass --helpers-dir PATH to
+check, run or doctor. For your own build, add --trusted-manifest FILE. Keep
+this file outside the selected directory. Both paths must be absolute. With
+only a manifest, the CLI checks the default directory against those pins. An
+explicit selection never prepares files or falls back to another set. A
+profile cannot select these paths. The options leave the profile's gateway,
+Windows engine and approval rules intact and grant no file access. Omit both
+options for the policy preview with explain.
+
+Run doctor to inspect the current helper set and host prerequisites. It
+never prepares, replaces or downloads helpers, repairs Windows setup or
+recovers a journal. On Windows, setup status uses the same read-only check.
+It reports missing or stale setup as a status. For an older ACL
+installation, doctor shows the upgrade options before a helper failure. ACL
+requires a ready installation. MXC Offline and Direct need no setup. Use
+helpers embedded to populate an empty cache. Optional capabilities are
+reported separately. Review them for the profile you intend to run.
+
+ARGUMENTS
+Pass the program and its arguments after --. Quote each argument for your
+terminal. Cageforge passes the resulting values to the program without
+another round of shell expansion.
+
+Omit the program to run the command defined in the profile. An explicit
+program replaces that command and its arguments. The profile still controls
+the working directory, environment and timeout.
+
+The CLI inherits stdin, stdout and stderr on Linux, macOS and Windows. Shell
+pipelines and redirection work with these defaults. A regular spawn in Rust,
+Python, Java or Kotlin starts with closed input and separate output and
+error pipes.
+
+Set --stdin null to give the child end-of-file. Set --stdout null or
+--stderr null to discard that output. With pipe, the CLI forwards bytes
+through a separate channel. Approval prompts and diagnostics still belong to
+the CLI. In a profile, set each stream under command.stdio. A replacement
+command keeps those choices.
+
+On Windows, MXC requires all three streams to inherit together or each
+stream to use null or pipe. To close input and still see the output on MXC,
+use --stdin null --stdout pipe --stderr pipe.
+
+ACCESS
+Check the selected profile before you approve a command. Include the
+program, its runtime files and the directories it must use. Grant write
+access only where it must change files. A deny rule takes priority over an
+allow rule. A restricted profile protects .git from writes by default.
+
+Check network destinations and ports separately from local IPC. Turning off
+IP networking alone does not determine which local services a command can
+reach.
+
+LINUX
+Use the release CLI as your normal user. It carries the launcher and a
+Bubblewrap fallback. Run cageforge-cli doctor before changing permissions.
+If the host prevents user namespaces, mounting procfs or dropping
+capabilities, downloading another helper will not fix that restriction. WSL1
+lacks the required isolation.
+
+doctor shows the Landlock ABI and checks two offline policies. If only Unix
+sockets are unavailable, you can still run offline without socket grants.
+Use check with your profile on the destination host.
+
+To test read access, use an empty directory with CAGEFORGE_CONFIG unset.
+Save start, ready and done on separate lines in job.log. The program can
+read the whole directory. Run this command.
+
+cageforge-cli run --read . -- /usr/bin/grep -n ready job.log
+
+Expect 2:ready for line 2. The program exits with code 0.
+
+Before uninstalling, use helpers remove --yes if you want to clear the
+current cache. Then use brew uninstall cageforge-cli or
+cargo uninstall cageforge-cli for that package manager. For the shell
+installer or a manual extraction, remove the installed CLI executable. A
+system installation of Bubblewrap remains available to other applications.
+
+LOCAL SOCKETS
+Use an absolute path for each Unix socket. Make the socket visible to the
+command. Run doctor to see the Landlock ABI and offline socket support. The
+backend checks RESOLVE_UNIX separately. ABI 9 introduced this right. If the
+check fails, Cageforge rejects offline socket grants before launch. Use a
+compatible kernel or omit the grants if the command needs no sockets. IP
+access stays blocked in both cases.
+
+APPROVAL
+The default disabled mode turns off prompts and extra requests. The sandbox
+still enforces its rules. With preflight, review each command without adding
+permissions. Use on-demand to review only requests for more access. With
+preflight-and-on-demand, review the command and any additions together.
+
+cageforge-cli explain --read . --approval-mode preflight -- git status
+
+Use --approval-persistence launch for a fresh decision every time. The
+default session lasts at most one session. Each CLI invocation starts one
+command. For persistent approval, saving a new decision requires a verified
+program and an explicit --permission-store PATH. A matching saved decision
+can replace a prompt.
+
+Use --request-read PATH, --request-read-write PATH or --request-net HOST for
+additional access. Include an optional --reason TEXT of up to 160 characters
+on one line. A request outside an owner ceiling or against an explicit deny
+fails before any prompt. Review with check or explain. Neither issues a
+grant.
+
+For run, --approve covers only the original preflight. An addition needs its
+own decision. Interactive confirmation requires a terminal on stdin and
+stderr. Refusal, end-of-file or an expired deadline stops the launch. The
+default deadline is 10000 milliseconds. Use --approval-timeout-ms to change
+it for an inline policy.
+
+PERSISTENT GRANTS
+Use permissions list to inspect saved approvals for future launches. For the
+rules of a particular command, use explain. An empty store prints a short
+message on a human terminal and no rows in a pipeline.
+
+Select persistent approval in a profile or use
+--approval-persistence persistent with inline rules. For a verified program,
+run can reuse an exact match in the selected store. To save a new approval
+across invocations, specify the store explicitly. Without an explicit path,
+a new approval lasts for one launch.
+
+Pass the cursor from permissions list to --cursor for the next page. If the
+store changes, restart at the first page. Use an absolute
+--permission-store PATH to override the current user's native store.
+
+Use permissions revoke --id GRANT_ID to remove one approval. Use
+permissions revoke-all --yes to clear all saved approvals. Revocation
+affects future runs. It does not stop a running process.
+
+FILES
+The default file is $XDG_STATE_HOME/cageforge/permissions.json. If
+XDG_STATE_HOME is empty or unset, the CLI uses
+$HOME/.local/state/cageforge/permissions.json.
+
+DIAGNOSTICS
+Use --diagnostic-format json to parse a report. By default, reports go to
+stderr. Use --diagnostic-file PATH to create a separate, uncolored file when
+output is available. An existing file is never overwritten. A delivery
+failure produces a warning on stderr and preserves the command result.
+
+Use --diagnostic-trace for the stages leading to a failure. Use
+--diagnostic-trace=full for a complete trace even on success. A nonzero
+child exit alone does not trigger a compact human trace. JSON tracing
+includes recorded events for both outcomes. Use --diagnostic-log PATH to
+append live events as JSON Lines.
+
+TROUBLESHOOTING
+Check the reported stage and code first. For a profile error, inspect the
+field and source location if present. Use explain to review the effective
+policy. For a preparation error, run doctor to check the host and check to
+test the policy without starting the program.
+
+If the program ran, check its exit status and stderr. A search that found no
+matches can return a nonzero status even when the file was readable. A
+denied operation in a trace may be an optional probe. It does not prove that
+the program needs more access.
+
+Use --diagnostic-file PATH if you need to separate reports from the
+program's own stderr. A program can print text that looks like a report.
+With --diagnostic-format json, read one JSON object per line. A launch
+warning can precede the report or trace. Check the report's code and stage.
+
+LIMITS
+The default command timeout is 300 seconds. To set a different limit, pass
+--timeout-ms with a positive value for inline rules or use mode = "limit"
+and a positive milliseconds value in the profile's command.timeout table.
+The approval timeout is separate.
+
+In the profile's network_limits table, set bytes to cap the total proxy
+payload in both directions. Set connections to cap the number of
+simultaneous connections to the proxy. The command and its descendants share
+these limits. Each run starts with a fresh allowance. Use Offline or Proxy
+when setting either limit.
+
+The profile sets no general CPU, memory, process, thread, disk, write or
+direct network bandwidth quotas. A program can consume the resources its
+policy allows.
+
+A command can fail if it depends on kernel drivers, raw devices, privileged
+mounts, host IPC or paths outside the profile. Graphical applications also
+need a compatible desktop.
+
+EXIT STATUS
+The CLI returns the program's numeric exit code on normal completion. It
+returns 2 for usage, profile, approval and sandbox errors. The program
+itself can also return 2. Use a separate diagnostic file to distinguish a
+Cageforge report from child output. If no exit code is available, the CLI
+returns 1. Use --diagnostic-trace=full to see whether the program exited on
+a signal or stopped without a reported status.
+
+TRACE COVERAGE
+Linux: launch stages and exit status. Supervised commands can report file opens and socket calls with their results.
+
+COMMANDS
+
+run - Run a program in a sandbox
+  --config <PATH>
+      Load trusted TOML. Relative rules start in the file's directory
+  --profile <NAME>
+      Select a profile in the file, or a built-in template without a file
+  --filesystem-mode <MODE>
+      Select file access (default restricted) [restricted, unrestricted]
+  --system <MODE>
+      Select system files (default standard) [standard, minimal, none]
+  --system-path <PATH>
+      Replace system files with absolute read-only paths. Repeat for more
+      paths
+  --temp <MODE>
+      Choose temporary storage (default disabled) [disabled, private]
+  --read <PATH>
+      Read one file or directory. Repeat for more paths
+  --read-write <PATH>
+      Read and change one file or directory
+  --deny <PATH>
+      Block a path and its descendants
+  --deny-glob <PATTERN>
+      Block files matching a quoted glob pattern
+  --missing-path <PATH> <MODE>
+      Handle a missing declared path with error (default) or skip
+  --read-only-subpath <ROOT> <SUBPATH>
+      Keep a descendant of a writable directory read-only
+  --glob-scan-max-depth <N>
+      Limit the glob scan depth (at least 1)
+  --protect <PATH>
+      Protect a relative path under every writable root
+  --dangerously-allow-git-write
+      Allow changes to .git under writable roots. Use only in trusted
+      directories [true, false]
+  --network-mode <MODE>
+      Select IP access (default disabled). Enabling alone allows public
+      domains, denies local IPs and keeps Unix sockets off [disabled,
+      enabled]
+  --domain-mode <MODE>
+      Choose how to apply domain rules. Use restricted for an allowlist
+      [disabled, restricted, enabled]
+  --net <HOST[:PORT]>
+      Allow a destination through the gateway. Repeat for more hosts
+  --deny-net <HOST[:PORT]>
+      Block a destination. This alone does not enable IP access
+  --local-network-access <MODE>
+      Control access to local network addresses (default deny) [deny, allow]
+  --network-bytes <N>
+      Limit total proxy payload bytes for the command tree (at least 1)
+  --network-connections <N>
+      Limit simultaneous proxy connections for the command tree (at least 1)
+  --gateway-handshake-timeout-ms <MS>
+      Protocol handshake timeout in ms (10000)
+  --gateway-dns-timeout-ms <MS>
+      DNS lookup timeout in ms (10000)
+  --gateway-connect-timeout-ms <MS>
+      Connection timeout in ms (10000)
+  --gateway-response-header-timeout-ms <MS>
+      Response header timeout in ms (30000)
+  --gateway-relay-idle-timeout-ms <MS>
+      Relay idle timeout in ms (300000)
+  --gateway-max-concurrent-connections <N>
+      Maximum simultaneous connections to the proxy (128)
+  --gateway-max-requests-per-connection <N>
+      Maximum requests on one connection (64)
+  --gateway-max-resolved-addresses <N>
+      Maximum addresses per DNS answer (64)
+  --gateway-http-header-bytes <N>
+      HTTP header limit in bytes (32768, minimum 8192)
+  --gateway-relay-byte-limit <N|unlimited>
+      Payload bytes per exchange or tunnel (1073741824 or unlimited)
+  --env-inherit <MODE>
+      Choose the inherited environment (default core) [core, all, none]
+  --env-include <PATTERN>
+      Keep only inherited entries matching a pattern
+  --env-exclude <PATTERN>
+      Exclude inherited entries matching a pattern
+  --env-remove <NAME>
+      Unset one variable by name
+  --env <NAME=VALUE>
+      Set one variable for the command. Repeat for more variables
+  --cwd <PATH>
+      Set the working directory without granting access
+  --timeout-mode <MODE>
+      Choose the command timeout policy (default backend-default)
+      [backend-default, limit, disabled]
+  --timeout-ms <MS>
+      Limit execution time in milliseconds (at least 1)
+  --stdin <MODE>
+      Route standard input (default inherit) [inherit, null, pipe]
+  --stdout <MODE>
+      Route standard output (default inherit) [inherit, null, pipe]
+  --stderr <MODE>
+      Route standard error output (default inherit) [inherit, null, pipe]
+  --approval-mode <MODE>
+      Require approval for the command, extra permissions or both (default
+      disabled) [disabled, preflight, on-demand, preflight-and-on-demand]
+  --approval-timeout-ms <MS>
+      Time to answer in ms (default 10000). A timeout denies the request
+  --approval-persistence <MODE>
+      Limit how long a decision can be reused (default session) [launch,
+      session, persistent]
+  --unix-socket-mode <MODE>
+      Select pathname socket access (default disabled) [disabled,
+      restricted, enabled]
+  --allow-unix-socket <PATH>
+      Allow one socket in the network policy
+  --deny-unix-socket <PATH>
+      Block one socket in the network policy
+  --ipc-unix-socket <PATH>
+      Allow one exact local IPC socket
+  --ceiling-filesystem-mode <MODE>
+      Limit the command to the listed paths. An empty list grants no project
+      paths [restricted]
+  --ceiling-system <MODE>
+      Limit system paths to the selected set [standard, minimal, none]
+  --ceiling-system-path <PATH>
+      Owner rule. Replace system files with absolute read-only paths. Repeat
+      for more paths
+  --ceiling-temp <MODE>
+      Limit temporary storage [disabled, private]
+  --ceiling-read <PATH>
+      Limit a file or directory to read access
+  --ceiling-read-write <PATH>
+      Permit up to read and write access to this path
+  --ceiling-deny <PATH>
+      Forbid this path and its descendants even after approval
+  --ceiling-deny-glob <PATTERN>
+      Owner rule. Block files matching a quoted glob pattern
+  --ceiling-missing-path <PATH> <MODE>
+      Owner rule. Handle a missing declared path with error (default) or
+      skip
+  --ceiling-read-only-subpath <ROOT> <SUBPATH>
+      Owner rule. Keep a descendant of a writable directory read-only
+  --ceiling-glob-scan-max-depth <N>
+      Owner rule. Limit the glob scan depth (at least 1)
+  --ceiling-protect <PATH>
+      Owner rule. Protect a relative path under every writable root
+  --ceiling-dangerously-allow-git-write <BOOL>
+      Allow the profile to opt into .git writes under writable roots [true,
+      false]
+  --ceiling-network-mode <MODE>
+      Require offline execution with disabled, or limit IP access with
+      enabled [disabled, enabled]
+  --ceiling-domain-mode <MODE>
+      Limit domain access [disabled, restricted, enabled]
+  --ceiling-net <HOST[:PORT]>
+      Limit allowed destinations. Include a port to restrict it
+  --ceiling-deny-net <HOST[:PORT]>
+      Forbid this destination even after approval
+  --ceiling-local-network-access <MODE>
+      Limit access to local addresses [deny, allow]
+  --ceiling-network-bytes <N>
+      Set the maximum total proxy payload in bytes
+  --ceiling-network-connections <N>
+      Set the maximum number of simultaneous proxy connections
+  --ceiling-env-inherit <MODE>
+      Set the maximum inherited environment [core, all, none]
+  --ceiling-env-include <PATTERN>
+      Owner rule. Keep only inherited entries matching a pattern
+  --ceiling-env-exclude <PATTERN>
+      Owner rule. Exclude inherited entries matching a pattern
+  --ceiling-env-remove <NAME>
+      Owner rule. Unset one variable by name
+  --ceiling-unix-socket-mode <MODE>
+      Limit pathname socket access [disabled, restricted, enabled]
+  --ceiling-allow-unix-socket <PATH>
+      Owner rule. Allow one socket in the network policy
+  --ceiling-deny-unix-socket <PATH>
+      Owner rule. Block one socket in the network policy
+  --ceiling-ipc-unix-socket <PATH>
+      Owner rule. Allow one exact local IPC socket
+  --helpers-dir <PATH>
+      Use verified native helpers from this absolute directory for this
+      invocation
+  --trusted-manifest <PATH>
+      Use independent SHA-256 pins from an absolute path outside the helper
+      directory
+  --request-read <PATH>
+      Ask to read one additional path for this command. Repeat for more
+      paths
+  --request-read-write <PATH>
+      Ask to read and write one additional path for this command
+  --request-net <HOST[:PORT]>
+      Ask for one additional domain. Repeat for more domains
+  --reason <TEXT>
+      Explain a request in one line of up to 160 characters
+  --approve
+      Approve the base preflight only. Additional access needs a separate
+      decision [true, false]
+  --permission-store <PATH>
+      Grant store (defaults to the current user's state directory)
+  [PROGRAM [ARGS...]]...
+      Put -- before the program and its arguments. No shell is started
+
+check - Check sandbox support for a policy without launching
+  --config <PATH>
+      Load trusted TOML. Relative rules start in the file's directory
+  --profile <NAME>
+      Select a profile in the file, or a built-in template without a file
+  --filesystem-mode <MODE>
+      Select file access (default restricted) [restricted, unrestricted]
+  --system <MODE>
+      Select system files (default standard) [standard, minimal, none]
+  --system-path <PATH>
+      Replace system files with absolute read-only paths. Repeat for more
+      paths
+  --temp <MODE>
+      Choose temporary storage (default disabled) [disabled, private]
+  --read <PATH>
+      Read one file or directory. Repeat for more paths
+  --read-write <PATH>
+      Read and change one file or directory
+  --deny <PATH>
+      Block a path and its descendants
+  --deny-glob <PATTERN>
+      Block files matching a quoted glob pattern
+  --missing-path <PATH> <MODE>
+      Handle a missing declared path with error (default) or skip
+  --read-only-subpath <ROOT> <SUBPATH>
+      Keep a descendant of a writable directory read-only
+  --glob-scan-max-depth <N>
+      Limit the glob scan depth (at least 1)
+  --protect <PATH>
+      Protect a relative path under every writable root
+  --dangerously-allow-git-write
+      Allow changes to .git under writable roots. Use only in trusted
+      directories [true, false]
+  --network-mode <MODE>
+      Select IP access (default disabled). Enabling alone allows public
+      domains, denies local IPs and keeps Unix sockets off [disabled,
+      enabled]
+  --domain-mode <MODE>
+      Choose how to apply domain rules. Use restricted for an allowlist
+      [disabled, restricted, enabled]
+  --net <HOST[:PORT]>
+      Allow a destination through the gateway. Repeat for more hosts
+  --deny-net <HOST[:PORT]>
+      Block a destination. This alone does not enable IP access
+  --local-network-access <MODE>
+      Control access to local network addresses (default deny) [deny, allow]
+  --network-bytes <N>
+      Limit total proxy payload bytes for the command tree (at least 1)
+  --network-connections <N>
+      Limit simultaneous proxy connections for the command tree (at least 1)
+  --gateway-handshake-timeout-ms <MS>
+      Protocol handshake timeout in ms (10000)
+  --gateway-dns-timeout-ms <MS>
+      DNS lookup timeout in ms (10000)
+  --gateway-connect-timeout-ms <MS>
+      Connection timeout in ms (10000)
+  --gateway-response-header-timeout-ms <MS>
+      Response header timeout in ms (30000)
+  --gateway-relay-idle-timeout-ms <MS>
+      Relay idle timeout in ms (300000)
+  --gateway-max-concurrent-connections <N>
+      Maximum simultaneous connections to the proxy (128)
+  --gateway-max-requests-per-connection <N>
+      Maximum requests on one connection (64)
+  --gateway-max-resolved-addresses <N>
+      Maximum addresses per DNS answer (64)
+  --gateway-http-header-bytes <N>
+      HTTP header limit in bytes (32768, minimum 8192)
+  --gateway-relay-byte-limit <N|unlimited>
+      Payload bytes per exchange or tunnel (1073741824 or unlimited)
+  --env-inherit <MODE>
+      Choose the inherited environment (default core) [core, all, none]
+  --env-include <PATTERN>
+      Keep only inherited entries matching a pattern
+  --env-exclude <PATTERN>
+      Exclude inherited entries matching a pattern
+  --env-remove <NAME>
+      Unset one variable by name
+  --env <NAME=VALUE>
+      Set one variable for the command. Repeat for more variables
+  --cwd <PATH>
+      Set the working directory without granting access
+  --timeout-mode <MODE>
+      Choose the command timeout policy (default backend-default)
+      [backend-default, limit, disabled]
+  --timeout-ms <MS>
+      Limit execution time in milliseconds (at least 1)
+  --stdin <MODE>
+      Route standard input (default inherit) [inherit, null, pipe]
+  --stdout <MODE>
+      Route standard output (default inherit) [inherit, null, pipe]
+  --stderr <MODE>
+      Route standard error output (default inherit) [inherit, null, pipe]
+  --approval-mode <MODE>
+      Require approval for the command, extra permissions or both (default
+      disabled) [disabled, preflight, on-demand, preflight-and-on-demand]
+  --approval-timeout-ms <MS>
+      Time to answer in ms (default 10000). A timeout denies the request
+  --approval-persistence <MODE>
+      Limit how long a decision can be reused (default session) [launch,
+      session, persistent]
+  --unix-socket-mode <MODE>
+      Select pathname socket access (default disabled) [disabled,
+      restricted, enabled]
+  --allow-unix-socket <PATH>
+      Allow one socket in the network policy
+  --deny-unix-socket <PATH>
+      Block one socket in the network policy
+  --ipc-unix-socket <PATH>
+      Allow one exact local IPC socket
+  --ceiling-filesystem-mode <MODE>
+      Limit the command to the listed paths. An empty list grants no project
+      paths [restricted]
+  --ceiling-system <MODE>
+      Limit system paths to the selected set [standard, minimal, none]
+  --ceiling-system-path <PATH>
+      Owner rule. Replace system files with absolute read-only paths. Repeat
+      for more paths
+  --ceiling-temp <MODE>
+      Limit temporary storage [disabled, private]
+  --ceiling-read <PATH>
+      Limit a file or directory to read access
+  --ceiling-read-write <PATH>
+      Permit up to read and write access to this path
+  --ceiling-deny <PATH>
+      Forbid this path and its descendants even after approval
+  --ceiling-deny-glob <PATTERN>
+      Owner rule. Block files matching a quoted glob pattern
+  --ceiling-missing-path <PATH> <MODE>
+      Owner rule. Handle a missing declared path with error (default) or
+      skip
+  --ceiling-read-only-subpath <ROOT> <SUBPATH>
+      Owner rule. Keep a descendant of a writable directory read-only
+  --ceiling-glob-scan-max-depth <N>
+      Owner rule. Limit the glob scan depth (at least 1)
+  --ceiling-protect <PATH>
+      Owner rule. Protect a relative path under every writable root
+  --ceiling-dangerously-allow-git-write <BOOL>
+      Allow the profile to opt into .git writes under writable roots [true,
+      false]
+  --ceiling-network-mode <MODE>
+      Require offline execution with disabled, or limit IP access with
+      enabled [disabled, enabled]
+  --ceiling-domain-mode <MODE>
+      Limit domain access [disabled, restricted, enabled]
+  --ceiling-net <HOST[:PORT]>
+      Limit allowed destinations. Include a port to restrict it
+  --ceiling-deny-net <HOST[:PORT]>
+      Forbid this destination even after approval
+  --ceiling-local-network-access <MODE>
+      Limit access to local addresses [deny, allow]
+  --ceiling-network-bytes <N>
+      Set the maximum total proxy payload in bytes
+  --ceiling-network-connections <N>
+      Set the maximum number of simultaneous proxy connections
+  --ceiling-env-inherit <MODE>
+      Set the maximum inherited environment [core, all, none]
+  --ceiling-env-include <PATTERN>
+      Owner rule. Keep only inherited entries matching a pattern
+  --ceiling-env-exclude <PATTERN>
+      Owner rule. Exclude inherited entries matching a pattern
+  --ceiling-env-remove <NAME>
+      Owner rule. Unset one variable by name
+  --ceiling-unix-socket-mode <MODE>
+      Limit pathname socket access [disabled, restricted, enabled]
+  --ceiling-allow-unix-socket <PATH>
+      Owner rule. Allow one socket in the network policy
+  --ceiling-deny-unix-socket <PATH>
+      Owner rule. Block one socket in the network policy
+  --ceiling-ipc-unix-socket <PATH>
+      Owner rule. Allow one exact local IPC socket
+  --helpers-dir <PATH>
+      Use verified native helpers from this absolute directory for this
+      invocation
+  --trusted-manifest <PATH>
+      Use independent SHA-256 pins from an absolute path outside the helper
+      directory
+  --request-read <PATH>
+      Ask to read one additional path for this command. Repeat for more
+      paths
+  --request-read-write <PATH>
+      Ask to read and write one additional path for this command
+  --request-net <HOST[:PORT]>
+      Ask for one additional domain. Repeat for more domains
+  --reason <TEXT>
+      Explain a request in one line of up to 160 characters
+  [PROGRAM [ARGS...]]...
+      Put -- before the program and its arguments. No shell is started
+
+explain - Show permissions and limits. Omit --profile to list profiles too
+  --config <PATH>
+      Load trusted TOML. Relative rules start in the file's directory
+  --profile <NAME>
+      Select a profile in the file, or a built-in template without a file
+  --filesystem-mode <MODE>
+      Select file access (default restricted) [restricted, unrestricted]
+  --system <MODE>
+      Select system files (default standard) [standard, minimal, none]
+  --system-path <PATH>
+      Replace system files with absolute read-only paths. Repeat for more
+      paths
+  --temp <MODE>
+      Choose temporary storage (default disabled) [disabled, private]
+  --read <PATH>
+      Read one file or directory. Repeat for more paths
+  --read-write <PATH>
+      Read and change one file or directory
+  --deny <PATH>
+      Block a path and its descendants
+  --deny-glob <PATTERN>
+      Block files matching a quoted glob pattern
+  --missing-path <PATH> <MODE>
+      Handle a missing declared path with error (default) or skip
+  --read-only-subpath <ROOT> <SUBPATH>
+      Keep a descendant of a writable directory read-only
+  --glob-scan-max-depth <N>
+      Limit the glob scan depth (at least 1)
+  --protect <PATH>
+      Protect a relative path under every writable root
+  --dangerously-allow-git-write
+      Allow changes to .git under writable roots. Use only in trusted
+      directories [true, false]
+  --network-mode <MODE>
+      Select IP access (default disabled). Enabling alone allows public
+      domains, denies local IPs and keeps Unix sockets off [disabled,
+      enabled]
+  --domain-mode <MODE>
+      Choose how to apply domain rules. Use restricted for an allowlist
+      [disabled, restricted, enabled]
+  --net <HOST[:PORT]>
+      Allow a destination through the gateway. Repeat for more hosts
+  --deny-net <HOST[:PORT]>
+      Block a destination. This alone does not enable IP access
+  --local-network-access <MODE>
+      Control access to local network addresses (default deny) [deny, allow]
+  --network-bytes <N>
+      Limit total proxy payload bytes for the command tree (at least 1)
+  --network-connections <N>
+      Limit simultaneous proxy connections for the command tree (at least 1)
+  --gateway-handshake-timeout-ms <MS>
+      Protocol handshake timeout in ms (10000)
+  --gateway-dns-timeout-ms <MS>
+      DNS lookup timeout in ms (10000)
+  --gateway-connect-timeout-ms <MS>
+      Connection timeout in ms (10000)
+  --gateway-response-header-timeout-ms <MS>
+      Response header timeout in ms (30000)
+  --gateway-relay-idle-timeout-ms <MS>
+      Relay idle timeout in ms (300000)
+  --gateway-max-concurrent-connections <N>
+      Maximum simultaneous connections to the proxy (128)
+  --gateway-max-requests-per-connection <N>
+      Maximum requests on one connection (64)
+  --gateway-max-resolved-addresses <N>
+      Maximum addresses per DNS answer (64)
+  --gateway-http-header-bytes <N>
+      HTTP header limit in bytes (32768, minimum 8192)
+  --gateway-relay-byte-limit <N|unlimited>
+      Payload bytes per exchange or tunnel (1073741824 or unlimited)
+  --env-inherit <MODE>
+      Choose the inherited environment (default core) [core, all, none]
+  --env-include <PATTERN>
+      Keep only inherited entries matching a pattern
+  --env-exclude <PATTERN>
+      Exclude inherited entries matching a pattern
+  --env-remove <NAME>
+      Unset one variable by name
+  --env <NAME=VALUE>
+      Set one variable for the command. Repeat for more variables
+  --cwd <PATH>
+      Set the working directory without granting access
+  --timeout-mode <MODE>
+      Choose the command timeout policy (default backend-default)
+      [backend-default, limit, disabled]
+  --timeout-ms <MS>
+      Limit execution time in milliseconds (at least 1)
+  --stdin <MODE>
+      Route standard input (default inherit) [inherit, null, pipe]
+  --stdout <MODE>
+      Route standard output (default inherit) [inherit, null, pipe]
+  --stderr <MODE>
+      Route standard error output (default inherit) [inherit, null, pipe]
+  --approval-mode <MODE>
+      Require approval for the command, extra permissions or both (default
+      disabled) [disabled, preflight, on-demand, preflight-and-on-demand]
+  --approval-timeout-ms <MS>
+      Time to answer in ms (default 10000). A timeout denies the request
+  --approval-persistence <MODE>
+      Limit how long a decision can be reused (default session) [launch,
+      session, persistent]
+  --unix-socket-mode <MODE>
+      Select pathname socket access (default disabled) [disabled,
+      restricted, enabled]
+  --allow-unix-socket <PATH>
+      Allow one socket in the network policy
+  --deny-unix-socket <PATH>
+      Block one socket in the network policy
+  --ipc-unix-socket <PATH>
+      Allow one exact local IPC socket
+  --ceiling-filesystem-mode <MODE>
+      Limit the command to the listed paths. An empty list grants no project
+      paths [restricted]
+  --ceiling-system <MODE>
+      Limit system paths to the selected set [standard, minimal, none]
+  --ceiling-system-path <PATH>
+      Owner rule. Replace system files with absolute read-only paths. Repeat
+      for more paths
+  --ceiling-temp <MODE>
+      Limit temporary storage [disabled, private]
+  --ceiling-read <PATH>
+      Limit a file or directory to read access
+  --ceiling-read-write <PATH>
+      Permit up to read and write access to this path
+  --ceiling-deny <PATH>
+      Forbid this path and its descendants even after approval
+  --ceiling-deny-glob <PATTERN>
+      Owner rule. Block files matching a quoted glob pattern
+  --ceiling-missing-path <PATH> <MODE>
+      Owner rule. Handle a missing declared path with error (default) or
+      skip
+  --ceiling-read-only-subpath <ROOT> <SUBPATH>
+      Owner rule. Keep a descendant of a writable directory read-only
+  --ceiling-glob-scan-max-depth <N>
+      Owner rule. Limit the glob scan depth (at least 1)
+  --ceiling-protect <PATH>
+      Owner rule. Protect a relative path under every writable root
+  --ceiling-dangerously-allow-git-write <BOOL>
+      Allow the profile to opt into .git writes under writable roots [true,
+      false]
+  --ceiling-network-mode <MODE>
+      Require offline execution with disabled, or limit IP access with
+      enabled [disabled, enabled]
+  --ceiling-domain-mode <MODE>
+      Limit domain access [disabled, restricted, enabled]
+  --ceiling-net <HOST[:PORT]>
+      Limit allowed destinations. Include a port to restrict it
+  --ceiling-deny-net <HOST[:PORT]>
+      Forbid this destination even after approval
+  --ceiling-local-network-access <MODE>
+      Limit access to local addresses [deny, allow]
+  --ceiling-network-bytes <N>
+      Set the maximum total proxy payload in bytes
+  --ceiling-network-connections <N>
+      Set the maximum number of simultaneous proxy connections
+  --ceiling-env-inherit <MODE>
+      Set the maximum inherited environment [core, all, none]
+  --ceiling-env-include <PATTERN>
+      Owner rule. Keep only inherited entries matching a pattern
+  --ceiling-env-exclude <PATTERN>
+      Owner rule. Exclude inherited entries matching a pattern
+  --ceiling-env-remove <NAME>
+      Owner rule. Unset one variable by name
+  --ceiling-unix-socket-mode <MODE>
+      Limit pathname socket access [disabled, restricted, enabled]
+  --ceiling-allow-unix-socket <PATH>
+      Owner rule. Allow one socket in the network policy
+  --ceiling-deny-unix-socket <PATH>
+      Owner rule. Block one socket in the network policy
+  --ceiling-ipc-unix-socket <PATH>
+      Owner rule. Allow one exact local IPC socket
+  --request-read <PATH>
+      Ask to read one additional path for this command. Repeat for more
+      paths
+  --request-read-write <PATH>
+      Ask to read and write one additional path for this command
+  --request-net <HOST[:PORT]>
+      Ask for one additional domain. Repeat for more domains
+  --reason <TEXT>
+      Explain a request in one line of up to 160 characters
+  [PROGRAM [ARGS...]]...
+      Put -- before the program and its arguments. No shell is started
+
+doctor - Check the native backend and host prerequisites
+  --helpers-dir <PATH>
+      Use verified native helpers from this absolute directory for this
+      invocation
+  --trusted-manifest <PATH>
+      Use independent SHA-256 pins from an absolute path outside the helper
+      directory
+  --config <CONFIG>
+      Inspect a TOML configuration without preparing or launching a command
+  --profile <PROFILE>
+      Select a file profile, or a built-in template without a file
+
+profile - List, inspect or export TOML templates
+
+profile list - List template names and descriptions
+
+profile show - Describe a configuration template and its rules
+  <NAME>
+      Template name
+
+profile export - Write a standalone TOML document to stdout
+  <NAME>
+      Template name
+
+schema - Print the JSON schema for Cageforge TOML profiles
+
+manual - Read the offline manual for this operating system
+  [TOPIC]
+      Show one topic. Omit it for the full manual [network, filesystem,
+      approval, ceiling, gateway]
+  --format <FORMAT>
+      Select text for a terminal or man for a section 1 manual page [text,
+      man] (default: text)
+
+permissions - Inspect and revoke host-owned persistent permission grants
+
+permissions list - List one page of safe grant summaries
+  --permission-store <PATH>
+      Use an absolute path to override the per-user grant store
+  --page-size <COUNT>
+      Number of summaries to return, from 1 through 1000 (default: 50)
+  --cursor <TOKEN>
+      Opaque cursor printed by the preceding page
+
+permissions revoke - Revoke one grant for future launches
+  --permission-store <PATH>
+      Use an absolute path to override the per-user grant store
+  --id <GRANT_ID>
+      Stable 64-character hexadecimal grant ID
+
+permissions revoke-all - Revoke every grant while retaining the store file
+  --permission-store <PATH>
+      Use an absolute path to override the per-user grant store
+  --yes
+      Required confirmation for removing every saved approval [true, false]
+
+helpers - Inspect, verify or prepare native sandbox helpers
+  --directory <PATH>
+      Use this absolute directory for this invocation only
+  --trusted-manifest <PATH>
+      Independent SHA-256 pins for a host-built set. Keep outside the cache
+
+helpers status - Show the directory and state. A missing cache is a valid
+  result
+
+helpers verify - Fail if the selected files are missing, unsafe or changed
+
+helpers embedded - Prepare the shipped files offline or reuse a matching set
+  --replace
+      Replace a recognized set even when its files match [true, false]
+
+helpers download - Reuse verified files or fetch the exact release over
+  HTTPS
+  --replace
+      Replace a recognized set even when its files match [true, false]
+
+helpers build - Build as a regular user. Keep the resulting manifest
+  separately
+  --source <PATH>
+      Absolute root of a trusted Cageforge checkout. Defaults to crates.io
+  --replace
+      Rebuild a recognized set after changing source or compiler [true,
+      false]
+
+helpers remove - Clear this managed set. Later launches can restore embedded
+  files
+  --yes
+      Confirm removal [true, false]
+
+GLOBAL OPTIONS
+  --diagnostic-format <FORMAT>
+      Report as human or json (default: human)
+  --diagnostic-trace[=<MODE>]
+      Trace failures (compact) or all events (full)
+  --diagnostic-file <PATH>
+      Write reports to a new file instead of stderr
+  --diagnostic-log <PATH>
+      Append live events as JSON Lines
+  --color <COLOR>
+      Color (auto, always or never) (default: auto)
+  --help
+      Print help (see more with '--help')
+  --version
+      Print version

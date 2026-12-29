@@ -29,25 +29,6 @@ pub struct ProfileInputs<'a> {
     environment: crate::EnvironmentSpec,
 }
 
-/// Shared serializer for the Python and JVM binding adapters.
-#[doc(hidden)]
-pub struct BindingProfile {
-    pub current_dir: Option<String>,
-    pub env: Vec<(String, String)>,
-    pub paths: Vec<(String, String)>,
-    pub system: Option<String>,
-    pub system_paths: Option<Vec<String>>,
-    pub temp: String,
-    pub description: Option<String>,
-    pub windows_backend: String,
-    pub windows_os_pipes: bool,
-    pub windows_os_sockets: bool,
-    pub domains: Vec<(String, crate::DomainAccess)>,
-    pub network_limits: Option<crate::NetworkLimits>,
-    pub approval: crate::ApprovalConfig,
-    pub offline: bool,
-}
-
 impl ProfileFile {
     pub(crate) fn new(config: Config) -> Self {
         Self {
@@ -167,7 +148,7 @@ impl<'a> ProfileInputs<'a> {
             &context,
         )?;
         // A profile can inherit a glob. Check the composed policy before
-        // any binding opens a launch backend or prepares native helpers.
+        // the host opens a launch backend or prepares native helpers.
         #[cfg(target_os = "windows")]
         if effective.filesystem().requirements().globs()
             && crate::WindowsBackend::select_mode(profile.windows_backend())
@@ -187,10 +168,32 @@ impl<'a> ProfileInputs<'a> {
         })
     }
 
+    /// Bind these exact inputs to the host's verified helpers. Validate the
+    /// selected backend immediately unless a preflight decision is required.
+    /// In that case only an explicit check, session start or approved launch
+    /// opens the backend.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    pub fn into_sandbox(self, helpers: &crate::NativeHelpers) -> Result<Sandbox, RunError> {
+        let preflight = matches!(
+            self.profile.approval().mode(),
+            PermissionMode::Preflight | PermissionMode::PreflightAndOnDemand
+        );
+        let sandbox = Sandbox::from_inputs(self, Some(helpers))?;
+        if !preflight {
+            sandbox.prepare_backend()?;
+        }
+        Ok(sandbox)
+    }
+
     pub(crate) fn into_components(
         self,
-    ) -> (PathResolutionContext, EffectiveSandbox, PolicyCeiling) {
-        (self.context, self.effective, self.ceiling)
+    ) -> (
+        &'a ResolvedProfile,
+        PathResolutionContext,
+        EffectiveSandbox,
+        PolicyCeiling,
+    ) {
+        (self.profile, self.context, self.effective, self.ceiling)
     }
 
     /// The effective session budget after applying all owner limits.
@@ -232,180 +235,5 @@ impl<'a> ProfileInputs<'a> {
                 Err(PreflightAccessError::GrantRequired)
             }
         }
-    }
-}
-
-impl BindingProfile {
-    /// Encode values as TOML and apply the same validation as a trusted file.
-    pub fn into_toml(self) -> Result<String, crate::ReportedConfigError> {
-        use toml::{Table, Value};
-        let invalid = |field: &str, message: &str| crate::ConfigError::InvalidValue {
-            profile: "default".into(),
-            field: field.into(),
-            value: message.into(),
-            context: None,
-        };
-        let system = match (self.system, self.system_paths) {
-            (Some(_), Some(_)) => {
-                return Err(invalid(
-                    "filesystem.system",
-                    "Select one system set or supply a list of paths.",
-                )
-                .into());
-            }
-            (None, Some(paths)) => Value::Array(paths.into_iter().map(Value::String).collect()),
-            (name, None) => Value::String(name.unwrap_or_else(|| "standard".into())),
-        };
-        let mut profile = Table::new();
-        if let Some(text) = self.description {
-            profile.insert("description".into(), Value::String(text));
-        }
-        let mut command = Table::new();
-        if let Some(directory) = self.current_dir {
-            command.insert("working_directory".into(), Value::String(directory));
-        }
-        if !self.env.is_empty() {
-            // Fold edits in call order with the native environment's identity
-            // before encoding the final assignments as a TOML map.
-            let mut spec = crate::EnvironmentSpec::inherit_core();
-            for (key, value) in self.env {
-                spec = spec
-                    .with_var(key, value)
-                    .map_err(|source| crate::ConfigError::Command {
-                        profile: "default".into(),
-                        source,
-                        context: None,
-                    })?;
-            }
-            let mut set = Table::new();
-            for (key, edit) in spec.overrides() {
-                if let crate::EnvironmentOverride::Set(value) = edit {
-                    let key = key.to_str().ok_or_else(|| {
-                        invalid(
-                            "command.environment.set",
-                            "Expected a Unicode variable name.",
-                        )
-                    })?;
-                    let value = value.to_str().ok_or_else(|| {
-                        invalid("command.environment.set", "Expected a Unicode value.")
-                    })?;
-                    set.insert(key.into(), Value::String(value.into()));
-                }
-            }
-            let mut environment = Table::new();
-            environment.insert("set".into(), Value::Table(set));
-            command.insert("environment".into(), Value::Table(environment));
-        }
-        if !command.is_empty() {
-            profile.insert("command".into(), Value::Table(command));
-        }
-        let mut filesystem = Table::new();
-        filesystem.insert("system".into(), system);
-        filesystem.insert("temp".into(), Value::String(self.temp));
-        let paths = self
-            .paths
-            .into_iter()
-            .map(|(path, access)| {
-                let mut rule = Table::new();
-                rule.insert("path".into(), Value::String(path));
-                rule.insert("access".into(), Value::String(access));
-                Value::Table(rule)
-            })
-            .collect();
-        filesystem.insert("paths".into(), Value::Array(paths));
-        profile.insert("filesystem".into(), Value::Table(filesystem));
-        if let Some(limits) = self.network_limits {
-            let mut table = Table::new();
-            if let Some(bytes) = limits.bytes {
-                let bytes = i64::try_from(bytes.get()).map_err(|_| {
-                    invalid(
-                        "network_limits.bytes",
-                        "Enter a positive 64-bit TOML integer.",
-                    )
-                })?;
-                table.insert("bytes".into(), Value::Integer(bytes));
-            }
-            if let Some(count) = limits.connections {
-                table.insert("connections".into(), Value::Integer(count.get().into()));
-            }
-            if !table.is_empty() {
-                profile.insert("network_limits".into(), Value::Table(table));
-            }
-        }
-        if self.offline && !self.domains.is_empty() {
-            return Err(invalid("network.domains", "Remove domains or enable the network.").into());
-        }
-        if !self.domains.is_empty() {
-            let mut network = Table::new();
-            network.insert("mode".into(), Value::String("enabled".into()));
-            network.insert("domain_mode".into(), Value::String("restricted".into()));
-            let entries = self
-                .domains
-                .into_iter()
-                .map(|(pattern, access)| {
-                    let mut entry = Table::new();
-                    entry.insert("pattern".into(), Value::String(pattern));
-                    entry.insert(
-                        "access".into(),
-                        Value::String(
-                            match access {
-                                crate::DomainAccess::Allow => "allow",
-                                crate::DomainAccess::Deny => "deny",
-                            }
-                            .into(),
-                        ),
-                    );
-                    Value::Table(entry)
-                })
-                .collect();
-            network.insert("domains".into(), Value::Array(entries));
-            profile.insert("network".into(), Value::Table(network));
-        }
-        if self.approval != crate::ApprovalConfig::default() {
-            profile.insert(
-                "approval".into(),
-                Value::try_from(self.approval)
-                    .map_err(|_| invalid("approval", "Cannot encode the approval settings."))?,
-            );
-        }
-        let mut windows = Table::new();
-        windows.insert("backend".into(), Value::String(self.windows_backend));
-        for (enabled, section, name, value) in [
-            (
-                self.windows_os_pipes,
-                "local_ipc",
-                "windows_named_pipe_mode",
-                "os_policy",
-            ),
-            (
-                self.windows_os_sockets,
-                "network",
-                "unix_socket_mode",
-                "enabled",
-            ),
-        ] {
-            if enabled {
-                let mut settings = Table::new();
-                settings.insert(name.into(), Value::String(value.into()));
-                windows.insert(section.into(), Value::Table(settings));
-            }
-        }
-        let mut platforms = Table::new();
-        platforms.insert("windows".into(), Value::Table(windows));
-        profile.insert("platforms".into(), Value::Table(platforms));
-        let mut profiles = Table::new();
-        profiles.insert("default".into(), Value::Table(profile));
-        let mut root = Table::new();
-        root.insert("default_profile".into(), Value::String("default".into()));
-        root.insert("profiles".into(), Value::Table(profiles));
-        let source = toml::to_string(&root)
-            .map_err(|_| invalid("filesystem", "Cannot encode profile values."))?;
-        let config = Config::from_toml_reported(&source)?;
-        let platform =
-            PlatformId::current().map_err(|_| invalid("platform", "Unsupported platform."))?;
-        config
-            .resolve_default_for_platform(platform)
-            .map_err(|e| config.report_error(e))?;
-        Ok(source)
     }
 }

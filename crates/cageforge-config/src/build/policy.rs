@@ -213,7 +213,7 @@ fn build_filesystem_rule(
 }
 
 fn build_selector(
-    raw: &str,
+    raw: &Path,
     profile: &str,
     base: Option<&Path>,
 ) -> Result<PathSelector, ConfigError> {

@@ -27,7 +27,8 @@ mod setup;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
-use cageforge::{ProcessAccessError, binding::Runtime as RuntimeState};
+use cageforge::ProcessAccessError;
+use cageforge_bindings_core::Runtime as RuntimeState;
 use command::Command;
 use helpers::{HelperManager, NativeHelpers};
 use policy::{PolicyCeiling, SandboxBuilder};
@@ -679,7 +680,7 @@ impl Cageforge {
         windows_os_pipes: bool,
         windows_os_sockets: bool,
     ) -> PyResult<String> {
-        let profile = cageforge::BindingProfile {
+        let profile = cageforge_bindings_core::BindingProfile {
             current_dir: None,
             env: Vec::new(),
             paths: paths
@@ -947,10 +948,10 @@ fn resolve_default_helpers(
                 .directory(directory)
                 .resolve()
         })
-        .map_err(|error| exception(cageforge::binding::helper_report(&error)))?
+        .map_err(|error| exception(cageforge_bindings_core::helper_report(&error)))?
     } else {
         let directory = wheel_directory(py)?;
-        py.detach(|| cageforge::Cageforge::helpers().resolve_packaged(&directory))
+        py.detach(|| cageforge::Cageforge::packaged_helpers(&directory))
             .map_err(|error| exception(helpers::packaged_helper_report(&error)))?
     };
     Ok(NativeHelpers { inner })

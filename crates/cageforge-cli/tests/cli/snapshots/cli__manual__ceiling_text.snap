@@ -1,0 +1,23 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: section
+---
+CAGEFORGE-CLI(1)  <version>
+
+CEILING
+The base policy sets current permissions. A ceiling limits which permissions
+the owner can approve. It grants no access on its own. For example, to let a
+tool ask for read access to an existing reports directory, preview this
+request.
+
+cageforge-cli explain --approval-mode on-demand --ceiling-read reports --request-read reports -- tool
+
+A request to write there fails before a prompt. Initial denials also remain
+in force. Use --ceiling-filesystem-mode restricted with no project paths to
+allow none. A missing filesystem section adds no limit.
+
+A ceiling on paths alone leaves network requests open for review.
+--ceiling-network-mode disabled keeps the command offline.
+--ceiling-net index.crates.io:443 limits requests to that destination. An
+empty restricted list permits no destinations. A profile can inherit
+multiple ceilings. The command must satisfy all of them.

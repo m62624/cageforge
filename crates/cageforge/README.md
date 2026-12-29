@@ -172,6 +172,7 @@ without a native status, you get `Terminated`.
 ## Approve a permission change
 
 Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
+This [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes) allows commands within the current policy without a prompt.
 Call `allow_reports(&session, &host, reports, confirm)?` with the directory and your approval function.
 The host calls `approve` only after confirmation.
 An optional [ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
