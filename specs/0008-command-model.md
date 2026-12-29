@@ -116,7 +116,7 @@ your shell connected to them. A regular `spawn` in Rust, Python, Java or
 Kotlin defaults to `null / pipe / pipe`. These defaults are the same on
 Linux, macOS and Windows.
 
-The table shows the modes each backend accepts after the
+The table shows examples of supported and unsupported combinations after the
 [CLI stream rules](0019-cageforge-cli.md#standard-input) take effect.
 For example, setting only `stdin = "null"` leaves both outputs inherited.
 On Windows that combination requires ACL.
@@ -132,10 +132,13 @@ On Windows that combination requires ACL.
 | pipe / inherit / null | ✅ | ✅ | ✅ | ❌ |
 | null / pipe / null | ✅ | ✅ | ✅ | ✅ |
 
-Linux, macOS and Windows ACL accept independent choices for each stream.
+Linux, macOS and Windows ACL support all 27 combinations. Each stream
+can independently use `inherit`, `null` or `pipe`.
+
 [Windows MXC](0016-windows-backend-implementation.md#windows-backend-compatibility)
-accepts either three inherited streams or any combination of `null` and
-`pipe`. An unsupported combination stops the launch before the program
+supports 9 of the 27 combinations. Either all three streams use `inherit`,
+or each uses `null` or `pipe` in any of the eight possible combinations.
+Mixing `inherit` with another mode stops the launch before the program
 starts. Cageforge does not switch engines to resolve it.
 
 A standard stream in `pipe` mode connects the caller and the child.
