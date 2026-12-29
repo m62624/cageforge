@@ -16,10 +16,12 @@ from tempfile import TemporaryDirectory, TemporaryFile
 from time import monotonic
 
 
-# The eight examples in spec 0008 plus a separate stdout suppression case.
 I, N, P = "inherit", "null", "pipe"
-SAMPLES = [(I, I, I), (N, P, P), (P, P, P), (N, N, N),
-           (N, I, I), (I, P, P), (P, I, N), (N, P, N), (P, N, P)]
+# Keep separate check calls for the examples in spec 0008 and stdout suppression.
+CHECK_CASES = {
+    (I, I, I), (N, P, P), (P, P, P), (N, N, N),
+    (N, I, I), (I, P, P), (P, I, N), (N, P, N), (P, N, P),
+}
 LIMIT = 60
 
 
@@ -61,6 +63,7 @@ class Suite:
             self.policy += ["--executable-root", runtime]
             self.platform = ("[profiles.batch.platforms.macos.runtime]\n"
                              f"executable_roots = [{json.dumps(str(runtime))}]\n")
+        self.engine = backend or sys.platform
         self.backend = ["--windows-backend", backend] if backend else []
 
     def command(self, modes, *args, action="run", options=()):
@@ -81,7 +84,7 @@ class Suite:
                     proc.kill()
                     proc.wait(timeout=LIMIT)
 
-    def matrix(self, all_modes):
+    def matrix(self):
         (self.root / "out").mkdir()
         marker = self.root / "out" / "started"
         writable = ["--read-write", "out", "--windows-os-sockets"]
@@ -93,8 +96,7 @@ class Suite:
 
         start = monotonic()
         launched = rejected = 0
-        rows = product((I, N, P), repeat=3) if all_modes else SAMPLES
-        for modes in rows:
+        for modes in product((I, N, P), repeat=3):
             incompatible = self.mxc and modes.count(I) in (1, 2)
             if incompatible:
                 for action in ["check", "run"]:
@@ -103,9 +105,7 @@ class Suite:
                     self.reject(result, modes)
                 rejected += 1
                 continue
-            # On macOS keep the original nine preflights. Only run the extra
-            # combinations, reusing the same probe, helpers and directory.
-            if sys.platform != "darwin" or modes in SAMPLES:
+            if modes in CHECK_CASES:
                 result = self.run(self.command(modes, "echo", "7", action="check"))
                 assert result.returncode == 0, result
             result = self.run(self.command(modes, "echo", "7"), b"input")
@@ -114,10 +114,9 @@ class Suite:
             assert result.stdout == (b"" if modes[1] == N else visible), result
             assert result.stderr == (b"" if modes[2] == N else b"err"), result
             launched += 1
-        if all_modes:
-            expected = (9, 18) if self.mxc else (27, 0)
-            assert (launched, rejected) == expected, (launched, rejected)
-        print(f"Stream combinations: {launched} launched, {rejected} rejected before launch "
+        expected = (9, 18) if self.mxc else (27, 0)
+        assert (launched, rejected) == expected, (launched, rejected)
+        print(f"{self.engine} stream combinations: {launched} launched, {rejected} rejected before launch "
               f"in {monotonic() - start:.2f}s", flush=True)
 
     @staticmethod
@@ -273,21 +272,19 @@ def main():
     args.add_argument("cli", type=Path)
     args.add_argument("--fixture", type=Path, help="use a precompiled stream-probe binary")
     args.add_argument("--backend", choices=["acl", "mxc"])
-    args.add_argument("--all-modes", action="store_true", default=sys.platform == "darwin",
-                      help="exercise all 27 standard stream combinations (default on macOS)")
     options = args.parse_args()
     os.environ.pop("CAGEFORGE_CONFIG", None)
     cli = options.cli.resolve(strict=True)
     with TemporaryDirectory() as tmp, TemporaryDirectory() as logs:
         suite = Suite(cli, Path(tmp).resolve(), options.fixture, options.backend)
-        suite.matrix(options.all_modes)
+        suite.matrix()
         suite.configured()
         suite.approval(Path(logs).resolve() / "result.json")
         suite.duplex()
         suite.lifecycle()
         if os.name == "posix":
             suite.merged_output(Path(logs).resolve() / "merged.json")
-        print(f"{options.backend or sys.platform}: CLI standard stream tests passed", flush=True)
+        print(f"{suite.engine}: CLI standard stream tests passed", flush=True)
 
 
 if __name__ == "__main__":
