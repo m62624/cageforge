@@ -50,4 +50,5 @@ Examples:
   cageforge-cli explain --config sandbox.toml
   cageforge-cli profile list
 
-Use cageforge-cli run --help for launch options or cageforge-cli manual for the full guide.
+Use cageforge-cli run --help for all launch options.
+Use cageforge-cli manual -h to browse topics and examples.

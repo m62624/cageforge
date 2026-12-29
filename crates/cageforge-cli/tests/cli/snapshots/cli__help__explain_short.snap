@@ -33,4 +33,5 @@ Command:
       --cwd <PATH>       Set the working directory without granting access
       --timeout-ms <MS>  Limit execution time in milliseconds (at least 1)
 
-IP access is off by default. Use --help for all options.
+IP access is off by default.
+Use --help for all options or cageforge-cli manual -h for help by topic.

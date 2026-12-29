@@ -65,16 +65,16 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Run a program in a sandbox.
-    #[command(group(launch_input()), after_help = "IP access is off by default. Use --help for all options.", after_long_help = launch_help("run"),
+    #[command(group(launch_input()), after_help = short_launch_help(), after_long_help = launch_help("run"),
         override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"))]
     Run(RunArgs),
     /// Check sandbox support for a policy without launching.
-    #[command(after_help = "IP access is off by default. Use --help for all options.", after_long_help = launch_help("check"),
+    #[command(after_help = short_launch_help(), after_long_help = launch_help("check"),
         override_usage = format!("{CLI_NAME} check [OPTIONS] [-- PROGRAM [ARGS...]]\n       {CLI_NAME} check --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Check(RunArgs),
     /// Show permissions and limits. Omit --profile to list profiles too.
-    #[command(after_help = "IP access is off by default. Use --help for all options.", after_long_help = launch_help("explain"),
+    #[command(after_help = short_launch_help(), after_long_help = launch_help("explain"),
         override_usage = format!("{CLI_NAME} explain [OPTIONS] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)),
         mut_arg("helpers_dir", |a| a.hide(true)), mut_arg("trusted_manifest", |a| a.hide(true)))]
@@ -563,6 +563,12 @@ pub(crate) fn example_command() -> String {
     );
     #[cfg(not(target_os = "windows"))]
     format!("{CLI_NAME} run -- echo hello")
+}
+
+fn short_launch_help() -> String {
+    format!(
+        "IP access is off by default.\nUse --help for all options or {CLI_NAME} manual -h for help by topic."
+    )
 }
 
 fn launch_help(action: &str) -> String {

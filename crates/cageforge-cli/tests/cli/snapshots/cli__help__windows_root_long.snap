@@ -59,4 +59,5 @@ Examples:
 
 Run `cageforge-cli doctor` to check the Windows backend. ACL and the MXC proxy require `cageforge-cli setup install`.
 
-Use cageforge-cli run --help for launch options or cageforge-cli manual for the full guide.
+Use cageforge-cli run --help for all launch options.
+Use cageforge-cli manual -h to browse topics and examples.

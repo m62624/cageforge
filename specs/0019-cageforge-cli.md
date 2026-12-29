@@ -394,6 +394,8 @@ and stderr. Helpers and system prompts keep their own routing. See
 
 Use `run -h` for common options and `run --help` for the full list
 grouped by purpose. Use the same forms with `check` and `explain`.
+The short help for these commands and the root command points to
+`cageforge-cli manual -h` for the list of topics.
 
 `manual` prints the full reference. For one topic, use `manual network`,
 `manual filesystem`, `manual approval`, `manual ceiling` or `manual gateway`.

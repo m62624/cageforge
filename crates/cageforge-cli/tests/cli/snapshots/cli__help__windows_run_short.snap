@@ -41,4 +41,5 @@ Command:
 Local IPC:
       --windows-os-pipes  Delegate named pipes to the Windows token and pipe ACLs
 
-IP access is off by default. Use --help for all options.
+IP access is off by default.
+Use --help for all options or cageforge-cli manual -h for help by topic.

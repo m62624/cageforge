@@ -458,8 +458,9 @@ cageforge-cli manual ceiling
 cageforge-cli manual gateway
 ```
 
-Use `-h` for common options and `--help` for all groups. Omit the topic
-for the complete manual for your system. Use `--format man` with either form
+Use `-h` for common options and `--help` for all groups.
+Run `cageforge-cli manual -h` to list topics. Omit the topic for the
+complete manual for your system. Add `--format man` to either form
 to generate a section 1 page.
 See [Uninstall](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall) for file locations and cleanup commands on each system.
 Use the [Rust library](https://crates.io/crates/cageforge) to capture output in an application.
