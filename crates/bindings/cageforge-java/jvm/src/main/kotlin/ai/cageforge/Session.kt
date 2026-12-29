@@ -34,6 +34,9 @@ class Session private constructor(runtime: Cageforge) : Closeable {
 
     private fun current() = owner.get() ?: throw CageforgeLaunchException("Session is closed")
 
+    /** Effective route for future commands, including approved changes. */
+    val networkRoute: NetworkRoute get() = current().networkRoute
+
     /** The resolved gateway settings for this session. */
     val gateway: GatewayConfig get() = current().gateway
 

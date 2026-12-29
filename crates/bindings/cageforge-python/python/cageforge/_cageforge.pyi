@@ -74,7 +74,10 @@ __all__ = [
     "UnsupportedPlatformError",
     "WindowsMaintenanceSettings",
     "WindowsMaintenanceStatus",
+    "WindowsProject",
+    "WindowsPruneReport",
     "WindowsSetup",
+    "WindowsSetupStats",
     "WindowsSetupStatus",
     "WindowsUninstallReport",
     "native_target",
@@ -86,6 +89,11 @@ class Cageforge:
     r"""
     A reusable resolved Cageforge runtime.
     """
+    @property
+    def network_route(self) -> cageforge.NetworkRoute:
+        r"""
+        Effective IP route after applying all owner limits. This does not connect.
+        """
     @property
     def network_limits(self) -> NetworkLimits:
         r"""
@@ -554,6 +562,8 @@ class GrantId:
     r"""
     Stable identity of one exact permission request.
     """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __hash__(self) -> builtins.int: ...
     @staticmethod
     def from_hex(value: builtins.str) -> GrantId:
         r"""
@@ -840,6 +850,19 @@ class LaunchRequest:
         Exact arguments. Escape these before showing them to the user.
         """
     def current_dir(self) -> typing.Optional[pathlib.Path]: ...
+    def environment_base(self) -> cageforge.EnvironmentBase:
+        r"""
+        Environment inheritance selected for the reviewed command.
+        """
+    def environment_filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]:
+        r"""
+        Ordered filters applied to the inherited environment.
+        """
+    def environment_overrides(self) -> builtins.list[tuple[builtins.str, typing.Optional[builtins.str]]]:
+        r"""
+        Final assignments and removals for this command. Values may contain secrets.
+        Do not log them. None means remove the variable.
+        """
     def stdio(self) -> tuple[cageforge.StdioMode, cageforge.StdioMode, cageforge.StdioMode]:
         r"""
         Return stdin, stdout and stderr in that order.
@@ -1044,6 +1067,22 @@ class PermissionGrant:
         r"""
         Returns the optional Unix expiration timestamp.
         """
+    def issued_at(self) -> builtins.int:
+        r"""
+        Unix timestamp in seconds when the host issued this grant.
+        """
+    def approved(self) -> PermissionSet:
+        r"""
+        The approved capabilities, which may be a subset of the request.
+        """
+    def matches(self, request: PermissionRequest) -> builtins.bool:
+        r"""
+        Check the request identity and subset. Expiration is checked separately.
+        """
+    def is_valid_at(self, unix_seconds: builtins.int) -> builtins.bool:
+        r"""
+        Check expiration at a Unix timestamp in seconds.
+        """
     def close(self) -> None:
         r"""
         Releases the grant and makes later operations fail closed.
@@ -1072,6 +1111,18 @@ class PermissionRequest:
     def platform(self) -> builtins.str:
         r"""
         Returns the selected platform.
+        """
+    def architecture(self) -> builtins.str:
+        r"""
+        Architecture of the target used for this request.
+        """
+    def manifest_digest(self) -> builtins.str:
+        r"""
+        Manifest identity supplied by the host or the binding.
+        """
+    def config_digest(self) -> builtins.str:
+        r"""
+        Configuration identity supplied by the host or computed from normalized TOML.
         """
     def digest(self) -> builtins.str:
         r"""
@@ -1212,7 +1263,8 @@ class PolicyCeilingBuilder:
         """
     def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> PolicyCeilingBuilder:
         r"""
-        Declare the same access for a collection of paths.
+        Declare the same access for a collection of paths. On an owner
+        ceiling an empty list closes access to paths outside the system set.
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> PolicyCeilingBuilder:
         r"""
@@ -1228,7 +1280,8 @@ class PolicyCeilingBuilder:
         """
     def offline(self) -> PolicyCeilingBuilder:
         r"""
-        Disable IP networking. Local IPC permissions stay independent.
+        Disable IP networking. This clears earlier destinations on a sandbox
+        builder. A ceiling rejects a mix of offline and destination rules.
         """
     def system(self, system: cageforge.SystemPaths) -> PolicyCeilingBuilder:
         r"""
@@ -1255,18 +1308,23 @@ class PolicyCeilingBuilder:
 @typing.final
 class PolicyReview:
     r"""
-    Immutable permissions and routing information for the review UI.
+    The effective permissions, route and proxy limits include the owner's restrictions.
+    The requested_* fields describe the input policy before applying those restrictions.
     """
     @property
     def permissions(self) -> PermissionSet: ...
     @property
-    def network_mode(self) -> cageforge.NetworkMode: ...
+    def route(self) -> cageforge.NetworkRoute: ...
     @property
     def network_limits(self) -> NetworkLimits: ...
     @property
-    def domain_mode(self) -> cageforge.DomainMode: ...
+    def requested_network_mode(self) -> cageforge.NetworkMode: ...
     @property
-    def domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]: ...
+    def requested_domain_mode(self) -> cageforge.DomainMode: ...
+    @property
+    def requested_local_network_access(self) -> cageforge.LocalNetworkAccess: ...
+    @property
+    def requested_domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]: ...
 
 @typing.final
 class ProcessResult:
@@ -1334,7 +1392,8 @@ class SandboxBuilder:
         """
     def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> SandboxBuilder:
         r"""
-        Declare the same access for a collection of paths.
+        Declare the same access for a collection of paths. On an owner
+        ceiling an empty list closes access to paths outside the system set.
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SandboxBuilder:
         r"""
@@ -1350,7 +1409,8 @@ class SandboxBuilder:
         """
     def offline(self) -> SandboxBuilder:
         r"""
-        Disable IP networking. Local IPC permissions stay independent.
+        Disable IP networking. This clears earlier destinations on a sandbox
+        builder. A ceiling rejects a mix of offline and destination rules.
         """
     def system(self, system: cageforge.SystemPaths) -> SandboxBuilder:
         r"""
@@ -1368,6 +1428,14 @@ class SandboxBuilder:
     def windows_os_sockets(self) -> SandboxBuilder:
         r"""
         Accept the OS Unix socket policy on Windows.
+        """
+    def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> SandboxBuilder:
+        r"""
+        Set the default child directory without granting access or changing the policy base.
+        """
+    def env(self, name: builtins.str, value: builtins.str) -> SandboxBuilder:
+        r"""
+        Set a default environment variable. A command can override or remove it.
         """
     def windows_backend(self, backend: cageforge.WindowsBackend) -> SandboxBuilder:
         r"""
@@ -1466,6 +1534,11 @@ class Session:
     r"""
     Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
     """
+    @property
+    def network_route(self) -> cageforge.NetworkRoute:
+        r"""
+        Effective IP route for new commands, including changes from apply().
+        """
     @property
     def network_limits(self) -> NetworkLimits:
         r"""
@@ -1743,6 +1816,45 @@ class WindowsMaintenanceStatus:
         """
 
 @typing.final
+class WindowsProject:
+    r"""
+    One working directory tracked by Windows ACL setup.
+    """
+    @property
+    def id(self) -> builtins.str:
+        r"""
+        Stable project ID to pass to WindowsSetup.prune.
+        """
+    @property
+    def root(self) -> pathlib.Path:
+        r"""
+        Display path. The project ID identifies the directory.
+        """
+    @property
+    def profiles(self) -> builtins.int:
+        r"""
+        Number of associated policies.
+        """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+
+@typing.final
+class WindowsPruneReport:
+    r"""
+    ACL object counts for one prune or preview.
+    """
+    @property
+    def restored(self) -> builtins.int:
+        r"""
+        Objects restored, or eligible for restoration in a preview.
+        """
+    @property
+    def shared(self) -> builtins.int:
+        r"""
+        Objects retained because other policies use them.
+        """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+
+@typing.final
 class WindowsSetup:
     r"""
     Explicit Windows setup operations, matching the JVM binding.
@@ -1784,12 +1896,12 @@ class WindowsSetup:
         the file, read it again and review the changes before retrying.
         """
     @staticmethod
-    def stats() -> tuple[builtins.int, builtins.int, builtins.bool, builtins.list[tuple[builtins.str, pathlib.Path, builtins.int]]]:
+    def stats() -> WindowsSetupStats:
         r"""
         Return the database size, object count, legacy flag and project IDs with paths.
         """
     @staticmethod
-    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ...) -> tuple[builtins.int, builtins.int]:
+    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ...) -> WindowsPruneReport:
         r"""
         Select one project ID or all projects. Return restored and shared object counts.
         """
@@ -1805,6 +1917,33 @@ class WindowsSetup:
         Remove Windows setup, including any ACL accounts. Stop all sandboxes first.
         A repeat call retries saved permissions, even after setup is gone.
         """
+
+@typing.final
+class WindowsSetupStats:
+    r"""
+    A snapshot of the Windows ACL permission journal.
+    """
+    @property
+    def database_bytes(self) -> builtins.int:
+        r"""
+        Size of the primary SQLite file in bytes.
+        """
+    @property
+    def objects(self) -> builtins.int:
+        r"""
+        Distinct filesystem objects with saved permissions.
+        """
+    @property
+    def unassigned(self) -> builtins.bool:
+        r"""
+        True if an imported journal needs a full cleanup before selective pruning.
+        """
+    @property
+    def projects(self) -> builtins.list[WindowsProject]:
+        r"""
+        Project associations ordered by ID.
+        """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
 
 @typing.final
 class WindowsSetupStatus:

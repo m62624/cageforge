@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 
 use cageforge::{
     Access, Command, GrantAuthority, PermissionMode, PermissionScope, PolicyCeiling,
-    SandboxBuilder, Session,
+    SandboxBuilder, Session, StdioMode, TraceJournal,
 };
 
 pub(super) fn check(builder: SandboxBuilder) {
@@ -59,21 +59,25 @@ pub(super) fn check(builder: SandboxBuilder) {
             .arg(denied)
     };
     let once = probe(Access::Read, &neighbor)
+        .stdout(StdioMode::Null)
+        .stderr(StdioMode::Null)
         .request()
         .path(&file, Access::Read)
         .build()
         .unwrap();
-    let output = once
-        .run(host.approve(&once, PermissionScope::Launch).unwrap())
+    let log = root.join("launch.jsonl");
+    let grant = host.approve(&once, PermissionScope::Launch).unwrap();
+    let mut child = once
+        .spawn_with_journal(grant, TraceJournal::open(&log).unwrap())
         .unwrap();
-    assert!(
-        output.status.success(),
-        "launch: {:?} {}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let verify = |access, denied: &Path| {
-        let output = probe(access, denied).output().unwrap();
+    let status = child.wait().unwrap();
+    assert!(status.success(), "launch: {status:?}");
+    assert!(fs::read_to_string(&log).unwrap().lines().any(|line| {
+        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        entry["event"]["operation"] == "workload_exit"
+    }));
+    let verify = |probe: Command, access| {
+        let output = probe.output().unwrap();
         assert!(
             output.status.success(),
             "{access:?}: {:?} {}",
@@ -87,9 +91,9 @@ pub(super) fn check(builder: SandboxBuilder) {
             .apply(host.approve(&request, PermissionScope::Session).unwrap())
             .unwrap();
     };
-    verify(Access::Deny, &neighbor);
+    verify(probe(Access::Deny, &neighbor), Access::Deny);
 
-    // Traverse all six directed transitions without recreating the session.
+    // A builder saved before apply must see both new grants and revocations.
     for access in [
         Access::Read,
         Access::ReadWrite,
@@ -98,20 +102,22 @@ pub(super) fn check(builder: SandboxBuilder) {
         Access::Read,
         Access::Deny,
     ] {
+        let next = probe(access, &neighbor);
         apply(&file, access);
-        verify(access, &neighbor);
+        verify(next, access);
     }
 
     // A broader grant keeps the explicit file denial. The owner denial on
     // the private directory remains mandatory across every subsequent change.
+    let check = |access| verify(probe(access, &blocked), access);
     apply(&shared, Access::ReadWrite);
-    verify(Access::Deny, &blocked);
+    check(Access::Deny);
     apply(&file, Access::Read);
-    verify(Access::Read, &blocked);
+    check(Access::Read);
     apply(&file, Access::ReadWrite);
-    verify(Access::ReadWrite, &blocked);
+    check(Access::ReadWrite);
     apply(&shared, Access::Read);
-    verify(Access::Read, &blocked);
+    check(Access::Read);
     assert!(matches!(
         session.request().path(&blocked, Access::Read).build(),
         Err(cageforge::RunError::CeilingExceeded {
@@ -119,7 +125,7 @@ pub(super) fn check(builder: SandboxBuilder) {
         })
     ));
     apply(&shared, Access::Deny);
-    verify(Access::Deny, &blocked);
+    check(Access::Deny);
     session.shutdown().unwrap();
 }
 

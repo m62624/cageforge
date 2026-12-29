@@ -76,9 +76,18 @@ JVM binding because it identifies `java`/`javaw`, not a Cageforge helper.
 `Cageforge.verifyPackagedHelpers()` checks the selected resources and existing
 cache entries without installing or repairing files. The Rust-managed helper
 directory is separate. Use `Cageforge.helpers().directory(path)` and read
-`status()` to inspect a set or `verify()` to require it. Choose `prepare()`,
-`download()` or `buildFromSource()` explicitly when provisioning. Keep
-trusted manifests outside that directory. Select a verified set with
+`status()` to inspect a set or `verify()` to require it. The `HelperStatus`
+snapshot always includes `directory`. Its `verified` set is null if missing.
+Invalid files raise an error. Close the snapshot to release the set.
+For a managed directory, `CageforgeInitializationException` reports
+`helper_unsafe_path` for unsafe permissions. Check `diagnostic.hint` and
+`diagnostic.causes`. The first cause distinguishes an unexpected owner
+(`owner_directory_owner_mismatch`) from excessive write access
+(`owner_directory_excess_access`). These checks apply to the directory
+selected by the application, independently of the JAR cache.
+Choose `prepare()`, `download()` or `buildFromSource()` explicitly when
+provisioning. Keep trusted manifests outside that directory.
+Select a verified set with
 `SandboxBuilder.helpers(set)` or the matching TOML loader, then close the set.
 Use `releaseUrl()`, `releaseManifest()` and `verifyReleaseFile` to inspect
 the current release pins. A missing manifest is distinct from a verified
@@ -245,7 +254,11 @@ native enforcement behavior, not configurable memory quotas.
 
 Use `Cageforge.builder()` for a compact policy. The default network is offline.
 Use `net(domain, DomainAccess.ALLOW)` or `DomainAccess.DENY` for a domain rule.
-Use `offline()` to disable IP access. Select the approval mode with `approval`.
+`offline()` clears earlier domains. A later `net` starts a new list.
+The last `system` call selects either built-in or custom paths.
+`currentDir` and `env` set command defaults. A working directory grants no
+access and does not change how profile paths resolve.
+Select the approval mode with `approval`.
 The defaults disable approval, deny on timeout after 10 seconds and allow
 session persistence. The mode decides when a request is needed.
 `ApprovalPersistence` bounds how long a decision may be kept.
@@ -257,8 +270,12 @@ independent Unix timestamp. Neither timer limits command execution or waits.
 
 Use `PolicyCeiling.builder()` or select a trusted definition with
 `PolicyCeiling.fromTomlFile(file, name)` or `fromToml(text, name, context)`.
-Pass the result to `builder.ceiling(limits)`, `Cageforge.fromToml` or
-`Cageforge.fromTomlFile`. Close the ceiling after the last construction.
+Pass the result to `builder.ceiling(limits)`, `Cageforge.fromToml`,
+`Cageforge.fromTomlFile` or `Cageforge.permissionRequest`. Close the
+ceiling after the last construction. Combining `offline()` with domain
+rules on a ceiling fails in either order. Omitting the filesystem leaves
+it unconstrained by this owner. Calling `paths(emptyList(), Access.READ)`
+alone sets a filesystem ceiling with no project paths.
 Each sandbox keeps a snapshot. A profile cannot replace a host limit.
 Repeated `ceiling` calls intersect the limits in order. Use `a.intersect(b)`
 for a separately owned handle, then close it after building the sandboxes.
@@ -281,6 +298,9 @@ validation. Read `gateway` on a sandbox or session to inspect all ten
 resolved gateway limits. Durations use whole milliseconds. A null
 `relayByteLimit` means unlimited for a single HTTP exchange or tunnel.
 Configure gateway settings in TOML. They stay fixed for the sandbox.
+Validation and construction reject gateway values outside the positive
+`Long` range and budgets outside JVM limits, including limits inherited
+from an owner. The checks run before backend initialization.
 
 Use `networkLimits(NetworkLimits(bytes, connections))` on the sandbox
 builder for a shared proxy budget and on the ceiling builder for owner
@@ -309,9 +329,12 @@ no native handle or approval. Setters return new descriptions. Each binding
 creates an independent invocation and applies that owner's mandatory limits.
 
 `environmentBase` selects the inherited variables. Use `envFilter` for
-include or exclude rules. The `overrides` list records the declared edits
-in order. Only the last edit for a variable applies. An empty value sets
-the variable and a null value removes it. Keep the explicit values private.
+include or exclude rules. `CommandRequest.filters` and `overrides` show
+the last edit for each pattern or variable in the shared Rust model's order.
+An empty value sets the variable and a null value removes it. Review the
+prepared command's `environmentBase`, `environmentFilters` and
+`environmentOverrides` on `LaunchRequest`. The overrides include explicit
+values but no inherited values. Keep these fields private.
 A string or path that cannot cross the JVM boundary losslessly raises
 `CageforgeEncodingException`. A native approval path encoding error retains
 diagnostic code `approval_path_encoding`.
@@ -331,8 +354,12 @@ Call `check()` to validate without execution or approval.
 - Use `request().path(path, Access.DENY)`, `net(domain, access)` or
   `offline()` for reductions. Review `current`, `proposed`, `additional`,
   `revoked`, `scopes`, `target`, `reason` and the separate command `argv`.
-  Compare `current.route` and `proposed.route` for Offline, Proxy, Direct or
-  External. Review again after `narrow`. Keep arguments and environment out of logs.
+  `PolicyReview.permissions`, `route` and `networkLimits` include owner
+  restrictions. `requestedNetworkMode`, `requestedDomainMode`,
+  `requestedDomains` and `requestedLocalNetworkAccess` describe the request
+  before those restrictions. Check `networkRoute` on the sandbox or session
+  for the effective route. Review again after `narrow`. Keep arguments
+  and environment out of logs.
 - Use `withExpiry` before approving a launch. Its deadline and
   `LaunchGrant.expiresAt` are Unix seconds. Read the grant before consuming it.
   Call `session.apply(grant)` only for a reviewed session change. Already
@@ -341,9 +368,25 @@ Call `check()` to validate without execution or approval.
 - OneShot builders share one opportunity. The first execution attempt or
   approval request consumes it, including a failed attempt. A session command
   uses the policy in effect when the host prepares its launch or review.
+  After `apply`, rebuild any pending request and obtain a new approval.
 - Pass a diagnostic log path to any execution method. Results include
   warnings in launch order. A nonzero exit is a result. A native failure
   raises a typed exception with the available diagnostic report.
+
+### Inspect and revoke approvals
+
+`Cageforge.permissionRequest` accepts an optional external `ceiling`.
+The request exposes `architecture`, `manifestDigest`, `configDigest` and
+`grantId`. The default config digest uses LF for CRLF and CR, preserving
+all other text. Host-supplied digests remain unchanged.
+
+`PermissionGrant.approved` contains filesystem rules, network endpoints
+and programs. Check `matches(request)` for identity and the approved
+subset, then `isValidAt(unixSeconds)` for expiration. `issuedAt` uses
+Unix seconds. `PermissionGrant`, `LaunchGrant` and `GrantSummary` expose
+`scope` as a `PermissionScope`. Use `store.revoke(request.grantId)` with a
+profile request or `LaunchRequest` to remove its
+[saved decision](0022-permission-store-management.md#listing-and-revocation).
 
 ## Concurrency and lifecycle
 

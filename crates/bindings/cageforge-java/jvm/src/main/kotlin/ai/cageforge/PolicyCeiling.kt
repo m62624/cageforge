@@ -90,7 +90,7 @@ internal fun <T> PolicyCeiling?.withHandle(block: (Long) -> T): T = if (this == 
 
 /** Declare maximum permissions. Omitted sections impose no additional limit. */
 class PolicyCeilingBuilder {
-    private val filesystem = mutableListOf<String>()
+    private var filesystem: MutableList<String>? = null
     private val domains = mutableListOf<String>()
     private var disabled = false
     private var budget: NetworkLimits? = null
@@ -104,14 +104,20 @@ class PolicyCeilingBuilder {
         path: Path,
         access: Access,
     ) = apply {
-        filesystem.add(access.wireName())
-        filesystem.add(path.nativePath())
+        val text = path.nativePath()
+        val rules = filesystem ?: mutableListOf<String>().also { filesystem = it }
+        rules.add(access.wireName())
+        rules.add(text)
     }
 
+    /** An empty list still limits the filesystem to the selected system paths. */
     fun paths(
         paths: Iterable<Path>,
         access: Access,
-    ) = apply { paths.forEach { path(it, access) } }
+    ) = apply {
+        if (filesystem == null) filesystem = mutableListOf()
+        paths.forEach { path(it, access) }
+    }
 
     fun net(
         domain: String,
@@ -149,7 +155,7 @@ class PolicyCeilingBuilder {
         NativeLoader.load()
         return PolicyCeiling.fromHandle(
             NativeBridge.nativeBuildCeiling(
-                filesystem.toTypedArray(),
+                filesystem?.toTypedArray(),
                 domains.toTypedArray(),
                 disabled,
                 budget?.wireValue(),

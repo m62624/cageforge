@@ -81,6 +81,9 @@ With `config`, use `CONFIG_TEMPLATES` for sample documents. Select a trusted fil
 terminal streams and respects explicitly closed input. `spawn` returns the
 native child handle. A nonzero exit status is a workload result. Every call
 uses the selected native backend and creates a new boundary.
+For a [live trace](0026-structured-configuration-diagnostics.md#recording-a-live-trace),
+pass a journal to `command.spawn_with_journal(journal)?` or
+`request.spawn_with_journal(grant, journal)?`. Session supervision still applies.
 
 Use `sandbox.plan(&command)`, `session.plan(&command)` or `one_shot.plan(&command)`
 to bind a complete [CommandRequest](0008-command-model.md#commandrequest).
@@ -96,6 +99,12 @@ Use the same command builder in a session and in a one-shot launch.
 Use `command(program)` for an explicit executable. Use `template_command()`
 to keep the profile program and arguments. The Python and JVM equivalents
 are `command(argv)` and `command()`.
+A command builder picks up changes made through `apply` until you call
+`plan`, build a launch request or start the command. This includes changes
+between `command.request()` and `build()`. A request made from a saved plan
+keeps that plan's policy. If the session changes before admission, rebuild
+the plan and request approval again.
+
 A command inherits its template. Override only the fields you need with
 `current_dir`, `env`, `env_remove`, `stdin`, `stdout`, `stderr` and `timeout`.
 The last command override for a variable wins. A new command starts from
@@ -126,9 +135,13 @@ superseded policy cannot report a successful check.
 For an embedded policy, pass `NativeSandboxConfig` to `build_with`. For a
 profile, use the [gateway settings](0013-network-proxy.md) from the resolved
 document. `sandbox.gateway()`, `session.gateway()?` and `plan.gateway()`
-expose the same settings. Applying a grant can change the allowed destinations
-without changing timeouts or resource limits. To change those limits, build a
-new sandbox. An unlimited relay byte limit appears as `null` in the review.
+expose the same settings. Applying a grant preserves the gateway's timeouts
+and per-connection limits. To change them, build a new sandbox.
+An unlimited relay byte limit appears as `null` in the review.
+
+Use `session.network_route()?` to check the effective route for the next
+command. The original `sandbox.network_route()` stays fixed. Closing the
+session makes the session getter return `SessionClosed`.
 
 Set [session network limits](0025-dynamic-permission-escalation.md#session-network-limits)
 with `SandboxBuilder::network_limits`. Use `session.network_usage()?` to
@@ -197,7 +210,8 @@ have separate cleanup procedures.
 ## Native configuration
 
 `SandboxBuilder::build_with` accepts native helper settings from a trusted
-host. The runtime retains its gateway settings. On Windows, `Auto` selects
+host. For TOML, use [`ProfileFile::with_helpers`](0027-native-helper-distribution.md#supplying-helpers-from-rust)
+before selecting a profile. The runtime retains its gateway settings. On Windows, `Auto` selects
 MXC when available. MXC rejects filesystem globs before launch. Only ACL
 supports them. Use `windows_os_pipes` to accept Windows pipe permissions.
 For IP access or writable MXC paths, use `windows_os_sockets` to accept

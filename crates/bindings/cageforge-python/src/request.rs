@@ -121,18 +121,7 @@ impl CommandRequest {
     /// Explicit values and removals. Values can contain secrets.
     #[getter]
     fn overrides(&self) -> Vec<(OsString, Option<OsString>)> {
-        self.inner
-            .environment()
-            .overrides()
-            .iter()
-            .map(|(name, value)| {
-                let value = match value {
-                    EnvironmentOverride::Set(value) => Some(value.clone()),
-                    EnvironmentOverride::Remove => None,
-                };
-                (name.clone(), value)
-            })
-            .collect()
+        environment_overrides(self.inner.environment())
     }
 
     /// Standard input, output and error, in that order.
@@ -235,6 +224,19 @@ pub(super) fn arguments(request: &cageforge::CommandRequest) -> Vec<OsString> {
     let command = request.command();
     std::iter::once(command.program().to_owned())
         .chain(command.args().iter().cloned())
+        .collect()
+}
+
+pub(super) fn environment_overrides(spec: &EnvironmentSpec) -> Vec<(OsString, Option<OsString>)> {
+    spec.overrides()
+        .iter()
+        .map(|(name, value)| {
+            let value = match value {
+                EnvironmentOverride::Set(value) => Some(value.clone()),
+                EnvironmentOverride::Remove => None,
+            };
+            (name.clone(), value)
+        })
         .collect()
 }
 

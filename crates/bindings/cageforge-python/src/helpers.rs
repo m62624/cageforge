@@ -233,13 +233,35 @@ impl NativeHelpers {
     }
 }
 
+fn packaged_helper_report(error: &cageforge::HelperError) -> cageforge::DiagnosticReport {
+    let mut report = cageforge::binding::helper_report(error);
+    if cfg!(windows)
+        && matches!(
+            error,
+            cageforge::HelperError::Permissions(_, cageforge::OwnerDirectoryError::OwnerMismatch)
+        )
+    {
+        report.hint = Some(
+            concat!(
+                "Use a directory owned by the user running Python. ",
+                "For a wheel, create a new virtual environment and install Cageforge ",
+                "from a non-elevated terminal."
+            )
+            .into(),
+        );
+    }
+    report
+}
+
+pub(super) fn packaged_helper_error(error: cageforge::HelperError) -> PyErr {
+    initialization_error(packaged_helper_report(&error))
+}
+
 pub(super) fn helper_error(error: cageforge::HelperError) -> PyErr {
-    let report = cageforge::DiagnosticReport::new(
-        cageforge::DiagnosticCategory::Setup,
-        error.code(),
-        cageforge::DiagnosticStage::Prepare,
-        error.to_string(),
-    );
+    initialization_error(cageforge::binding::helper_report(&error))
+}
+
+fn initialization_error(report: cageforge::DiagnosticReport) -> PyErr {
     attach_diagnostic_report(
         CageforgeInitializationError::new_err(report.render_human()),
         &report,
@@ -250,4 +272,34 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<HelperManager>()?;
     module.add_class::<HelperStatus>()?;
     module.add_class::<NativeHelpers>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::packaged_helper_report;
+    use cageforge::binding::helper_report;
+    use cageforge::{HelperError, OwnerDirectoryError};
+
+    #[test]
+    fn helper_ownership_advice_preserves_the_code_and_distinguishes_other_unsafe_paths() {
+        let error = HelperError::Permissions("native".into(), OwnerDirectoryError::OwnerMismatch);
+        let report = packaged_helper_report(&error);
+        assert_eq!(report.code, "helper_unsafe_path");
+        assert_eq!(report.causes[0].code, "owner_directory_owner_mismatch");
+        let hint = report.hint.unwrap();
+        assert_eq!(hint.contains("user running Python"), cfg!(windows));
+        let managed = helper_report(&error);
+        assert!(managed.hint.unwrap().contains("current user"));
+        assert_eq!(hint.contains("non-elevated terminal"), cfg!(windows));
+        let denied = helper_report(&HelperError::Permissions(
+            "native".into(),
+            OwnerDirectoryError::ExcessAccess,
+        ));
+        assert_eq!(denied.code, report.code);
+        assert_eq!(denied.causes[0].code, "owner_directory_excess_access");
+        assert!(denied.hint.unwrap().contains("private directory"));
+        let unsafe_path = helper_report(&HelperError::Unsafe("native".into()));
+        assert!(unsafe_path.hint.is_none());
+        assert!(unsafe_path.causes.is_empty());
+    }
 }

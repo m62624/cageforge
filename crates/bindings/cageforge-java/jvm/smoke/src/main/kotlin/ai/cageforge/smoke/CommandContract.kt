@@ -10,14 +10,19 @@ import ai.cageforge.CageforgeLaunchException
 import ai.cageforge.CageforgeWindowsSetupException
 import ai.cageforge.CommandRequest
 import ai.cageforge.Diagnostic
+import ai.cageforge.DomainAccess
 import ai.cageforge.EnvironmentBase
 import ai.cageforge.EnvironmentFilterAction
 import ai.cageforge.GatewayConfig
+import ai.cageforge.GrantId
 import ai.cageforge.NetworkLimits
+import ai.cageforge.NetworkMode
+import ai.cageforge.NetworkRoute
 import ai.cageforge.NetworkUsage
 import ai.cageforge.Output
 import ai.cageforge.PermissionApprover
 import ai.cageforge.PermissionChange
+import ai.cageforge.PermissionMode
 import ai.cageforge.PermissionScope
 import ai.cageforge.PolicyCeiling
 import ai.cageforge.RuntimeContext
@@ -95,6 +100,7 @@ private fun checkMaintenance() {
 private fun Session.checkNetworkLimits(sandbox: Cageforge) {
     val initial = NetworkLimits(104_857_600, 4)
     val requested = initial.copy(bytes = 524_288_000)
+    check(networkRoute == NetworkRoute.OFFLINE && networkRoute == sandbox.networkRoute)
     check(sandbox.networkLimits == initial && networkLimits == initial)
     for (limits in listOf(requested, NetworkLimits())) {
         val previous = networkLimits
@@ -111,6 +117,49 @@ private fun Session.checkNetworkLimits(sandbox: Cageforge) {
     }
 }
 
+private fun checkReview(context: RuntimeContext) {
+    val root = context.currentDirectory
+    val host = "api.example.org:443"
+    val builder = Cageforge.builder().path(root, Access.READ).approval(PermissionMode.PREFLIGHT)
+        .currentDir(root).env(VARIABLE, "original").env(VARIABLE, "last")
+        .net(host, DomainAccess.ALLOW).offline()
+    builder.build(context).use { check(it.networkRoute == NetworkRoute.OFFLINE) }
+    builder.net(host, DomainAccess.ALLOW).build(context).use { check(it.networkRoute == NetworkRoute.PROXY) }
+    val profile = builder.toToml()
+    PolicyCeiling.builder().paths(emptyList(), Access.READ).offline().build(context).use { owner ->
+        check(owner.layers.single().source.filesystem)
+        Cageforge.permissionRequest(profile, context = context, ceiling = owner).use { request ->
+            check(request.filesystem.none { it.first == "read" && it.second == root.toString() })
+            check(request.architecture.isNotEmpty() && request.manifestDigest.isNotEmpty())
+            PermissionApprover().approve(request, PermissionScope.SESSION).use { grant ->
+                val windows = profile.replace("\n", "\r\n")
+                Cageforge.permissionRequest(windows, context = context, ceiling = owner).use { same ->
+                    check(same.configDigest == request.configDigest && same.grantId == request.grantId)
+                    check(grant.matches(same) && grant.scope == PermissionScope.SESSION && grant.isValidAt(grant.issuedAt))
+                    check(grant.approved.network.isEmpty())
+                }
+            }
+        }
+    }
+    PolicyCeiling.builder().offline().build(context).use { owner ->
+        check(!owner.layers.single().source.filesystem)
+        builder.ceiling(owner).build(context).use { sandbox ->
+            sandbox.command(listOf("tool")).request().build().use { review ->
+                check(review.current.route == NetworkRoute.OFFLINE && review.current.permissions.network.isEmpty())
+                check(review.current.requestedNetworkMode == NetworkMode.ENABLED)
+                check(review.current.requestedDomains.single().domain == host)
+                check(review.currentDir == root && review.environmentBase == EnvironmentBase.CORE)
+                check(review.environmentOverrides.single().value == "last" && review.environmentFilters.isEmpty())
+                check(GrantId.fromHex(review.grantId.value) == review.grantId)
+            }
+            val command = CommandRequest.of("tool").envRemove(VARIABLE).env(VARIABLE, "")
+            sandbox.command(command).request().build().use { review ->
+                check(command.overrides.single().value == "" && review.environmentOverrides.single().value == "")
+            }
+        }
+    }
+}
+
 private fun checkGateway() {
     val root = Files.createTempDirectory("gateway ").toRealPath()
     val file = root.resolve("gateway.toml")
@@ -119,6 +168,7 @@ private fun checkGateway() {
             it.readAllBytes().decodeToString()
         } + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n[profiles.gateway-base.network_limits]\nconnections = 3\n"
         val context = RuntimeContext(root)
+        checkReview(context)
         val owner = """
             [ceilings.trusted.environment]
             inherit = "core"
@@ -250,11 +300,12 @@ private fun Session.checkSession(tool: String, reports: Path) {
                 val output = checkNotNull(old.stdout)
                 check(output.read() == 'R'.code && !isIdle())
                 check(gateway == RuntimeContract.SESSION_GATEWAY)
+                val deferred = command(read)
                 request().path(reports, access).build().use { change ->
                     PermissionApprover().approve(change, PermissionScope.SESSION).use { apply(it) }
                 }
                 check(gateway == RuntimeContract.SESSION_GATEWAY)
-                command(read).output().expect(if (grant) 0 else 7, if (grant) VERIFIED else "")
+                deferred.output().expect(if (grant) 0 else 7, if (grant) VERIFIED else "")
                 check(gateway == RuntimeContract.SESSION_GATEWAY)
                 checkNotNull(old.stdin).use { it.write(1) }
                 val expected = if (grant) "" else VERIFIED

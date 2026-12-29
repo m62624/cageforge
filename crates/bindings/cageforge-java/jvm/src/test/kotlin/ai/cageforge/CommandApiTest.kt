@@ -47,11 +47,11 @@ class CommandApiTest {
         assertEquals(TimeoutMode.BACKEND_DEFAULT, original.timeoutMode)
         assertEquals(Path.of("project"), changed.workingDirectory)
         assertEquals(EnvironmentBase.NONE, changed.base)
-        assertEquals("KEY*", changed.filters.single().pattern)
-        assertEquals("secret-value", changed.overrides.first().value)
-        assertTrue(changed.overrides.last().value == null)
+        assertEquals("KEY*", changed.declaredFilters().single().pattern)
+        assertEquals("secret-value", changed.declaredOverrides().first().value)
+        assertTrue(changed.declaredOverrides().last().value == null)
         assertFalse(changed.toString().contains("private-argument"))
-        assertFalse(changed.overrides.toString().contains("secret-value"))
+        assertFalse(changed.declaredOverrides().toString().contains("secret-value"))
         assertEquals(TimeoutMode.LIMIT, changed.timeoutMode)
         assertEquals(Duration.ofMillis(300), changed.timeout)
         assertEquals(TimeoutMode.DISABLED, changed.disableTimeout().timeoutMode)
@@ -68,6 +68,7 @@ class CommandApiTest {
         val malformed = Path.of(URI.create("file:///tmp/private-%ff"))
         val error = assertFailsWith<CageforgeEncodingException> { PolicyCeiling.builder().path(malformed, Access.READ) }
         assertFalse(error.message.orEmpty().contains("private-"))
+        assertFailsWith<CageforgeEncodingException> { PermissionStore.open(malformed) }
         val valid = Path.of("valid-�")
         assertEquals(valid.toString(), valid.nativePath())
     }
@@ -81,6 +82,17 @@ class CommandApiTest {
             }.map { it.join() }
         assertEquals(1, results.count { it.isSuccess })
         assertTrue(results.filter { it.isFailure }.all { it.exceptionOrNull() is CageforgeLaunchException })
+    }
+
+    @Test
+    fun reviewDistinguishesUnsetVariablesAndEmptyValues() {
+        val changes = listOf("UNSET", "remove", "", "EMPTY", "set", "").environmentOverrides()
+        assertEquals(null, changes.first().value)
+        assertEquals("", changes.last().value)
+        val approved = listOf("program", "tool", "read", "project", "network", "example.org:443").permissionSet()
+        assertEquals(listOf("tool"), approved.programs)
+        assertEquals(FilesystemOperation.READ, approved.filesystem.single().operation)
+        assertEquals(listOf("example.org:443"), approved.network)
     }
 
     @Test

@@ -5,10 +5,13 @@ package ai.cageforge
 import java.nio.file.Path
 
 /** Immutable snapshots. Only the original native request carries approval authority. */
-data class PermissionSet(
-    val filesystem: List<FilesystemCapability>,
-    val network: List<String>,
-)
+data class PermissionSet
+    @JvmOverloads
+    constructor(
+        val filesystem: List<FilesystemCapability>,
+        val network: List<String>,
+        val programs: List<String> = emptyList(),
+    )
 
 data class FilesystemCapability(val operation: FilesystemOperation, val path: String)
 
@@ -51,15 +54,20 @@ enum class DomainMode {
 
 data class DomainRule(val domain: String, val access: DomainAccess)
 
+/**
+ * [permissions], [route] and [networkLimits] include owner restrictions.
+ * Requested fields describe the policy before those restrictions. An allowed
+ * domain there can still have an effective [NetworkRoute.OFFLINE] route.
+ */
 data class PolicyReview
     @JvmOverloads
     constructor(
         val permissions: PermissionSet,
-        val networkMode: NetworkMode,
-        val domainMode: DomainMode,
+        val requestedNetworkMode: NetworkMode,
+        val requestedDomainMode: DomainMode,
         val route: NetworkRoute,
-        val localNetworkAccess: LocalNetworkAccess,
-        val domains: List<DomainRule>,
+        val requestedLocalNetworkAccess: LocalNetworkAccess,
+        val requestedDomains: List<DomainRule>,
         val networkLimits: NetworkLimits = NetworkLimits(),
     )
 
@@ -86,14 +94,15 @@ internal inline fun <reified E : Enum<E>> String.wireEnum(): E = enumValueOf(upp
 internal fun List<String>.permissionSet(): PermissionSet {
     val files = mutableListOf<FilesystemCapability>()
     val endpoints = mutableListOf<String>()
+    val programs = mutableListOf<String>()
     chunked(2).forEach { (operation, target) ->
-        if (operation == "network") {
-            endpoints.add(target)
-        } else {
-            files.add(FilesystemCapability(operation.wireEnum(), target))
+        when (operation) {
+            "network" -> endpoints.add(target)
+            "program" -> programs.add(target)
+            else -> files.add(FilesystemCapability(operation.wireEnum(), target))
         }
     }
-    return PermissionSet(files.toList(), endpoints.toList())
+    return PermissionSet(java.util.List.copyOf(files), java.util.List.copyOf(endpoints), java.util.List.copyOf(programs))
 }
 
 @JvmSynthetic

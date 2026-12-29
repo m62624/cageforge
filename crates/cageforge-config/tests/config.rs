@@ -2067,10 +2067,83 @@ stdin = "pipe"
 }
 
 #[test]
-fn document_fingerprint_uses_the_bytes_that_were_parsed() {
-    let input = "# original\r\n[profiles.tool]\r\n";
-    let doc = cageforge_config::Config::from_toml(input).unwrap();
-    assert_eq!(doc.source_fingerprint(<[u8]>::to_vec), input.as_bytes());
+fn config_identity_normalizes_only_physical_line_endings() {
+    let text = "# λ  \n\n[profiles.tool.command]\nprogram = 'reader'\nargs = [\"a\\rb \"]\n";
+    let digest = Config::source_digest(text);
+    for input in [
+        text.to_owned(),
+        text.replace('\n', "\r\n"),
+        text.replace('\n', "\r"),
+        text.replacen('\n', "\r\n", 2),
+    ] {
+        let doc = Config::from_toml(&input).unwrap();
+        assert_eq!(doc.source_fingerprint(<[u8]>::to_vec), text.as_bytes());
+        let profile = doc.resolve("tool").unwrap();
+        assert_eq!(Config::source_digest(&input), digest);
+        assert_eq!(
+            profile
+                .document_digest()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+            digest
+        );
+        assert_eq!(
+            profile.command().unwrap().command().args(),
+            [OsString::from("a\rb ")]
+        );
+    }
+    for changed in [
+        text.trim_end().to_owned(),
+        text.replace("b ", "b"),
+        text.replace("\\r", "\\n"),
+    ] {
+        assert_ne!(Config::source_digest(&changed), digest);
+    }
+}
+
+#[test]
+fn command_defaults_survive_inheritance_without_making_a_template() {
+    let profile = Config::from_toml(
+        r#"
+[profiles.base.command]
+working_directory = "work"
+environment.set.FIRST = "one"
+
+[profiles.tool]
+inherits = ["base"]
+command.environment.set.SECOND = "two"
+"#,
+    )
+    .unwrap()
+    .resolve("tool")
+    .unwrap();
+    assert!(profile.command().is_none());
+    assert_eq!(profile.working_directory(), Some(Path::new("work")));
+    let env = profile.environment().overrides();
+    assert_eq!(
+        env.get(OsStr::new("FIRST")),
+        Some(&EnvironmentOverride::Set("one".into()))
+    );
+    assert_eq!(
+        env.get(OsStr::new("SECOND")),
+        Some(&EnvironmentOverride::Set("two".into()))
+    );
+    for setting in [
+        "",
+        "args = []",
+        "working_directory = ''",
+        "working_directory = '../other'",
+        "working_directory = '.'\nstdio.stdout = 'pipe'",
+        "environment.inherit = 'none'\ntimeout.mode = 'disabled'",
+    ] {
+        assert!(
+            Config::from_toml(&format!("[profiles.tool.command]\n{setting}"))
+                .and_then(|doc| doc.resolve("tool"))
+                .is_err(),
+            "{setting}"
+        );
+    }
 }
 
 #[test]

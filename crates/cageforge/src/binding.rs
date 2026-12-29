@@ -86,6 +86,36 @@ pub struct CommandOptions {
     pub timeout: Option<crate::TimeoutPolicy>,
 }
 
+/// Classify an explicitly selected helper directory consistently in both bindings.
+pub fn helper_report(error: &crate::HelperError) -> crate::DiagnosticReport {
+    use crate::{
+        DiagnosticCategory, DiagnosticReport, DiagnosticStage, HelperError, OwnerDirectoryError,
+    };
+
+    let report = DiagnosticReport::new(
+        DiagnosticCategory::Setup,
+        error.code(),
+        DiagnosticStage::Prepare,
+        error.to_string(),
+    );
+    let HelperError::Permissions(_, source) = error else {
+        return report;
+    };
+    let mut report = report.with_cause(&crate::owner_directory_diagnostic_report(source));
+    let hint = match source {
+        OwnerDirectoryError::OwnerMismatch if cfg!(windows) => {
+            "Use a directory owned by the current user. Create it from a non-elevated terminal."
+        }
+        OwnerDirectoryError::OwnerMismatch => "Use a directory owned by the current user.",
+        OwnerDirectoryError::ExcessAccess => {
+            "Use a private directory where other users cannot change the helpers."
+        }
+        _ => return report,
+    };
+    report.hint = Some(hint.into());
+    report
+}
+
 // Keep selector spelling consistent across bindings, including globs that
 // cannot be represented by a native JVM Path on Windows.
 pub fn ceiling_paths(layer: &crate::CeilingLayer) -> Vec<(&'static str, Option<&Path>, Access)> {
@@ -180,7 +210,24 @@ impl Runtime {
         ceiling: Option<&crate::PolicyCeiling>,
         helpers: Option<&crate::NativeHelpers>,
     ) -> Result<Self, RunError> {
+        Self::new_checked(profile, cwd, minimal, directory, ceiling, helpers, |_| {
+            Ok(())
+        })
+    }
+
+    /// Validate the composed values against the binding's numeric types before
+    /// extracting helpers or opening a backend. Compose the policy just once.
+    pub fn new_checked<E: From<RunError>>(
+        profile: &ResolvedProfile,
+        cwd: &Path,
+        minimal: Option<&Path>,
+        directory: &Path,
+        ceiling: Option<&crate::PolicyCeiling>,
+        helpers: Option<&crate::NativeHelpers>,
+        check: impl FnOnce(&Sandbox) -> Result<(), E>,
+    ) -> Result<Self, E> {
         let sandbox = Sandbox::from_profile_with_ceiling(profile, cwd, minimal, ceiling)?;
+        check(&sandbox)?;
         let backend = Arc::new(Package {
             directory: directory.into(),
             helpers: helpers.cloned(),
@@ -263,6 +310,13 @@ impl Runtime {
         match &self.owner {
             Owner::Session(s) => s.plan_with(command, settings),
             Owner::Sandbox(s, _) => s.command_plan(command, settings).map(LaunchPlan::once),
+        }
+    }
+
+    pub fn network_route(&self) -> Result<crate::NetworkRoute, RunError> {
+        match &self.owner {
+            Owner::Sandbox(s, _) => Ok(s.network_route()),
+            Owner::Session(s) => s.network_route(),
         }
     }
 

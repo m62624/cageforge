@@ -194,7 +194,8 @@ impl Session {
     /// leaves their launch ceilings intact. See [session network limits](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
     ///
     /// The session stays open. This call does not wait for commands to exit.
-    /// Create a new [Session::command] after this call succeeds.
+    /// An unplanned [Session::command] uses the updated policy even if you
+    /// created the builder earlier. Prepare saved plans and requests again.
     /// A script waiting for a signal stays active. It and any children it
     /// starts later keep the original rights. If the script has already
     /// exited, run it again only if it is safe to repeat the work.
@@ -230,16 +231,16 @@ impl Session {
 }
 
 impl Command {
-    /// Bind the program and its arguments to an approval request.
-    pub fn request(self) -> RequestBuilder<Result<LaunchPlan, RunError>> {
-        RequestBuilder::new(self.plan())
+    /// Start an approval request. Calling `build` snapshots the session policy.
+    pub fn request(self) -> RequestBuilder<Self> {
+        RequestBuilder::new(self)
     }
 }
 
 impl LaunchPlan {
     /// Request access for the exact command selected by this plan.
-    pub fn request(self) -> RequestBuilder<Result<Self, RunError>> {
-        RequestBuilder::new(Ok(self))
+    pub fn request(self) -> RequestBuilder<Self> {
+        RequestBuilder::new(self)
     }
 }
 
@@ -257,7 +258,7 @@ impl RequestBuilder<&Session> {
     /// base. This does not grant access.
     pub fn build(self) -> Result<SessionRequest, RunError> {
         let session = self.target;
-        let base = session.policy();
+        let base = session.policy()?;
         if self.network_limits.is_some()
             && matches!(
                 session.initial_route(),
@@ -283,20 +284,26 @@ impl RequestBuilder<&Session> {
     }
 }
 
-impl RequestBuilder<Result<LaunchPlan, RunError>> {
-    /// Validate a preflight request or an explicit set of additional permissions.
+impl RequestBuilder<Command> {
+    /// Plan the command under the current policy and validate the requested permissions.
     pub fn build(self) -> Result<LaunchRequest, RunError> {
-        let plan = self.target?;
-        let fields = RequestBuilder {
-            target: (),
+        RequestBuilder {
+            target: self.target.plan()?,
             paths: self.paths,
             domains: self.domains,
             offline: self.offline,
             network_limits: None,
-            reason: None,
-        };
-        let changes = fields.changes(&plan.runtime)?;
-        LaunchRequest::new(plan, changes, self.reason.as_deref())
+            reason: self.reason,
+        }
+        .build()
+    }
+}
+
+impl RequestBuilder<LaunchPlan> {
+    /// Validate a preflight request or additional permissions for the saved plan.
+    pub fn build(self) -> Result<LaunchRequest, RunError> {
+        let changes = self.changes(&self.target.runtime)?;
+        LaunchRequest::new(self.target, changes, self.reason.as_deref())
     }
 }
 
@@ -790,6 +797,16 @@ impl LaunchRequest {
     /// Start this command exactly once and return its process handle.
     pub fn spawn(&self, grant: LaunchGrant) -> Result<Child, RunError> {
         self.prepare_grant(grant)?.launch()
+    }
+
+    /// Consume the grant and record diagnostics for this command only.
+    /// A successful wait drains the journal. Keep it outside writable roots.
+    pub fn spawn_with_journal(
+        &self,
+        grant: LaunchGrant,
+        journal: crate::TraceJournal,
+    ) -> Result<Child, RunError> {
+        self.prepare_grant(grant)?.launch_with_journal(journal)
     }
 
     /// Run the approved command once and collect its bounded output.

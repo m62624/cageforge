@@ -259,6 +259,11 @@ result before issuing a grant. Keep the old version on any failure.
 
 ## Security contract
 
+When showing a profile, distinguish requested paths and domains from
+effective permissions, the route and network limits after owner restrictions.
+For example, an offline ceiling can leave a requested domain visible while
+the effective route is offline and the command has no network permission.
+
 Bind each grant to its request and current policy. Check the process identity,
 arguments, environment, working directory, backend and approved objects
 again before use. Reject foreign, expired and stale decisions. Two concurrent

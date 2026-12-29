@@ -29,6 +29,8 @@ use crate::{
 #[pyclass(module = "cageforge._cageforge")]
 pub(super) struct SandboxBuilder {
     declarations: Declarations,
+    current_dir: Option<PathBuf>,
+    env: Vec<(String, String)>,
     approval: ApprovalConfig,
     backend: WindowsBackend,
     ceiling: Option<PolicyCeiling>,
@@ -44,7 +46,7 @@ struct PolicyCeilingBuilder {
 
 struct Declarations {
     context: RuntimeContext,
-    paths: Vec<(PathBuf, Access)>,
+    paths: Option<Vec<(PathBuf, Access)>>,
     domains: Vec<(String, cageforge::DomainAccess)>,
     system: Option<SystemPaths>,
     system_paths: Option<Vec<PathBuf>>,
@@ -71,19 +73,23 @@ macro_rules! declarations {
             /// Declare access to one path. A relative path uses the builder's base.
             /// A DENY here also blocks future requests for its descendants.
             fn path(mut slf: PyRefMut<'_, Self>, path: PathBuf, access: Access) -> PyRefMut<'_, Self> {
-                slf.declarations.paths.push((path, access));
+                slf.declarations.paths.get_or_insert_default().push((path, access));
                 slf
             }
 
-            /// Declare the same access for a collection of paths.
+            /// Declare the same access for a collection of paths. On an owner
+            /// ceiling an empty list closes access to paths outside the system set.
             fn paths(mut slf: PyRefMut<'_, Self>, paths: Vec<PathBuf>, access: Access) -> PyRefMut<'_, Self> {
-                slf.declarations.paths.extend(paths.into_iter().map(|p| (p, access)));
+                slf.declarations.paths.get_or_insert_default().extend(paths.into_iter().map(|p| (p, access)));
                 slf
             }
 
             /// Declare a destination with an optional port and explicit access.
             /// A DENY here cannot be lifted by a later session grant.
             fn net(mut slf: PyRefMut<'_, Self>, domain: String, access: DomainAccess) -> PyRefMut<'_, Self> {
+                if !Self::OWNER_LIMIT {
+                    slf.declarations.offline = false;
+                }
                 slf.declarations.domains.push((domain, access.0));
                 slf
             }
@@ -97,20 +103,26 @@ macro_rules! declarations {
                 slf
             }
 
-            /// Disable IP networking. Local IPC permissions stay independent.
+            /// Disable IP networking. This clears earlier destinations on a sandbox
+            /// builder. A ceiling rejects a mix of offline and destination rules.
             fn offline(mut slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> {
+                if !Self::OWNER_LIMIT {
+                    slf.declarations.domains.clear();
+                }
                 slf.declarations.offline = true;
                 slf
             }
 
             /// Select a built-in set of read-only system files.
             fn system(mut slf: PyRefMut<'_, Self>, system: SystemPaths) -> PyRefMut<'_, Self> {
+                slf.declarations.system_paths = None;
                 slf.declarations.system = Some(system);
                 slf
             }
 
             /// Supply an explicit set of absolute read-only system paths.
             fn system_paths(mut slf: PyRefMut<'_, Self>, paths: Vec<PathBuf>) -> PyRefMut<'_, Self> {
+                slf.declarations.system = None;
                 slf.declarations.system_paths = Some(paths);
                 slf
             }
@@ -137,10 +149,18 @@ macro_rules! declarations {
     };
 }
 
+impl PolicyCeilingBuilder {
+    const OWNER_LIMIT: bool = true;
+}
+
 impl SandboxBuilder {
+    const OWNER_LIMIT: bool = false;
+
     pub(super) fn new(context: Option<&RuntimeContext>) -> PyResult<Self> {
         Ok(Self {
             declarations: Declarations::new(context)?,
+            current_dir: None,
+            env: Vec::new(),
             approval: ApprovalConfig::default(),
             backend: WindowsBackend(cageforge::WindowsBackendMode::Auto),
             ceiling: None,
@@ -151,6 +171,16 @@ impl SandboxBuilder {
 
 declarations!(
     SandboxBuilder,
+    /// Set the default child directory without granting access or changing the policy base.
+    fn current_dir(mut slf: PyRefMut<'_, Self>, path: PathBuf) -> PyRefMut<'_, Self> {
+        slf.current_dir = Some(path);
+        slf
+    },
+    /// Set a default environment variable. A command can override or remove it.
+    fn env(mut slf: PyRefMut<'_, Self>, name: String, value: String) -> PyRefMut<'_, Self> {
+        slf.env.push((name, value));
+        slf
+    },
     /// Select Auto, ACL or MXC on Windows.
     fn windows_backend(mut slf: PyRefMut<'_, Self>, backend: WindowsBackend) -> PyRefMut<'_, Self> {
         slf.backend = backend;
@@ -197,9 +227,16 @@ declarations!(
     fn build(&self, py: Python<'_>) -> PyResult<Cageforge> {
         let rules = &self.declarations;
         let profile = BindingProfile {
+            current_dir: self
+                .current_dir
+                .as_deref()
+                .map(|p| text(p, "command.working_directory"))
+                .transpose()?,
+            env: self.env.clone(),
             paths: rules
                 .paths
                 .iter()
+                .flatten()
                 .map(|(p, access)| Ok((text(p, "filesystem.paths")?, access.value().to_owned())))
                 .collect::<PyResult<_>>()?,
             domains: rules.domains.clone(),
@@ -247,7 +284,12 @@ declarations!(
     fn build(&self, py: Python<'_>) -> PyResult<PolicyCeiling> {
         let rules = &self.declarations;
         let mut builder = cageforge::PolicyCeiling::builder();
-        for (path, access) in &rules.paths {
+        // An explicit empty list declares a closed filesystem ceiling.
+        // Omitting paths entirely leaves that area unconstrained.
+        if rules.paths.as_ref().is_some_and(Vec::is_empty) {
+            builder = builder.paths(std::iter::empty::<PathBuf>(), cageforge::Access::Read);
+        }
+        for (path, access) in rules.paths.iter().flatten() {
             let path = if path.is_absolute() {
                 path.clone()
             } else {
@@ -297,7 +339,7 @@ impl Declarations {
     fn new(context: Option<&RuntimeContext>) -> PyResult<Self> {
         Ok(Self {
             context: RuntimeContext::capture(context)?,
-            paths: Vec::new(),
+            paths: None,
             domains: Vec::new(),
             system: None,
             system_paths: None,

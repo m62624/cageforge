@@ -126,11 +126,13 @@ can slow the first launch on large trees.
 
 ## Configure one command
 
-Use `session.command(argv)` to replace the program and arguments while
-keeping the profile's other command settings. Use `currentDir`, `env` or
-`envRemove` to change this invocation. Choose `StdioMode.PIPE`, `NULL` or
-`INHERIT` for each stream. Windows MXC requires all three streams to inherit
-together. For a silent `status()`, set all three to `StdioMode.NULL`.
+Set defaults with `builder.currentDir(path)` and `builder.env(name, value)`.
+The directory still needs a path rule. `session.command(argv)` replaces
+the program and arguments while keeping those defaults. Use `currentDir`,
+`env` or `envRemove` on the command to change this invocation.
+Choose `StdioMode.PIPE`, `NULL` or `INHERIT` for each stream.
+Windows MXC requires all three streams to inherit together. For a silent
+`status()`, set all three to `StdioMode.NULL`.
 
 Use `CommandRequest.of("git", "status")` for a command with its own settings.
 It starts with the core environment, null input, piped output and the backend
@@ -185,6 +187,8 @@ try (var request = session.request().path(reports, Access.READ).build()) {
 `approve` returns a grant. Only `session.apply(grant)` gives future commands
 in this session access to `reports`. Other sessions keep their own rules.
 `apply` keeps the session open and returns without waiting for commands to finish.
+A command builder created earlier picks up the new policy at launch.
+Rebuild and reapprove any pending request after a policy change.
 A waiting script and any children it starts later keep the original rights.
 To use new rights, stop the service when safe and start it again with
 `session.launch(argv)`. Cageforge does not repeat failed work.
@@ -209,12 +213,16 @@ grant. The default ten-second approval window starts after Cageforge records
 the request's targets. It includes checks, time spent asking the user and
 the final identity check in `approve`. It does not limit process runtime.
 
-In `confirm`, compare `request.getCurrent()` and `request.getProposed()`,
-including the network route. Display `getAdditional()`, `getRevoked()`, `getChanges()`
+In `confirm`, compare `request.getCurrent()` and `request.getProposed()`.
+Use `getRoute()` and `getPermissions()` for effective access. An owner
+can keep the session offline even when `getRequestedDomains()` lists a host.
+Display `getAdditional()`, `getRevoked()`, `getChanges()`
 and `getScopes()` before asking for approval. In Kotlin, use the matching
 properties. Call `narrow` to reduce a proposal, then review it again.
 Keep [approval decisions](https://github.com/m62624/cageforge/blob/main/specs/0022-permission-store-management.md#using-grants-in-an-application) in the host.
-For a command, check `request.getArgv()` separately. Keep both views out of logs.
+For a command, check `request.getArgv()`, `getEnvironmentBase()`,
+`getEnvironmentFilters()` and `getEnvironmentOverrides()`. Arguments and
+explicit values may contain secrets. Keep them out of logs.
 
 To approve only one new command, use `session.command(argv).request()`
 and `PermissionScope.LAUNCH`. Before requesting captured output, select
@@ -224,7 +232,9 @@ manage the reviewed streams yourself. Set a decision deadline with
 `request.withExpiry(epochSeconds)` before approval. A session change
 cannot expire automatically.
 For a command, `request.canRemember()` checks the executable identity.
-The profile limits the scope. Read `grant.getScope()` before launch (`grant.scope` in Kotlin).
+Read `grant.getScope()` before launch (`grant.scope` in Kotlin). It returns a
+`PermissionScope`. Use `store.revoke(request.getGrantId())` to revoke a
+saved decision for this command.
 
 See the complete [Java](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/examples/SessionPolicy.java)
 and [Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/examples/SessionPolicy.kt)
@@ -269,7 +279,9 @@ For a tool that requires the shared directory, use `path(Path.of("/tmp"), Access
 This exposes other files in that directory.
 
 Use `net("example.org:443", DomainAccess.ALLOW)` or `DomainAccess.DENY` for a
-domain rule. The default policy is offline.
+domain rule. The default policy is offline. `builder.offline()` clears earlier
+rules. A later `net` starts a new list. Check `sandbox.getNetworkRoute()`
+for the initial route and `session.getNetworkRoute()` for the current one.
 For proxy timeouts and size limits, use the
 [gateway profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
 Read the resolved settings with `sandbox.getGateway()` or `session.gateway` in Kotlin.
@@ -299,6 +311,8 @@ until the sandbox has been created. With multiple owners, call
 or `layers` in Kotlin to see which rules came from each owner. A platform
 override adds a separate layer. Match it by source name, such as
 `owner.platforms.windows` for this example.
+Omitting the filesystem leaves it unconstrained by that owner. A ceiling
+with only `paths(List.of(), Access.READ)` allows no project paths.
 The host chooses the limits and the approval mode. Never let a plugin replace them.
 
 ## Check Windows setup
@@ -409,7 +423,11 @@ preview manual cleanup with `WindowsSetup.pruneAll(true)`.
 The [JAR](https://github.com/m62624/cageforge/blob/main/specs/0020-cageforge-java-binding.md#native-bridge-and-distribution) selects the JNI library and helpers for your system and processor.
 `Cageforge.verifyPackagedHelpers()` checks the selected resources and existing
 cached copies without replacing files. `Cageforge.helpers()` manages a separate
-directory. Its `status()` returns a verified set or null when missing.
+directory. Its `status()` returns a closeable `HelperStatus`. Read
+`getDirectory()` even if `getVerified()` is null because the set is missing.
+If you get `helper_unsafe_path`, read `getDiagnostic().getHint()` on the
+exception. On Windows, create the directory from a regular terminal so your
+account owns it. Other users must not be able to change the helpers.
 Call `download()` or `buildFromSource()` only when provisioning that directory.
 Pass the verified set to `builder.helpers(set)` and close it after construction.
 Use `releaseManifest()` to inspect the package's trusted pins when available.

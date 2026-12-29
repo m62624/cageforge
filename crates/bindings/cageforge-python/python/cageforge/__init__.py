@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
 from types import TracebackType
@@ -78,7 +79,10 @@ from ._cageforge import (
     UnsupportedPlatformError,
     WindowsMaintenanceSettings,
     WindowsMaintenanceStatus,
+    WindowsProject,
+    WindowsPruneReport,
     WindowsSetup,
+    WindowsSetupStats,
     WindowsSetupStatus,
     WindowsUninstallReport,
     native_target,
@@ -460,7 +464,10 @@ __all__ = [
     "WindowsMaintenanceSettings",
     "WindowsMaintenanceStatus",
     "WindowsNamedPipeMode",
+    "WindowsProject",
+    "WindowsPruneReport",
     "WindowsSetup",
+    "WindowsSetupStats",
     "WindowsSetupStatus",
     "WindowsUninstallReport",
     "native_target",
@@ -470,14 +477,18 @@ __all__ = [
 
 
 async def wait_for_async(process: SandboxProcess) -> ProcessResult:
-    """Wait for a process without blocking the current asyncio event loop."""
+    """Wait off the event loop. Cancellation asks the process tree to stop."""
 
-    wait_task = asyncio.create_task(asyncio.to_thread(process.wait))
     try:
-        return await wait_task
+        return await asyncio.to_thread(process.wait)
     except asyncio.CancelledError:
+        # Every worker in the default executor may be waiting on a child.
+        # Start one independent worker only when cancellation needs it.
+        stop = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cageforge-stop")
         try:
-            await asyncio.to_thread(process.kill)
+            await asyncio.get_running_loop().run_in_executor(stop, process.kill)
         except CageforgeError:
             pass
+        finally:
+            stop.shutdown(wait=False)
         raise

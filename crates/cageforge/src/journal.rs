@@ -18,6 +18,27 @@ const BATCH_BYTES: usize = 32 * 1024;
 
 /// An append-only JSON Lines writer for one execution. Each producer enqueues
 /// observations without waiting for file I/O. Dropping the journal drains it.
+///
+/// Choose a private file outside writable sandbox paths. Events can contain
+/// file names and network addresses. For a launch that requires a grant,
+/// use [crate::LaunchRequest::spawn_with_journal].
+///
+/// ```no_run
+/// use cageforge::{Session, StdioMode, TraceJournal};
+/// use std::path::Path;
+///
+/// fn trace_version(session: &Session, tool: &Path, log: &Path) -> Result<(), Box<dyn std::error::Error>> {
+///     let mut child = session.command(tool)
+///         .arg("--version")
+///         .stdin(StdioMode::Inherit)
+///         .stdout(StdioMode::Inherit)
+///         .stderr(StdioMode::Inherit)
+///         .spawn_with_journal(TraceJournal::open(log)?)?;
+///     let status = child.wait()?;
+///     println!("{status:?}");
+///     Ok(())
+/// }
+/// ```
 pub struct TraceJournal {
     sender: Arc<Sender>,
     shutdown: Option<oneshot::Sender<()>>,

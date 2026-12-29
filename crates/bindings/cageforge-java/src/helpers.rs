@@ -5,12 +5,10 @@
 
 use std::sync::Arc;
 
-use cageforge::{
-    DiagnosticCategory, DiagnosticReport, DiagnosticStage, HelperError, HelperStatus, NativeHelpers,
-};
+use cageforge::{HelperError, HelperStatus, NativeHelpers};
 use jni::{
     EnvUnowned,
-    objects::{JByteArray, JClass, JString},
+    objects::{JByteArray, JClass, JObjectArray, JString},
     sys::{jboolean, jbyteArray, jlong, jobjectArray, jstring},
 };
 
@@ -24,12 +22,7 @@ use super::{
 fn helper_error(error: HelperError) -> BindingError {
     BindingError::with_report(
         BindingErrorKind::Initialization,
-        DiagnosticReport::new(
-            DiagnosticCategory::Setup,
-            error.code(),
-            DiagnosticStage::Prepare,
-            error.to_string(),
-        ),
+        cageforge::binding::helper_report(&error),
     )
 }
 
@@ -52,6 +45,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeManageHelpers<'a>(
     replace: jboolean,
     manifest: JByteArray<'a>,
     manifest_file: JString<'a>,
+    missing_directory: JObjectArray<'a, JString<'a>>,
 ) -> jlong {
     ffi_call_kind(&mut raw, BindingErrorKind::Initialization, |env| {
         let mut manager = cageforge::Cageforge::helpers();
@@ -73,7 +67,17 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeManageHelpers<'a>(
         let set = match java_string(env, operation, "helper operation")?.as_str() {
             "status" => match manager.status().map_err(helper_error)? {
                 HelperStatus::Verified(set) => set,
-                HelperStatus::Missing(_) => return Ok(0),
+                HelperStatus::Missing(dir) => {
+                    if missing_directory.is_null() || missing_directory.len(env)? != 1 {
+                        return Err(BindingError::new(
+                            BindingErrorKind::Configuration,
+                            "Missing helper location output",
+                        ));
+                    }
+                    let path = env.new_string(native_text(dir.as_os_str(), "helper directory")?)?;
+                    missing_directory.set_element(env, 0, &path)?;
+                    return Ok(0);
+                }
             },
             "automatic" => match manager.automatic().map_err(helper_error)? {
                 Some(set) => set,

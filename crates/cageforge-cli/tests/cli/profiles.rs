@@ -25,6 +25,52 @@ fn invoke(home: &Path, args: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn supplied_program_uses_the_same_profile_defaults_on_every_line_ending() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("defaults.toml");
+    fs::create_dir(home.join("work")).unwrap();
+    let args = [
+        "explain",
+        "--config",
+        "defaults.toml",
+        "--profile",
+        "tool",
+        "--",
+        "reader",
+    ];
+    let source = "[profiles.tool.command]\nworking_directory = 'work'\nenvironment.set.KEY = 'private-value'\n";
+    let mut previews = Vec::new();
+    let mut diagnostics = Vec::new();
+    for newline in ["\n", "\r\n", "\r"] {
+        fs::write(&path, source.replace('\n', newline)).unwrap();
+        previews.push(invoke(home, &args, 0));
+        let broken = format!("{source}unknown_setting = true\n");
+        fs::write(&path, broken.replace('\n', newline)).unwrap();
+        let rejected = cli(home).args(args).output().unwrap();
+        assert!(!rejected.status.success());
+        diagnostics.push(String::from_utf8(rejected.stderr).unwrap());
+    }
+    assert!(previews.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(
+        previews[0]
+            .lines()
+            .any(|line| line.contains("Directory") && line.contains("work"))
+    );
+    assert!(previews[0].contains("1 overrides"));
+    assert!(diagnostics.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(diagnostics[0].contains("[invalid_toml]"));
+    assert!(diagnostics[0].contains("defaults.toml:4:1"));
+    assert!(!diagnostics[0].contains("unknown_setting"));
+    assert!(
+        previews
+            .iter()
+            .chain(&diagnostics)
+            .all(|text| !text.contains("private-value"))
+    );
+}
+
+#[test]
 fn templates_do_not_create_a_profile_store() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();

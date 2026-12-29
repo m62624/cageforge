@@ -96,6 +96,7 @@ struct RuntimeState {
     initial: Arc<SandboxPolicy>,
     context: PathResolutionContext,
     template: Option<CommandRequest>,
+    default_directory: Option<PathBuf>,
     system: SystemPaths,
     temp: Temp,
     closed_input: bool,
@@ -252,11 +253,16 @@ impl Command {
         self.adjust(SandboxBuilder::windows_os_sockets)
     }
 
-    /// Resolves argv and policy without launching a process.
+    /// Resolve argv and snapshot the current policy without launching a process.
+    /// A subsequent [crate::Session::apply] makes this plan stale.
     pub fn plan(self) -> Result<LaunchPlan, RunError> {
         let (runtime, session) = match self.source {
             CommandSource::Inline(builder) => (builder.build()?, None),
-            CommandSource::Bound(runtime, session) => (runtime, session),
+            CommandSource::Bound(runtime, None) => (runtime, None),
+            CommandSource::Bound(initial, Some(session)) => {
+                let scope = session.upgrade().ok_or(RunError::SessionClosed)?;
+                (scope.current_policy(&initial)?, Some(session))
+            }
             CommandSource::Rejected => return Err(RunError::LockedProfile),
         };
         let command = if self.template {
@@ -270,7 +276,12 @@ impl Command {
         } else if let Some(template) = runtime.template() {
             template.with_argv(self.argv)?
         } else {
-            CommandRequest::from_argv(self.argv)?.with_environment(runtime.environment().clone())
+            let command = CommandRequest::from_argv(self.argv)?
+                .with_environment(runtime.environment().clone());
+            match &runtime.0.default_directory {
+                Some(path) => command.with_working_directory(path)?,
+                None => command,
+            }
         };
         let mut plan = runtime.command_plan(command, self.options)?;
         plan.session = session;
@@ -283,6 +294,13 @@ impl Command {
     /// Starts a supervised process. Use the returned handle to manage streams.
     pub fn spawn(self) -> Result<Child, RunError> {
         self.plan()?.launch()
+    }
+
+    /// Start this command and append diagnostic events to a private log.
+    /// A successful wait drains the journal. For a command that needs a
+    /// grant, use [LaunchRequest::spawn_with_journal].
+    pub fn spawn_with_journal(self, journal: crate::TraceJournal) -> Result<Child, RunError> {
+        self.plan()?.into_authorized()?.launch_with_journal(journal)
     }
 
     /// Connects terminal streams unless the profile explicitly closes input.
@@ -389,6 +407,12 @@ impl AuthorizedLaunch {
         self.launch_on(None, None)
     }
 
+    /// Launch this exact plan and record diagnostic events until completion.
+    /// Keep the journal outside directories writable by the command.
+    pub fn launch_with_journal(self, journal: crate::TraceJournal) -> Result<Child, RunError> {
+        self.launch_on(None, Some(journal))
+    }
+
     // Bindings pin their packaged helpers at initialization. Never substitute
     // resources from a different native installation for an approved launch.
     pub(crate) fn launch_on(
@@ -443,7 +467,7 @@ impl AuthorizedLaunch {
                 backend.as_ref(),
                 self.request(),
                 self.context(),
-                None,
+                journal,
             )?);
         }
         let backend = self.plan.runtime.backend()?;
@@ -451,7 +475,7 @@ impl AuthorizedLaunch {
             backend.as_ref(),
             self.request(),
             self.context(),
-            None,
+            journal,
         )?)
     }
 }
@@ -779,6 +803,17 @@ impl Sandbox {
         minimal: Option<&Path>,
         ceiling: Option<&PolicyCeiling>,
     ) -> Result<Self, RunError> {
+        Self::bind_profile(profile, cwd, minimal, ceiling, None)
+    }
+
+    #[cfg(feature = "config")]
+    pub(crate) fn bind_profile(
+        profile: &ResolvedProfile,
+        cwd: &Path,
+        minimal: Option<&Path>,
+        ceiling: Option<&PolicyCeiling>,
+        _helpers: Option<&crate::NativeHelpers>,
+    ) -> Result<Self, RunError> {
         let inputs = ProfileInputs::resolve_with_ceiling(profile, cwd, minimal, ceiling)?;
         let (context, effective, ceiling) = inputs.into_components();
         let mut template = profile.command().cloned();
@@ -797,10 +832,16 @@ impl Sandbox {
             launchers: std::sync::Mutex::default(),
             initial: Arc::new(profile.policy().clone()),
             policy: profile.policy().clone(),
-            environment: profile
-                .command()
-                .map(|c| c.environment().clone())
-                .unwrap_or_default(),
+            environment: profile.environment().clone(),
+            default_directory: if template.is_none() {
+                profile
+                    .working_directory()
+                    .map(|path| resolve_lexical_path(cwd, path))
+                    .transpose()
+                    .map_err(crate::RuntimeInputError::from)?
+            } else {
+                None
+            },
             external_owner: None,
             effective,
             ceiling,
@@ -819,7 +860,10 @@ impl Sandbox {
                     .with_network_gateway(profile.network_gateway().clone());
                 #[cfg(target_os = "windows")]
                 let config = config.with_backend(profile.windows_backend());
-                config
+                match _helpers {
+                    Some(set) => config.with_helpers(set)?,
+                    None => config,
+                }
             },
         })))
     }
@@ -1167,6 +1211,7 @@ impl SandboxBuilder {
         Ok(Self::finish(
             state,
             effective,
+            directory,
             self.system,
             self.approval,
             {
@@ -1207,21 +1252,29 @@ impl SandboxBuilder {
             .path_context(&input.context)
             .map_err(crate::RuntimeInputError::from)?;
         let system = SystemPaths::Custom(input.context.minimal_paths().to_vec());
-        Ok(Self::finish(input, effective, system, self.approval, {
-            #[cfg(target_os = "windows")]
+        Ok(Self::finish(
+            input,
+            effective,
+            None,
+            system,
+            self.approval,
             {
-                self.windows_backend.unwrap_or_default()
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-                crate::WindowsBackendMode::default()
-            }
-        }))
+                #[cfg(target_os = "windows")]
+                {
+                    self.windows_backend.unwrap_or_default()
+                }
+                #[cfg(not(target_os = "windows"))]
+                {
+                    crate::WindowsBackendMode::default()
+                }
+            },
+        ))
     }
 
     fn finish(
         input: EmbeddedPolicy,
         effective: EffectiveSandbox,
+        default_directory: Option<PathBuf>,
         system: SystemPaths,
         approval: ApprovalConfig,
         _windows: crate::WindowsBackendMode,
@@ -1252,6 +1305,7 @@ impl SandboxBuilder {
             implicit_ceiling,
             context,
             template: None,
+            default_directory,
             system,
             temp,
             closed_input: false,

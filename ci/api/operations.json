@@ -34,7 +34,9 @@
       "ProfileFile.config",
       "Sandbox.from_profile",
       "cageforge_config::Config.base_directory",
-      "cageforge_config::ResolvedProfile.requires_base"
+      "cageforge_config::ResolvedProfile.requires_base",
+      "cageforge_config::ResolvedProfile.environment",
+      "cageforge_config::ResolvedProfile.working_directory"
     ],
     "inputs": "document, optional base and profile",
     "default": "default_profile",
@@ -115,7 +117,8 @@
       "LaunchPlan.gateway",
       "cageforge_macos::MacosBackendConfig.network_gateway_config",
       "cageforge_linux::LinuxBackendConfig.network_gateway_config",
-      "cageforge_windows::WindowsBackendConfig.network_gateway_config"
+      "cageforge_windows::WindowsBackendConfig.network_gateway_config",
+      "Session.network_route"
     ],
     "inputs": "host, access and optional proxy configuration",
     "default": "offline",
@@ -244,7 +247,8 @@
       "cageforge_policy_compose::SessionBudget",
       "cageforge_policy_compose::SessionBudget.meter",
       "cageforge_policy_compose::SessionBudget.new",
-      "cageforge_policy_compose::SessionBudget.set_limits"
+      "cageforge_policy_compose::SessionBudget.set_limits",
+      "ProfileInputs.network_limits"
     ],
     "inputs": "optional payload byte and concurrent ingress limits for one session",
     "default": "unlimited unless bounded by the host",
@@ -534,7 +538,11 @@
       "SessionRequest.proposed_policy",
       "LaunchRequest.command",
       "LaunchRequest.policy",
-      "SessionRequest.policy"
+      "SessionRequest.policy",
+      "cageforge_config::Config.source_digest",
+      "cageforge_permissions::PermissionRequest.architecture",
+      "cageforge_permissions::PermissionRequest.config_digest",
+      "cageforge_permissions::PermissionRequest.manifest_digest"
     ],
     "inputs": "pending request",
     "default": "redact values",
@@ -562,7 +570,10 @@
       "SessionRequest.scopes",
       "GrantAuthority.new",
       "LaunchGrant.scope",
-      "LaunchRequest.can_remember"
+      "LaunchRequest.can_remember",
+      "cageforge_permissions::PermissionGrant.approved",
+      "cageforge_permissions::PermissionGrant.matches",
+      "cageforge_permissions::PermissionGrant.scope"
     ],
     "inputs": "request and scope",
     "default": "explicit host decision",
@@ -575,7 +586,9 @@
     "rust": [
       "LaunchRequest.with_expiry",
       "LaunchGrant.expires_at",
-      "SessionRequest.with_expiry"
+      "SessionRequest.with_expiry",
+      "cageforge_permissions::PermissionGrant.issued_at",
+      "cageforge_permissions::PermissionGrant.is_valid_at"
     ],
     "inputs": "Unix seconds",
     "default": "no deadline",
@@ -611,7 +624,10 @@
   "store.list": {
     "kind": "runtime",
     "rust": [
-      "PermissionStore.list_page"
+      "PermissionStore.list_page",
+      "cageforge_permissions::PermissionRequest.grant_id",
+      "cageforge_permissions::GrantId.from_hex",
+      "cageforge_permissions::GrantId.to_hex"
     ],
     "inputs": "page size and optional cursor",
     "default": "first page",
@@ -745,7 +761,10 @@
       "DiagnosticTraceSupport",
       "TraceJournal.sink",
       "cageforge_backend_api::TraceOperation.WorkloadTerminated",
-      "cageforge_backend_api::DiagnosticTraceRecorder.record_workload_exit"
+      "cageforge_backend_api::DiagnosticTraceRecorder.record_workload_exit",
+      "AuthorizedLaunch.launch_with_journal",
+      "Command.spawn_with_journal",
+      "LaunchRequest.spawn_with_journal"
     ],
     "inputs": "optional journal",
     "default": "disabled",
@@ -770,7 +789,8 @@
     "rust": [
       "cageforge_backend_api::HelperManager.embedded",
       "cageforge_backend_api::HelperManager.download",
-      "cageforge_backend_api::HelperManager.prepare"
+      "cageforge_backend_api::HelperManager.prepare",
+      "ProfileFile.with_helpers"
     ],
     "inputs": "source, explicit replacement",
     "default": "embedded when available",

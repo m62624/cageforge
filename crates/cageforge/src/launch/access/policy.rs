@@ -94,6 +94,7 @@ impl Sandbox {
             ceiling: current.ceiling.clone(),
             implicit_ceiling: current.implicit_ceiling,
             template: current.template.clone(),
+            default_directory: current.default_directory.clone(),
             system: current.system.clone(),
             temp: current.temp,
             closed_input: current.closed_input,
@@ -134,8 +135,12 @@ impl Sandbox {
                 let program = cageforge_windows::windows_runtime_roots()[0].join("cmd.exe");
                 #[cfg(not(windows))]
                 let program = std::path::PathBuf::from("/usr/bin/true");
-                CommandRequest::from_argv([program.into_os_string()])?
-                    .with_environment(self.0.environment.clone())
+                let probe = CommandRequest::from_argv([program.into_os_string()])?
+                    .with_environment(self.0.environment.clone());
+                match &self.0.default_directory {
+                    Some(path) => probe.with_working_directory(path)?,
+                    None => probe,
+                }
             }
         };
         let request = crate::BackendRequest::new(&command, &self.0.effective);

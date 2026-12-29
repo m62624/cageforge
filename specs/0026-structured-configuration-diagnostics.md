@@ -48,9 +48,13 @@ Use a new path for each run or arrange log rotation in the host.
 | Host | Append events as JSON Lines |
 | --- | --- |
 | CLI | Add `--diagnostic-log PATH` before `run`. |
-| Rust | Open a `TraceJournal` and pass it to `launch_with_journal`. A successful wait drains the journal. |
+| Rust | Use `let journal = TraceJournal::open(path)?`, then `command.spawn_with_journal(journal)?` or `request.spawn_with_journal(grant, journal)?`. |
 | Python | Call `session.command(argv).spawn(diagnostic_log=path)`. |
 | Java or Kotlin | Call `session.command(argv).spawn(path)`. |
+
+In Rust you can also call `launch_with_journal(journal)?` on an
+`AuthorizedLaunch`. A successful wait drains the journal. Each journal
+covers one command, including when it runs in a [session](0018-cageforge-facade.md#session-lifetime).
 
 Group lines by `run_id` and use `sequence` for delivery order.
 A `dropped` record counts events the writer missed. The program keeps

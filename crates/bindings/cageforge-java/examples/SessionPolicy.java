@@ -140,7 +140,10 @@ public final class SessionPolicy {
         Cageforge.verifyPackagedHelpers();
         var helpers = root.resolve("absent-helpers");
         var manager = Cageforge.helpers().directory(helpers);
-        require(manager.status() == null && !manager.hasEmbedded());
+        try (var status = manager.status()) {
+            require(status.getDirectory().equals(helpers) && status.getVerified() == null);
+        }
+        require(!manager.hasEmbedded());
         require(manager.automatic() == null && manager.releaseUrl().startsWith("https://"));
         require(!Files.exists(helpers));
         String text = Files.readString(file);

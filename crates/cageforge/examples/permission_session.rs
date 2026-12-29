@@ -28,8 +28,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             .arg(mode)
             .arg(project.data.join("result.txt"))
     };
+    // A command builder takes the current permissions when you run it.
+    // A plan saved before the change would be stale.
+    let writer = command("open-write");
     change(Access::ReadWrite)?;
-    assert!(command("open-write").output()?.status.success());
+    assert!(writer.output()?.status.success());
     println!("ReadWrite: report writable");
     let mut reader = command("wait")
         .stdin(StdioMode::Pipe)

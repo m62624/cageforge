@@ -57,6 +57,8 @@ class SandboxBuilder {
     private val rules = mutableListOf<Pair<Path, Access>>()
     private var selected: SystemPaths? = SystemPaths.STANDARD
     private var custom: List<Path>? = null
+    private var directory: Path? = null
+    private val environment = mutableListOf<String>()
     private var storage = Temp.DISABLED
     private var text: String? = null
     private var backend = WindowsBackendMode.AUTO
@@ -86,11 +88,29 @@ class SandboxBuilder {
         domain: String,
         access: DomainAccess,
     ) = apply {
+        disabled = false
         domains.add(access.wireName())
         domains.add(domain)
     }
 
-    fun offline() = apply { disabled = true }
+    /** Clear earlier domain rules. A subsequent net call starts a new list. */
+    fun offline() =
+        apply {
+            domains.clear()
+            disabled = true
+        }
+
+    /** Set the default working directory without rebasing path rules or adding permissions. */
+    fun currentDir(path: Path) = apply { directory = path }
+
+    /** Set a default variable for commands that use the sandbox settings. */
+    fun env(
+        name: String,
+        value: String,
+    ) = apply {
+        environment.add(name)
+        environment.add(value)
+    }
 
     /** Limit aggregate proxy traffic and concurrent connections in each session. */
     fun networkLimits(limits: NetworkLimits) = apply { budget = limits }
@@ -160,6 +180,8 @@ class SandboxBuilder {
             rules.map { it.second.wireName() }.toTypedArray(),
             selected?.name?.lowercase(),
             custom?.map { it.nativePath() }?.toTypedArray(),
+            directory?.nativePath(),
+            environment.toTypedArray(),
             storage.name.lowercase(),
             text,
             backend.name.lowercase(),

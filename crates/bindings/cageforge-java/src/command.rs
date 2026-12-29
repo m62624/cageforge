@@ -59,24 +59,8 @@ pub(super) fn options<'a>(
     let argv = array!("argv");
     let argv = string_values(env, argv, "argv")?;
     let names = array!("names");
-    let names = string_values(env, names, "environment names")?;
     let values = array!("values");
-    if names.len() != values.len(env)? {
-        return Err(BindingError::new(
-            BindingErrorKind::Configuration,
-            "Inconsistent command environment",
-        ));
-    }
-    let mut environment = Vec::with_capacity(names.len());
-    for (index, name) in names.into_iter().enumerate() {
-        let value = values.get_element(env, index)?;
-        let value = if value.is_null() {
-            None
-        } else {
-            Some(java_string(env, value, "environment value")?)
-        };
-        environment.push((name, value));
-    }
+    let environment = environment_edits(env, names, values)?;
     let millis = env
         .get_field(command, jni::jni_str!("timeoutMillis"), jni::jni_sig!("J"))?
         .j()?;
@@ -101,22 +85,9 @@ pub(super) fn options<'a>(
         _ => return Err(invalid()),
     };
     let filters = array!("filters");
-    let raw = string_values(env, filters, "environment filters")?;
-    let (entries, remaining) = raw.as_chunks::<2>();
-    if !remaining.is_empty()
-        || (base.is_none() && !entries.is_empty())
-        || (base.is_some() && argv.is_empty())
-    {
+    let filters = environment_filters(env, filters)?;
+    if (base.is_none() && !filters.is_empty()) || (base.is_some() && argv.is_empty()) {
         return Err(invalid());
-    }
-    let mut filters = Vec::with_capacity(entries.len());
-    for [pattern, action] in entries {
-        let action = match action.as_str() {
-            "INCLUDE" => EnvironmentFilterAction::Include,
-            "EXCLUDE" => EnvironmentFilterAction::Exclude,
-            _ => return Err(invalid()),
-        };
-        filters.push((pattern.clone(), action));
     }
     Ok(CommandOptions {
         argv,
@@ -129,6 +100,99 @@ pub(super) fn options<'a>(
         stderr: stdio(field!("stderr"))?,
         timeout,
         ..Default::default()
+    })
+}
+
+fn environment_edits<'a>(
+    env: &mut Env<'a>,
+    names: JObjectArray<'a, JString<'a>>,
+    values: JObjectArray<'a, JString<'a>>,
+) -> Result<Vec<(String, Option<String>)>, BindingError> {
+    let names = string_values(env, names, "environment names")?;
+    if names.len() != values.len(env)? {
+        return Err(BindingError::new(
+            BindingErrorKind::Configuration,
+            "Inconsistent command environment",
+        ));
+    }
+    let mut environment = Vec::with_capacity(names.len());
+    for (index, name) in names.into_iter().enumerate() {
+        let value = values.get_element(env, index)?;
+        let value = if value.is_null() {
+            None
+        } else {
+            Some(java_string(env, value, "environment value")?)
+        };
+        environment.push((name, value));
+    }
+    Ok(environment)
+}
+
+fn environment_filters<'a>(
+    env: &mut Env<'a>,
+    filters: JObjectArray<'a, JString<'a>>,
+) -> Result<Vec<(String, EnvironmentFilterAction)>, BindingError> {
+    let raw = string_values(env, filters, "environment filters")?;
+    let (entries, remaining) = raw.as_chunks::<2>();
+    if !remaining.is_empty() {
+        return Err(BindingError::new(
+            BindingErrorKind::Configuration,
+            "Invalid environment filter",
+        ));
+    }
+    let mut filters = Vec::with_capacity(entries.len());
+    for [pattern, action] in entries {
+        let action = match action.as_str() {
+            "INCLUDE" => EnvironmentFilterAction::Include,
+            "EXCLUDE" => EnvironmentFilterAction::Exclude,
+            _ => {
+                return Err(BindingError::new(
+                    BindingErrorKind::Configuration,
+                    "Invalid environment filter",
+                ));
+            }
+        };
+        filters.push((pattern.clone(), action));
+    }
+    Ok(filters)
+}
+
+// Use the Rust name identities for both inspection and execution, including
+// repeated assignments and removals with different spelling.
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeEnvironmentOverrides<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    names: JObjectArray<'a, JString<'a>>,
+    values: JObjectArray<'a, JString<'a>>,
+) -> jni::sys::jobjectArray {
+    ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
+        let mut spec = cageforge::EnvironmentSpec::empty();
+        for (key, value) in environment_edits(env, names, values)? {
+            spec = match value {
+                Some(value) => spec.with_var(key, value),
+                None => spec.without_var(key),
+            }
+            .map_err(|e| runtime_error(e.into()))?;
+        }
+        super::java_string_array(env, super::review::overrides(&spec)?)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeEnvironmentFilters<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    filters: JObjectArray<'a, JString<'a>>,
+) -> jni::sys::jobjectArray {
+    ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
+        let mut spec = cageforge::EnvironmentSpec::empty();
+        for (pattern, action) in environment_filters(env, filters)? {
+            spec = spec
+                .with_filter(pattern, action)
+                .map_err(|e| runtime_error(e.into()))?;
+        }
+        super::java_string_array(env, super::review::filters(&spec))
     })
 }
 

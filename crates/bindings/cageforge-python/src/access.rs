@@ -28,7 +28,8 @@ use crate::{
     },
     open_journal,
     options::{
-        Access, DomainAccess, DomainMode, FilesystemOperation, Integer, NetworkMode, NetworkRoute,
+        Access, DomainAccess, DomainMode, EnvironmentBase, EnvironmentFilterAction,
+        FilesystemOperation, Integer, LocalNetworkAccess, NetworkMode, NetworkRoute,
         PermissionScope, RequestTarget, StdioMode, Target, TimeoutMode,
     },
     permission_scope, permission_set_from_parts,
@@ -76,22 +77,25 @@ pub(super) struct LaunchGrant {
     pub(super) inner: Grant,
 }
 
-/// Immutable permissions and routing information for the review UI.
+/// The effective permissions, route and proxy limits include the owner's restrictions.
+/// The requested_* fields describe the input policy before applying those restrictions.
 #[gen_stub_pyclass]
 #[pyclass(frozen, get_all, module = "cageforge._cageforge")]
 struct PolicyReview {
     permissions: PermissionSet,
-    network_mode: NetworkMode,
+    route: NetworkRoute,
     network_limits: NetworkLimits,
-    domain_mode: DomainMode,
-    domains: Vec<(String, DomainAccess)>,
+    requested_network_mode: NetworkMode,
+    requested_domain_mode: DomainMode,
+    requested_local_network_access: LocalNetworkAccess,
+    requested_domains: Vec<(String, DomainAccess)>,
 }
 
 /// Resolved capabilities. A list copied from a review grants no authority.
 #[gen_stub_pyclass]
 #[pyclass(frozen, get_all, skip_from_py_object, module = "cageforge._cageforge")]
 #[derive(Clone)]
-struct PermissionSet {
+pub(super) struct PermissionSet {
     filesystem: Vec<(FilesystemOperation, PathBuf)>,
     network: Vec<String>,
     programs: Vec<String>,
@@ -276,12 +280,12 @@ macro_rules! review {
 
             fn current(&self, py: Python<'_>) -> PyResult<PolicyReview> {
                 let permissions = py.detach(|| self.inner.current_permissions()).map_err(runtime_error)?;
-                Ok(PolicyReview::new(&permissions, self.inner.current(), self.current_network_limits()))
+                Ok(PolicyReview::new(&permissions, self.inner.current(), self.current_route(), self.current_network_limits()))
             }
 
             fn proposed(&self, py: Python<'_>) -> PyResult<PolicyReview> {
                 let permissions = py.detach(|| self.inner.proposed_permissions()).map_err(runtime_error)?;
-                Ok(PolicyReview::new(&permissions, self.inner.proposed(), self.proposed_network_limits()))
+                Ok(PolicyReview::new(&permissions, self.inner.proposed(), self.proposed_route(), self.proposed_network_limits()))
             }
 
             fn additional(&self) -> PermissionSet {
@@ -383,6 +387,23 @@ review!(
     fn current_dir(&self) -> PyResult<Option<PathBuf>> {
         Ok(self.command()?.working_directory().map(Path::to_path_buf))
     },
+    /// Environment inheritance selected for the reviewed command.
+    fn environment_base(&self) -> PyResult<EnvironmentBase> {
+        Ok(EnvironmentBase(self.command()?.environment().base()))
+    },
+    /// Ordered filters applied to the inherited environment.
+    fn environment_filters(&self) -> PyResult<Vec<(String, EnvironmentFilterAction)>> {
+        Ok(crate::request::environment_filters(
+            self.command()?.environment(),
+        ))
+    },
+    /// Final assignments and removals for this command. Values may contain secrets.
+    /// Do not log them. None means remove the variable.
+    fn environment_overrides(&self) -> PyResult<Vec<(OsString, Option<OsString>)>> {
+        Ok(crate::request::environment_overrides(
+            self.command()?.environment(),
+        ))
+    },
     /// Return stdin, stdout and stderr in that order.
     fn stdio(&self) -> PyResult<(StdioMode, StdioMode, StdioMode)> {
         let spec = self.command()?.stdio();
@@ -467,15 +488,18 @@ impl PolicyReview {
     fn new(
         permissions: &cageforge::PermissionSet,
         policy: &cageforge::SandboxPolicy,
+        route: NetworkRoute,
         network_limits: NetworkLimits,
     ) -> Self {
         let net = policy.network();
         Self {
             permissions: PermissionSet::new(permissions),
-            network_mode: NetworkMode(net.mode()),
+            route,
             network_limits,
-            domain_mode: DomainMode(net.domain_mode()),
-            domains: net
+            requested_network_mode: NetworkMode(net.mode()),
+            requested_domain_mode: DomainMode(net.domain_mode()),
+            requested_local_network_access: LocalNetworkAccess(net.local_network_access()),
+            requested_domains: net
                 .domains()
                 .iter()
                 .map(|r| (r.pattern().to_owned(), DomainAccess(r.access())))
@@ -485,7 +509,7 @@ impl PolicyReview {
 }
 
 impl PermissionSet {
-    fn new(permissions: &cageforge::PermissionSet) -> Self {
+    pub(super) fn new(permissions: &cageforge::PermissionSet) -> Self {
         Self {
             filesystem: permissions
                 .filesystem()

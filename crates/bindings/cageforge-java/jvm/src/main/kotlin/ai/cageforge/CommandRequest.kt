@@ -46,16 +46,36 @@ class CommandRequest private constructor(private val fields: Fields) {
     val workingDirectory: Path? get() = fields.workingDirectory
     val base: EnvironmentBase get() = fields.base
 
-    /** Filter declarations in the order supplied. */
-    val filters: List<EnvironmentFilter> get() = fields.filters
+    /** Last edit for each case-insensitive pattern, in the native model's order. */
+    val filters: List<EnvironmentFilter> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (fields.filters.isEmpty()) return@lazy emptyList()
+        NativeLoader.load()
+        NativeBridge.nativeEnvironmentFilters(fields.filters.flatMap { listOf(it.pattern, it.action.name) }.toTypedArray())
+            .toList().environmentFilters()
+    }
 
-    /** Explicit edits in declaration order. Treat values as private. */
-    val overrides: List<EnvironmentOverride> get() = fields.overrides
+    /** Last edit for each variable name. Explicit values can contain secrets. */
+    val overrides: List<EnvironmentOverride> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (fields.overrides.isEmpty()) return@lazy emptyList()
+        NativeLoader.load()
+        NativeBridge.nativeEnvironmentOverrides(
+            fields.overrides.map { it.name }.toTypedArray(),
+            fields.overrides.map { it.value }.toTypedArray(),
+        ).toList().environmentOverrides()
+    }
+
     val stdin: StdioMode get() = fields.stdin ?: StdioMode.NULL
     val stdout: StdioMode get() = fields.stdout ?: StdioMode.PIPE
     val stderr: StdioMode get() = fields.stderr ?: StdioMode.PIPE
     val timeoutMode: TimeoutMode get() = fields.timeoutMode
     val timeout: Duration? get() = fields.timeout
+
+    // Forward the original edits to Rust without a second pass through the inspection getters.
+    @JvmSynthetic
+    internal fun declaredOverrides() = fields.overrides
+
+    @JvmSynthetic
+    internal fun declaredFilters() = fields.filters
 
     // status() uses terminal defaults. Only explicit choices override those defaults.
     @JvmSynthetic
@@ -75,7 +95,7 @@ class CommandRequest private constructor(private val fields: Fields) {
     fun envFilter(
         pattern: String,
         action: EnvironmentFilterAction,
-    ) = CommandRequest(fields.copy(filters = java.util.List.copyOf(filters + EnvironmentFilter(pattern, action))))
+    ) = CommandRequest(fields.copy(filters = java.util.List.copyOf(fields.filters + EnvironmentFilter(pattern, action))))
 
     fun env(
         name: String,
@@ -87,7 +107,7 @@ class CommandRequest private constructor(private val fields: Fields) {
     private fun withOverride(
         name: String,
         value: String?,
-    ) = CommandRequest(fields.copy(overrides = java.util.List.copyOf(overrides + EnvironmentOverride(name, value))))
+    ) = CommandRequest(fields.copy(overrides = java.util.List.copyOf(fields.overrides + EnvironmentOverride(name, value))))
 
     fun stdin(mode: StdioMode) = CommandRequest(fields.copy(stdin = mode))
 
@@ -115,6 +135,22 @@ class CommandRequest private constructor(private val fields: Fields) {
         fun of(vararg argv: String): CommandRequest = of(argv.asList())
     }
 }
+
+@JvmSynthetic
+internal fun List<String>.environmentFilters(): List<EnvironmentFilter> =
+    java.util.List.copyOf(chunked(2).map { (pattern, action) -> EnvironmentFilter(pattern, action.wireEnum()) })
+
+@JvmSynthetic
+internal fun List<String>.environmentOverrides(): List<EnvironmentOverride> =
+    java.util.List.copyOf(
+        chunked(3).map { (name, action, value) ->
+            when (action) {
+                "set" -> EnvironmentOverride(name, value)
+                "remove" -> EnvironmentOverride(name, null)
+                else -> throw CageforgeConfigurationException("Invalid environment override")
+            }
+        },
+    )
 
 @JvmSynthetic
 internal fun snapshotArguments(argv: List<String>): List<String> {

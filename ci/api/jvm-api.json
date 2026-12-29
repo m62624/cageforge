@@ -91,6 +91,7 @@
     ],
     "exports": [
       "Cageforge.getGateway",
+      "Cageforge.getNetworkRoute",
       "DomainAccess.ALLOW",
       "DomainAccess.DENY",
       "DomainAccess.getEntries",
@@ -124,7 +125,8 @@
       "GatewayConfig.toString",
       "SandboxBuilder.net",
       "SandboxBuilder.offline",
-      "Session.getGateway"
+      "Session.getGateway",
+      "Session.getNetworkRoute"
     ]
   },
   "policy.ceiling": {
@@ -346,7 +348,8 @@
     "types": [],
     "exports": [
       "Command.currentDir",
-      "LaunchRequest.getCurrentDir"
+      "LaunchRequest.getCurrentDir",
+      "SandboxBuilder.currentDir"
     ]
   },
   "command.env": {
@@ -381,7 +384,11 @@
       "EnvironmentFilterAction.values",
       "EnvironmentOverride.EnvironmentOverride",
       "EnvironmentOverride.getName",
-      "EnvironmentOverride.getValue"
+      "EnvironmentOverride.getValue",
+      "LaunchRequest.getEnvironmentBase",
+      "LaunchRequest.getEnvironmentFilters",
+      "LaunchRequest.getEnvironmentOverrides",
+      "SandboxBuilder.env"
     ]
   },
   "command.stdio": {
@@ -653,9 +660,12 @@
       "NetworkRoute.getEntries",
       "NetworkRoute.valueOf",
       "NetworkRoute.values",
+      "PermissionRequest.getArchitecture",
+      "PermissionRequest.getConfigDigest",
       "PermissionRequest.getFilesystem",
       "PermissionRequest.getJson",
       "PermissionRequest.getLocalIpc",
+      "PermissionRequest.getManifestDigest",
       "PermissionRequest.getNetwork",
       "PermissionScope.LAUNCH",
       "PermissionScope.PERSISTENT",
@@ -666,10 +676,12 @@
       "PermissionSet.PermissionSet",
       "PermissionSet.component1",
       "PermissionSet.component2",
+      "PermissionSet.component3",
       "PermissionSet.copy",
       "PermissionSet.equals",
       "PermissionSet.getFilesystem",
       "PermissionSet.getNetwork",
+      "PermissionSet.getPrograms",
       "PermissionSet.hashCode",
       "PermissionSet.toString",
       "PolicyReview.PolicyReview",
@@ -681,11 +693,11 @@
       "PolicyReview.component6",
       "PolicyReview.copy",
       "PolicyReview.equals",
-      "PolicyReview.getDomainMode",
-      "PolicyReview.getDomains",
-      "PolicyReview.getLocalNetworkAccess",
-      "PolicyReview.getNetworkMode",
       "PolicyReview.getPermissions",
+      "PolicyReview.getRequestedDomainMode",
+      "PolicyReview.getRequestedDomains",
+      "PolicyReview.getRequestedLocalNetworkAccess",
+      "PolicyReview.getRequestedNetworkMode",
       "PolicyReview.getRoute",
       "PolicyReview.hashCode",
       "PolicyReview.toString",
@@ -712,8 +724,10 @@
       "LaunchGrant.getScope",
       "PermissionApprover.PermissionApprover",
       "PermissionApprover.approve",
+      "PermissionGrant.getApproved",
       "PermissionGrant.getRequestDigest",
-      "PermissionGrant.getScope"
+      "PermissionGrant.getScope",
+      "PermissionGrant.matches"
     ]
   },
   "grant.expiry": {
@@ -722,6 +736,7 @@
       "AccessRequest.withExpiry",
       "LaunchGrant.getExpiresAt",
       "PermissionGrant.getExpiresAt",
+      "PermissionGrant.getIssuedAt",
       "PermissionGrant.isValidAt"
     ]
   },
@@ -792,6 +807,7 @@
       "GrantSummary.getToolVersion",
       "GrantSummary.hashCode",
       "GrantSummary.toString",
+      "LaunchRequest.getGrantId",
       "PermissionStore.listPage"
     ]
   },
@@ -1009,6 +1025,7 @@
     "types": [
       "HelperFile",
       "HelperSource",
+      "HelperStatus",
       "NativeHelpers"
     ],
     "exports": [
@@ -1039,6 +1056,9 @@
       "HelperSource.getEntries",
       "HelperSource.valueOf",
       "HelperSource.values",
+      "HelperStatus.HelperStatus",
+      "HelperStatus.getDirectory",
+      "HelperStatus.getVerified",
       "NativeHelpers.checkDigest",
       "NativeHelpers.getDirectory",
       "NativeHelpers.getFiles",
@@ -1288,6 +1308,7 @@
       "Command.Companion",
       "GrantId.Companion",
       "GrantPageCursor.Companion",
+      "HelperStatus.close",
       "LaunchGrant.Companion",
       "LaunchRequest.Companion",
       "NativeHandle.Companion",

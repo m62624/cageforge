@@ -94,7 +94,50 @@ pub struct WindowsUninstallReport {
     pub unresolved: u64,
 }
 
-type SetupStats = (u64, usize, bool, Vec<(String, PathBuf, usize)>);
+/// A snapshot of the Windows ACL permission journal.
+#[gen_stub_pyclass]
+#[pyclass(frozen, eq, get_all, module = "cageforge._cageforge")]
+#[derive(PartialEq, Eq)]
+pub struct WindowsSetupStats {
+    /// Size of the primary SQLite file in bytes.
+    pub database_bytes: u64,
+    /// Distinct filesystem objects with saved permissions.
+    pub objects: usize,
+    /// True if an imported journal needs a full cleanup before selective pruning.
+    pub unassigned: bool,
+    /// Project associations ordered by ID.
+    pub projects: Vec<WindowsProject>,
+}
+
+/// One working directory tracked by Windows ACL setup.
+#[gen_stub_pyclass]
+#[pyclass(
+    frozen,
+    eq,
+    get_all,
+    skip_from_py_object,
+    module = "cageforge._cageforge"
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct WindowsProject {
+    /// Stable project ID to pass to WindowsSetup.prune.
+    pub id: String,
+    /// Display path. The project ID identifies the directory.
+    pub root: PathBuf,
+    /// Number of associated policies.
+    pub profiles: usize,
+}
+
+/// ACL object counts for one prune or preview.
+#[gen_stub_pyclass]
+#[pyclass(frozen, eq, get_all, module = "cageforge._cageforge")]
+#[derive(PartialEq, Eq)]
+pub struct WindowsPruneReport {
+    /// Objects restored, or eligible for restoration in a preview.
+    pub restored: usize,
+    /// Objects retained because other policies use them.
+    pub shared: usize,
+}
 
 enum WindowsSetupOperation {
     Install,
@@ -309,7 +352,7 @@ impl WindowsSetup {
 
     /// Return the database size, object count, legacy flag and project IDs with paths.
     #[staticmethod]
-    fn stats(py: Python<'_>) -> PyResult<SetupStats> {
+    fn stats(py: Python<'_>) -> PyResult<WindowsSetupStats> {
         #[cfg(target_os = "windows")]
         {
             let setup = windows_setup(&module_native_directory(py)?)?;
@@ -317,14 +360,18 @@ impl WindowsSetup {
             let projects = stats
                 .projects
                 .into_iter()
-                .map(|p| (p.id, p.root, p.profiles))
+                .map(|p| WindowsProject {
+                    id: p.id,
+                    root: p.root,
+                    profiles: p.profiles,
+                })
                 .collect();
-            Ok((
-                stats.database_bytes,
-                stats.objects,
-                stats.unassigned,
+            Ok(WindowsSetupStats {
+                database_bytes: stats.database_bytes,
+                objects: stats.objects,
+                unassigned: stats.unassigned,
                 projects,
-            ))
+            })
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -343,7 +390,7 @@ impl WindowsSetup {
         project: Option<String>,
         all: bool,
         dry_run: bool,
-    ) -> PyResult<(usize, usize)> {
+    ) -> PyResult<WindowsPruneReport> {
         if project.is_some() == all {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "Select project or all=True",
@@ -355,7 +402,10 @@ impl WindowsSetup {
             let changes = py
                 .detach(move || setup.prune(project.as_deref(), dry_run))
                 .map_err(setup_error)?;
-            Ok((changes.restored, changes.shared))
+            Ok(WindowsPruneReport {
+                restored: changes.restored,
+                shared: changes.shared,
+            })
         }
         #[cfg(not(target_os = "windows"))]
         {

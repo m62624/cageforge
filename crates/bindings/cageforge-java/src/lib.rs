@@ -179,16 +179,15 @@ fn runtime_from_config(
     } else {
         Some(helpers::helper_ref(helpers)?)
     };
-    let state = RuntimeState::new_with_helpers(
+    let state = RuntimeState::new_checked(
         &profile,
         &current_directory,
         minimal_directory.as_deref(),
         &native_directory,
         ceiling.as_deref(),
         helpers.as_deref(),
-    )
-    .map_err(access::runtime_error)?;
-    policy::check_limits(state.network_limits().map_err(access::runtime_error)?)?;
+        |sandbox| policy::check_limits(sandbox.network_limits()),
+    )?;
     handles::RUNTIMES.insert(state)
 }
 
@@ -210,16 +209,29 @@ fn permission_request_from_toml(
     current_directory: Option<PathBuf>,
     minimal_directory: Option<&Path>,
     identity: cageforge::PreflightIdentity,
+    ceiling: Option<&cageforge::PolicyCeiling>,
 ) -> Result<cageforge::PermissionRequest, BindingError> {
     let config = config_from_toml(toml)?;
     let profile = resolve_profile(&config, profile_name)?;
     let current_directory = policy::profile_base(&profile, current_directory)?;
-    let inputs = cageforge::ProfileInputs::resolve(&profile, &current_directory, minimal_directory)
-        .map_err(runtime_input_binding_error)?;
+    let inputs = checked_inputs(&profile, &current_directory, minimal_directory, ceiling)?;
     let plan = inputs.preflight(identity).map_err(|error| {
         BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
     })?;
     Ok(plan.request().clone())
+}
+
+fn checked_inputs<'a>(
+    profile: &'a cageforge::ResolvedProfile,
+    directory: &Path,
+    minimal: Option<&Path>,
+    ceiling: Option<&cageforge::PolicyCeiling>,
+) -> Result<cageforge::ProfileInputs<'a>, BindingError> {
+    let inputs =
+        cageforge::ProfileInputs::resolve_with_ceiling(profile, directory, minimal, ceiling)
+            .map_err(runtime_input_binding_error)?;
+    policy::check_limits(inputs.network_limits())?;
+    Ok(inputs)
 }
 
 fn resolve_profile(
@@ -234,6 +246,7 @@ fn resolve_profile(
     }
     .map_err(|error| BindingError::configuration(config.report_error(error)))?;
     policy::check_limits(resolved.policy().network().network_limits())?;
+    policy::gateway_fields(resolved.network_gateway())?;
     Ok(resolved)
 }
 
@@ -333,6 +346,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
     accesses: JObjectArray<'caller, JString<'caller>>,
     system: JString<'caller>,
     system_paths: JObjectArray<'caller, JString<'caller>>,
+    current_directory: JString<'caller>,
+    environment: JObjectArray<'caller, JString<'caller>>,
     temp: JString<'caller>,
     description: JString<'caller>,
     backend: JString<'caller>,
@@ -354,7 +369,24 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
                 "Each path requires one access mode.",
             ));
         }
+        let environment = string_values(env, environment, "environment")?;
+        let (pairs, rest) = environment.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(BindingError::new(
+                BindingErrorKind::Configuration,
+                "Expected environment name/value pairs",
+            ));
+        }
         let profile = cageforge::BindingProfile {
+            current_dir: if current_directory.is_null() {
+                None
+            } else {
+                Some(java_string(env, current_directory, "current directory")?)
+            },
+            env: pairs
+                .iter()
+                .map(|[name, value]| (name.clone(), value.clone()))
+                .collect(),
             domains: policy::domains(string_values(env, domains, "domain rules")?)?,
             network_limits: policy::network_limits(env, limits)?,
             offline,
@@ -424,13 +456,12 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckToml<'caller>(
         )?;
         let ceiling = policy::ceiling_ref(ceiling)?;
         let minimal_directory = optional_path(env, minimal_directory, "minimal directory")?;
-        let _ = cageforge::ProfileInputs::resolve_with_ceiling(
+        checked_inputs(
             &profile,
             &current_directory,
             minimal_directory.as_deref(),
             ceiling.as_deref(),
-        )
-        .map_err(runtime_input_binding_error)?;
+        )?;
         Ok(())
     });
 }

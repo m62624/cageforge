@@ -35,7 +35,7 @@ public final class SessionAccess {
             }
             try (var once = host.approve(name, PermissionScope.LAUNCH);
                  var saved = host.approve(exact, PermissionScope.PERSISTENT)) {
-                if (!"launch".equals(once.getScope()) || !"persistent".equals(saved.getScope())) {
+                if (once.getScope() != PermissionScope.LAUNCH || saved.getScope() != PermissionScope.PERSISTENT) {
                     throw new AssertionError("wrong approval scope");
                 }
             }
@@ -87,7 +87,7 @@ public final class SessionAccess {
             try (var request = session.command(argv).request().path(reports, Access.READ).build();
                  var grant = host.approve(request, PermissionScope.LAUNCH)) {
                 if (request.getReason() != null || !argv.equals(request.getArgv())) throw new AssertionError();
-                if (!request.canRemember() || !"launch".equals(grant.getScope())) throw new AssertionError();
+                if (!request.canRemember() || grant.getScope() != PermissionScope.LAUNCH) throw new AssertionError();
                 String review = request.getReviewJson();
                 if (!review.contains("\"target\":\"command\"") || !review.contains("\"proposed\"")
                         || review.contains("\"reason\"")) throw new AssertionError(review);

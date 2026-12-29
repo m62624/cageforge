@@ -125,7 +125,10 @@ fun main(args: Array<String>) {
 private fun reviewPackage(root: Path, app: Path, config: Path, argv: List<String>) {
     Cageforge.verifyPackagedHelpers()
     val manager = Cageforge.helpers().directory(root.resolve("absent-helpers"))
-    check(manager.status() == null && !manager.hasEmbedded())
+    manager.status().use { status ->
+        check(status.directory == root.resolve("absent-helpers") && status.verified == null)
+    }
+    check(!manager.hasEmbedded())
     check(manager.releaseUrl().startsWith("https://") && manager.automatic() == null)
     val text = Files.readString(config)
     val context = RuntimeContext(root)

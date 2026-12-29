@@ -42,6 +42,9 @@ class Cageforge private constructor(
         diagnosticLog: Path? = null,
     ): SandboxProcess = (if (argv == null) command() else command(argv)).spawn(diagnosticLog)
 
+    /** The effective route after applying all owner limits. */
+    val networkRoute: NetworkRoute get() = native.use { NativeBridge.nativeNetworkRoute(it).wireEnum() }
+
     /** The resolved gateway settings. A limit alone never enables network access. */
     val gateway: GatewayConfig get() = native.use { GatewayConfig.fromFields(NativeBridge.nativeGateway(it)) }
 
@@ -191,20 +194,24 @@ class Cageforge private constructor(
             toolVersion: String? = null,
             manifestDigest: String? = null,
             configDigest: String? = null,
+            ceiling: PolicyCeiling? = null,
         ): PermissionRequest {
             require(toml.isNotEmpty()) { "TOML must not be empty" }
             NativeLoader.load()
             val handle =
-                NativeBridge.nativePermissionRequest(
-                    toml,
-                    profileName,
-                    context?.currentDirectory?.nativePath(),
-                    context?.minimalPath?.nativePath(),
-                    toolId,
-                    toolVersion,
-                    manifestDigest,
-                    configDigest,
-                )
+                ceiling.withHandle { limit ->
+                    NativeBridge.nativePermissionRequest(
+                        toml,
+                        profileName,
+                        context?.currentDirectory?.nativePath(),
+                        context?.minimalPath?.nativePath(),
+                        toolId,
+                        toolVersion,
+                        manifestDigest,
+                        configDigest,
+                        limit,
+                    )
+                }
             if (handle == 0L) throw CageforgeException("Cageforge permission request failed")
             return PermissionRequest.fromHandle(handle)
         }

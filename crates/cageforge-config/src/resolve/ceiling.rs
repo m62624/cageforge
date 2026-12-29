@@ -137,9 +137,7 @@ impl ResolvedProfile {
 
     /// Does this profile or any selected owner need a base to interpret a relative path?
     pub fn requires_base(&self) -> bool {
-        self.command()
-            .and_then(|command| command.working_directory())
-            .is_some_and(Path::is_relative)
+        self.working_directory().is_some_and(Path::is_relative)
             || self.policy().filesystem().entries().iter().any(|rule| {
                 (match rule.target() {
                     FilesystemTarget::Scope(selector) => selector.is_workspace_scope(),

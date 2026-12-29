@@ -911,18 +911,32 @@ fn macos_session_lifetime() {
     )
 ))]
 fn check_minimal_session(project: &Path) {
-    use cageforge::{Config, PlatformId, Sandbox};
     let source = r#"default_profile = "minimal"
         [profiles.minimal.filesystem]
         system = "minimal"
         [profiles.minimal.platforms.windows.local_ipc]
         windows_named_pipe_mode = "os_policy"
     "#;
-    let profile = Config::from_toml(source)
+    let document = Cageforge::from_toml(source)
         .unwrap()
-        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .with_base(project)
         .unwrap();
-    let sandbox = Sandbox::from_profile(&profile, project, None).unwrap();
+    #[cfg(feature = "embedded-helpers")]
+    let (_storage, manager, document) = {
+        let mut storage = tempfile::Builder::new();
+        storage.prefix("helpers-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            storage.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let storage = storage.tempdir().unwrap();
+        let dir = storage.path().canonicalize().unwrap().join("selected");
+        let manager = Cageforge::helpers().directory(dir);
+        let set = manager.embedded().unwrap();
+        (storage, manager, document.with_helpers(&set))
+    };
+    let sandbox = document.default_profile().unwrap();
     let input = project.join("minimal-private.txt");
     std::fs::write(&input, "private\n").unwrap();
     let session = sandbox.start().unwrap();
@@ -946,6 +960,21 @@ fn check_minimal_session(project: &Path) {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     session.shutdown().unwrap();
+    #[cfg(feature = "embedded-helpers")]
+    {
+        drop(session);
+        drop(sandbox);
+        manager.remove().unwrap();
+        // Neither selection path may fall back to the embedded or global set.
+        assert!(matches!(
+            document.profile("minimal"),
+            Err(RunError::Helpers(_))
+        ));
+        assert!(matches!(
+            document.default_profile(),
+            Err(RunError::Helpers(_))
+        ));
+    }
 }
 
 #[test]

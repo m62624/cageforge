@@ -16,10 +16,12 @@ import ai.cageforge.EnvironmentBase;
 import ai.cageforge.EnvironmentFilterAction;
 import ai.cageforge.GatewayConfig;
 import ai.cageforge.NetworkLimits;
+import ai.cageforge.NetworkRoute;
 import ai.cageforge.NetworkUsage;
 import ai.cageforge.Output;
 import ai.cageforge.PermissionApprover;
 import ai.cageforge.PermissionChange;
+import ai.cageforge.PermissionMode;
 import ai.cageforge.PermissionScope;
 import ai.cageforge.PolicyCeiling;
 import ai.cageforge.RuntimeContext;
@@ -86,6 +88,7 @@ final class RuntimeContract {
     }
 
     private static void checkNetworkLimits(PolicyCeiling owner, Cageforge sandbox, Session session) {
+        if (session.getNetworkRoute() != sandbox.getNetworkRoute()) throw new AssertionError("Initial route changed");
         var initial = new NetworkLimits(100L << 20, 4);
         var requested = new NetworkLimits(500L << 20, 2);
         var maximum = new NetworkLimits(1L << 30, 4);
@@ -115,7 +118,7 @@ final class RuntimeContract {
                     || !initial.equals(session.getNetworkLimits())) throw new AssertionError(request.getChanges());
             session.apply(decision);
         }
-        if (!requested.equals(session.getNetworkLimits()) || !initial.equals(sandbox.getNetworkLimits())
+        if (session.getNetworkRoute() != NetworkRoute.OFFLINE || !requested.equals(session.getNetworkLimits()) || !initial.equals(sandbox.getNetworkLimits())
                 || !new NetworkUsage(0, 0).equals(session.getNetworkUsage())) {
             throw new AssertionError("Incorrect session totals after apply");
         }
@@ -123,7 +126,7 @@ final class RuntimeContract {
 
     private static void checkLimitConversions(RuntimeContext context) {
         var limits = new NetworkLimits(Long.MAX_VALUE, Integer.MAX_VALUE);
-        try (var sandbox = Cageforge.builder().networkLimits(limits).build(context)) {
+        try (var sandbox = Cageforge.builder().approval(PermissionMode.PREFLIGHT).networkLimits(limits).build(context)) {
             if (!limits.equals(sandbox.getNetworkLimits())) throw new AssertionError("Limits lost in TOML");
         }
         try (var ignored = PolicyCeiling.fromToml("[ceilings.owner.network_limits]\nconnections = 2147483648",
@@ -148,6 +151,7 @@ final class RuntimeContract {
                     + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n";
             Files.writeString(file, text);
             var context = new RuntimeContext(root);
+            ReviewContract.verify(context);
             checkFinalEnvironment(context);
             checkLimitConversions(context);
             for (String name : new String[] {"gateway-base", "restricted-network", null}) {
@@ -490,6 +494,7 @@ final class RuntimeContract {
         expect(session.command(read).output(), 7, "");
         for (Access access : List.of(Access.READ, Access.DENY)) {
             boolean grant = access == Access.READ;
+            var deferred = session.command(read);
             // The service starts a fresh descendant only after the policy changes.
             try (var old = session.command(List.of(tool, "read-after-stdin", path))
                     .stdin(StdioMode.PIPE).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
@@ -501,7 +506,7 @@ final class RuntimeContract {
                     session.apply(decision);
                 }
                 checkSessionGateway(session);
-                expect(session.command(read).output(), grant ? 0 : 7, grant ? VERIFIED : "");
+                expect(deferred.output(), grant ? 0 : 7, grant ? VERIFIED : "");
                 checkSessionGateway(session);
                 finishService(old, grant ? 7 : 0, grant ? "" : VERIFIED);
             }

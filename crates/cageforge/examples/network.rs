@@ -83,6 +83,7 @@ fn main() -> Result {
         assert_eq!(deny.current_route(), NetworkRoute::Direct);
         assert_eq!(deny.proposed_route(), NetworkRoute::Proxy);
         session.apply(host.approve(&deny, PermissionScope::Session)?)?;
+        assert_eq!(session.network_route()?, NetworkRoute::Proxy);
         check(&session, &other, false, b"403")?;
         check(&session, &address, false, b"verified200")?;
         check(&session, &address, true, b"000")?;
@@ -105,6 +106,7 @@ fn main() -> Result {
     let output = once.run(host.approve(&once, PermissionScope::Launch)?)?;
     assert!(output.status.success(), "{output:?}");
     assert_eq!(output.stdout, b"verified200");
+    assert_eq!(session.network_route()?, NetworkRoute::Offline);
     probe(&address, false, b"000")?;
 
     // A session grant applies to later commands, only on the approved port.
@@ -119,6 +121,7 @@ fn main() -> Result {
         assert_eq!(request.additional().network()[0].endpoint(), destination);
         assert!(request.revoked().network().is_empty());
         session.apply(host.approve(&request, PermissionScope::Session)?)?;
+        assert_eq!(session.network_route()?, NetworkRoute::Proxy);
         Ok(())
     };
     allow(&address)?;
@@ -133,6 +136,7 @@ fn main() -> Result {
     assert_eq!(offline.proposed_route(), NetworkRoute::Offline);
     assert_eq!(offline.changes(), &[PermissionChange::Offline]);
     session.apply(host.approve(&offline, PermissionScope::Session)?)?;
+    assert_eq!(session.network_route()?, NetworkRoute::Offline);
     probe(&address, false, b"000")?;
     allow(&other)?;
     probe(&other, false, b"verified200")?;

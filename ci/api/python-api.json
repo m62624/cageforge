@@ -49,6 +49,7 @@
   },
   "policy.network": {
     "Cageforge.gateway": "@property def gateway(self) -> GatewayConfig",
+    "Cageforge.network_route": "@property def network_route(self) -> cageforge.NetworkRoute",
     "DomainAccess": "class DomainAccess(_StringOption)",
     "DomainAccess.ALLOW": "ALLOW = 'allow'",
     "DomainAccess.DENY": "DENY = 'deny'",
@@ -65,7 +66,8 @@
     "GatewayConfig.response_header_timeout_ms": "@property def response_header_timeout_ms(self) -> builtins.int",
     "SandboxBuilder.net": "def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SandboxBuilder",
     "SandboxBuilder.offline": "def offline(self) -> SandboxBuilder",
-    "Session.gateway": "@property def gateway(self) -> GatewayConfig"
+    "Session.gateway": "@property def gateway(self) -> GatewayConfig",
+    "Session.network_route": "@property def network_route(self) -> cageforge.NetworkRoute"
   },
   "policy.ceiling": {
     "CeilingLayer": "@typing.final class CeilingLayer()",
@@ -180,7 +182,8 @@
   },
   "command.current_dir": {
     "Command.current_dir": "def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> Command",
-    "LaunchRequest.current_dir": "def current_dir(self) -> typing.Optional[pathlib.Path]"
+    "LaunchRequest.current_dir": "def current_dir(self) -> typing.Optional[pathlib.Path]",
+    "SandboxBuilder.current_dir": "def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> SandboxBuilder"
   },
   "command.env": {
     "Command.env": "def env(self, name: builtins.str, value: builtins.str) -> Command",
@@ -191,7 +194,11 @@
     "EnvironmentBase.NONE": "NONE = 'none'",
     "EnvironmentFilterAction": "class EnvironmentFilterAction(_StringOption)",
     "EnvironmentFilterAction.EXCLUDE": "EXCLUDE = 'exclude'",
-    "EnvironmentFilterAction.INCLUDE": "INCLUDE = 'include'"
+    "EnvironmentFilterAction.INCLUDE": "INCLUDE = 'include'",
+    "LaunchRequest.environment_base": "def environment_base(self) -> cageforge.EnvironmentBase",
+    "LaunchRequest.environment_filters": "def environment_filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]",
+    "LaunchRequest.environment_overrides": "def environment_overrides(self) -> builtins.list[tuple[builtins.str, typing.Optional[builtins.str]]]",
+    "SandboxBuilder.env": "def env(self, name: builtins.str, value: builtins.str) -> SandboxBuilder"
   },
   "command.stdio": {
     "Command.stderr": "def stderr(self, mode: cageforge.StdioMode) -> Command",
@@ -331,9 +338,12 @@
     "NetworkRoute.EXTERNAL": "EXTERNAL = 'external'",
     "NetworkRoute.OFFLINE": "OFFLINE = 'offline'",
     "NetworkRoute.PROXY": "PROXY = 'proxy'",
+    "PermissionRequest.architecture": "def architecture(self) -> builtins.str",
+    "PermissionRequest.config_digest": "def config_digest(self) -> builtins.str",
     "PermissionRequest.digest": "def digest(self) -> builtins.str",
     "PermissionRequest.filesystem": "def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]",
     "PermissionRequest.json": "def json(self) -> builtins.str",
+    "PermissionRequest.manifest_digest": "def manifest_digest(self) -> builtins.str",
     "PermissionRequest.network": "def network(self) -> builtins.list[builtins.str]",
     "PermissionRequest.platform": "def platform(self) -> builtins.str",
     "PermissionRequest.tool_id": "def tool_id(self) -> builtins.str",
@@ -347,10 +357,12 @@
     "PermissionSet.network": "@property def network(self) -> builtins.list[builtins.str]",
     "PermissionSet.programs": "@property def programs(self) -> builtins.list[builtins.str]",
     "PolicyReview": "@typing.final class PolicyReview()",
-    "PolicyReview.domain_mode": "@property def domain_mode(self) -> cageforge.DomainMode",
-    "PolicyReview.domains": "@property def domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]",
-    "PolicyReview.network_mode": "@property def network_mode(self) -> cageforge.NetworkMode",
     "PolicyReview.permissions": "@property def permissions(self) -> PermissionSet",
+    "PolicyReview.requested_domain_mode": "@property def requested_domain_mode(self) -> cageforge.DomainMode",
+    "PolicyReview.requested_domains": "@property def requested_domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]",
+    "PolicyReview.requested_local_network_access": "@property def requested_local_network_access(self) -> cageforge.LocalNetworkAccess",
+    "PolicyReview.requested_network_mode": "@property def requested_network_mode(self) -> cageforge.NetworkMode",
+    "PolicyReview.route": "@property def route(self) -> cageforge.NetworkRoute",
     "RequestTarget": "class RequestTarget(_StringOption)",
     "RequestTarget.COMMAND": "COMMAND = 'command'",
     "RequestTarget.FUTURE_COMMANDS": "FUTURE_COMMANDS = 'future-commands'",
@@ -374,6 +386,8 @@
     "PermissionApprover": "class PermissionApprover()",
     "PermissionApprover.approve": "@overload def approve(self, request: LaunchRequest, scope: PermissionScope) -> LaunchGrant | @overload def approve(self, request: SessionRequest, scope: PermissionScope) -> SessionGrant | @overload def approve(self, request: PermissionRequest, scope: PermissionScope) -> PermissionGrant | def approve(self, request: LaunchRequest | SessionRequest | PermissionRequest, scope: PermissionScope) -> LaunchGrant | SessionGrant | PermissionGrant",
     "PermissionGrant": "@typing.final class PermissionGrant()",
+    "PermissionGrant.approved": "def approved(self) -> PermissionSet",
+    "PermissionGrant.matches": "def matches(self, request: PermissionRequest) -> builtins.bool",
     "PermissionGrant.request_digest": "def request_digest(self) -> builtins.str",
     "PermissionGrant.scope": "def scope(self) -> cageforge.PermissionScope"
   },
@@ -381,6 +395,8 @@
     "LaunchGrant.expires_at": "def expires_at(self) -> typing.Optional[builtins.int]",
     "LaunchRequest.with_expiry": "def with_expiry(self, expires_at: builtins.int) -> LaunchRequest",
     "PermissionGrant.expires_at": "def expires_at(self) -> typing.Optional[builtins.int]",
+    "PermissionGrant.is_valid_at": "def is_valid_at(self, unix_seconds: builtins.int) -> builtins.bool",
+    "PermissionGrant.issued_at": "def issued_at(self) -> builtins.int",
     "SessionRequest.with_expiry": "def with_expiry(self, expires_at: builtins.int) -> SessionRequest"
   },
   "grant.authorize": {
@@ -398,6 +414,8 @@
   },
   "store.list": {
     "GrantId": "@typing.final class GrantId()",
+    "GrantId.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
+    "GrantId.__hash__": "def __hash__(self) -> builtins.int",
     "GrantId.__str__": "def __str__(self) -> builtins.str",
     "GrantId.from_hex": "@staticmethod def from_hex(value: builtins.str) -> GrantId",
     "GrantId.hex": "def hex(self) -> builtins.str",
@@ -576,14 +594,29 @@
     "WindowsMaintenanceStatus.path": "@property def path(self) -> pathlib.Path",
     "WindowsMaintenanceStatus.settings": "@property def settings(self) -> WindowsMaintenanceSettings",
     "WindowsMaintenanceStatus.uses_defaults": "@property def uses_defaults(self) -> builtins.bool",
+    "WindowsProject": "@typing.final class WindowsProject()",
+    "WindowsProject.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
+    "WindowsProject.id": "@property def id(self) -> builtins.str",
+    "WindowsProject.profiles": "@property def profiles(self) -> builtins.int",
+    "WindowsProject.root": "@property def root(self) -> pathlib.Path",
+    "WindowsPruneReport": "@typing.final class WindowsPruneReport()",
+    "WindowsPruneReport.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
+    "WindowsPruneReport.restored": "@property def restored(self) -> builtins.int",
+    "WindowsPruneReport.shared": "@property def shared(self) -> builtins.int",
     "WindowsSetup.maintenance": "@staticmethod def maintenance() -> WindowsMaintenanceStatus",
-    "WindowsSetup.update_maintenance": "@staticmethod def update_maintenance(settings: WindowsMaintenanceSettings) -> WindowsMaintenanceStatus"
+    "WindowsSetup.update_maintenance": "@staticmethod def update_maintenance(settings: WindowsMaintenanceSettings) -> WindowsMaintenanceStatus",
+    "WindowsSetupStats": "@typing.final class WindowsSetupStats()",
+    "WindowsSetupStats.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
+    "WindowsSetupStats.database_bytes": "@property def database_bytes(self) -> builtins.int",
+    "WindowsSetupStats.objects": "@property def objects(self) -> builtins.int",
+    "WindowsSetupStats.projects": "@property def projects(self) -> builtins.list[WindowsProject]",
+    "WindowsSetupStats.unassigned": "@property def unassigned(self) -> builtins.bool"
   },
   "windows.setup.install": {
     "WindowsSetup.install": "@staticmethod def install(*, backend: builtins.str=...) -> None"
   },
   "windows.setup.uninstall": {
-    "WindowsSetup.prune": "@staticmethod def prune(*, project: typing.Optional[builtins.str]=None, all: builtins.bool=..., dry_run: builtins.bool=...) -> tuple[builtins.int, builtins.int]",
+    "WindowsSetup.prune": "@staticmethod def prune(*, project: typing.Optional[builtins.str]=None, all: builtins.bool=..., dry_run: builtins.bool=...) -> WindowsPruneReport",
     "WindowsSetup.prune_recovery": "@staticmethod def prune_recovery(*, discard: builtins.bool=..., dry_run: builtins.bool=...) -> WindowsUninstallReport",
     "WindowsSetup.uninstall": "@staticmethod def uninstall() -> WindowsUninstallReport",
     "WindowsUninstallReport": "@typing.final class WindowsUninstallReport()",
@@ -597,7 +630,7 @@
     "WindowsBackend.MXC": "MXC = 'mxc'",
     "WindowsSetup": "@typing.final class WindowsSetup()",
     "WindowsSetup.is_supported": "@staticmethod def is_supported() -> builtins.bool",
-    "WindowsSetup.stats": "@staticmethod def stats() -> tuple[builtins.int, builtins.int, builtins.bool, builtins.list[tuple[builtins.str, pathlib.Path, builtins.int]]]",
+    "WindowsSetup.stats": "@staticmethod def stats() -> WindowsSetupStats",
     "WindowsSetup.status": "@staticmethod def status(*, backend: builtins.str=..., uses_proxy: builtins.bool=...) -> WindowsSetupStatus",
     "WindowsSetup.verify": "@staticmethod def verify() -> None",
     "WindowsSetupStatus": "@typing.final class WindowsSetupStatus()",

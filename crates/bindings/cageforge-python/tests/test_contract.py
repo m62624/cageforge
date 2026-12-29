@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import importlib
 import io
@@ -13,7 +14,10 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from unittest.mock import Mock
 
 import cageforge
 import pytest
@@ -51,6 +55,15 @@ def test_network_limits_validate_and_round_trip_profiles(tmp_path: Path) -> None
     context = RuntimeContext(tmp_path)
     large = NetworkLimits(bytes=2**64 - 1, connections=2**32 - 1)
     assert PolicyCeiling.builder(context).network_limits(large).build().network_limits == large
+    limits_text = f"bytes = {large.bytes}\nconnections = {large.connections}"
+    source = (
+        'default_profile = "demo"\n[profiles.demo.network_limits]\n'
+        f"{limits_text}\n[ceilings.owner.network_limits]\n{limits_text}\n"
+    )
+    Cageforge.check_toml(source)
+    assert PolicyCeiling.from_toml(source, "owner").network_limits == large
+    with Cageforge.from_toml(source) as large_sandbox:
+        assert large_sandbox.network_limits == large
     with pytest.raises(cageforge.CageforgeConfigurationError) as rejected:
         Cageforge.builder(context).network_limits(large).build()
     assert rejected.value.code == "invalid_value" and rejected.value.field == "network_limits.bytes"
@@ -497,11 +510,13 @@ def test_typed_builders_and_explicit_request_boundary(tmp_path: Path) -> None:
         assert request.target() == "command"
         assert PermissionScope.LAUNCH in request.scopes()
         assert PermissionScope.SESSION not in request.scopes()
-        assert request.current().network_mode is cageforge.NetworkMode.ENABLED
+        assert request.current().requested_network_mode is cageforge.NetworkMode.ENABLED
+        assert request.current().route is sandbox.network_route is cageforge.NetworkRoute.PROXY
+        assert request.proposed().requested_local_network_access is cageforge.LocalNetworkAccess.DENY
         assert request.current_route() is cageforge.NetworkRoute.PROXY
         assert request.proposed_route() is cageforge.NetworkRoute.PROXY
-        assert request.current().domain_mode is cageforge.DomainMode.RESTRICTED
-        assert ("example.org:443", DomainAccess.ALLOW) in request.proposed().domains
+        assert request.current().requested_domain_mode is cageforge.DomainMode.RESTRICTED
+        assert ("example.org:443", DomainAccess.ALLOW) in request.proposed().requested_domains
         assert not request.additional().filesystem and not request.revoked().filesystem
         assert not request.changes().offline
         assert not request.changes().paths and not request.changes().domains
@@ -657,6 +672,27 @@ def test_packaged_helpers_match_native_release(tmp_path: Path) -> None:
         manager.embedded()
     assert unsupported.value.code == "helper_unavailable"
     assert not empty.exists()
+
+
+def test_helper_directory_ownership_is_distinct_from_traversal(tmp_path: Path) -> None:
+    manager = cageforge.Cageforge.helpers()
+    with pytest.raises(cageforge.CageforgeInitializationError) as caught:
+        manager.directory(tmp_path / "..").status()
+    assert caught.value.code == "helper_unsafe_path"
+    assert caught.value.hint is None
+    assert caught.value.diagnostic_json
+    assert not json.loads(caught.value.diagnostic_json).get("causes")
+
+    if sys.platform == "win32":
+        # Inspect an independently owned path without changing its permissions.
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        with pytest.raises(cageforge.CageforgeInitializationError) as rejected:
+            manager.directory(system).status()
+        assert rejected.value.code == "helper_unsafe_path"
+        assert rejected.value.hint and "non-elevated terminal" in rejected.value.hint
+        assert rejected.value.diagnostic_json
+        causes = json.loads(rejected.value.diagnostic_json)["causes"]
+        assert [item["code"] for item in causes] == ["owner_directory_owner_mismatch"]
 
 
 def test_host_checks_release_and_independent_pins(tmp_path: Path) -> None:
@@ -940,6 +976,9 @@ def test_independent_command_reuse_and_explicit_template(tmp_path: Path) -> None
         .timeout_ms(324)
     )
     assert not base.overrides and not base.filters
+    assert base.env("MODE", "one").env_remove("MODE").env("MODE", "two").overrides == [
+        ("MODE", "two")
+    ]
     assert fixed.base is EnvironmentBase.CORE
     assert fixed.filters == [("DEMO*", EnvironmentFilterAction.INCLUDE)]
     assert dict(fixed.overrides) == {"DEMO": secret, "OLD": None}
@@ -992,6 +1031,9 @@ def test_independent_command_reuse_and_explicit_template(tmp_path: Path) -> None
         second = sandbox.one_shot().command(fixed).timeout_ms(40).request().build()
         assert first.argv() == second.argv() == base.argv
         assert first.current_dir() == fixed.working_directory == tmp_path
+        assert first.environment_base() is fixed.base
+        assert first.environment_filters() == fixed.filters
+        assert first.environment_overrides() == fixed.overrides
         assert first.timeout() == fixed.timeout == (TimeoutMode.LIMIT, 324)
         assert second.timeout() == (TimeoutMode.LIMIT, 40)
         assert first.stdio() == second.stdio() == fixed.stdio
@@ -1078,3 +1120,155 @@ def test_approval_rechecks_contents_before_accepting_a_grant(tmp_path: Path) -> 
         with pytest.raises(cageforge.CageforgePermissionError) as changed:
             cageforge.PermissionApprover().approve(request, cageforge.PermissionScope.LAUNCH)
         assert changed.value.code == "approval_target_changed"
+
+
+def test_cancellation_with_the_only_executor_worker_waiting() -> None:
+    async def cancel() -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        ready = asyncio.Event()
+        stop = threading.Event()
+        loop_thread = threading.get_ident()
+
+        def wait() -> None:
+            loop.call_soon_threadsafe(ready.set)
+            stop.wait(15)
+
+        def kill() -> None:
+            assert threading.get_ident() != loop_thread
+            stop.set()
+
+        child = Mock(spec=cageforge.SandboxProcess)
+        child.wait.side_effect = wait
+        child.kill.side_effect = kill
+        task = asyncio.create_task(cageforge.wait_for_async(child))
+        try:
+            await asyncio.wait_for(ready.wait(), timeout=5)
+            task.cancel()
+            done, _ = await asyncio.wait({task}, timeout=5)
+            assert task in done and task.cancelled()
+            assert stop.is_set()
+            child.kill.assert_called_once_with()
+        finally:
+            stop.set()
+
+    asyncio.run(cancel())
+
+
+def test_profile_grant_identity_and_metadata(tmp_path: Path) -> None:
+    from cageforge import Cageforge, GrantId, PermissionApprover, PermissionScope
+
+    text = Cageforge.config_toml(paths=[(tmp_path, "read")])
+    expected = hashlib.sha256(text.encode()).hexdigest()
+    manifest = "a" * 64
+    request = Cageforge.permission_request(text, manifest_digest=manifest)
+    grant = PermissionApprover().approve(request, PermissionScope.PERSISTENT)
+    key = request.grant_id()
+    assert request.manifest_digest() == manifest and request.config_digest() == expected
+    assert request.architecture() == json.loads(request.json())["architecture"]
+    assert key == request.grant_id() == GrantId.from_hex(key.hex().upper())
+    assert len({key, request.grant_id()}) == 1
+    assert {key: 1}[GrantId.from_hex(key.hex())] == 1
+    assert grant.issued_at() > 0 and grant.is_valid_at(grant.issued_at())
+    assert grant.expires_at() is None and grant.matches(request)
+    assert not grant.matches(Cageforge.permission_request(text, manifest_digest="b" * 64))
+    custom = Cageforge.permission_request(text, config_digest="c" * 64)
+    assert custom.config_digest() == "c" * 64 and custom.grant_id() != key
+    assert (cageforge.FilesystemOperation.READ, tmp_path) in grant.approved().filesystem
+    with pytest.raises(TypeError):
+        grant.is_valid_at(True)
+    with pytest.raises(OverflowError):
+        grant.is_valid_at(-1)
+
+    file = tmp_path / "review.toml"
+    for separator in ("\n", "\r\n", "\r"):
+        source = text.replace("\n", separator)
+        file.write_bytes(source.encode())
+        Cageforge.check_toml(source)
+        Cageforge.check_toml_file(file)
+        current = Cageforge.permission_request(source, manifest_digest=manifest)
+        assert current.grant_id() == key and grant.matches(current)
+        assert current.config_digest() == expected
+    request.close()
+    with pytest.raises(cageforge.CageforgePermissionError):
+        grant.matches(request)
+    grant.close()
+    with pytest.raises(cageforge.CageforgePermissionError):
+        grant.approved()
+
+
+def test_empty_ceiling_paths_differ_from_an_omitted_limit(tmp_path: Path) -> None:
+    from cageforge import Access, Cageforge, PolicyCeiling, SystemPaths
+
+    text = Cageforge.config_toml(paths=[(tmp_path, "read")])
+    omitted = PolicyCeiling.builder().offline().build()
+    assert not omitted.layers[0].source.filesystem
+    allowed = Cageforge.permission_request(text, ceiling=omitted)
+    assert "read" in {access for access, path in allowed.filesystem() if Path(path) == tmp_path}
+
+    for ceiling in (
+        PolicyCeiling.builder().paths([], Access.READ).build(),
+        PolicyCeiling.builder().paths([], Access.READ).offline().build(),
+        PolicyCeiling.builder().offline().paths([], Access.READ_WRITE).build(),
+    ):
+        assert ceiling.layers[0].source.filesystem and not ceiling.layers[0].paths
+        limited = Cageforge.permission_request(text, ceiling=ceiling)
+        assert {access for access, path in limited.filesystem() if Path(path) == tmp_path} == {"deny"}
+
+    builder = PolicyCeiling.builder().system(SystemPaths.MINIMAL).system_paths([tmp_path])
+    assert ("absolute", tmp_path, Access.READ) in builder.build().layers[0].paths
+    latest = builder.system(SystemPaths.STANDARD).build().layers[0]
+    assert latest.system is SystemPaths.STANDARD and not latest.paths
+
+
+def test_builder_defaults_and_review_of_owner_limits(tmp_path: Path) -> None:
+    from cageforge import (
+        Cageforge,
+        DomainAccess,
+        NetworkMode,
+        NetworkRoute,
+        PermissionMode,
+        PolicyCeiling,
+        RuntimeContext,
+        SystemPaths,
+    )
+
+    endpoint = "example.org:443"
+    context = RuntimeContext(tmp_path)
+    for mixed in (
+        PolicyCeiling.builder().net(endpoint, DomainAccess.ALLOW).offline(),
+        PolicyCeiling.builder().offline().net(endpoint, DomainAccess.ALLOW),
+    ):
+        with pytest.raises(cageforge.CageforgeConfigurationError):
+            mixed.build()
+
+    child_dir = tmp_path / "work"
+    child_dir.mkdir()
+    builder = (
+        Cageforge.builder(context)
+        .current_dir(child_dir)
+        .env("MODE", "old")
+        .env("MODE", "default")
+        .system(SystemPaths.MINIMAL)
+        .system_paths([tmp_path])
+        .net(endpoint, DomainAccess.ALLOW)
+        .offline()
+        .approval(PermissionMode.PREFLIGHT)
+    )
+    with builder.build() as offline:
+        assert offline.network_route is NetworkRoute.OFFLINE
+    builder.system(SystemPaths.STANDARD).net(endpoint, DomainAccess.ALLOW)
+    with builder.build() as unrestricted:
+        assert unrestricted.network_route is NetworkRoute.PROXY
+        command = unrestricted.command(["reader"]).request().build()
+        assert command.current_dir() == child_dir
+        assert dict(command.environment_overrides())["MODE"] == "default"
+        edited = unrestricted.command(["reader"]).env("MODE", "child").request().build()
+        assert dict(edited.environment_overrides())["MODE"] == "child"
+
+    with builder.ceiling(PolicyCeiling.builder().offline().build()).build() as sandbox:
+        review = sandbox.command(["reader"]).request().build().current()
+        assert review.requested_network_mode is NetworkMode.ENABLED
+        assert (endpoint, DomainAccess.ALLOW) in review.requested_domains
+        assert sandbox.network_route is review.route is NetworkRoute.OFFLINE
+        assert not review.permissions.network

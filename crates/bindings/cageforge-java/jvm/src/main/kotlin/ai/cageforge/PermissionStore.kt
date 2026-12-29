@@ -82,7 +82,7 @@ class PermissionStore private constructor(
                     toolVersion = fields[2],
                     platform = fields[3],
                     architecture = fields[4],
-                    scope = fields[5],
+                    scope = fields[5].wireEnum(),
                     issuedAt = fields[6].toLongOrThrow("issued-at"),
                     expiresAt = fields[7].toLongOrThrow("expiration").takeUnless { it < 0 },
                 )
@@ -125,8 +125,9 @@ class PermissionStore private constructor(
             if (!path.isAbsolute) {
                 throw CageforgeStorePathException("permission store path must be absolute: $path")
             }
+            val nativePath = path.nativePath()
             NativeLoader.load()
-            val handle = NativeBridge.nativeOpenPermissionStore(path.toString())
+            val handle = NativeBridge.nativeOpenPermissionStore(nativePath)
             if (handle == 0L) throw CageforgePermissionException("Cageforge permission store failed to open")
             return PermissionStore(handle, path)
         }

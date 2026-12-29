@@ -84,8 +84,8 @@ file names and SHA-256 values. `verify()` rechecks the files. `status()` disting
 an absent installation from a verified one. Invalid installations return errors.
 Inspection, verification and resolution are read-only, including on an empty host.
 
-An explicit selection through `command.helpers(&set)`, `builder.helpers(&set)`
-or native configuration takes precedence. Otherwise prefer the embedded set,
+An explicit selection through `command.helpers(&set)`, `builder.helpers(&set)`,
+`ProfileFile::with_helpers` or native configuration takes precedence. Otherwise prefer the embedded set,
 then a trusted prepared set at the default location. Backends with existing
 application packaging modes may use those modes when no set was selected.
 An invalid selection fails without fallback. Never discover helpers via the
@@ -110,6 +110,11 @@ dependency enables embedding.
 Give the returned set to `Sandbox::builder().helpers(&set)` or to the
 native backend configuration with `with_helpers(&set)?`. A custom directory
 only affects calls that use the set. See the [directory example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs).
+
+With the `config` feature, use
+`Cageforge::from_file(path)?.with_helpers(&set).default_profile()?`.
+Both `default_profile()` and `profile(name)` verify the selected files.
+Changing permissions in a session keeps the host's helper selection.
 
 For a local build, save `set.manifest()?` independently at build time.
 On a later run use `directory(path).trusted_manifest(bytes).resolve()?`

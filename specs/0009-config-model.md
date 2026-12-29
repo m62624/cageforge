@@ -240,6 +240,10 @@ separate from the optional reason supplied by the application.
   on the target, and the relay byte ceiling can be removed only through the
   explicit `relay_byte_limit = "unlimited"` spelling. Construction delegates to
   proxy-crate builders so TOML and direct Rust callers share one invariant.
+- All file and string loaders convert CRLF and lone CR to LF before parsing,
+  reporting source locations and computing the default approval digest.
+  Escaped characters, spaces and a final newline still affect identity.
+  A host that supplies its own digest is responsible for its input.
 - `Config::from_file` records the absolute directory containing the file.
   The host can supply an explicit absolute base for this document.
   In-memory TOML needs a supplied base when a selected rule, working
@@ -271,11 +275,16 @@ separate from the optional reason supplied by the application.
 - Glob rules only support `deny`. Reject `read` and `read-write`.
 - Unknown TOML fields are errors. A typo must not silently produce a weaker
   policy.
-- Unknown profiles, invalid profile names, missing command programs, inheritance
+- Unknown profiles, invalid profile names, missing programs in templates, inheritance
   cycles, invalid enum values, and invalid policy/command values are errors.
 - A profile without a filesystem section resolves to a restricted policy with standard system reads.
   A profile without a network section resolves to disabled networking.
 - A profile may omit `command`; this is useful for policy-only consumers.
+  To set defaults for programs supplied by the caller, specify only
+  `working_directory` or `environment` or both in the command table.
+  These settings grant no filesystem access. A command with arguments,
+  stdio or a timeout requires a program after inheritance. An empty
+  command table is invalid.
 - `ResolvedProfile::policy` returns the request. Pass its owner limits
   and all independent limits to `cageforge-policy-compose` to obtain the
   effective policy.

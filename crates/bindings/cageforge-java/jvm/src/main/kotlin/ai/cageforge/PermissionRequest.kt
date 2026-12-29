@@ -7,6 +7,9 @@ class PermissionRequest private constructor(
     val toolId: String,
     val toolVersion: String,
     val platform: String,
+    val architecture: String,
+    val manifestDigest: String,
+    val configDigest: String,
     val digest: String,
     val grantId: GrantId,
     filesystemValues: Array<String>,
@@ -22,6 +25,9 @@ class PermissionRequest private constructor(
                     toolId = NativeBridge.nativePermissionRequestToolId(handle),
                     toolVersion = NativeBridge.nativePermissionRequestToolVersion(handle),
                     platform = NativeBridge.nativePermissionRequestPlatform(handle),
+                    architecture = NativeBridge.nativePermissionRequestArchitecture(handle),
+                    manifestDigest = NativeBridge.nativePermissionRequestManifestDigest(handle),
+                    configDigest = NativeBridge.nativePermissionRequestConfigDigest(handle),
                     digest = NativeBridge.nativePermissionRequestDigest(handle),
                     grantId = GrantId.fromHex(NativeBridge.nativePermissionRequestGrantId(handle)),
                     filesystemValues = NativeBridge.nativePermissionRequestFilesystem(handle),
@@ -69,7 +75,9 @@ class PermissionRequest private constructor(
 class PermissionGrant private constructor(
     handle: Long,
     val requestDigest: String,
-    val scope: String,
+    val scope: PermissionScope,
+    val issuedAt: Long,
+    val approved: PermissionSet,
     val expiresAt: Long?,
 ) : AutoCloseable {
     internal companion object {
@@ -79,7 +87,9 @@ class PermissionGrant private constructor(
                 PermissionGrant(
                     handle = grant,
                     requestDigest = NativeBridge.nativePermissionGrantRequestDigest(grant),
-                    scope = NativeBridge.nativePermissionGrantScope(grant),
+                    scope = NativeBridge.nativePermissionGrantScope(grant).wireEnum(),
+                    issuedAt = NativeBridge.nativePermissionGrantIssuedAt(grant),
+                    approved = NativeBridge.nativePermissionGrantApproved(grant).toList().permissionSet(),
                     expiresAt = NativeBridge.nativePermissionGrantExpiresAt(grant).takeUnless { it < 0 },
                 )
             } catch (error: Throwable) {
@@ -95,6 +105,12 @@ class PermissionGrant private constructor(
             NativeBridge::nativeClosePermissionGrant,
             { CageforgePermissionException("Cageforge permission grant is closed") },
         )
+
+    /** Match the complete request identity and approved subset. Check expiration separately. */
+    fun matches(request: PermissionRequest): Boolean =
+        native.use { grant ->
+            request.useNative { target -> NativeBridge.nativePermissionGrantMatches(grant, target) }
+        }
 
     /** Check the timestamp in Unix seconds. Execution still revalidates the reviewed context. */
     fun isValidAt(unixSeconds: Long): Boolean = native.use { NativeBridge.nativeGrantValidAt(it, unixSeconds) }

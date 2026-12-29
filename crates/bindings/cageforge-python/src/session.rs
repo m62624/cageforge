@@ -44,6 +44,12 @@ impl Session {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Session {
+    /// Effective IP route for new commands, including changes from apply().
+    #[getter]
+    fn network_route(&self, py: Python<'_>) -> PyResult<crate::options::NetworkRoute> {
+        self.runtime.network_route(py)
+    }
+
     /// Current shared proxy limits, including any stricter owner limits.
     #[getter]
     fn network_limits(&self, py: Python<'_>) -> PyResult<crate::review::NetworkLimits> {

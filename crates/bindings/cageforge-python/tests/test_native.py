@@ -33,6 +33,7 @@ from cageforge import (
     GrantPageCursor,
     NetworkLimits,
     NetworkLimitsChange,
+    NetworkRoute,
     NetworkUsage,
     OneShot,
     PermissionApprover,
@@ -49,7 +50,10 @@ from cageforge import (
     WindowsBackend,
     WindowsMaintenanceSettings,
     WindowsMaintenanceStatus,
+    WindowsProject,
+    WindowsPruneReport,
     WindowsSetup,
+    WindowsSetupStats,
     WindowsUninstallReport,
     wait_for_async,
 )
@@ -135,12 +139,12 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
     for spent, decision in ((failed, retry_grant), (original, alias)):
         with pytest.raises(CageforgePermissionError, match="approval_grant_used"):
             spent.spawn(decision)
-    _, objects, _, _ = WindowsSetup.stats()
+    objects = WindowsSetup.stats().objects
     preview = WindowsSetup.prune_recovery(dry_run=True)
     assert preview.restored == 0 and preview.unresolved == 0
     assert WindowsSetup.prune_recovery().unresolved == 0
     assert WindowsSetup.status().state == "ready"
-    assert WindowsSetup.stats()[1] == objects
+    assert WindowsSetup.stats().objects == objects
     report = WindowsSetup.uninstall()
     assert review.argv() == original.argv() == timed.argv()
     assert isinstance(report, WindowsUninstallReport)
@@ -432,7 +436,7 @@ def test_windows_maintenance_rejects_invalid_and_stale_edits() -> None:
         assert (settings.check_interval_hours, settings.unused_days) == (12, 14)
         assert (settings.max_database_mib, settings.target_database_mib) == (1024, 768)
         assert settings.idle_seconds == 90
-    assert WindowsSetup.prune(all=True, dry_run=True)[1] == 0
+    assert WindowsSetup.prune(all=True, dry_run=True).shared == 0
     restored = WindowsSetup.update_maintenance(
         saved.settings.with_enabled(True)
         .with_check_interval_hours(24)
@@ -649,8 +653,15 @@ def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:
             second.launch(argv)
         if WindowsSetup.is_supported():
             before = WindowsSetup.stats()
-            assert before[3]
-            assert WindowsSetup.prune(all=True, dry_run=True) == (before[1], 0)
+            assert isinstance(before, WindowsSetupStats)
+            assert before.database_bytes > 0 and not before.unassigned
+            assert before.projects
+            for project in before.projects:
+                assert isinstance(project, WindowsProject)
+                assert project.id and project.root.is_absolute() and project.profiles > 0
+            preview = WindowsSetup.prune(all=True, dry_run=True)
+            assert isinstance(preview, WindowsPruneReport)
+            assert preview.restored == before.objects and preview.shared == 0
             assert WindowsSetup.stats() == before
     finally:
         runtime.close()
@@ -975,8 +986,14 @@ def verify_session_access(directory: Path, backend: str) -> None:
             assert "approval_scope_mismatch" in str(error)
         else:
             raise AssertionError("a session request accepted a launch grant")
+        pending = session.command(command)
         session.apply(host.approve(request, PermissionScope.SESSION))
-        read(session, True)
+        with pytest.raises(CageforgePermissionError) as stale:
+            request.check()
+        assert stale.value.code == "approval_stale_request"
+        with pending.spawn() as process:
+            assert process.wait().exit_code == 0
+            assert process.read_stdout(128).strip() == b"verified"
         read(sibling, False)
         assert session.wait_idle(30_000) and session.is_idle()
         session.close(30_000)
@@ -1009,6 +1026,7 @@ def test_session_network_limits(tmp_path: Path) -> None:
     if sys.platform == "win32":
         builder.windows_os_pipes().windows_backend(WindowsBackend.ACL)
     with builder.build() as sandbox, sandbox.start() as session, sandbox.start() as sibling:
+        assert session.network_route is sandbox.network_route is NetworkRoute.OFFLINE
         usage = session.network_usage
         assert isinstance(usage, NetworkUsage) and usage.bytes == usage.connections == 0
         for rejected, field in (

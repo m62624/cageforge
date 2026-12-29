@@ -16,6 +16,7 @@ pub struct ProfileFile {
     config: Config,
     base: Option<PathBuf>,
     ceiling: Option<PolicyCeiling>,
+    helpers: Option<Box<crate::NativeHelpers>>,
 }
 
 /// Host paths and effective policy for a resolved TOML profile.
@@ -31,6 +32,8 @@ pub struct ProfileInputs<'a> {
 /// Shared serializer for the Python and JVM binding adapters.
 #[doc(hidden)]
 pub struct BindingProfile {
+    pub current_dir: Option<String>,
+    pub env: Vec<(String, String)>,
     pub paths: Vec<(String, String)>,
     pub system: Option<String>,
     pub system_paths: Option<Vec<String>>,
@@ -51,6 +54,7 @@ impl ProfileFile {
             base: config.base_directory().map(Path::to_owned),
             config,
             ceiling: None,
+            helpers: None,
         }
     }
 
@@ -75,13 +79,28 @@ impl ProfileFile {
         self
     }
 
+    /// Use the host's verified helpers for profiles selected from this document.
+    /// Selecting a profile rechecks the files and fails if they have changed.
+    /// The TOML document cannot choose or override helper paths.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    pub fn with_helpers(mut self, set: &crate::NativeHelpers) -> Self {
+        self.helpers = Some(Box::new(set.clone()));
+        self
+    }
+
     fn bind(&self, profile: &ResolvedProfile) -> Result<Sandbox, RunError> {
         let cwd = match &self.base {
             Some(base) => base.clone(),
             None if profile.requires_base() => return Err(RunError::MissingBase),
             None => std::env::current_dir()?,
         };
-        Sandbox::from_profile_with_ceiling(profile, &cwd, None, self.ceiling.as_ref())
+        Sandbox::bind_profile(
+            profile,
+            &cwd,
+            None,
+            self.ceiling.as_ref(),
+            self.helpers.as_deref(),
+        )
     }
 
     /// Bind the profile named by the document's default_profile field.
@@ -136,15 +155,9 @@ impl<'a> ProfileInputs<'a> {
         let context = checked_context(
             profile.policy(),
             context.with_temp(profile.temp()),
-            profile
-                .command()
-                .and_then(|cmd| cmd.working_directory())
-                .is_some(),
+            profile.working_directory().is_some(),
         )?;
-        let environment = profile
-            .command()
-            .map(|command| command.environment().clone())
-            .unwrap_or_default();
+        let environment = profile.environment().clone();
         let (effective, ceiling) = bind_policy(
             profile.policy(),
             &environment,
@@ -178,6 +191,11 @@ impl<'a> ProfileInputs<'a> {
         self,
     ) -> (PathResolutionContext, EffectiveSandbox, PolicyCeiling) {
         (self.context, self.effective, self.ceiling)
+    }
+
+    /// The effective session budget after applying all owner limits.
+    pub fn network_limits(&self) -> crate::NetworkLimits {
+        self.effective.network().network_limits()
     }
 
     /// Returns the context used to resolve this profile.
@@ -241,6 +259,45 @@ impl BindingProfile {
         let mut profile = Table::new();
         if let Some(text) = self.description {
             profile.insert("description".into(), Value::String(text));
+        }
+        let mut command = Table::new();
+        if let Some(directory) = self.current_dir {
+            command.insert("working_directory".into(), Value::String(directory));
+        }
+        if !self.env.is_empty() {
+            // Fold edits in call order with the native environment's identity
+            // before encoding the final assignments as a TOML map.
+            let mut spec = crate::EnvironmentSpec::inherit_core();
+            for (key, value) in self.env {
+                spec = spec
+                    .with_var(key, value)
+                    .map_err(|source| crate::ConfigError::Command {
+                        profile: "default".into(),
+                        source,
+                        context: None,
+                    })?;
+            }
+            let mut set = Table::new();
+            for (key, edit) in spec.overrides() {
+                if let crate::EnvironmentOverride::Set(value) = edit {
+                    let key = key.to_str().ok_or_else(|| {
+                        invalid(
+                            "command.environment.set",
+                            "Expected a Unicode variable name.",
+                        )
+                    })?;
+                    let value = value.to_str().ok_or_else(|| {
+                        invalid("command.environment.set", "Expected a Unicode value.")
+                    })?;
+                    set.insert(key.into(), Value::String(value.into()));
+                }
+            }
+            let mut environment = Table::new();
+            environment.insert("set".into(), Value::Table(set));
+            command.insert("environment".into(), Value::Table(environment));
+        }
+        if !command.is_empty() {
+            profile.insert("command".into(), Value::Table(command));
         }
         let mut filesystem = Table::new();
         filesystem.insert("system".into(), system);

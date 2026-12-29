@@ -61,6 +61,10 @@ class PythonInventoryTests(unittest.TestCase):
                 "EnvironmentFilterAction",
                 "EnvironmentFilterAction.EXCLUDE",
                 "EnvironmentFilterAction.INCLUDE",
+                "LaunchRequest.environment_base",
+                "LaunchRequest.environment_filters",
+                "LaunchRequest.environment_overrides",
+                "SandboxBuilder.env",
             ],
         )
 

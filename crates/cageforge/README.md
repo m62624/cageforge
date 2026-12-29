@@ -80,6 +80,8 @@ The two searches print `2:ready` and `3:done`. Both exit with code 0.
 Each command starts its own process tree in the same session.
 A nonzero child status can mean no match. Check `result.stderr` for file access errors.
 A failed launch returns `RunError`. See the [diagnostic guide](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md).
+For a [live trace](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace),
+use `command.spawn_with_journal(journal)?` or `request.spawn_with_journal(grant, journal)?`.
 
 | Method | Use |
 | --- | --- |
@@ -191,6 +193,8 @@ fn allow_reports(session: &Session, host: &GrantAuthority, reports: &std::path::
 
 [`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands.
 It keeps the session open and does not wait for commands to exit.
+A command builder uses the current policy when you plan or run it.
+After a change, rebuild any plans and approval requests you saved earlier.
 If a script exits after a denial, run it again only if it is safe to repeat the work.
 A script waiting for a signal is still active. It keeps its original rights, even
 for children it starts later. To give a running service the new rights, stop it
@@ -211,6 +215,7 @@ For [one command](https://github.com/m62624/cageforge/blob/main/crates/cageforge
 ### Can I reopen a port?
 
 With on-demand approval, even an offline session can request `api.example.org:443`.
+Check the current network route with `session.network_route()?`.
 If you closed it with `apply()`, [request it again](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs)
 and apply a fresh grant. Approval alone leaves it closed.
 An [initial deny or owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
@@ -502,7 +507,8 @@ and [Windows](https://crates.io/crates/cageforge-windows) crates leave embedding
 The CLI embeds the helpers. Python wheels and JVM packages carry them as separate files.
 
 Use `Cageforge::helpers().resolve()` to check existing files without creating any.
-For another source, [select a helper set in Rust](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust) and pass it to the builder.
+For another source, [select a helper set in Rust](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust).
+Use `builder.helpers(&set)` or `Cageforge::from_file(path)?.with_helpers(&set).default_profile()?`.
 See the [custom directory example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs)
 and the [helper guide](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#managing-helpers)
 for downloads, local builds and verification.

@@ -128,9 +128,11 @@ class JavaApiTest {
         assertEquals(StdioMode.PIPE, command.getStderr());
         assertEquals(Duration.ofSeconds(2), command.getTimeout());
         assertThrows(UnsupportedOperationException.class, command.getArgv()::clear);
-        assertThrows(UnsupportedOperationException.class, command.getFilters()::clear);
-        assertThrows(UnsupportedOperationException.class, command.getOverrides()::clear);
-        assertEquals("secret-value", command.getOverrides().get(0).getValue());
+        // The packaged consumer checks native environment normalization and list immutability.
+        Function<CommandRequest, List<EnvironmentFilter>> filters = CommandRequest::getFilters;
+        Function<CommandRequest, List<EnvironmentOverride>> overrides = CommandRequest::getOverrides;
+        assertNotNull(filters);
+        assertNotNull(overrides);
         assertFalse(command.toString().contains("secret-value"));
         BiFunction<Session, CommandRequest, Command> session = Session::command;
         BiFunction<Cageforge, CommandRequest, Command> commandFromRequest = Cageforge::command;
@@ -166,7 +168,7 @@ class JavaApiTest {
         BiFunction<LaunchRequest, LaunchGrant, SandboxProcess> spawn = LaunchRequest::spawn;
         BiFunction<LaunchRequest, LaunchGrant, Output> run = LaunchRequest::run;
         Function<LaunchRequest, Boolean> canRemember = LaunchRequest::canRemember;
-        Function<LaunchGrant, String> launchScope = LaunchGrant::getScope;
+        Function<LaunchGrant, PermissionScope> launchScope = LaunchGrant::getScope;
         Function<PermissionRequest, GrantId> grantId = PermissionRequest::getGrantId;
         Function<PermissionRequest, List<LocalIpcEndpoint>> localIpc = PermissionRequest::getLocalIpc;
         Function<Path, PermissionStore> openStore = PermissionStore::open;
@@ -216,6 +218,11 @@ class JavaApiTest {
         assertNotNull(run);
         assertNotNull(canRemember);
         assertNotNull(launchScope);
+        Function<LaunchRequest, GrantId> launchId = LaunchRequest::getGrantId;
+        Function<PermissionGrant, PermissionScope> profileScope = PermissionGrant::getScope;
+        Function<GrantSummary, PermissionScope> storedScope = GrantSummary::getScope;
+        Function<HelperManager, HelperStatus> helpers = HelperManager::status;
+        for (Object item : List.of(launchId, profileScope, storedScope, helpers)) assertNotNull(item);
         assertNotNull(grantId);
         assertNotNull(localIpc);
         assertNotNull(openStore);

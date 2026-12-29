@@ -9,7 +9,9 @@ Choose which files the program can change and which servers it can contact.
 
 The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
 
-Use Python 3.10 or later in a private virtual environment.
+Use Python 3.10 or later. A private virtual environment is recommended.
+On Windows, run pip from a regular terminal. Only the separate
+[Windows setup](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md#check-windows-setup) can require administrator approval.
 
 ```sh
 python -m pip install cageforge
@@ -83,6 +85,7 @@ with Cageforge.from_toml_file("search.toml") as sandbox:
 Expect `2:ready`. The file's parent anchors relative rules. Changing
 the working directory affects only this invocation. `check()` checks the
 command without running it. Use `sandbox.explain()` to inspect the policy.
+Read the effective route from `sandbox.network_route` or `session.network_route`.
 Read proxy settings from `sandbox.gateway` or `session.gateway`, for example
 `session.gateway.dns_timeout_ms`. Use `session.network_limits` for the
 [shared limits](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#session-limits)
@@ -91,6 +94,8 @@ and `session.network_usage` for total payload bytes and open connections.
 For a string, use `Cageforge.from_toml(text, context=RuntimeContext(root))`
 with an absolute base. Pass `context` to the file loader to override its base.
 Validate profiles with `check_toml` or `check_toml_file`.
+When building a sandbox in Python, use `builder.current_dir(path)` and
+`builder.env(name, value)` to set defaults for its commands.
 Use `Cageforge.template_toml("read-only")` for a sample profile or
 `Cageforge.config_toml` to export an offline policy.
 
@@ -162,6 +167,11 @@ and pass it as `ceiling=limits`. Inspect `limits.layers` to see which owner
 restricts each resource. Repeated `builder.ceiling(limits)` calls enforce all
 the limits together. A limit alone grants no access.
 Use `Access.DENY` to revoke a path.
+
+Inspect `request.proposed().route` and `request.proposed().permissions`
+before approval. The owner can block a host listed in `requested_domains`.
+On a command request, `environment_overrides()` shows the final assignments
+and removals. Avoid logging these values.
 
 With on-demand approval, you can request a destination missing from the
 profile's allowlist. This example starts offline, but the owner allows a
@@ -312,12 +322,18 @@ Call `WindowsSetup.update_maintenance(settings)` to save them.
 If another app changed the file, read the new settings before retrying.
 Use `with_enabled(False)` to turn off automatic cleanup. You can still
 preview manual cleanup with `WindowsSetup.prune(all=True, dry_run=True)`.
+Read `report.restored` and `report.shared` on the returned report.
+For a single project, choose an ID from `WindowsSetup.stats().projects` and
+pass `project=project.id` instead of `all=True`.
 
 ## Verify native helpers
 
 Use `Cageforge.packaged_helpers().verify()` to verify the wheel's native
-helpers. If you get `helper_unsafe_path`, check who can change the helper
-directory and its files. Create the environment as the user who runs Python.
+helpers. If you get `CageforgeInitializationError` with code `helper_unsafe_path`,
+check `error.hint`. On Windows an elevated install can leave the helper
+directory owned by the Administrators group. In that case, create a new
+virtual environment and install the wheel from a regular terminal.
+
 Hosts managing a separate cache can select an absolute directory
 with `Cageforge.helpers().directory(path)`. Inspect `status()` before
 choosing `download()` or `build_from_source()` explicitly. Pass the verified

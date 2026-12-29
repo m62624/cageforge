@@ -37,6 +37,12 @@ fn decision(id: jlong) -> Result<Arc<Grant>, BindingError> {
         .ok_or_else(|| runtime_error(RunError::ForeignGrant))
 }
 
+impl From<RunError> for BindingError {
+    fn from(error: RunError) -> Self {
+        runtime_error(error)
+    }
+}
+
 pub(super) fn runtime_error(error: RunError) -> BindingError {
     if let Some(report) = error.approval_diagnostic() {
         let kind = match error {

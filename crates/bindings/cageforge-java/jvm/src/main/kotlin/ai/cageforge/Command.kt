@@ -42,7 +42,7 @@ class Command private constructor(
     }
 
     private val arguments = argv.orEmpty()
-    private val environment = description?.overrides.orEmpty().toMutableList()
+    private val environment = description?.declaredOverrides().orEmpty().toMutableList()
     private var directory: Path? = description?.workingDirectory
     private var input: StdioMode? = null
     private var output: StdioMode? = null
@@ -98,7 +98,7 @@ class Command private constructor(
             timeoutMode,
             milliseconds,
             description?.base?.name,
-            description?.filters.orEmpty().flatMap { listOf(it.pattern, it.action.name) }.toTypedArray(),
+            description?.declaredFilters().orEmpty().flatMap { listOf(it.pattern, it.action.name) }.toTypedArray(),
         )
 
     /** Prepare without launching or consuming approval. */

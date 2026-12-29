@@ -65,6 +65,7 @@ tasks.named<Jar>("javadocJar") {
                     "command(ai.cageforge.CommandRequest)",
                     "getGateway()",
                     "getNetworkLimits()",
+                    "getNetworkRoute()",
                     "getNetworkUsage()",
                     "isIdle()",
                     "shutdown()",

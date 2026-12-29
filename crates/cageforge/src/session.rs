@@ -69,29 +69,24 @@ struct SessionChild {
 }
 
 impl Session {
-    pub(crate) fn policy(&self) -> Sandbox {
-        self.scope
-            .lock()
-            .policy
-            .as_ref()
-            .unwrap_or(&self.sandbox)
-            .clone()
+    pub(crate) fn policy(&self) -> Result<Sandbox, RunError> {
+        self.scope.current_policy(&self.sandbox)
     }
 
     pub(crate) fn initial_route(&self) -> crate::NetworkRoute {
         self.sandbox.network_route()
     }
 
+    /// Read the effective IP route for the next command. An approved change
+    /// takes effect when [Self::apply] succeeds. Running commands keep their route.
+    pub fn network_route(&self) -> Result<crate::NetworkRoute, RunError> {
+        Ok(self.policy()?.network_route())
+    }
+
     /// Read the current aggregate proxy limits. For per-gateway settings,
     /// see [Self::gateway].
     pub fn network_limits(&self) -> Result<crate::NetworkLimits, RunError> {
-        let state = self.scope.lock();
-        state.check_admission(None)?;
-        Ok(state
-            .policy
-            .as_ref()
-            .unwrap_or(&self.sandbox)
-            .network_limits())
+        Ok(self.policy()?.network_limits())
     }
 
     /// Read cumulative admitted proxy payload bytes and active connections.
@@ -102,16 +97,20 @@ impl Session {
         Ok(self.scope.budget.meter().usage_snapshot())
     }
 
-    /// Prepare a command without changing session permissions.
+    /// Configure a command. It uses the current session policy when you
+    /// plan it, build an approval request or launch it.
     pub fn command(&self, program: impl Into<OsString>) -> Command {
-        self.policy()
+        self.sandbox
+            .clone()
             .bound_command(program.into(), Some(Arc::downgrade(&self.scope)))
     }
 
     /// Select the profile program and arguments. Options affect only this invocation.
-    /// Returns an error when the profile does not specify a program.
+    /// Uses the same policy timing as [Self::command]. Returns an error
+    /// when the profile does not specify a program.
     pub fn template_command(&self) -> Result<Command, RunError> {
-        self.policy()
+        self.sandbox
+            .clone()
             .bound_template(Some(Arc::downgrade(&self.scope)))
     }
 
@@ -125,8 +124,7 @@ impl Session {
 
     /// Show the current policy for future commands. This does not run a program.
     pub fn explain(&self) -> Result<String, RunError> {
-        self.scope.ensure_open()?;
-        self.policy().explain()
+        self.policy()?.explain()
     }
 
     /// Bind a complete command to this session's current policy.
@@ -140,8 +138,7 @@ impl Session {
         command: crate::CommandRequest,
         options: crate::launch::Options,
     ) -> Result<LaunchPlan, RunError> {
-        self.scope.ensure_open()?;
-        let mut plan = self.policy().command_plan(command, options)?;
+        let mut plan = self.policy()?.command_plan(command, options)?;
         plan.session = Some(Arc::downgrade(&self.scope));
         Ok(plan)
     }
@@ -237,6 +234,12 @@ impl BackendSession {
 
     pub(crate) fn ensure_open(&self) -> Result<(), RunError> {
         self.lock().check_admission(None)
+    }
+
+    pub(crate) fn current_policy(&self, initial: &Sandbox) -> Result<Sandbox, RunError> {
+        let state = self.lock();
+        state.check_admission(None)?;
+        Ok(state.policy.as_ref().unwrap_or(initial).clone())
     }
 
     pub(crate) fn check_version(&self, base: &Sandbox) -> Result<(), RunError> {
@@ -916,7 +919,8 @@ mod tests {
             Err(RunError::ForeignGrant)
         ));
         let b = ask();
-        let old = first.command("old");
+        let builder = first.command("deferred");
+        let plan = first.command("planned").plan().unwrap();
         let pending = host.approve(&b, PermissionScope::Session).unwrap();
         first
             .apply(host.approve(&a, PermissionScope::Session).unwrap())
@@ -926,8 +930,14 @@ mod tests {
             host.approve(&a, PermissionScope::Session),
             Err(RunError::StaleRequest)
         ));
-        assert!(old.spawn().is_err());
-        assert!(!first.policy().same_version(&other.policy()));
+        assert!(matches!(plan.check(), Err(RunError::StaleRequest)));
+        assert!(builder.spawn().is_ok());
+        assert!(
+            !first
+                .policy()
+                .unwrap()
+                .same_version(&other.policy().unwrap())
+        );
         assert!(
             other
                 .request()
@@ -1150,6 +1160,7 @@ mod tests {
         let verify = |route, api, alternate, peer| {
             let plan = session.command("client").plan().unwrap();
             assert_eq!(plan.gateway(), session.sandbox.gateway());
+            assert_eq!(session.network_route().unwrap(), route);
             assert_eq!(plan.network_route(), route);
             let policy = plan.effective_policy().unwrap();
             for (endpoint, expected) in [
@@ -1240,6 +1251,10 @@ mod tests {
         apply(change("api.example.org:443", DomainAccess::Allow).unwrap());
         verify(NetworkRoute::Proxy, Allow, Deny, Deny);
         session.shutdown().unwrap();
+        assert!(matches!(
+            session.network_route(),
+            Err(RunError::SessionClosed)
+        ));
     }
 
     #[cfg(feature = "config")]
@@ -1254,6 +1269,8 @@ mod tests {
             default_profile = "client"
             [profiles.client.approval]
             mode = "on-demand"
+            [profiles.client.command]
+            program = "client"
             [profiles.client.filesystem]
             paths = [{path = ".", access = "read-write"}]
             [profiles.client.network]
@@ -1292,7 +1309,8 @@ mod tests {
             .unwrap();
         assert!(session.apply(grant).is_err());
         assert_eq!(session.explain().unwrap(), before);
-        assert!(session.policy().same_version(&session.sandbox));
+        assert_eq!(session.network_route().unwrap(), NetworkRoute::Direct);
+        assert!(session.policy().unwrap().same_version(&session.sandbox));
         session.shutdown().unwrap();
 
         let (mut compatible, _) = session_fixture(false, None, true);
@@ -1303,13 +1321,16 @@ mod tests {
         };
         assert!(compatible.request().network_limits(cap).build().is_err());
         let change = propose(&compatible);
+        let deferred = compatible.template_command().unwrap().arg("later");
         let grant = GrantAuthority::new()
             .approve(&change, PermissionScope::Session)
             .unwrap();
         compatible.apply(grant).unwrap();
         // A process from the initial Direct generation can still be running.
         assert!(compatible.request().network_limits(cap).build().is_err());
-        let plan = compatible.command("client").plan().unwrap();
+        let plan = deferred.plan().unwrap();
+        assert_eq!(plan.command().command().args()[0], "later");
+        assert_eq!(compatible.network_route().unwrap(), NetworkRoute::Proxy);
         assert_eq!(plan.network_route(), NetworkRoute::Proxy);
         assert_eq!(plan.gateway(), profile.network_gateway());
         assert_eq!(
@@ -1480,6 +1501,8 @@ mod tests {
             Err(RunError::ScopeMismatch)
         ));
         let delayed = command().plan().unwrap();
+        let pending = command().request();
+        let frozen = command().request().build().unwrap();
         let all = session
             .request()
             .path(extra.path(), Access::Read)
@@ -1492,6 +1515,8 @@ mod tests {
             delayed.into_authorized(),
             Err(RunError::StaleRequest)
         ));
+        assert!(matches!(frozen.check(), Err(RunError::StaleRequest)));
+        assert!(pending.build().unwrap().check().is_ok());
         assert!(matches!(
             command().spawn(),
             Err(RunError::Approval(
@@ -1554,6 +1579,54 @@ mod tests {
     }
 
     #[test]
+    fn session_journals_follow_the_normal_admission_and_shutdown_paths() {
+        use crate::{Access, GrantAuthority, PermissionMode, PermissionScope};
+        let (mut session, _) = fixture(false, None);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .build()
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let report = root.path().join("report");
+        let program = root.path().join("tool");
+        let log = root.path().join("trace.jsonl");
+        std::fs::write(&report, b"data").unwrap();
+        std::fs::write(&program, b"tool").unwrap();
+        let command = || session.command(&program);
+        let journal = || TraceJournal::open(&log).unwrap();
+        let request = command()
+            .request()
+            .path(&report, Access::Read)
+            .build()
+            .unwrap();
+        let grant = GrantAuthority::new()
+            .approve(&request, PermissionScope::Launch)
+            .unwrap();
+        let mut granted = request.spawn_with_journal(grant, journal()).unwrap();
+        let mut ordinary = command().spawn_with_journal(journal()).unwrap();
+        let plan = command().plan().unwrap().into_authorized().unwrap();
+        let mut planned = plan.launch_with_journal(journal()).unwrap();
+        assert!(!session.is_idle().unwrap());
+        session.shutdown().unwrap();
+        for child in [&mut ordinary, &mut planned, &mut granted] {
+            assert_eq!(child.wait().unwrap(), ChildCompletion::Terminated);
+        }
+        let events = std::fs::read_to_string(&log).unwrap();
+        let stopped: std::collections::HashSet<_> = events
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|event| event["event"]["operation"] == "workload_terminated")
+            .map(|event| event["run_id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(stopped.len(), 3);
+        assert!(matches!(
+            command().spawn_with_journal(journal()),
+            Err(RunError::SessionClosed)
+        ));
+        assert_eq!(std::fs::read_to_string(log).unwrap(), events);
+    }
+
+    #[test]
     fn failed_cleanup_after_child_drop_stays_active() {
         let (session, kills) = fixture(true, None);
         drop(session.command("script").spawn().unwrap());
@@ -1605,7 +1678,7 @@ mod tests {
 
         // Place shutdown after the caller's last check. Test admission itself
         // so an earlier check in launch() cannot mask a wrapped spawn error.
-        let base = session.policy();
+        let base = session.policy().unwrap();
         session.scope.check_version(&base).unwrap();
         session.shutdown().unwrap();
         let closed_error = session

@@ -211,10 +211,18 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeBuildCeiling<'a>(
     ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
         let base = path(java_string(env, base, "ceiling base")?, "ceiling base")?;
         let mut builder = PolicyCeiling::builder();
-        for (file, access) in paths(string_values(env, files, "filesystem rules")?)? {
-            let file = cageforge::resolve_lexical_path(&base, &file)
-                .map_err(|e| runtime_input_binding_error(RuntimeInputError::WorkspaceRoot(e)))?;
-            builder = builder.path(file, access);
+        if !files.is_null() {
+            let rules = paths(string_values(env, files, "filesystem rules")?)?;
+            // Only null omits the owner's filesystem restriction.
+            if rules.is_empty() {
+                builder = builder.paths(std::iter::empty::<PathBuf>(), Access::Read);
+            }
+            for (file, access) in rules {
+                let file = cageforge::resolve_lexical_path(&base, &file).map_err(|e| {
+                    runtime_input_binding_error(RuntimeInputError::WorkspaceRoot(e))
+                })?;
+                builder = builder.path(file, access);
+            }
         }
         for (domain, access) in domains(string_values(env, network, "domain rules")?)? {
             builder = builder.net(domain, access);
@@ -276,6 +284,20 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeExplain<'a>(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeNetworkRoute<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    runtime: jlong,
+) -> jstring {
+    ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
+        let route = runtime_ref(runtime)?
+            .network_route()
+            .map_err(runtime_error)?;
+        Ok(env.new_string(route.as_str())?.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_ai_cageforge_NativeBridge_nativeNetworkLimits<'a>(
     mut raw: EnvUnowned<'a>,
     _: JClass<'a>,
@@ -315,30 +337,34 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeGateway<'a>(
 ) -> jni::sys::jobjectArray {
     ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
         let gateway = runtime_ref(runtime)?.gateway().map_err(runtime_error)?;
-        // All JVM durations and limits are positive signed 64-bit numbers.
-        let number = |value: u128| {
-            i64::try_from(value)
-                .map(|n| n.to_string())
-                .map_err(|_| invalid("Gateway limit exceeds signed 64-bit range"))
-        };
-        super::java_string_array(
-            env,
-            [
-                number(gateway.handshake_timeout().as_millis())?,
-                number(gateway.dns_timeout().as_millis())?,
-                number(gateway.connect_timeout().as_millis())?,
-                number(gateway.response_header_timeout().as_millis())?,
-                number(gateway.relay_idle_timeout().as_millis())?,
-                number(gateway.max_concurrent_connections().get() as u128)?,
-                number(gateway.max_requests_per_connection().get() as u128)?,
-                number(gateway.max_resolved_addresses().get() as u128)?,
-                number(gateway.http_header_bytes().get() as u128)?,
-                gateway
-                    .relay_byte_limit()
-                    .map(|n| number(n.get().into()))
-                    .transpose()?
-                    .unwrap_or_default(),
-            ],
-        )
+        super::java_string_array(env, gateway_fields(&gateway)?)
     })
+}
+
+// Validation and the public getter use the same checked conversions.
+pub(super) fn gateway_fields(
+    gateway: &cageforge::GatewayConfig,
+) -> Result<[String; 10], BindingError> {
+    // All JVM durations and limits are positive signed 64-bit numbers.
+    let number = |value: u128| {
+        i64::try_from(value)
+            .map(|n| n.to_string())
+            .map_err(|_| invalid("Gateway limit exceeds signed 64-bit range"))
+    };
+    Ok([
+        number(gateway.handshake_timeout().as_millis())?,
+        number(gateway.dns_timeout().as_millis())?,
+        number(gateway.connect_timeout().as_millis())?,
+        number(gateway.response_header_timeout().as_millis())?,
+        number(gateway.relay_idle_timeout().as_millis())?,
+        number(gateway.max_concurrent_connections().get() as u128)?,
+        number(gateway.max_requests_per_connection().get() as u128)?,
+        number(gateway.max_resolved_addresses().get() as u128)?,
+        number(gateway.http_header_bytes().get() as u128)?,
+        gateway
+            .relay_byte_limit()
+            .map(|n| number(n.get().into()))
+            .transpose()?
+            .unwrap_or_default(),
+    ])
 }

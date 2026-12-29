@@ -49,8 +49,8 @@ use error::{
 use request::{CommandInput, CommandRequest};
 use session::{OneShot, Session};
 use setup::{
-    WindowsMaintenanceSettings, WindowsMaintenanceStatus, WindowsSetupStatus,
-    WindowsUninstallReport,
+    WindowsMaintenanceSettings, WindowsMaintenanceStatus, WindowsProject, WindowsPruneReport,
+    WindowsSetupStats, WindowsSetupStatus, WindowsUninstallReport,
 };
 
 create_exception!(
@@ -290,8 +290,8 @@ enum ProcessPhase {
 
 /// Stable identity of one exact permission request.
 #[gen_stub_pyclass]
-#[pyclass(frozen, from_py_object, module = "cageforge._cageforge")]
-#[derive(Clone)]
+#[pyclass(frozen, eq, hash, from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct GrantId {
     inner: cageforge::GrantId,
 }
@@ -486,7 +486,10 @@ impl Cageforge {
     #[staticmethod]
     fn packaged_helpers(py: Python<'_>) -> PyResult<NativeHelpers> {
         let directory = module_native_directory(py)?;
-        Self::helpers().directory(directory).resolve(py)
+        let manager = Self::helpers().directory(directory);
+        py.detach(|| manager.inner.resolve())
+            .map(|inner| NativeHelpers { inner })
+            .map_err(helpers::packaged_helper_error)
     }
 
     /// Build a simple sandbox. Capture the host path base once.
@@ -494,6 +497,15 @@ impl Cageforge {
     #[pyo3(signature = (context=None))]
     fn builder(context: Option<&RuntimeContext>) -> PyResult<SandboxBuilder> {
         SandboxBuilder::new(context)
+    }
+
+    /// Effective IP route after applying all owner limits. This does not connect.
+    #[getter]
+    fn network_route(&self, py: Python<'_>) -> PyResult<options::NetworkRoute> {
+        let runtime = session::snapshot(self)?;
+        py.detach(|| runtime.network_route())
+            .map(options::NetworkRoute)
+            .map_err(access::runtime_error)
     }
 
     /// Aggregate proxy limits for each new session or standalone command.
@@ -559,7 +571,6 @@ impl Cageforge {
         config_digest: Option<String>,
         ceiling: Option<&PolicyCeiling>,
     ) -> PyResult<PermissionRequest> {
-        let toml = normalize_toml_source(toml);
         let config = py
             .detach(|| config_from_toml(&toml))
             .map_err(configuration_diagnostic_error)?;
@@ -568,8 +579,7 @@ impl Cageforge {
             tool_id.to_owned(),
             tool_version.to_owned(),
             manifest_digest.unwrap_or_else(|| cageforge::sha256_digest(b"cageforge-python")),
-            config_digest
-                .unwrap_or_else(|| py.detach(|| cageforge::sha256_digest(toml.as_bytes()))),
+            config_digest.unwrap_or_else(|| py.detach(|| cageforge::Config::source_digest(&toml))),
             cageforge::PlatformId::current().map_err(configuration_error)?,
             std::env::consts::ARCH,
         );
@@ -662,6 +672,8 @@ impl Cageforge {
         windows_os_sockets: bool,
     ) -> PyResult<String> {
         let profile = cageforge::BindingProfile {
+            current_dir: None,
+            env: Vec::new(),
             paths: paths
                 .unwrap_or_default()
                 .into_iter()
@@ -701,9 +713,8 @@ impl Cageforge {
         ceiling: Option<&PolicyCeiling>,
         helpers: Option<&NativeHelpers>,
     ) -> PyResult<Self> {
-        let source = normalize_toml_source(toml);
         let config = py
-            .detach(|| config_from_toml(&source))
+            .detach(|| config_from_toml(&toml))
             .map_err(configuration_diagnostic_error)?;
         Self::from_config(
             py,
@@ -989,10 +1000,6 @@ fn config_from_toml(toml: &str) -> Result<cageforge::Config, cageforge::Reported
     cageforge::Config::from_toml_reported(toml)
 }
 
-fn normalize_toml_source(toml: String) -> String {
-    toml.replace("\r\n", "\n").replace('\r', "\n")
-}
-
 fn bind_profile(
     py: Python<'_>,
     config: &cageforge::Config,
@@ -1089,6 +1096,9 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<WindowsMaintenanceSettings>()?;
     module.add_class::<WindowsMaintenanceStatus>()?;
     module.add_class::<WindowsSetup>()?;
+    module.add_class::<WindowsProject>()?;
+    module.add_class::<WindowsPruneReport>()?;
+    module.add_class::<WindowsSetupStats>()?;
     module.add_class::<WindowsSetupStatus>()?;
     module.add_class::<WindowsUninstallReport>()?;
     module.add_class::<PermissionRequest>()?;

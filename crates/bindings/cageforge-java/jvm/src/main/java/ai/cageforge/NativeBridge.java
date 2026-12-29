@@ -10,7 +10,8 @@ final class NativeBridge {
                    String base, String[] filters) {}
 
     static native long nativeManageHelpers(
-            String operation, String directory, String source, boolean replace, byte[] manifest, String manifestFile);
+            String operation, String directory, String source, boolean replace, byte[] manifest, String manifestFile,
+            String[] missingDirectory);
 
     static native String[] nativeHelperInfo(long helpers);
 
@@ -47,6 +48,8 @@ final class NativeBridge {
 
     static native String[] nativeCeilingNetworkLimits(long ceiling);
 
+    static native String nativeNetworkRoute(long runtime);
+
     static native String[] nativeNetworkLimits(long runtime);
 
     static native String[] nativeNetworkUsage(long runtime);
@@ -68,6 +71,7 @@ final class NativeBridge {
 
     static native String nativeConfigToml(
             String[] paths, String[] accesses, String system, String[] systemPaths,
+            String currentDirectory, String[] environment,
             String temp, String description, String backend, boolean osPipes, boolean osSockets,
             String[] domains, boolean offline, long[] limits, String approval, long timeoutMillis, String persistence);
 
@@ -87,7 +91,7 @@ final class NativeBridge {
             String toolId,
             String toolVersion,
             String manifestDigest,
-            String configDigest);
+            String configDigest, long ceiling);
 
     static native String nativeTraceSupportJson();
 
@@ -98,6 +102,12 @@ final class NativeBridge {
     static native String nativePermissionRequestToolVersion(long request);
 
     static native String nativePermissionRequestPlatform(long request);
+
+    static native String nativePermissionRequestArchitecture(long request);
+
+    static native String nativePermissionRequestManifestDigest(long request);
+
+    static native String nativePermissionRequestConfigDigest(long request);
 
     static native String nativePermissionRequestDigest(long request);
 
@@ -152,6 +162,12 @@ final class NativeBridge {
 
     static native String nativePermissionGrantScope(long grant);
 
+    static native long nativePermissionGrantIssuedAt(long grant);
+
+    static native String[] nativePermissionGrantApproved(long grant);
+
+    static native boolean nativePermissionGrantMatches(long grant, long request);
+
     static native long nativePermissionGrantExpiresAt(long grant);
 
     static native void nativeClosePermissionGrant(long grant);
@@ -175,6 +191,10 @@ final class NativeBridge {
     static native long nativeStartSession(long runtime);
 
     static native void nativeShutdownSession(long runtime);
+
+    static native String[] nativeEnvironmentOverrides(String[] names, String[] values);
+
+    static native String[] nativeEnvironmentFilters(String[] filters);
 
     static native void nativeCheckCommand(long runtime, Options command);
 

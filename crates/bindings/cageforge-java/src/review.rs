@@ -6,8 +6,8 @@
 use std::ffi::OsStr;
 
 use cageforge::{
-    Access, DomainAccess, NetworkLimits, PermissionChange, PermissionSet, RunError, SandboxPolicy,
-    TimeoutPolicy, binding::Request,
+    Access, DomainAccess, EnvironmentOverride, EnvironmentSpec, NetworkLimits, PermissionChange,
+    PermissionSet, RunError, SandboxPolicy, TimeoutPolicy, binding::Request,
 };
 
 use super::{
@@ -25,7 +25,7 @@ pub(super) fn native_text(value: &OsStr, name: &str) -> Result<String, BindingEr
     })
 }
 
-fn permissions(set: &PermissionSet) -> Vec<String> {
+pub(super) fn permissions(set: &PermissionSet) -> Vec<String> {
     set.filesystem()
         .iter()
         .flat_map(|file| [file.operation().as_str().to_owned(), file.path().to_owned()])
@@ -34,7 +34,33 @@ fn permissions(set: &PermissionSet) -> Vec<String> {
                 .iter()
                 .flat_map(|rule| ["network".to_owned(), rule.endpoint().to_owned()]),
         )
+        .chain(
+            set.child_processes()
+                .iter()
+                .flat_map(|process| ["program".to_owned(), process.program().to_owned()]),
+        )
         .collect()
+}
+
+pub(super) fn filters(env: &EnvironmentSpec) -> Vec<String> {
+    env.filters()
+        .iter()
+        .flat_map(|(pattern, action)| [pattern.as_str().to_owned(), format!("{action:?}")])
+        .collect()
+}
+
+pub(super) fn overrides(env: &EnvironmentSpec) -> Result<Vec<String>, BindingError> {
+    let mut values = Vec::with_capacity(env.overrides().len() * 3);
+    for (name, value) in env.overrides() {
+        values.push(native_text(name, "variable name")?);
+        match value {
+            EnvironmentOverride::Set(text) => {
+                values.extend(["set".into(), native_text(text, "variable value")?])
+            }
+            EnvironmentOverride::Remove => values.extend(["remove".into(), String::new()]),
+        }
+    }
+    Ok(values)
 }
 
 fn network(
@@ -167,6 +193,26 @@ pub(super) fn fields(request: &Request, index: i32) -> Result<Vec<String>, Bindi
                 }
             }
             result
+        }
+        16 => vec![
+            request
+                .command()
+                .map_err(runtime_error)?
+                .permissions()
+                .grant_id()
+                .to_hex(),
+        ],
+        17..=19 => {
+            let env = request
+                .command()
+                .map_err(runtime_error)?
+                .command()
+                .environment();
+            match index {
+                17 => vec![format!("{:?}", env.base())],
+                18 => filters(env),
+                _ => overrides(env)?,
+            }
         }
         _ => return Err(runtime_error(RunError::ScopeMismatch)),
     })

@@ -12,16 +12,78 @@ use cageforge_command::{
     TimeoutPolicy,
 };
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// Defaults can be applied to host-supplied argv without creating a runnable template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ProfileCommand {
+    Template(CommandRequest),
+    Defaults {
+        directory: Option<PathBuf>,
+        environment: EnvironmentSpec,
+    },
+}
+
+impl ProfileCommand {
+    pub(crate) fn template(&self) -> Option<&CommandRequest> {
+        match self {
+            Self::Template(command) => Some(command),
+            Self::Defaults { .. } => None,
+        }
+    }
+}
 
 pub(crate) fn build_command(
     raw: Option<&RawCommand>,
     profile: &str,
-) -> Result<Option<CommandRequest>, ConfigError> {
+) -> Result<ProfileCommand, ConfigError> {
     let Some(raw) = raw else {
-        return Ok(None);
+        return Ok(ProfileCommand::Defaults {
+            directory: None,
+            environment: EnvironmentSpec::default(),
+        });
     };
+    if raw.program.is_none()
+        && (raw.working_directory.is_some() || raw.environment.is_some())
+        && raw.args.is_none()
+        && raw.timeout.is_none()
+        && raw.stdio.is_none()
+    {
+        let directory = raw.working_directory.as_ref().map(PathBuf::from);
+        if let Some(path) = directory.as_deref() {
+            // Validate the declaration here. Its base is supplied later by the host.
+            cageforge_path::resolve_lexical_path(Path::new(""), path).map_err(|error| {
+                use cageforge_command::CommandError;
+                use cageforge_path::PathResolutionError;
+                ConfigError::Command {
+                    profile: profile.to_owned(),
+                    source: match error {
+                        PathResolutionError::Empty => CommandError::EmptyWorkingDirectory,
+                        PathResolutionError::ContainsNul => {
+                            CommandError::WorkingDirectoryContainsNul
+                        }
+                        PathResolutionError::ParentTraversal => {
+                            CommandError::WorkingDirectoryParentTraversal {
+                                path: path.to_owned(),
+                            }
+                        }
+                    },
+                    context: None,
+                }
+            })?;
+        }
+        let environment = raw
+            .environment
+            .as_ref()
+            .map(|e| build_environment(e, profile))
+            .transpose()?
+            .unwrap_or_default();
+        return Ok(ProfileCommand::Defaults {
+            directory,
+            environment,
+        });
+    }
     let program = raw
         .program
         .as_deref()
@@ -62,7 +124,7 @@ pub(crate) fn build_command(
     if let Some(timeout) = &raw.timeout {
         request = request.with_timeout_policy(build_timeout(timeout, profile)?);
     }
-    Ok(Some(request))
+    Ok(ProfileCommand::Template(request))
 }
 
 pub(crate) fn build_environment(

@@ -84,6 +84,62 @@ timeout = { mode = "limit", milliseconds = 1 }
     assert_eq!(again.command(), original.command());
 }
 
+#[cfg(feature = "config")]
+#[test]
+fn commands_with_profile_defaults_keep_the_base_and_canonical_grant_identity() {
+    use cageforge::EnvironmentOverride;
+    use std::ffi::OsStr;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("profile.toml");
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let source = "[profiles.tool]\napproval.mode = 'preflight'\n[profiles.tool.command]\nworking_directory = 'work'\nenvironment.set.KEY = 'one'\n";
+    let build = |input: &str| {
+        fs::write(&path, input).unwrap();
+        let profile = cageforge::Config::from_file(&path)
+            .unwrap()
+            .resolve("tool")
+            .unwrap();
+        Sandbox::from_profile(&profile, root.path(), None).unwrap()
+    };
+    let first = build(source);
+    assert!(first.template_command().is_err());
+    let grant = |sandbox: &Sandbox| {
+        sandbox
+            .command("tool")
+            .request()
+            .build()
+            .unwrap()
+            .permissions()
+            .grant_id()
+    };
+    for eol in ["\r\n", "\r"] {
+        assert_eq!(grant(&first), grant(&build(&source.replace('\n', eol))));
+    }
+    assert_ne!(grant(&first), grant(&build(&source.replace("one", "two"))));
+    let custom = first
+        .command("tool")
+        .current_dir(root.path())
+        .env("KEY", "two")
+        .plan()
+        .unwrap();
+    let defaults = first.one_shot().command("tool").plan().unwrap();
+    for (plan, dir, value) in [
+        (&custom, root.path(), "two"),
+        (&defaults, work.as_path(), "one"),
+    ] {
+        assert_eq!(plan.command().working_directory(), Some(dir));
+        assert_eq!(
+            plan.command()
+                .environment()
+                .overrides()
+                .get(OsStr::new("KEY")),
+            Some(&EnvironmentOverride::Set(value.into()))
+        );
+    }
+}
+
 #[test]
 fn invocation_options_do_not_move_the_permissions_base_or_change_defaults() {
     let dir = tempfile::tempdir().unwrap();

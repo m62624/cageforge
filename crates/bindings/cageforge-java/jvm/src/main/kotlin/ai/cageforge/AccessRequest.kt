@@ -143,8 +143,8 @@ class SessionGrant private constructor(id: Long) : AccessHandle(id) {
 
 /** Only the reviewed launch can consume this grant. */
 class LaunchGrant private constructor(id: Long) : AccessHandle(id) {
-    /** Read the scope before launch. Values are launch, session and persistent. */
-    val scope: String get() = useNative(NativeBridge::nativeLaunchScope)
+    /** Read the selected lifetime before launch. */
+    val scope: PermissionScope get() = useNative(NativeBridge::nativeLaunchScope).wireEnum()
 
     /** Unix seconds, or null when no decision deadline applies. Read before launch. */
     val expiresAt: Long? get() = useNative(NativeBridge::nativeLaunchExpiry).takeIf { it >= 0 }
@@ -242,8 +242,17 @@ class Output(
 
 /** A grant for this invocation does not change the session policy. */
 class LaunchRequest private constructor(id: Long) : AccessRequest<LaunchRequest>(id, ::LaunchRequest) {
+    /** Revoke the stored decision for this exact invocation using [PermissionStore.revoke]. */
+    val grantId: GrantId get() = GrantId.fromHex(fields(16).single())
     val argv: List<String> get() = fields(3)
     val currentDir: Path? get() = fields(14).singleOrNull()?.let { Path.of(it) }
+
+    /** Review the prepared command's environment rules. Inherited values stay private. */
+    val environmentBase: EnvironmentBase get() = fields(17).single().wireEnum()
+    val environmentFilters: List<EnvironmentFilter> get() = fields(18).environmentFilters()
+
+    /** Includes explicit values, which can contain secrets. Keep them out of logs. */
+    val environmentOverrides: List<EnvironmentOverride> get() = fields(19).environmentOverrides()
     val stdin: StdioMode get() = fields(15)[0].wireEnum()
     val stdout: StdioMode get() = fields(15)[1].wireEnum()
     val stderr: StdioMode get() = fields(15)[2].wireEnum()
