@@ -29,6 +29,7 @@ struct Admission<'a>(&'a Mutex<State>, &'a Condvar);
 /// Shared session supervision for native language adapters.
 #[doc(hidden)]
 pub struct BackendSession {
+    budget: cageforge_policy_compose::SessionBudget,
     state: Arc<Mutex<State>>,
     changed: Arc<Condvar>,
 }
@@ -75,6 +76,30 @@ impl Session {
             .as_ref()
             .unwrap_or(&self.sandbox)
             .clone()
+    }
+
+    pub(crate) fn initial_route(&self) -> crate::NetworkRoute {
+        self.sandbox.network_route()
+    }
+
+    /// Read the current aggregate proxy limits. For per-gateway settings,
+    /// see [Self::gateway].
+    pub fn network_limits(&self) -> Result<crate::NetworkLimits, RunError> {
+        let state = self.scope.lock();
+        state.check_admission(None)?;
+        Ok(state
+            .policy
+            .as_ref()
+            .unwrap_or(&self.sandbox)
+            .network_limits())
+    }
+
+    /// Read cumulative admitted proxy payload bytes and active connections.
+    /// All generations share these counters, including isolated approvals.
+    /// Direct network traffic never passes through a proxy.
+    pub fn network_usage(&self) -> Result<crate::NetworkUsage, RunError> {
+        self.scope.ensure_open()?;
+        Ok(self.scope.budget.meter().usage_snapshot())
     }
 
     /// Prepare a command without changing session permissions.
@@ -183,6 +208,7 @@ impl BackendSession {
     pub fn start(backend: Arc<dyn Backend>) -> Result<Self, SandboxExecutionError> {
         let backend = backend.session_backend()?.unwrap_or(backend);
         Ok(Self {
+            budget: cageforge_policy_compose::SessionBudget::new(crate::NetworkLimits::UNLIMITED),
             state: Arc::new(Mutex::new(State {
                 resources: Some(Arc::new(Environment {
                     backend,
@@ -203,6 +229,10 @@ impl BackendSession {
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn network_meter(&self) -> cageforge_policy_compose::NetworkMeter {
+        self.budget.meter()
     }
 
     pub(crate) fn ensure_open(&self) -> Result<(), RunError> {
@@ -312,6 +342,9 @@ impl BackendSession {
         {
             return Err(RunError::StaleRequest);
         }
+        // Publication is the only mutation. Approval, failed preparation,
+        // stale grants and changes to other sessions cannot affect the meter.
+        self.budget.set_limits(updated.network_limits());
         state.approvals.clear();
         let old_policy = state.policy.replace(updated);
         let old_environment = state.resources.replace(environment);
@@ -634,6 +667,7 @@ impl Sandbox {
 
     pub(crate) fn start_on(&self, backend: Arc<dyn Backend>) -> Result<Session, RunError> {
         let scope = BackendSession::start(backend)?;
+        scope.budget.set_limits(self.network_limits());
         Ok(Session {
             sandbox: self.clone(),
             scope: Arc::new(scope),
@@ -903,6 +937,185 @@ mod tests {
         );
     }
 
+    // Exercise the exact point at which an existing proxy observes a new
+    // budget, independently of network scheduling or native server timing.
+    #[test]
+    fn session_network_limits_are_atomic_and_do_not_reset_usage() {
+        use crate::{
+            GrantAuthority, NetworkLimits, PermissionChange, PermissionMode, PermissionScope,
+            PermissionSet, PolicyCeiling,
+        };
+        use std::num::{NonZeroU32, NonZeroU64};
+        let limits = |mib: u64, connections| NetworkLimits {
+            bytes: NonZeroU64::new(mib << 20),
+            connections: NonZeroU32::new(connections),
+        };
+        let initial = limits(100, 2);
+        let maximum = limits(1024, 4);
+        let owner = PolicyCeiling::builder()
+            .network_limits(maximum)
+            .build()
+            .unwrap();
+        let (mut session, _) = session_fixture(false, None, true);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .network_limits(initial)
+            .ceiling(&owner)
+            .build()
+            .unwrap();
+        session.scope.budget.set_limits(initial);
+        let request = |limits| session.request().network_limits(limits).build();
+        let meter = || {
+            session
+                .command("client")
+                .plan()
+                .unwrap()
+                .effective_policy()
+                .unwrap()
+                .network()
+                .meter()
+                .unwrap()
+        };
+        let old = meter();
+        let slot = old.try_connect().unwrap();
+        old.try_charge(80 << 20).unwrap();
+        let previous = session.network_usage().unwrap();
+        assert_eq!(previous.connections, 1);
+        assert!(request(initial).is_err());
+        for (invalid, field) in [
+            (limits(2048, 2), "network_limits.bytes"),
+            (limits(0, 2), "network_limits.bytes"),
+            (limits(100, 5), "network_limits.connections"),
+            (limits(100, 0), "network_limits.connections"),
+        ] {
+            assert!(
+                matches!(request(invalid), Err(RunError::CeilingExceeded {field: actual}) if field == actual)
+            );
+        }
+        let host = GrantAuthority::new();
+        let approve =
+            |r: &crate::SessionRequest| host.approve(r, PermissionScope::Session).unwrap();
+        let stale = approve(&request(maximum).unwrap());
+        let increase = request(limits(500, 4)).unwrap();
+        increase.check().unwrap();
+        assert_eq!(
+            increase.changes(),
+            &[PermissionChange::NetworkLimits {
+                before: initial,
+                after: limits(500, 4)
+            }]
+        );
+        assert!(increase.narrow(PermissionSet::new()).is_err());
+        assert!(host.approve(&increase, PermissionScope::Launch).is_err());
+        let (other, _) = fixture(false, None);
+        assert!(matches!(
+            other.apply(approve(&increase)),
+            Err(RunError::ForeignGrant)
+        ));
+        let grant = approve(&increase);
+        assert_eq!(session.network_limits().unwrap(), initial);
+        assert!(old.try_charge(21 << 20).is_err());
+        session.apply(grant).unwrap();
+        assert!(matches!(session.apply(stale), Err(RunError::StaleRequest)));
+        assert_eq!(session.network_limits().unwrap(), limits(500, 4));
+        assert_eq!(session.network_usage().unwrap(), previous);
+        assert!(old.try_charge(21 << 20).is_err());
+        let new = meter();
+        assert!(new.try_charge(421 << 20).is_err());
+        new.try_charge(20 << 20).unwrap();
+        let mixed = request(limits(1024, 1)).unwrap();
+        let reduced = mixed.narrow(PermissionSet::new()).unwrap();
+        assert_eq!(reduced.proposed_network_limits(), limits(500, 1));
+        session.apply(approve(&reduced)).unwrap();
+        assert!(new.try_connect().is_none());
+        drop(slot);
+        assert!(old.try_connect().is_some());
+        session
+            .apply(approve(&request(limits(50, 1)).unwrap()))
+            .unwrap();
+        assert!(new.try_charge(1).is_err());
+        assert!(meter().try_charge(1).is_err());
+        assert_eq!(session.network_usage().unwrap().bytes, 100 << 20);
+        session.apply(approve(&request(maximum).unwrap())).unwrap();
+        assert_eq!(session.network_limits().unwrap(), maximum);
+        assert_eq!(session.network_usage().unwrap().bytes, 100 << 20);
+        session.shutdown().unwrap();
+        assert!(session.network_usage().is_err());
+    }
+
+    #[test]
+    fn session_network_limits_track_unlimited_usage_and_require_on_demand() {
+        use crate::{
+            DomainAccess, GrantAuthority, NetworkLimits, NetworkRoute, PermissionMode,
+            PermissionScope,
+        };
+        let limited = NetworkLimits {
+            bytes: std::num::NonZeroU64::new(5),
+            connections: None,
+        };
+        for mode in [
+            PermissionMode::Disabled,
+            PermissionMode::Preflight,
+            PermissionMode::OnDemand,
+            PermissionMode::PreflightAndOnDemand,
+        ] {
+            let (mut session, _) = session_fixture(false, None, true);
+            session.sandbox = Sandbox::builder().approval(mode).build().unwrap();
+            let old = session
+                .command("client")
+                .plan()
+                .unwrap()
+                .effective_policy()
+                .unwrap()
+                .network()
+                .meter()
+                .unwrap();
+            old.try_charge(5).unwrap();
+            let change = session.request().network_limits(limited).build();
+            if matches!(mode, PermissionMode::Disabled | PermissionMode::Preflight) {
+                assert!(change.is_err());
+                continue;
+            }
+            let host = GrantAuthority::new();
+            let apply = |r: crate::SessionRequest| {
+                session
+                    .apply(host.approve(&r, PermissionScope::Session).unwrap())
+                    .unwrap()
+            };
+            apply(change.unwrap());
+            assert!(old.try_charge(1).is_err());
+            let open = session
+                .request()
+                .net("api.example.org:443", DomainAccess::Allow)
+                .build()
+                .unwrap();
+            assert_eq!(open.current_route(), NetworkRoute::Offline);
+            assert_eq!(open.proposed_route(), NetworkRoute::Proxy);
+            assert_eq!(open.proposed_network_limits(), limited);
+            apply(open);
+            let plan = session.command("client").plan().unwrap();
+            assert_eq!(plan.network_limits(), limited);
+            assert!(
+                plan.effective_policy()
+                    .unwrap()
+                    .network()
+                    .meter()
+                    .unwrap()
+                    .try_charge(1)
+                    .is_err()
+            );
+            apply(
+                session
+                    .request()
+                    .network_limits(NetworkLimits::UNLIMITED)
+                    .build()
+                    .unwrap(),
+            );
+            old.try_charge(1).unwrap();
+            assert_eq!(session.network_usage().unwrap().bytes, 6);
+        }
+    }
+
     #[test]
     fn session_network_changes_respect_ports_owner_and_offline_reset() {
         use crate::{
@@ -1084,11 +1297,18 @@ mod tests {
 
         let (mut compatible, _) = session_fixture(false, None, true);
         compatible.sandbox = session.sandbox.clone();
+        let cap = crate::NetworkLimits {
+            bytes: std::num::NonZeroU64::new(100),
+            connections: None,
+        };
+        assert!(compatible.request().network_limits(cap).build().is_err());
         let change = propose(&compatible);
         let grant = GrantAuthority::new()
             .approve(&change, PermissionScope::Session)
             .unwrap();
         compatible.apply(grant).unwrap();
+        // A process from the initial Direct generation can still be running.
+        assert!(compatible.request().network_limits(cap).build().is_err());
         let plan = compatible.command("client").plan().unwrap();
         assert_eq!(plan.network_route(), NetworkRoute::Proxy);
         assert_eq!(plan.gateway(), profile.network_gateway());

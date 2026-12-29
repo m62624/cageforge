@@ -4,7 +4,7 @@
 
 use crate::error::{ConfigError, invalid_value};
 use crate::merge::{environment_filter_key, filesystem_rule_key};
-use crate::model::{RawApproval, RawConfig, RawSystemPaths};
+use crate::model::{RawApproval, RawConfig, RawNetworkLimits, RawSystemPaths};
 use cageforge_command::EnvironmentNameKey;
 use cageforge_path::{
     PathDialect, PlatformPathKey, contains_parent_traversal_text, is_absolute_text,
@@ -49,6 +49,7 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
             native_dialect,
         )?;
         validate_approval(name, profile.approval.as_ref())?;
+        validate_network_limits(name, profile.network_limits)?;
         if let Some(runtime) = &profile.runtime {
             validate_absolute_paths(
                 name,
@@ -74,6 +75,7 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
                 dialect,
             )?;
             validate_approval(name, overlay.approval.as_ref())?;
+            validate_network_limits(name, overlay.network_limits)?;
             if let Some(environment) = overlay
                 .command
                 .as_ref()
@@ -151,6 +153,20 @@ pub(super) fn validate_environment(
                 format!("variable {variable:?} appears in both set and remove"),
             ));
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_network_limits(
+    source: &str,
+    limits: Option<RawNetworkLimits>,
+) -> Result<(), ConfigError> {
+    if limits.is_some_and(|limits| limits.bytes.is_none() && limits.connections.is_none()) {
+        return Err(invalid_value(
+            source,
+            "network_limits",
+            "specify bytes, connections or both",
+        ));
     }
     Ok(())
 }

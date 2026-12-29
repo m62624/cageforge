@@ -59,9 +59,9 @@ pub use cageforge_policy::{
     AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
     DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
-    NetworkDecision, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext, PathSelector,
-    PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp,
-    UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
+    NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext,
+    PathSelector, PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy,
+    SystemPaths, Temp, UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
     CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata, CompositionError,

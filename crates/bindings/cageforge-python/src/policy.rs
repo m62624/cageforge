@@ -21,6 +21,7 @@ use crate::{
         Access, ApprovalPersistence, Builtin, DomainAccess, Integer, PermissionMode, SystemPaths,
         Temp, WindowsBackend,
     },
+    review::NetworkLimits,
 };
 
 /// A compact profile. Use TOML for complex static policy.
@@ -49,6 +50,7 @@ struct Declarations {
     system_paths: Option<Vec<PathBuf>>,
     temp: Option<Temp>,
     offline: bool,
+    network_limits: Option<cageforge::NetworkLimits>,
     pipes: bool,
     sockets: bool,
 }
@@ -83,6 +85,15 @@ macro_rules! declarations {
             /// A DENY here cannot be lifted by a later session grant.
             fn net(mut slf: PyRefMut<'_, Self>, domain: String, access: DomainAccess) -> PyRefMut<'_, Self> {
                 slf.declarations.domains.push((domain, access.0));
+                slf
+            }
+
+            /// Limit total proxy payload and simultaneous connections. This
+            /// grants no destinations and preserves the per-request gateway settings.
+            /// The sandbox builder writes a TOML profile, so its initial byte
+            /// limit cannot exceed 2**63 - 1.
+            fn network_limits<'py>(mut slf: PyRefMut<'py, Self>, limits: &NetworkLimits) -> PyRefMut<'py, Self> {
+                slf.declarations.network_limits = Some(limits.inner);
                 slf
             }
 
@@ -193,6 +204,7 @@ declarations!(
                 .collect::<PyResult<_>>()?,
             domains: rules.domains.clone(),
             offline: rules.offline,
+            network_limits: rules.network_limits,
             approval: self.approval,
             system: rules.system.map(|system| system.value().to_owned()),
             system_paths: rules
@@ -262,6 +274,9 @@ declarations!(
         if let Some(mode) = rules.temp {
             builder = builder.temp(mode.0);
         }
+        if let Some(limits) = rules.network_limits {
+            builder = builder.network_limits(limits);
+        }
         if rules.offline {
             builder = builder.offline();
         }
@@ -288,6 +303,7 @@ impl Declarations {
             system_paths: None,
             temp: None,
             offline: false,
+            network_limits: None,
             pipes: false,
             sockets: false,
         })
@@ -302,6 +318,12 @@ impl PolicyCeiling {
         Self {
             inner: self.inner.intersect(&other.inner),
         }
+    }
+
+    /// The tightest limit for each resource across all owner declarations.
+    #[getter]
+    fn network_limits(&self) -> NetworkLimits {
+        self.inner.network_limits().into()
     }
 
     /// Inspect declarations in order. Returned collections are separate snapshots.

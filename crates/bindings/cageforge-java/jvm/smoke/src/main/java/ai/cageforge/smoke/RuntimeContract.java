@@ -15,8 +15,11 @@ import ai.cageforge.Diagnostic;
 import ai.cageforge.EnvironmentBase;
 import ai.cageforge.EnvironmentFilterAction;
 import ai.cageforge.GatewayConfig;
+import ai.cageforge.NetworkLimits;
+import ai.cageforge.NetworkUsage;
 import ai.cageforge.Output;
 import ai.cageforge.PermissionApprover;
+import ai.cageforge.PermissionChange;
 import ai.cageforge.PermissionScope;
 import ai.cageforge.PolicyCeiling;
 import ai.cageforge.RuntimeContext;
@@ -82,6 +85,61 @@ final class RuntimeContract {
         }
     }
 
+    private static void checkNetworkLimits(PolicyCeiling owner, Cageforge sandbox, Session session) {
+        var initial = new NetworkLimits(100L << 20, 4);
+        var requested = new NetworkLimits(500L << 20, 2);
+        var maximum = new NetworkLimits(1L << 30, 4);
+        var layer = owner.getLayers().get(0);
+        if (!layer.getSource().getNetwork() || !maximum.equals(layer.getNetworkLimits())
+                || !maximum.equals(owner.getNetworkLimits())) throw new AssertionError(layer);
+        for (var limits : List.of(new NetworkLimits(), new NetworkLimits(2L << 30, 1),
+                new NetworkLimits(1L, 5))) {
+            try (var ignored = session.request().networkLimits(limits).build()) {
+                throw new AssertionError("Exceeded owner limits " + limits);
+            } catch (CageforgePermissionException failure) {
+                checkedReport(failure, "approval_ceiling_exceeded");
+            }
+        }
+        try (var ignored = session.command(List.of("tool")).request().networkLimits(requested).build()) {
+            throw new AssertionError("One command changed session limits");
+        } catch (CageforgePermissionException failure) {
+            checkedReport(failure, "approval_scope_mismatch");
+        }
+        try (var request = session.request().networkLimits(requested).build();
+             var smaller = request.narrow(request.getAdditional());
+             var decision = new PermissionApprover().approve(request, PermissionScope.SESSION)) {
+            if (!initial.equals(request.getCurrent().getNetworkLimits())
+                    || !requested.equals(request.getProposed().getNetworkLimits())
+                    || !request.getChanges().equals(List.of(new PermissionChange.NetworkLimits(initial, requested)))
+                    || !new NetworkLimits(initial.getBytes(), 2).equals(smaller.getProposed().getNetworkLimits())
+                    || !initial.equals(session.getNetworkLimits())) throw new AssertionError(request.getChanges());
+            session.apply(decision);
+        }
+        if (!requested.equals(session.getNetworkLimits()) || !initial.equals(sandbox.getNetworkLimits())
+                || !new NetworkUsage(0, 0).equals(session.getNetworkUsage())) {
+            throw new AssertionError("Incorrect session totals after apply");
+        }
+    }
+
+    private static void checkLimitConversions(RuntimeContext context) {
+        var limits = new NetworkLimits(Long.MAX_VALUE, Integer.MAX_VALUE);
+        try (var sandbox = Cageforge.builder().networkLimits(limits).build(context)) {
+            if (!limits.equals(sandbox.getNetworkLimits())) throw new AssertionError("Limits lost in TOML");
+        }
+        try (var ignored = PolicyCeiling.fromToml("[ceilings.owner.network_limits]\nconnections = 2147483648",
+                "owner", context)) {
+            throw new AssertionError("Accepted a ceiling outside the JVM range");
+        } catch (CageforgeConfigurationException expected) {
+            if (!expected.getMessage().contains("JVM range")) throw expected;
+        }
+        try {
+            Cageforge.checkToml("[profiles.app.network_limits]\nconnections = 2147483648", "app", context);
+            throw new AssertionError("Accepted a profile outside the JVM range");
+        } catch (CageforgeConfigurationException expected) {
+            if (!expected.getMessage().contains("JVM range")) throw expected;
+        }
+    }
+
     private static void checkGateway() throws Exception {
         Path root = Files.createTempDirectory("gateway ").toRealPath();
         Path file = root.resolve("gateway.toml");
@@ -91,6 +149,7 @@ final class RuntimeContract {
             Files.writeString(file, text);
             var context = new RuntimeContext(root);
             checkFinalEnvironment(context);
+            checkLimitConversions(context);
             for (String name : new String[] {"gateway-base", "restricted-network", null}) {
                 String field = "\"dns_timeout_ms\":" + ("gateway-base".equals(name) ? "1200" : "750");
                 boolean base = "gateway-base".equals(name);
@@ -206,6 +265,9 @@ final class RuntimeContract {
                     ? "[profiles.fixture.platforms.macos.runtime]\nexecutable_roots = [" + quote(app) + "]\n" : "";
             Files.writeString(profile, """
                     default_profile = "fixture"
+                    [profiles.fixture.network_limits]
+                    bytes = 104857600
+                    connections = 4
                     [profiles.fixture.filesystem]
                     paths = [{ path = "app", access = "read" }]
                     [profiles.fixture.network.gateway]
@@ -240,12 +302,18 @@ final class RuntimeContract {
                         .map(rule -> rule.getFirst()).toList();
                 if (!operations.equals(List.of("read"))) throw new AssertionError("Effective review " + operations);
             }
-            try (var runtime = Cageforge.fromTomlFile(profile); var session = runtime.start()) {
+            try (var owner = PolicyCeiling.builder().networkLimits(new NetworkLimits(1L << 30, 4)).build();
+                 var runtime = Cageforge.fromTomlFile(profile, null, null, owner);
+                 var session = runtime.start()) {
                 if (!SESSION_GATEWAY.equals(runtime.getGateway())) throw new AssertionError(runtime.getGateway());
                 checkSessionGateway(session);
+                checkNetworkLimits(owner, runtime, session);
                 checkReuse(profile, tool, reports, session);
                 checkOptions(session, tool.toString(), "mxc".equals(backend));
                 checkSession(session, tool.toString(), reports);
+                if (!new NetworkLimits(500L << 20, 2).equals(session.getNetworkLimits())) {
+                    throw new AssertionError("Path approval changed session limits");
+                }
                 closeRetry(session, tool.toString());
             }
             System.out.println("java-runtime-contract=ok");

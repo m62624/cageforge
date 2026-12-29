@@ -67,6 +67,7 @@ pub struct Rules {
     pub paths: Vec<(PathBuf, Access)>,
     pub domains: Vec<(String, crate::DomainAccess)>,
     pub offline: bool,
+    pub network_limits: Option<crate::NetworkLimits>,
     pub reason: Option<String>,
 }
 
@@ -265,6 +266,17 @@ impl Runtime {
         }
     }
 
+    pub fn network_limits(&self) -> Result<crate::NetworkLimits, RunError> {
+        match &self.owner {
+            Owner::Sandbox(s, _) => Ok(s.network_limits()),
+            Owner::Session(s) => s.network_limits(),
+        }
+    }
+
+    pub fn network_usage(&self) -> Result<crate::NetworkUsage, RunError> {
+        self.session()?.network_usage()
+    }
+
     pub fn gateway(&self) -> Result<crate::GatewayConfig, RunError> {
         match &self.owner {
             Owner::Sandbox(s, _) => Ok(s.gateway().clone()),
@@ -328,7 +340,15 @@ impl Runtime {
     // None means future commands. An empty argv selects the profile command.
     pub fn request(&self, argv: Option<CommandOptions>, rules: Rules) -> Result<Request, RunError> {
         let target = match argv {
-            None => Target::Session(rules.apply(self.session()?.request()).build()?),
+            None => {
+                let limits = rules.network_limits;
+                let mut change = rules.apply(self.session()?.request());
+                if let Some(limits) = limits {
+                    change = change.network_limits(limits);
+                }
+                Target::Session(change.build()?)
+            }
+            Some(_) if rules.network_limits.is_some() => return Err(RunError::ScopeMismatch),
             Some(argv) => {
                 Target::Launch(Box::new(rules.apply(self.plan(argv)?.request()).build()?))
             }
@@ -373,6 +393,20 @@ impl Rules {
 }
 
 impl Request {
+    pub fn current_network_limits(&self) -> crate::NetworkLimits {
+        match &self.target {
+            Target::Launch(r) => r.current_network_limits(),
+            Target::Session(r) => r.current_network_limits(),
+        }
+    }
+
+    pub fn proposed_network_limits(&self) -> crate::NetworkLimits {
+        match &self.target {
+            Target::Launch(r) => r.proposed_network_limits(),
+            Target::Session(r) => r.proposed_network_limits(),
+        }
+    }
+
     pub fn current_route(&self) -> crate::NetworkRoute {
         match &self.target {
             Target::Launch(r) => r.current_route(),

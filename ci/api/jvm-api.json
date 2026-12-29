@@ -249,6 +249,53 @@
       "Session.apply"
     ]
   },
+  "session.network_limits": {
+    "types": [
+      "NetworkLimits",
+      "NetworkLimitsKt",
+      "NetworkUsage",
+      "PermissionChange.NetworkLimits"
+    ],
+    "exports": [
+      "Cageforge.getNetworkLimits",
+      "CeilingLayer.getNetworkLimits",
+      "NetworkLimits.NetworkLimits",
+      "NetworkLimits.component1",
+      "NetworkLimits.component2",
+      "NetworkLimits.copy",
+      "NetworkLimits.equals",
+      "NetworkLimits.getBytes",
+      "NetworkLimits.getConnections",
+      "NetworkLimits.hashCode",
+      "NetworkLimits.toString",
+      "NetworkUsage.NetworkUsage",
+      "NetworkUsage.component1",
+      "NetworkUsage.component2",
+      "NetworkUsage.copy",
+      "NetworkUsage.equals",
+      "NetworkUsage.getBytes",
+      "NetworkUsage.getConnections",
+      "NetworkUsage.hashCode",
+      "NetworkUsage.toString",
+      "PermissionChange.NetworkLimits.PermissionChange.NetworkLimits",
+      "PermissionChange.NetworkLimits.component1",
+      "PermissionChange.NetworkLimits.component2",
+      "PermissionChange.NetworkLimits.copy",
+      "PermissionChange.NetworkLimits.equals",
+      "PermissionChange.NetworkLimits.getAfter",
+      "PermissionChange.NetworkLimits.getBefore",
+      "PermissionChange.NetworkLimits.hashCode",
+      "PermissionChange.NetworkLimits.toString",
+      "PolicyCeiling.getNetworkLimits",
+      "PolicyCeilingBuilder.networkLimits",
+      "PolicyReview.component7",
+      "PolicyReview.getNetworkLimits",
+      "RequestBuilder.networkLimits",
+      "SandboxBuilder.networkLimits",
+      "Session.getNetworkLimits",
+      "Session.getNetworkUsage"
+    ]
+  },
   "oneshot.start": {
     "types": [
       "OneShot"

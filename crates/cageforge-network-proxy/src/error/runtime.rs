@@ -35,6 +35,9 @@ pub enum GatewayError {
     /// The gateway has reached its configured connection bound.
     #[error("gateway concurrent connection limit reached")]
     ConnectionLimitReached,
+    /// The shared session has no free slot for this ingress connection.
+    #[error("session concurrent connection limit reached")]
+    SessionConnectionLimitReached,
     /// The ingress authentication or protocol handshake timed out.
     #[error("gateway handshake timed out")]
     HandshakeTimedOut,
@@ -165,6 +168,12 @@ pub enum GatewayError {
     #[error("gateway relay exceeded its {limit}-byte limit")]
     RelayByteLimitExceeded {
         /// Configured byte limit.
+        limit: u64,
+    },
+    /// The shared session has no room for the next payload chunk.
+    #[error("session traffic would exceed its {limit}-byte limit")]
+    SessionByteLimitExceeded {
+        /// Effective session byte limit for this gateway.
         limit: u64,
     },
     /// An ingress or upstream stream operation failed.

@@ -47,6 +47,9 @@ __all__ = [
     "LaunchWarning",
     "LocalIpcEndpoint",
     "NativeHelpers",
+    "NetworkLimits",
+    "NetworkLimitsChange",
+    "NetworkUsage",
     "OneShot",
     "Output",
     "OwnerDirectoryPolicy",
@@ -83,6 +86,11 @@ class Cageforge:
     r"""
     A reusable resolved Cageforge runtime.
     """
+    @property
+    def network_limits(self) -> NetworkLimits:
+        r"""
+        Aggregate proxy limits for each new session or standalone command.
+        """
     @property
     def gateway(self) -> GatewayConfig:
         r"""
@@ -359,6 +367,8 @@ class CeilingLayer:
     def temp(self) -> typing.Optional[cageforge.Temp]: ...
     @property
     def network_mode(self) -> cageforge.NetworkMode: ...
+    @property
+    def network_limits(self) -> NetworkLimits: ...
     @property
     def domain_mode(self) -> cageforge.DomainMode: ...
     @property
@@ -776,6 +786,14 @@ class LaunchRequest:
         """
     def target(self) -> cageforge.RequestTarget: ...
     def scopes(self) -> builtins.list[cageforge.PermissionScope]: ...
+    def current_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits before this request.
+        """
+    def proposed_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits after the proposed change.
+        """
     def current_route(self) -> cageforge.NetworkRoute:
         r"""
         Effective IP network route for the original command or session.
@@ -907,6 +925,44 @@ class NativeHelpers:
         """
 
 @typing.final
+class NetworkLimits:
+    r"""
+    Total proxy payload bytes and concurrent connections. Use positive
+    integers up to 2**64 - 1 bytes and 2**32 - 1 connections. None leaves
+    that resource unlimited by this layer.
+    A session request replaces both fields. Keep the existing value for
+    any field that should stay unchanged.
+    """
+    @property
+    def bytes(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def connections(self) -> typing.Optional[builtins.int]: ...
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __new__(cls, bytes: typing.Optional[builtins.int] = None, connections: typing.Optional[builtins.int] = None) -> NetworkLimits: ...
+
+@typing.final
+class NetworkLimitsChange:
+    r"""
+    Total proxy limits before and after this session change.
+    """
+    @property
+    def before(self) -> NetworkLimits: ...
+    @property
+    def after(self) -> NetworkLimits: ...
+
+@typing.final
+class NetworkUsage:
+    r"""
+    A snapshot of proxy payload admitted in both directions and currently
+    open ingress connections. Limits can change without resetting usage.
+    """
+    @property
+    def bytes(self) -> builtins.int: ...
+    @property
+    def connections(self) -> builtins.int: ...
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+
+@typing.final
 class OneShot:
     def launch(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
@@ -959,6 +1015,11 @@ class PermissionChanges:
     r"""
     Changes to review together. Offline affects IP networking as a whole.
     """
+    @property
+    def network_limits(self) -> typing.Optional[NetworkLimitsChange]:
+        r"""
+        A change to the session limits, or None when both stay the same.
+        """
     @property
     def paths(self) -> builtins.list[PathChange]: ...
     @property
@@ -1105,6 +1166,11 @@ class PolicyCeiling:
     Immutable owner limits, reusable with multiple independent profiles.
     """
     @property
+    def network_limits(self) -> NetworkLimits:
+        r"""
+        The tightest limit for each resource across all owner declarations.
+        """
+    @property
     def layers(self) -> builtins.list[CeilingLayer]:
         r"""
         Inspect declarations in order. Returned collections are separate snapshots.
@@ -1153,6 +1219,13 @@ class PolicyCeilingBuilder:
         Declare a destination with an optional port and explicit access.
         A DENY here cannot be lifted by a later session grant.
         """
+    def network_limits(self, limits: NetworkLimits) -> PolicyCeilingBuilder:
+        r"""
+        Limit total proxy payload and simultaneous connections. This
+        grants no destinations and preserves the per-request gateway settings.
+        The sandbox builder writes a TOML profile, so its initial byte
+        limit cannot exceed 2**63 - 1.
+        """
     def offline(self) -> PolicyCeilingBuilder:
         r"""
         Disable IP networking. Local IPC permissions stay independent.
@@ -1188,6 +1261,8 @@ class PolicyReview:
     def permissions(self) -> PermissionSet: ...
     @property
     def network_mode(self) -> cageforge.NetworkMode: ...
+    @property
+    def network_limits(self) -> NetworkLimits: ...
     @property
     def domain_mode(self) -> cageforge.DomainMode: ...
     @property
@@ -1265,6 +1340,13 @@ class SandboxBuilder:
         r"""
         Declare a destination with an optional port and explicit access.
         A DENY here cannot be lifted by a later session grant.
+        """
+    def network_limits(self, limits: NetworkLimits) -> SandboxBuilder:
+        r"""
+        Limit total proxy payload and simultaneous connections. This
+        grants no destinations and preserves the per-request gateway settings.
+        The sandbox builder writes a TOML profile, so its initial byte
+        limit cannot exceed 2**63 - 1.
         """
     def offline(self) -> SandboxBuilder:
         r"""
@@ -1385,6 +1467,16 @@ class Session:
     Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
     """
     @property
+    def network_limits(self) -> NetworkLimits:
+        r"""
+        Current shared proxy limits, including any stricter owner limits.
+        """
+    @property
+    def network_usage(self) -> NetworkUsage:
+        r"""
+        Read the session's proxy payload and open connections at one instant.
+        """
+    @property
     def gateway(self) -> GatewayConfig:
         r"""
         Read the current gateway settings without starting a command.
@@ -1412,6 +1504,10 @@ class Session:
         closed with `apply()`, request `DomainAccess.ALLOW` for the same
         host and port, get a fresh approval and apply the new grant.
         An initial deny or owner limit blocks the request at `build()`.
+
+        A new proxy budget preserves usage. Lowering it limits the next
+        payload chunk and new connections. Running commands cannot use a
+        raise beyond their original maximum.
 
         This call keeps the session open. It does not wait for commands to exit.
         A script waiting for a signal and any children it starts later keep
@@ -1468,6 +1564,11 @@ class SessionBuilder:
         Request access to a host or a single port, such as `github.com:443`.
         Omit the port to cover all ports. Both ALLOW and DENY require approval.
         """
+    def network_limits(self, limits: NetworkLimits) -> SessionBuilder:
+        r"""
+        Propose a replacement for both session limits. None removes a cap
+        if allowed by the owner. Approval and apply preserve the counters.
+        """
     def offline(self) -> SessionBuilder:
         r"""
         Request that all IP networking be disabled. Running commands stay unchanged.
@@ -1495,6 +1596,14 @@ class SessionRequest:
         """
     def target(self) -> cageforge.RequestTarget: ...
     def scopes(self) -> builtins.list[cageforge.PermissionScope]: ...
+    def current_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits before this request.
+        """
+    def proposed_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits after the proposed change.
+        """
     def current_route(self) -> cageforge.NetworkRoute:
         r"""
         Effective IP network route for the original command or session.

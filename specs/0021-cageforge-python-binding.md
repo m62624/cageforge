@@ -269,14 +269,44 @@ environment settings. Layer snapshots omit environment values.
 
 `sandbox.gateway` and `session.gateway` report the effective gateway settings
 from the [network profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
-Timeouts are in milliseconds. A `relay_byte_limit` of `None` means unlimited.
-A session grant changes access without changing these limits. To use new
-limits, open a new sandbox with the updated profile.
+Timeouts are in milliseconds. A `relay_byte_limit` of `None` leaves each
+HTTP exchange or tunnel unlimited by that setting. To change gateway
+settings, open a new sandbox with the updated profile.
 
 A file uses its absolute parent as its path base. A supplied `RuntimeContext`
 sets a base for just that input. Supply a context for relative rules in a
 TOML string. A builder captures its base once. Command arguments, environment
 variables and working directories do not grant access.
+
+### Shared proxy limits
+
+Pass `NetworkLimits(bytes=104857600, connections=4)` to the sandbox or
+ceiling builder's `network_limits` method. This limits a session to 100 MiB
+of proxy payload and four open connections. It grants no destinations.
+Read the effective limits from `sandbox.network_limits` or
+`session.network_limits`. An owner's `network_limits` combines the lowest
+maximum for each field. Inspect `layer.network_limits` for each declaration.
+
+Use positive integers up to `2**64 - 1` bytes and `2**32 - 1` connections,
+or `None` to leave a field unrestricted. TOML profiles and the sandbox
+builder accept up to `2**63 - 1` bytes. Larger profile values raise
+`CageforgeConfigurationError`. A session must start offline or with a
+proxy to support these limits.
+
+Only a session can request a change. Build
+`session.request().network_limits(new_limits).build()`. This replaces
+both fields, so copy any value to keep from `session.network_limits`.
+The owner can block an increase or removal before approval. Compare
+`current_network_limits()` with `proposed_network_limits()` on the request.
+`changes().network_limits` gives the `before` and `after` values or `None`
+if unchanged.
+
+`session.network_usage` snapshots the cumulative payload bytes and current
+connections. Applying a grant preserves this usage. A lower cap affects
+the next payload chunk and new connections. Existing connections can
+finish within the remaining byte allowance. Running commands keep their
+original maximum after a raise. Each session and OneShot starts with
+independent counters. See [how the proxy counts usage](0013-network-proxy.md#session-limits).
 
 ## Session lifecycle
 

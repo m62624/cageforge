@@ -811,7 +811,9 @@ the receiver's package SID before it resumes. The receiver binds the setup
 port exclusively and holds each accepted socket while the owner attributes it.
 For an admitted socket, two private pipes carry bytes between that receiver
 and the owner-side gateway. A denied socket gets no gateway stream.
-Each command retains its own independent route identity. The frozen implementation's
+Both ACL and MXC pass the [session meter](0013-network-proxy.md#session-limits)
+to the gateway. Native connection checks run before the gateway reserves
+a session slot. Each command retains its own independent route identity. The frozen implementation's
 owner-PID attribution is IPv4-only, so Cageforge does not expose an IPv6
 listener whose clients it cannot attribute; the offline boundary continues to
 block direct IPv6 loopback. Before resuming the suspended command, its owner

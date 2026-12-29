@@ -32,6 +32,7 @@ pub struct RequestBuilder<T> {
     paths: Vec<(PathBuf, Access)>,
     domains: Vec<(String, crate::DomainAccess)>,
     offline: bool,
+    network_limits: Option<crate::NetworkLimits>,
     reason: Option<String>,
 }
 
@@ -114,6 +115,7 @@ impl<T> RequestBuilder<T> {
             paths: Vec::new(),
             domains: Vec::new(),
             offline: false,
+            network_limits: None,
             reason: None,
         }
     }
@@ -184,6 +186,10 @@ impl Session {
     /// excluded by the owner fails request validation before approval.
     /// See [changing access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access).
     ///
+    /// [Session::network_usage] includes all running commands. A lower budget
+    /// applies to their next payload chunk or new connection. A higher budget
+    /// leaves their launch ceilings intact. See [session network limits](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
+    ///
     /// The session stays open. This call does not wait for commands to exit.
     /// Create a new [Session::command] after this call succeeds.
     /// A script waiting for a signal stays active. It and any children it
@@ -235,12 +241,33 @@ impl LaunchPlan {
 }
 
 impl RequestBuilder<&Session> {
+    /// Replace both session totals. An absent field requests removal of that
+    /// limit. Start from [Session::network_limits] to change just one field.
+    /// Only [Session::apply] publishes the change. Usage never resets.
+    pub fn network_limits(mut self, limits: crate::NetworkLimits) -> Self {
+        self.network_limits = Some(limits);
+        self
+    }
+
     /// Validate the requested changes against the session's initial denies
     /// and owner limits before approval. Resolve paths against the session
     /// base. This does not grant access.
     pub fn build(self) -> Result<SessionRequest, RunError> {
         let session = self.target;
         let base = session.policy();
+        if self.network_limits.is_some()
+            && matches!(
+                session.initial_route(),
+                crate::NetworkRoute::Direct | crate::NetworkRoute::External
+            )
+        {
+            // An earlier Direct command can still be running. No meter can
+            // account for its traffic, even after the session went offline.
+            return Err(crate::RuntimeInputError::Composition(
+                cageforge_policy_compose::CompositionError::NetworkLimitsRequireProxy,
+            )
+            .into());
+        }
         let changes = self.changes(&base)?;
         let owner = Some(Arc::downgrade(&session.scope));
         Ok(SessionRequest(Arc::new(Review::new(
@@ -262,6 +289,7 @@ impl RequestBuilder<Result<LaunchPlan, RunError>> {
             paths: self.paths,
             domains: self.domains,
             offline: self.offline,
+            network_limits: None,
             reason: None,
         };
         let changes = fields.changes(&plan.runtime)?;
@@ -384,6 +412,16 @@ impl Review {
 }
 
 impl SessionRequest {
+    /// Current aggregate proxy limits after applying every owner ceiling.
+    pub fn current_network_limits(&self) -> crate::NetworkLimits {
+        self.0.base.network_limits()
+    }
+
+    /// Aggregate limits after this change. Launches cannot reset the session budget.
+    pub fn proposed_network_limits(&self) -> crate::NetworkLimits {
+        self.0.next.network_limits()
+    }
+
     /// Required network transport before this request.
     pub fn current_route(&self) -> crate::NetworkRoute {
         self.0.base.network_route()
@@ -433,7 +471,8 @@ impl SessionRequest {
     pub fn proposed_policy(&self) -> &SandboxPolicy {
         &self.0.next.0.policy
     }
-    /// Permissions added by the request. Check revocations separately.
+    /// Added paths and destinations. Inspect [Self::changes] for resource
+    /// limits and reductions before approving the request.
     pub fn additional(&self) -> &PermissionSet {
         &self.0.changes.additional
     }
@@ -457,7 +496,8 @@ impl SessionRequest {
     pub fn with_expiry(self, _expires_at: u64) -> Result<Self, RunError> {
         Err(RunError::ScopeMismatch)
     }
-    /// Review fewer additions as a fresh request.
+    /// Review fewer additions as a fresh request. A permission set cannot
+    /// express resource increases, so narrowing retains only reductions.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
         self.0.check(None)?;
         if !subset.is_subset_of(self.additional()) {
@@ -507,6 +547,16 @@ fn now() -> u64 {
 }
 
 impl LaunchRequest {
+    /// Current aggregate proxy limits after applying every owner ceiling.
+    pub fn current_network_limits(&self) -> crate::NetworkLimits {
+        self.review.base.network_limits()
+    }
+
+    /// Aggregate limits after this change. Launches cannot reset the session budget.
+    pub fn proposed_network_limits(&self) -> crate::NetworkLimits {
+        self.review.next.network_limits()
+    }
+
     /// Required network transport before this request.
     pub fn current_route(&self) -> crate::NetworkRoute {
         self.review.base.network_route()
@@ -726,10 +776,9 @@ impl LaunchRequest {
         if !grant.decision.is_valid_at(now()) {
             return Err(PreflightError::GrantExpired.into());
         }
-        let state = &self.review.next.0;
         let launch = AuthorizedLaunch {
             approval: Some(grant),
-            effective: state.for_environment(self.plan.command.environment())?,
+            effective: self.plan.effective_for(&self.review.next)?,
             plan: self.plan.clone(),
         };
         Ok(launch)

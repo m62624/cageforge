@@ -11,8 +11,8 @@ use super::super::model::{
 };
 use cageforge_policy::{
     Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
-    FilesystemTarget, LocalIpcEndpoint, LocalNetworkAccess, MissingPathBehavior, NetworkMode,
-    NetworkPolicy, PathPattern, PathSelector, SandboxPolicy, UnixSocketMode,
+    FilesystemTarget, LocalIpcEndpoint, LocalNetworkAccess, MissingPathBehavior, NetworkLimits,
+    NetworkMode, NetworkPolicy, PathPattern, PathSelector, SandboxPolicy, UnixSocketMode,
 };
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -20,11 +20,12 @@ use std::path::{Path, PathBuf};
 pub(crate) fn build_policy(
     filesystem: Option<&RawFilesystem>,
     network: Option<&RawNetwork>,
+    network_limits: NetworkLimits,
     local_ipc: Option<&RawLocalIpc>,
     profile: &str,
 ) -> Result<SandboxPolicy, ConfigError> {
     let filesystem = build_filesystem(filesystem, profile, true, None)?;
-    let network = build_network(network, local_ipc, profile)?;
+    let network = build_network(network, local_ipc, profile)?.with_network_limits(network_limits);
     let policy = SandboxPolicy::new(filesystem, network);
     policy.validate().map_err(|source| ConfigError::Policy {
         profile: profile.to_owned(),

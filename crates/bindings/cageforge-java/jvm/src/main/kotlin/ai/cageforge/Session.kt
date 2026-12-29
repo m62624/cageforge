@@ -37,6 +37,17 @@ class Session private constructor(runtime: Cageforge) : Closeable {
     /** The resolved gateway settings for this session. */
     val gateway: GatewayConfig get() = current().gateway
 
+    /** Effective session limits. Request changes through [request] and [apply]. */
+    val networkLimits: NetworkLimits get() = current().networkLimits
+
+    /** Snapshot of the counters shared by all commands. Applying a grant keeps this usage. */
+    val networkUsage: NetworkUsage
+        get() =
+            current().useNative {
+                val values = NativeBridge.nativeNetworkUsage(it)
+                NetworkUsage(values[0].toLong(), values[1].toInt())
+            }
+
     /** Inspect the current version of the policy for future commands. */
     fun explain(): String = current().explain()
 
@@ -69,6 +80,8 @@ class Session private constructor(runtime: Cageforge) : Closeable {
      * A script waiting for a signal and any children it starts later keep
      * the original rights. To use new rights, stop the service when safe and
      * start it again with [launch]. Cageforge does not retry failed work.
+     * All commands share the updated [networkLimits]. Earlier commands also
+     * retain their original caps. Changing limits preserves [networkUsage].
      *
      * Use [waitIdle] to wait and keep accepting commands. To end the session,
      * use `close(timeout)` to wait for completion or [shutdown] to stop the

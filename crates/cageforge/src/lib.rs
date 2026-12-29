@@ -107,9 +107,9 @@ pub use cageforge_policy::{
     AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
     DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
-    NetworkDecision, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext, PathSelector,
-    PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp,
-    UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
+    NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext,
+    PathSelector, PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy,
+    SystemPaths, Temp, UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
     CeilingLayer, CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata,
@@ -117,7 +117,7 @@ pub use cageforge_policy_compose::{
     EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveFilesystemPolicy,
     EffectiveFilesystemRequirements, EffectiveNetworkLayer, EffectiveNetworkLowering,
     EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox,
-    ExternalOwner, GlobScan, PolicyCeiling, PolicyCeilingBuilder, compose,
+    ExternalOwner, GlobScan, NetworkUsage, PolicyCeiling, PolicyCeilingBuilder, compose,
 };
 #[cfg(target_os = "windows")]
 pub use cageforge_windows::WindowsBackend as NativeBackend;

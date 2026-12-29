@@ -51,20 +51,25 @@ enum class DomainMode {
 
 data class DomainRule(val domain: String, val access: DomainAccess)
 
-data class PolicyReview(
-    val permissions: PermissionSet,
-    val networkMode: NetworkMode,
-    val domainMode: DomainMode,
-    val route: NetworkRoute,
-    val localNetworkAccess: LocalNetworkAccess,
-    val domains: List<DomainRule>,
-)
+data class PolicyReview
+    @JvmOverloads
+    constructor(
+        val permissions: PermissionSet,
+        val networkMode: NetworkMode,
+        val domainMode: DomainMode,
+        val route: NetworkRoute,
+        val localNetworkAccess: LocalNetworkAccess,
+        val domains: List<DomainRule>,
+        val networkLimits: NetworkLimits = NetworkLimits(),
+    )
 
 /** A change to one resource. Offline covers IP networking as a whole. */
 sealed interface PermissionChange {
     data class Filesystem(val path: Path, val before: Access, val after: Access) : PermissionChange
 
     data class Domain(val domain: String, val before: DomainAccess, val after: DomainAccess) : PermissionChange
+
+    data class NetworkLimits(val before: ai.cageforge.NetworkLimits, val after: ai.cageforge.NetworkLimits) : PermissionChange
 
     data object Offline : PermissionChange
 }
@@ -92,12 +97,19 @@ internal fun List<String>.permissionSet(): PermissionSet {
 }
 
 @JvmSynthetic
-internal fun List<String>.changes(): List<PermissionChange> =
-    chunked(4).map { (kind, target, before, after) ->
-        when (kind) {
-            "path" -> PermissionChange.Filesystem(Path.of(target), before.wireEnum(), after.wireEnum())
-            "domain" -> PermissionChange.Domain(target, before.wireEnum(), after.wireEnum())
-            "offline" -> PermissionChange.Offline
-            else -> throw CageforgePermissionException("Unknown permission change")
+internal fun List<String>.changes(): List<PermissionChange> {
+    val fields = iterator()
+    return buildList {
+        while (fields.hasNext()) {
+            add(
+                when (fields.next()) {
+                    "path" -> PermissionChange.Filesystem(Path.of(fields.next()), fields.next().wireEnum(), fields.next().wireEnum())
+                    "domain" -> PermissionChange.Domain(fields.next(), fields.next().wireEnum(), fields.next().wireEnum())
+                    "offline" -> PermissionChange.Offline
+                    "network-limits" -> PermissionChange.NetworkLimits(fields.readNetworkLimits(), fields.readNetworkLimits())
+                    else -> throw CageforgePermissionException("Unknown permission change")
+                },
+            )
         }
     }
+}

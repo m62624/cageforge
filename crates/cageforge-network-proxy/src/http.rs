@@ -27,7 +27,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
 
 use crate::authority::Authority;
-use crate::body::{self, ProxyBody, TransferBudget};
+use crate::body::{self, ProxyBody};
 use crate::{GatewayError, NetworkGateway, NetworkResolver};
 
 const KEEP_ALIVE: HeaderName = HeaderName::from_static("keep-alive");
@@ -361,7 +361,7 @@ where
     let authority = ordinary_authority(request.uri())?;
     validate_host_header(request.headers(), &authority)?;
     let upstream = gateway.inner.connect(&authority).await?;
-    let budget = TransferBudget::new(gateway.inner.config.relay_byte_limit());
+    let budget = gateway.inner.transfer_budget();
     let (mut parts, incoming) = request.into_parts();
     sanitize_request_headers(&mut parts.headers, &authority)?;
     parts.uri = origin_form(&parts.uri)?;
@@ -428,14 +428,14 @@ where
     let upstream = gateway.inner.connect(&authority).await?;
     let on_upgrade = hyper::upgrade::on(&mut request);
     let idle_timeout = gateway.inner.config.relay_idle_timeout();
-    let byte_limit = gateway.inner.config.relay_byte_limit();
+    let budget = gateway.inner.transfer_budget();
     let upstream = TrackedIo::new(upstream, activity.clone());
     activity.arm();
     tasks.spawn(async move {
         let upgraded = on_upgrade
             .await
             .map_err(|source| GatewayError::HttpUpgrade { source })?;
-        crate::relay::copy_bidirectional(TokioIo::new(upgraded), upstream, idle_timeout, byte_limit)
+        crate::relay::copy_bidirectional(TokioIo::new(upgraded), upstream, idle_timeout, budget)
             .await
     });
     let mut response = Response::new(body::empty());
@@ -609,10 +609,11 @@ fn response_for_error(error: &GatewayError) -> Response<ProxyBody> {
         | GatewayError::ResponseHeaderTimedOut { .. } => {
             (StatusCode::GATEWAY_TIMEOUT, "upstream timed out\n")
         }
-        GatewayError::ConnectionLimitReached => {
+        GatewayError::ConnectionLimitReached | GatewayError::SessionConnectionLimitReached => {
             (StatusCode::TOO_MANY_REQUESTS, "connection limit exceeded\n")
         }
-        GatewayError::RelayByteLimitExceeded { .. } => {
+        GatewayError::RelayByteLimitExceeded { .. }
+        | GatewayError::SessionByteLimitExceeded { .. } => {
             (StatusCode::PAYLOAD_TOO_LARGE, "transfer limit exceeded\n")
         }
         GatewayError::InvalidHttpResponse { .. } => {

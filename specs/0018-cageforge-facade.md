@@ -130,6 +130,11 @@ expose the same settings. Applying a grant can change the allowed destinations
 without changing timeouts or resource limits. To change those limits, build a
 new sandbox. An unlimited relay byte limit appears as `null` in the review.
 
+Set [session network limits](0025-dynamic-permission-escalation.md#session-network-limits)
+with `SandboxBuilder::network_limits`. Use `session.network_usage()?` to
+track charged payload bytes and open connections across all policy versions.
+A host can change these limits with a session grant.
+
 ## Session lifetime
 
 A session can run commands with different versions of its policy.

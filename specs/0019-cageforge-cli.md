@@ -94,6 +94,9 @@ An omitted section adds no limit. An empty path list grants no project files.
 Use `mode = "disabled"` under the ceiling's network table to require offline
 execution. The preview shows proposed changes before approval.
 
+If a profile or ceiling sets `network_limits`, look for `Proxy bytes` and
+`Connections`. The effective policy shows the lowest limit on each.
+
 Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules.
 Argument and environment values stay hidden. Paths, domains and the program
@@ -315,9 +318,15 @@ The default command timeout is 300 seconds. To set a different limit,
 use `mode = "limit"` and a positive `milliseconds` value in the profile's
 `command.timeout` table. The approval timeout is separate.
 
-The profile can limit elapsed time and bound gateway resources. It does
-not set general CPU, memory, process, thread, disk, write or direct network
-bandwidth quotas. A program can consume the resources its policy allows.
+In the profile's `network_limits` table, set `bytes` to cap the total
+proxy payload in both directions. Set `connections` to cap the number of
+simultaneous connections to the proxy. The command and its descendants
+share these limits. Each `run` starts with a fresh allowance. Use Offline
+or Proxy when setting either limit.
+
+The profile sets no general CPU, memory, process, thread, disk, write or
+direct network bandwidth quotas. A program can consume the resources its
+policy allows.
 
 A command can fail if it depends on kernel drivers, raw devices, privileged
 mounts, host IPC or paths outside the profile. Graphical applications also

@@ -16,7 +16,7 @@ use cageforge_path::{NativePathKey, normalize_lexical_path};
 use cageforge_policy::{NetworkDecision, NetworkMode, UnixSocketMode};
 use cageforge_policy_compose::EffectiveNetworkLowering;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener as TokioTcpListener, TcpStream};
+use tokio::net::TcpListener as TokioTcpListener;
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
@@ -80,15 +80,9 @@ impl MacosNetworkPlan {
         }
         let lowering = prepared.network_lowering(backend)?;
         let unix = lower_unix_socket_plan(backend, prepared, lowering)?;
-        let restricted_network = requirements.domain_rules()
-            || requirements.local_address_restrictions()
-            || requirements.resolved_targets()
-            || requirements.local_ipc_isolation()
-            || requirements.local_ipc_rules()
-            || requirements.local_ipc_deny_rules();
         match requirements.mode() {
             NetworkMode::Disabled => Ok(Self::Disabled { unix }),
-            NetworkMode::Enabled if restricted_network => Ok(Self::Proxy {
+            NetworkMode::Enabled if requirements.requires_proxy() => Ok(Self::Proxy {
                 unix,
                 ingress_port: None,
             }),
@@ -440,7 +434,7 @@ fn try_admission(
 }
 
 async fn serve_private_stream(
-    client: TcpStream,
+    client: impl AsyncRead + AsyncWrite + Unpin,
     gateway: NetworkGateway<SystemResolver>,
     ingress_key: GatewayIngressKey,
     _admission: tokio::sync::OwnedSemaphorePermit,
@@ -458,12 +452,12 @@ async fn serve_private_stream(
     tokio::pin!(gateway_task);
     tokio::pin!(to_gateway, to_client);
     tokio::select! {
-        result = &mut gateway_task => { let _ = result; }
-        _ = &mut to_client => (),
+        _ = &mut gateway_task => {}
+        _ = &mut to_client => return,
         _ = &mut to_gateway => {
             tokio::select! {
-                result = &mut gateway_task => { let _ = result; }
-                _ = &mut to_client => (),
+                _ = &mut gateway_task => {}
+                _ = &mut to_client => return,
             }
         }
     }
@@ -591,6 +585,53 @@ mod tests {
         let first = try_admission(&admission).expect("first connection permit");
         assert!(try_admission(&admission).is_none());
         drop(first);
+        assert!(try_admission(&admission).is_some());
+    }
+
+    #[tokio::test]
+    async fn client_disconnect_during_gateway_reply_releases_both_permits() {
+        use cageforge_command::EnvironmentSpec;
+        use cageforge_network_proxy::{GatewayConfig, NetworkGateway};
+        use cageforge_policy::{NetworkLimits, SandboxPolicy};
+        use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, SessionBudget, compose};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, join};
+
+        let policy = SandboxPolicy::full_access();
+        let env = EnvironmentSpec::empty();
+        let ceiling = PolicyCeiling::new(policy.clone(), env.clone());
+        let budget = SessionBudget::new(NetworkLimits::UNLIMITED);
+        let sandbox = compose(CompositionRequest::new(&policy, &env, &ceiling))
+            .unwrap()
+            .with_network_meter(budget.meter());
+        let gateway =
+            NetworkGateway::with_system_resolver(sandbox.network().clone(), GatewayConfig::new())
+                .unwrap();
+        let admission = Arc::new(tokio::sync::Semaphore::new(1));
+        let (mut sender, input) = duplex(8);
+        let (output, mut receiver) = duplex(1);
+        let key = gateway.ingress_key();
+        let handler = tokio::spawn(super::serve_private_stream(
+            join(input, output),
+            gateway,
+            key,
+            try_admission(&admission).unwrap(),
+            Duration::from_secs(5),
+        ));
+
+        // Leave the request side open. A one-byte buffer stalls the two-byte
+        // SOCKS greeting reply until the client disconnects during the write.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            sender.write_all(&[5, 1, 0]).await.unwrap();
+            assert_eq!(receiver.read_u8().await.unwrap(), 5);
+            assert_eq!(budget.meter().active_connections(), 1);
+            drop(receiver);
+            handler
+                .await
+                .expect("the completed relay must not be polled again");
+        })
+        .await
+        .expect("the bridge must stop without waiting for a SOCKS request");
+        assert_eq!(budget.meter().active_connections(), 0);
         assert!(try_admission(&admission).is_some());
     }
 

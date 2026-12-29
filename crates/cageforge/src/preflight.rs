@@ -541,6 +541,7 @@ pub(crate) fn expanded_policy(
             if network.mode() == NetworkMode::Disabled {
                 let previous = network;
                 network = NetworkPolicy::enabled()
+                    .with_network_limits(previous.network_limits())
                     .with_windows_named_pipe_mode(previous.windows_named_pipe_mode())
                     .map_err(|error| PreflightError::Narrowing(error.to_string()))?
                     .with_domain_mode(DomainMode::Restricted)
@@ -794,7 +795,7 @@ fn narrow_network(
             .with_windows_named_pipe_mode(original.windows_named_pipe_mode())
             .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
     }
-    Ok(narrowed)
+    Ok(narrowed.with_network_limits(original.network_limits()))
 }
 
 fn network_approved(approved: &PermissionSet, endpoint: &str) -> Result<bool, PreflightError> {

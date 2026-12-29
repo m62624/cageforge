@@ -64,6 +64,8 @@ tasks.named<Jar>("javadocJar") {
                     "apply(ai.cageforge.SessionGrant)",
                     "command(ai.cageforge.CommandRequest)",
                     "getGateway()",
+                    "getNetworkLimits()",
+                    "getNetworkUsage()",
                     "isIdle()",
                     "shutdown()",
                     "close()",

@@ -40,6 +40,7 @@ pub struct BindingProfile {
     pub windows_os_pipes: bool,
     pub windows_os_sockets: bool,
     pub domains: Vec<(String, crate::DomainAccess)>,
+    pub network_limits: Option<crate::NetworkLimits>,
     pub approval: crate::ApprovalConfig,
     pub offline: bool,
 }
@@ -256,6 +257,24 @@ impl BindingProfile {
             .collect();
         filesystem.insert("paths".into(), Value::Array(paths));
         profile.insert("filesystem".into(), Value::Table(filesystem));
+        if let Some(limits) = self.network_limits {
+            let mut table = Table::new();
+            if let Some(bytes) = limits.bytes {
+                let bytes = i64::try_from(bytes.get()).map_err(|_| {
+                    invalid(
+                        "network_limits.bytes",
+                        "Enter a positive 64-bit TOML integer.",
+                    )
+                })?;
+                table.insert("bytes".into(), Value::Integer(bytes));
+            }
+            if let Some(count) = limits.connections {
+                table.insert("connections".into(), Value::Integer(count.get().into()));
+            }
+            if !table.is_empty() {
+                profile.insert("network_limits".into(), Value::Table(table));
+            }
+        }
         if self.offline && !self.domains.is_empty() {
             return Err(invalid("network.domains", "Remove domains or enable the network.").into());
         }

@@ -67,6 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Combine independent limits
 
 One owner allows only reads in the project. Another disables networking.
+The path limit alone would still let the tool [request network access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#offline-profiles-and-network-access).
 Check both decisions against a tool that requests full access.
 
 ```rust

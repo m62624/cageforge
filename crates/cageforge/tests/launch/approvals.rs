@@ -4,7 +4,8 @@
 
 use cageforge::{
     Access, ApprovalConfig, ApprovalPersistence, ApprovalTimeoutAction, GrantAuthority,
-    PermissionMode, PermissionScope, PermissionStore, PreflightError, RunError, Sandbox,
+    PermissionMode, PermissionScope, PermissionStore, PolicyCeiling, PreflightError, RunError,
+    Sandbox,
 };
 
 fn reviewed(mode: PermissionMode, lifetime: ApprovalPersistence) -> Sandbox {
@@ -17,7 +18,7 @@ fn reviewed(mode: PermissionMode, lifetime: ApprovalPersistence) -> Sandbox {
 
 #[test]
 fn owner_assignments_are_private_but_bound_to_each_approval() {
-    use cageforge::{EnvironmentSpec, PolicyCeiling, SandboxPolicy};
+    use cageforge::{EnvironmentSpec, SandboxPolicy};
     use std::ffi::OsString;
 
     let build = |value: OsString| {
@@ -144,6 +145,159 @@ fn approval_modes_and_launch_lifetimes_are_independent() {
                     .is_ok()
             );
         }
+    }
+}
+
+#[test]
+fn on_demand_file_requests_preserve_initial_denials_and_owner_limits() {
+    use cageforge::FilesystemDecision;
+
+    let root = tempfile::tempdir().unwrap();
+    let [project, reports, secrets, other] =
+        ["project", "reports", "secrets", "other"].map(|name| root.path().join(name));
+    for dir in [&project, &reports, &secrets, &other] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let owner = PolicyCeiling::builder()
+        .path(&project, Access::ReadWrite)
+        .path(&reports, Access::Read)
+        .net("github.com:443", cageforge::DomainAccess::Allow)
+        .build()
+        .unwrap();
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::OnDemand)
+        .path(&project, Access::Read)
+        .path(&secrets, Access::Deny)
+        .ceiling(&owner)
+        .build()
+        .unwrap();
+    let plan = || sandbox.command("agent").plan().unwrap();
+    let request = |path, access| plan().request().path(path, access).build();
+    let host = GrantAuthority::new();
+    for (path, access) in [(&project, Access::ReadWrite), (&reports, Access::Read)] {
+        let change = request(path, access).unwrap();
+        let files = change.proposed_policy().filesystem();
+        assert_eq!(
+            files.access_for_path(path, sandbox.context()).unwrap(),
+            FilesystemDecision::from(access)
+        );
+        let grant = host.approve(&change, PermissionScope::Launch).unwrap();
+        assert_eq!(grant.scope(), PermissionScope::Launch);
+    }
+    assert_eq!(super::access(&plan(), &project), FilesystemDecision::Read);
+    assert_eq!(super::access(&plan(), &reports), FilesystemDecision::Deny);
+    for (path, access) in [(&reports, Access::ReadWrite), (&other, Access::Read)] {
+        assert!(matches!(
+            request(path, access),
+            Err(RunError::CeilingExceeded {
+                field: "filesystem.paths"
+            })
+        ));
+    }
+    assert!(matches!(
+        request(&secrets, Access::Read),
+        Err(RunError::AccessConflict)
+    ));
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn on_demand_network_limits_match_in_the_builder_and_toml() {
+    use cageforge::{Config, DomainAccess};
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = Config::from_toml(
+        r#"
+        [profiles.base]
+        approval.mode = "on-demand"
+        filesystem.paths = [{ path = ".", access = "read" }]
+        network.mode = "disabled"
+
+        [profiles.paths]
+        inherits = ["base"]
+        ceiling = "paths"
+        [ceilings.paths.filesystem]
+        paths = [{ path = ".", access = "read" }]
+
+        [profiles.github]
+        inherits = ["base"]
+        ceiling = "github"
+        [ceilings.github.network]
+        mode = "enabled"
+        domains = [{ pattern = "github.com:443", access = "allow" }]
+
+        [profiles.offline]
+        inherits = ["base"]
+        ceiling = "offline"
+        [ceilings.offline.network]
+        mode = "disabled"
+        "#,
+    )
+    .unwrap();
+    let paths = PolicyCeiling::builder().path(dir.path(), Access::Read);
+    let github = PolicyCeiling::builder().net("github.com:443", DomainAccess::Allow);
+    let offline = PolicyCeiling::builder().offline();
+    for (name, ceiling, allowed) in [
+        ("base", None, [true, true, true]),
+        ("paths", Some(paths), [true, true, true]),
+        ("github", Some(github), [true, false, false]),
+        ("offline", Some(offline), [false, false, false]),
+    ] {
+        let mut builder = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .path(dir.path(), Access::Read)
+            .offline();
+        if let Some(limit) = ceiling {
+            builder = builder.ceiling(&limit.build().unwrap());
+        }
+        let profile = config.resolve(name).unwrap();
+        let toml = Sandbox::from_profile(&profile, dir.path(), None).unwrap();
+        for (source, sandbox) in [("builder", builder.build().unwrap()), ("toml", toml)] {
+            let plan = sandbox.command("agent").plan().unwrap();
+            assert_eq!(plan.ceiling_sources().count(), usize::from(name != "base"));
+            check_destinations(&sandbox, source, name, allowed);
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+fn check_destinations(sandbox: &Sandbox, source: &str, profile: &str, allowed: [bool; 3]) {
+    use cageforge::{DomainAccess, NetworkDecision, NetworkRoute};
+
+    let host = GrantAuthority::new();
+    let targets = ["github.com:443", "github.com:80", "google.com:443"];
+    for (target, permitted) in targets.into_iter().zip(allowed) {
+        let result = sandbox
+            .command("agent")
+            .request()
+            .net(target, DomainAccess::Allow)
+            .build();
+        match result {
+            Ok(change) => {
+                assert!(
+                    permitted,
+                    "{source} {profile} unexpectedly allowed {target}"
+                );
+                assert_eq!(change.current_route(), NetworkRoute::Offline);
+                assert_eq!(change.proposed_route(), NetworkRoute::Proxy);
+                let net = change.proposed_policy().network();
+                for endpoint in targets {
+                    let expected = if endpoint == target {
+                        NetworkDecision::Allow
+                    } else {
+                        NetworkDecision::Deny
+                    };
+                    assert_eq!(net.decision_for_domain(endpoint).unwrap(), expected);
+                }
+                let grant = host.approve(&change, PermissionScope::Launch).unwrap();
+                assert_eq!(grant.scope(), PermissionScope::Launch);
+            }
+            Err(RunError::CeilingExceeded {
+                field: "network.domains",
+            }) if !permitted => {}
+            Err(error) => panic!("{source} {profile} rejected {target} with {error:?}"),
+        }
+        assert_eq!(sandbox.network_route(), NetworkRoute::Offline);
     }
 }
 

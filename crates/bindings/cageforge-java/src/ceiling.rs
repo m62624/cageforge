@@ -19,6 +19,7 @@ use super::{
     error::{BindingError, BindingErrorKind, ffi_call_kind},
     handles::CEILINGS,
     java_string_array,
+    policy::limit_fields,
     review::{domain_access, native_text, path_access},
 };
 
@@ -41,6 +42,17 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeIntersectCeilings<'a>(
         let combined = PolicyCeiling::intersection(sources.into_iter().map(|c| (*c).clone()))
             .ok_or_else(|| BindingError::new(BindingErrorKind::Configuration, "No owner limits"))?;
         CEILINGS.insert(combined)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeCeilingNetworkLimits<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    id: jlong,
+) -> jobjectArray {
+    ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
+        java_string_array(env, limit_fields(limit(id)?.network_limits())?)
     })
 }
 
@@ -134,8 +146,9 @@ fn append_layer(fields: &mut Vec<String>, layer: &CeilingLayer) -> Result<(), Bi
         format!("{:?}", net.mode()),
         format!("{:?}", net.domain_mode()),
         format!("{:?}", net.local_network_access()),
-        net.domains().len().to_string(),
     ]);
+    fields.extend(limit_fields(net.network_limits())?);
+    fields.push(net.domains().len().to_string());
     for domain in net.domains() {
         fields.extend([domain.pattern().to_owned(), domain_access(domain.access())]);
     }

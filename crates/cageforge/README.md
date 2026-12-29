@@ -172,8 +172,8 @@ without a native status, you get `Terminated`.
 Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
 Call `allow_reports(&session, &host, reports, confirm)?` with the directory and your approval function.
 The host calls `approve` only after confirmation.
-Use [a ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
-to set a limit that approval cannot exceed. Use `Access::Read` to remove write
+An optional [ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
+limits [what an agent can request](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request). Use `Access::Read` to remove write
 access or `Access::Deny` to block the path for [future commands](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs).
 
 ```rust,no_run
@@ -216,7 +216,10 @@ and apply a fresh grant. Approval alone leaves it closed.
 An [initial deny or owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
 that blocks the port makes `build()` fail before approval. The same distinction applies to files.
 
-Changing access preserves the proxy limits. Read them with `session.gateway()?`.
+To share a [network budget](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits)
+across commands, set `network_limits` and check `session.network_usage()?`.
+An approved increase keeps the bytes already spent. Read the separate
+gateway settings with `session.gateway()?`.
 Set timeouts in the [profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml)
 or [in Rust](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/embedded_gateway.rs) when you build the sandbox.
 

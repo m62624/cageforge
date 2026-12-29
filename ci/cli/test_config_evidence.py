@@ -264,6 +264,23 @@ class EvidenceChecks(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, field):
                 evidence.verify_preview(preview.replace(before, after), document, "app")
 
+    def test_proxy_limits_must_match_the_effective_policy(self):
+        document = {
+            "profiles": {"app": {"network_limits": {"bytes": 32, "connections": 3}, "ceiling": "owner"}},
+            "ceilings": {"owner": {"network_limits": {"bytes": 64, "connections": 4},
+                                   "platforms": {"windows": {"network_limits": {"connections": 2}}}}},
+        }
+        preview = ('Source        TOML profile "app"\nTemp          Disabled\nNetwork       Disabled\n'
+                   'Approval      Disabled\n  Proxy bytes 32\n  Connections 3 at once\n'
+                   'Ceiling       "owner"\n  Proxy bytes 64\n  Connections 4 at once\n'
+                   'Effective policy (all ceilings apply)\n  Proxy bytes 32\n  Connections 2 at once\n'
+                   'Network route Offline\n')
+        evidence.verify_preview(preview, document, "app", "windows")
+        for before, after in [("2 at once", "3 at once"), ("32\n  Connections 2", "64\n  Connections 2"),
+                              ("Effective policy (all ceilings apply)", "")]:
+            with self.assertRaisesRegex(ValueError, "expected effective network_limits"):
+                evidence.verify_preview(preview.replace(before, after), document, "app", "windows")
+
 
 if __name__ == "__main__":
     unittest.main()

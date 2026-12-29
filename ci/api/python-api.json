@@ -630,5 +630,33 @@
     "PermissionStore.__enter__": "def __enter__(self) -> Self",
     "PermissionStore.__exit__": "def __exit__(self, exc_type: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None) -> None",
     "PermissionStore.close": "def close(self) -> None"
+  },
+  "session.network_limits": {
+    "Cageforge.network_limits": "@property def network_limits(self) -> NetworkLimits",
+    "CeilingLayer.network_limits": "@property def network_limits(self) -> NetworkLimits",
+    "LaunchRequest.current_network_limits": "def current_network_limits(self) -> NetworkLimits",
+    "LaunchRequest.proposed_network_limits": "def proposed_network_limits(self) -> NetworkLimits",
+    "NetworkLimits": "@typing.final class NetworkLimits()",
+    "NetworkLimits.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
+    "NetworkLimits.__new__": "def __new__(cls, bytes: typing.Optional[builtins.int]=None, connections: typing.Optional[builtins.int]=None) -> NetworkLimits",
+    "NetworkLimits.bytes": "@property def bytes(self) -> typing.Optional[builtins.int]",
+    "NetworkLimits.connections": "@property def connections(self) -> typing.Optional[builtins.int]",
+    "NetworkLimitsChange": "@typing.final class NetworkLimitsChange()",
+    "NetworkLimitsChange.after": "@property def after(self) -> NetworkLimits",
+    "NetworkLimitsChange.before": "@property def before(self) -> NetworkLimits",
+    "NetworkUsage": "@typing.final class NetworkUsage()",
+    "NetworkUsage.__eq__": "def __eq__(self, other: builtins.object, /) -> builtins.bool",
+    "NetworkUsage.bytes": "@property def bytes(self) -> builtins.int",
+    "NetworkUsage.connections": "@property def connections(self) -> builtins.int",
+    "PermissionChanges.network_limits": "@property def network_limits(self) -> typing.Optional[NetworkLimitsChange]",
+    "PolicyCeiling.network_limits": "@property def network_limits(self) -> NetworkLimits",
+    "PolicyCeilingBuilder.network_limits": "def network_limits(self, limits: NetworkLimits) -> PolicyCeilingBuilder",
+    "PolicyReview.network_limits": "@property def network_limits(self) -> NetworkLimits",
+    "SandboxBuilder.network_limits": "def network_limits(self, limits: NetworkLimits) -> SandboxBuilder",
+    "Session.network_limits": "@property def network_limits(self) -> NetworkLimits",
+    "Session.network_usage": "@property def network_usage(self) -> NetworkUsage",
+    "SessionBuilder.network_limits": "def network_limits(self, limits: NetworkLimits) -> SessionBuilder",
+    "SessionRequest.current_network_limits": "def current_network_limits(self) -> NetworkLimits",
+    "SessionRequest.proposed_network_limits": "def proposed_network_limits(self) -> NetworkLimits"
   }
 }

@@ -38,6 +38,13 @@ pub enum PermissionChange {
         /// Access after the request.
         after: DomainAccess,
     },
+    /// Replace the shared proxy limits. Existing payload use still counts.
+    NetworkLimits {
+        /// Effective limits at review time.
+        before: crate::NetworkLimits,
+        /// Proposed totals, including an explicit removal of either limit.
+        after: crate::NetworkLimits,
+    },
     /// Close IP networking and discard the previous IP grants.
     Offline,
 }
@@ -131,6 +138,22 @@ impl<T> RequestBuilder<T> {
                 after,
             });
         }
+        if let Some(after) = self.network_limits {
+            let before = base.network_limits();
+            let allowed = after.intersect(base.0.ceiling.network_limits());
+            if allowed != after {
+                return Err(RunError::CeilingExceeded {
+                    field: if allowed.bytes != after.bytes {
+                        "network_limits.bytes"
+                    } else {
+                        "network_limits.connections"
+                    },
+                });
+            }
+            if before != after {
+                entries.push(PermissionChange::NetworkLimits { before, after });
+            }
+        }
         Changes::new(entries, base)
     }
 }
@@ -210,6 +233,7 @@ impl Changes {
                         DomainAccess::Deny => revoked = revoked.with_network(cap),
                     }
                 }
+                PermissionChange::NetworkLimits { .. } => {}
                 PermissionChange::Offline => {
                     let previous = base.resolved_permissions()?;
                     for endpoint in previous.network() {
@@ -280,7 +304,14 @@ impl Changes {
                         });
                     }
                 }
-                PermissionChange::Offline => {}
+                PermissionChange::NetworkLimits { after, .. }
+                    if *after != sandbox.network_limits() =>
+                {
+                    return Err(RunError::CeilingExceeded {
+                        field: "network_limits",
+                    });
+                }
+                PermissionChange::Offline | PermissionChange::NetworkLimits { .. } => {}
             }
         }
         Ok(())
@@ -294,6 +325,18 @@ impl Review {
         }
         let mut items = Vec::new();
         for change in &self.changes.items {
+            // PermissionSet contains destinations, not quantities. A narrowed
+            // grant cannot silently keep a resource increase.
+            if let PermissionChange::NetworkLimits { before, after } = change {
+                let reduced = before.intersect(*after);
+                if reduced != *before {
+                    items.push(PermissionChange::NetworkLimits {
+                        before: *before,
+                        after: reduced,
+                    });
+                }
+                continue;
+            }
             let keep = match change {
                 PermissionChange::Path {
                     path,

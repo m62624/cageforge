@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use cageforge_command::{EnvironmentInput, EnvironmentSpec};
 use cageforge_policy::{
     Access, ConnectionAuthorization, DomainAccess, FilesystemDecision, FilesystemPolicy,
-    NetworkDecision, NetworkPolicy, PathResolutionContext, ResolvedNetworkTarget, SandboxPolicy,
-    SystemPaths, UnixSocketMode, WindowsNamedPipeMode,
+    NetworkDecision, NetworkLimits, NetworkPolicy, PathResolutionContext, ResolvedNetworkTarget,
+    SandboxPolicy, SystemPaths, UnixSocketMode, WindowsNamedPipeMode,
 };
 use cageforge_policy_compose::{CompositionError, CompositionRequest, PolicyCeiling, compose};
 
@@ -116,6 +116,38 @@ fn destination_intersection_checks_every_port_and_the_exact_resolved_address() {
             network.authorize_connection(&mixed, allowed).unwrap(),
             ConnectionAuthorization::Denied
         );
+    }
+}
+
+#[test]
+fn a_finite_ceiling_checks_the_effective_route() {
+    let limits = NetworkLimits {
+        bytes: std::num::NonZeroU64::new(100),
+        connections: None,
+    };
+    let owner = PolicyCeiling::builder()
+        .network_limits(limits)
+        .build()
+        .unwrap();
+    let direct = SandboxPolicy::full_access();
+    let env = EnvironmentSpec::empty();
+    let compose_owner =
+        |ceiling: &PolicyCeiling| compose(CompositionRequest::new(&direct, &env, ceiling));
+    assert_eq!(
+        compose_owner(&owner).unwrap_err(),
+        CompositionError::NetworkLimitsRequireProxy
+    );
+    for restriction in [
+        PolicyCeiling::builder().offline().build().unwrap(),
+        PolicyCeiling::builder()
+            .net("example.org:443", DomainAccess::Allow)
+            .build()
+            .unwrap(),
+    ] {
+        for ceiling in [owner.intersect(&restriction), restriction.intersect(&owner)] {
+            let sandbox = compose_owner(&ceiling).unwrap();
+            assert_eq!(sandbox.network().network_limits(), limits);
+        }
     }
 }
 

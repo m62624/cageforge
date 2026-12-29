@@ -17,6 +17,9 @@ omitted section adds no limit. An empty path list grants no project files.
 Use mode = "disabled" under the ceiling's network table to require offline
 execution. The preview shows proposed changes before approval.
 
+If a profile or ceiling sets network_limits, look for Proxy bytes and
+Connections. The effective policy shows the lowest limit on each.
+
 Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
 environment mode, stdin, approval and access rules. Argument and environment
 values stay hidden. Paths, domains and the program name remain visible. A

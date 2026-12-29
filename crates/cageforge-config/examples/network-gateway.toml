@@ -42,6 +42,9 @@ relay_byte_limit = "unlimited"
 
 # Select this profile for a local service on 8080 and a pool on 9000 through 9010.
 # Both range endpoints are included. Port 9005 is reserved for administration.
+[profiles.local-tools]
+ceiling = "local"
+
 [profiles.local-tools.network]
 mode = "enabled"
 domain_mode = "restricted"
@@ -51,6 +54,17 @@ domains = [
   { pattern = "localhost:9005", access = "deny" },
 ]
 # A rule with just "localhost" would allow every port on that host.
+
+# Limit the whole session to eight connections. On a Windows host the
+# owner caps it at four and the profile requests only two.
+[ceilings.local.network_limits]
+connections = 8
+
+[ceilings.local.platforms.windows.network_limits]
+connections = 4
+
+[profiles.local-tools.platforms.windows.network_limits]
+connections = 2
 
 # The Windows sandbox token and each pipe ACL govern named-pipe access.
 [profiles.gateway-base.platforms.windows.local_ipc]

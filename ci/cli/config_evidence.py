@@ -16,7 +16,7 @@ import readme_examples
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "crates/cageforge-config/examples"
 PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platform]
-NETWORK = {"direct-network.toml", "network-gateway.toml", "permission-inheritance.toml",
+NETWORK = {"direct-network.toml", "network-gateway.toml", "network-limits.toml", "permission-inheritance.toml",
            "profile-inheritance.toml", "platform-targets-windows.toml",
            "platform-targets-unix.toml", "network-deny.toml"}
 
@@ -138,6 +138,7 @@ def route_for(values):
 def expected_fields(document, selected, system):
     """Read independent expectations from the actual staged file, including replacements."""
     values = {"network.mode": "disabled", "network.domain_mode": "enabled", "network.domains": [],
+              "network_limits.bytes": None, "network_limits.connections": None,
               "network.local_network_access": "deny", "filesystem.temp": "disabled", "approval.mode": "disabled"}
     owners = set()
     for profile in ancestors(document, selected):
@@ -164,6 +165,21 @@ def verify_preview(text, document, profile, system=PLATFORM):
     for owner in owners:
         if not re.search(rf'^Ceiling\s+"{re.escape(owner)}(?:\.platforms\.{system})?"$', text, re.MULTILINE):
             raise ValueError(f"{selected}: missing owner limit {owner}")
+    # Compare the final allowance, not a matching number in a requested
+    # policy or a single owner layer.
+    for field, label in [("bytes", "Proxy bytes"), ("connections", "Connections")]:
+        key = "network_limits." + field
+        values = [expected[key]] if expected[key] is not None else []
+        for owner in owners:
+            base = document.get("ceilings", {}).get(owner, {})
+            for layer in [base, base.get("platforms", {}).get(system, {})]:
+                if field in layer.get("network_limits", {}):
+                    values.append(layer["network_limits"][field])
+        if values:
+            view = text.partition("Effective policy (all ceilings apply)")[2] if owners else text
+            observed = re.search(rf"^  {label}\s+(\d+)", view, re.MULTILINE)
+            if not observed or int(observed[1]) != min(values):
+                raise ValueError(f"{selected}: expected effective {key} = {min(values)}")
     route = re.search(r"^Network route (\w+)", text, re.MULTILINE)
     if not route or route[1] != route_for(expected):
         raise ValueError(f"{selected}: expected {route_for(expected)}, got {route and route[1]}")

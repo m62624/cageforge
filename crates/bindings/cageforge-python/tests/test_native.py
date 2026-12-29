@@ -31,16 +31,22 @@ from cageforge import (
     CageforgeWindowsSetupError,
     CommandRequest,
     GrantPageCursor,
+    NetworkLimits,
+    NetworkLimitsChange,
+    NetworkUsage,
     OneShot,
     PermissionApprover,
+    PermissionMode,
     PermissionScope,
     PermissionStore,
+    PolicyCeiling,
     RevokeResult,
     RuntimeContext,
     SandboxProcess,
     Session,
     StdioMode,
     Temp,
+    WindowsBackend,
     WindowsMaintenanceSettings,
     WindowsMaintenanceStatus,
     WindowsSetup,
@@ -985,6 +991,54 @@ def test_explicit_session_access(tmp_path: Path) -> None:
         mxc = tmp_path / "mxc"
         mxc.mkdir()
         verify_session_access(mxc, "mxc")
+
+
+def test_session_network_limits(tmp_path: Path) -> None:
+    ensure_windows_setup()
+    context = RuntimeContext(tmp_path)
+    initial = NetworkLimits(bytes=100, connections=2)
+    maximum = NetworkLimits(bytes=1024, connections=4)
+    owner = PolicyCeiling.builder(context).network_limits(maximum).build()
+    builder = (
+        Cageforge.builder(context)
+        .path(tmp_path, Access.READ)
+        .approval(PermissionMode.ON_DEMAND)
+        .network_limits(initial)
+        .ceiling(owner)
+    )
+    if sys.platform == "win32":
+        builder.windows_os_pipes().windows_backend(WindowsBackend.ACL)
+    with builder.build() as sandbox, sandbox.start() as session, sandbox.start() as sibling:
+        usage = session.network_usage
+        assert isinstance(usage, NetworkUsage) and usage.bytes == usage.connections == 0
+        for rejected, field in (
+            (NetworkLimits(bytes=1025, connections=4), "network_limits.bytes"),
+            (NetworkLimits(bytes=1024, connections=5), "network_limits.connections"),
+            (NetworkLimits(), "network_limits.bytes"),
+        ):
+            with pytest.raises(CageforgePermissionError) as error:
+                session.request().network_limits(rejected).build()
+            assert error.value.code == "approval_ceiling_exceeded"
+            assert error.value.field == field
+        request = session.request().network_limits(maximum).build()
+        assert request.current_network_limits() == request.current().network_limits == initial
+        assert request.proposed_network_limits() == request.proposed().network_limits == maximum
+        change = request.changes().network_limits
+        assert isinstance(change, NetworkLimitsChange)
+        assert change.before == initial and change.after == maximum
+        assert json.loads(request.review_json())["changes"] == [
+            {"network_limits": {
+                "before": {"bytes": 100, "connections": 2},
+                "after": {"bytes": 1024, "connections": 4},
+            }}
+        ]
+        grant = PermissionApprover().approve(request, PermissionScope.SESSION)
+        assert session.network_limits == initial
+        session.apply(grant)
+        assert session.network_limits == maximum
+        assert session.network_usage == usage
+        assert session.gateway.relay_byte_limit == sandbox.gateway.relay_byte_limit
+        assert sibling.network_limits == sandbox.network_limits == initial
 
 
 def test_installed_examples(tmp_path: Path, windows_process_fixture: Path | None) -> None:

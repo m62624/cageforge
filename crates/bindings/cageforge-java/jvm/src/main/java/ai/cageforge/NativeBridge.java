@@ -35,7 +35,7 @@ final class NativeBridge {
     static native long nativeReadCeiling(String source, boolean file, String name, String base);
 
     static native long nativeBuildCeiling(
-            String[] paths, String[] domains, boolean offline,
+            String[] paths, String[] domains, boolean offline, long[] limits,
             String system, String[] custom, String temp,
             boolean pipes, boolean sockets, String base);
 
@@ -44,6 +44,12 @@ final class NativeBridge {
     static native String[] nativeCeilingLayers(long ceiling);
 
     static native String[] nativeCeilingRoots(long ceiling);
+
+    static native String[] nativeCeilingNetworkLimits(long ceiling);
+
+    static native String[] nativeNetworkLimits(long runtime);
+
+    static native String[] nativeNetworkUsage(long runtime);
 
     static native String[] nativeGateway(long runtime);
 
@@ -63,7 +69,7 @@ final class NativeBridge {
     static native String nativeConfigToml(
             String[] paths, String[] accesses, String system, String[] systemPaths,
             String temp, String description, String backend, boolean osPipes, boolean osSockets,
-            String[] domains, boolean offline, String approval, long timeoutMillis, String persistence);
+            String[] domains, boolean offline, long[] limits, String approval, long timeoutMillis, String persistence);
 
     static native String[] nativeProfileNames(String toml);
 
@@ -106,7 +112,7 @@ final class NativeBridge {
     static native long nativeApprovePermissionRequest(long request, String scope);
 
     static native long nativeAccessRequest(
-            long runtime, Options command, String[] filesystem, String[] network, boolean offline, String reason);
+            long runtime, Options command, String[] filesystem, String[] network, boolean offline, long[] limits, String reason);
 
     static native void nativeCheckRequest(long request);
 

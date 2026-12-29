@@ -274,6 +274,14 @@ For proxy timeouts and size limits, use the
 [gateway profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
 Read the resolved settings with `sandbox.getGateway()` or `session.gateway` in Kotlin.
 
+To share 100 MiB and four concurrent proxy connections across commands,
+set `builder.networkLimits(new NetworkLimits(104_857_600L, 4))`.
+Read `session.getNetworkUsage()` for total bytes and active connections
+in the [session budget](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
+Change both limits through `session.request().networkLimits(limits)` and the
+usual approval flow. A null field requests unlimited use of that resource.
+`apply()` keeps the running total. Limits do not grant access to any host.
+
 - On Linux, use `cageforge-cli doctor` to check kernel support for
   [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
 - On macOS, reading a file and [running it](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-executable-runtime-roots.md#loading-programs) require separate permissions.
@@ -281,7 +289,8 @@ Read the resolved settings with `sandbox.getGateway()` or `session.gateway` in K
   `windowsOsPipes()` and `windowsOsSockets()` in the policy and applicable limits.
   Use ACL for Proxy with private temp. Check [backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 
-Use `PolicyCeiling.builder()` or load a separate trusted policy with
+To [limit what an agent can request](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request),
+use `PolicyCeiling.builder()` or load a separate trusted policy with
 `PolicyCeiling.fromTomlFile(file, name)`. Pass it to `builder.ceiling(limits)`
 or the matching TOML loader. A limit alone grants no rights. Keep it open
 until the sandbox has been created. With multiple owners, call

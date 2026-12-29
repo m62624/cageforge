@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Convert the package's public enums and exact integer time values.
+//! Convert the package's public enums and nonnegative integer values.
 //! Matching an enum class before extracting its value keeps options with
 //! the same spelling (for example, the two DENY variants) distinct.
 

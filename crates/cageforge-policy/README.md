@@ -62,4 +62,4 @@ The more specific `out` rule permits writes to `out/list`. A matching
 [deny rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#security-invariants) always takes priority.
 
 Use [cageforge-policy-compose](https://crates.io/crates/cageforge-policy-compose) to apply a host limit
-before you send the policy to a backend.
+before you send the policy to a backend. See [what an agent can request](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request) if it needs more access.

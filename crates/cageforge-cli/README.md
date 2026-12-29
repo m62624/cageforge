@@ -146,10 +146,15 @@ From the parent directory, preview a request to read the reports.
 cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
 ```
 
-The profile starts offline. It can read the app log. An owner ceiling
+The profile starts offline. It can read the app log. An [owner ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request)
 permits a request to read reports and forbids writing them. The preview
 shows the current permissions, the source of each limit and the proposed
 change. A ceiling never opens a path by itself.
+
+To preview a traffic limit, try `cageforge-cli explain --config network-limits.toml`.
+The [example profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml)
+allows 100 MiB of proxy traffic in both directions combined and four simultaneous
+connections. Each `run` starts with a fresh allowance.
 
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see

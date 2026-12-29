@@ -11,6 +11,7 @@ traffic that passes through the gateway.
 
 | File or module | Responsibility |
 | --- | --- |
+| [`cageforge-policy-compose/budget.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-policy-compose/src/budget.rs) | Shared session counters and connection permits |
 | [`cageforge-network-proxy/gateway.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/gateway.rs) | Runtime and shutdown |
 | [`cageforge-network-proxy/connect.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/connect.rs) | Address checks |
 | [`cageforge-network-proxy/http.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-network-proxy/src/http.rs) | HTTP forwarding and tasks |
@@ -147,12 +148,41 @@ connections and wait for or cancel active handlers before deleting bridge
 resources. Multiple gateway instances have independent immutable policies and
 semaphores; no global mutable allowlist is permitted.
 
+### Session limits
+
+The session can limit total relayed bytes and simultaneous ingress connections
+across all its gateways. Each gateway takes its meter from the effective
+network policy. A new session starts with its own counters. Changing access,
+replacing a gateway or approving a higher limit never resets those counters.
+The gateway's own per-request, per-tunnel and connection limits still apply.
+
+Count HTTP request and response body data together. For CONNECT and SOCKS5,
+count tunnel bytes in both directions. Exclude HTTP headers, proxy handshakes
+and proxy-generated errors. This counts payload admitted for forwarding.
+It cannot measure data on the wire or bytes received by the peer.
+
+Check the local relay limit first. Charge each frame or tunnel chunk against
+the shared budget before forwarding it. Reject the whole chunk if it would
+exceed the remaining allowance. A cancelled or failed write never refunds an
+admitted chunk. Concurrent transfers cannot spend the same bytes twice.
+
+Reserve one session slot when the native bridge hands a connection to
+`NetworkGateway`, before gateway authentication. The native bridge has
+separate admission checks before this point.
+Release it on completion, cancellation, timeout or error. A lower connection
+limit allows current handlers to finish. Admit new ones only below the limit.
+Apply a lower byte limit to the next chunk, including on open streams.
+If usage exceeds that limit, stop relaying payload. A higher limit allows
+new commands to use the remaining bytes. Older gateways keep their original
+maximum. Changing a limit grants no additional destinations.
+
 ## Errors
 
 `GatewayError` must keep these failure classes distinguishable:
 
 - unsupported effective mode;
 - concurrency or request limit reached;
+- a session connection or payload limit reached across gateways;
 - handshake timeout;
 - malformed or unsupported HTTP/SOCKS5 input;
 - malformed upstream HTTP forwarding metadata;

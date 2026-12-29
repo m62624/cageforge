@@ -77,6 +77,19 @@ class JavaApiTest {
     }
 
     @Test
+    void sessionBudgetSupportsSeparateLimitsAndAnExplicitReset() {
+        var unlimited = new NetworkLimits();
+        var traffic = new NetworkLimits(Long.MAX_VALUE, null);
+        var connections = new NetworkLimits(null, Integer.MAX_VALUE);
+        var change = new PermissionChange.NetworkLimits(traffic, unlimited);
+        assertEquals(Long.MAX_VALUE, change.getBefore().getBytes());
+        assertEquals(unlimited, change.getAfter());
+        assertEquals(Integer.MAX_VALUE, connections.getConnections());
+        assertThrows(CageforgeConfigurationException.class, () -> new NetworkLimits(0L, null));
+        assertThrows(CageforgeConfigurationException.class, () -> new NetworkLimits(null, -1));
+    }
+
+    @Test
     void javaCanConfigureCommandsAndReviewTypedChanges() {
         Function<Session, Command> command = Session::command;
         BiFunction<OneShot, List<String>, Command> standalone = OneShot::command;

@@ -13,8 +13,11 @@ import ai.cageforge.Diagnostic
 import ai.cageforge.EnvironmentBase
 import ai.cageforge.EnvironmentFilterAction
 import ai.cageforge.GatewayConfig
+import ai.cageforge.NetworkLimits
+import ai.cageforge.NetworkUsage
 import ai.cageforge.Output
 import ai.cageforge.PermissionApprover
+import ai.cageforge.PermissionChange
 import ai.cageforge.PermissionScope
 import ai.cageforge.PolicyCeiling
 import ai.cageforge.RuntimeContext
@@ -62,8 +65,10 @@ fun main(args: Array<String>) {
         sandbox.start().use { session ->
             check(sandbox.gateway == RuntimeContract.SESSION_GATEWAY)
             check(session.gateway == RuntimeContract.SESSION_GATEWAY)
+            session.checkNetworkLimits(sandbox)
             session.checkOptions(tool, backend == "mxc")
             session.checkSession(tool, Path.of(reports))
+            check(session.networkLimits == NetworkLimits())
             session.closeRetry(tool)
         }
     }
@@ -87,13 +92,32 @@ private fun checkMaintenance() {
     WindowsSetup.updateMaintenance(updated.settings.withUnusedDays(30).withMaxDatabaseMib(512))
 }
 
+private fun Session.checkNetworkLimits(sandbox: Cageforge) {
+    val initial = NetworkLimits(104_857_600, 4)
+    val requested = initial.copy(bytes = 524_288_000)
+    check(sandbox.networkLimits == initial && networkLimits == initial)
+    for (limits in listOf(requested, NetworkLimits())) {
+        val previous = networkLimits
+        request().networkLimits(limits).build().use { change ->
+            check(change.current.networkLimits == previous && change.proposed.networkLimits == limits)
+            check(change.changes.single() == PermissionChange.NetworkLimits(previous, limits))
+            PermissionApprover().approve(change, PermissionScope.SESSION).use { decision ->
+                check(networkLimits == previous)
+                apply(decision)
+            }
+        }
+        check(networkLimits == limits && networkUsage == NetworkUsage(0, 0))
+        check(gateway == sandbox.gateway && sandbox.networkLimits == initial)
+    }
+}
+
 private fun checkGateway() {
     val root = Files.createTempDirectory("gateway ").toRealPath()
     val file = root.resolve("gateway.toml")
     try {
         val source = checkNotNull(object {}.javaClass.getResourceAsStream("/network-gateway.toml")).use {
             it.readAllBytes().decodeToString()
-        } + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n"
+        } + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n[profiles.gateway-base.network_limits]\nconnections = 3\n"
         val context = RuntimeContext(root)
         val owner = """
             [ceilings.trusted.environment]
@@ -121,7 +145,7 @@ private fun checkGateway() {
             for (disk in listOf(false, true)) {
                 val gateway = if (disk) Cageforge.fromTomlFile(file, name) else Cageforge.fromToml(source, name, context)
                 gateway.use {
-                    check(it.gateway == limits)
+                    check(it.gateway == limits && it.networkLimits == NetworkLimits(connections = 3))
                     val explanation = it.explain()
                     check(expected + "," in explanation || expected + "}" in explanation)
                 }

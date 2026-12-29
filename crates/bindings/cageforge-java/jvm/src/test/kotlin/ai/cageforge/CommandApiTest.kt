@@ -84,6 +84,25 @@ class CommandApiTest {
     }
 
     @Test
+    fun sessionLimitsKeepOmittedAndUnlimitedChangesSeparate() {
+        val small = NetworkLimits(bytes = 100, connections = 4)
+        val unlimited = NetworkLimits()
+        assertTrue(unlimited.wireValue().contentEquals(longArrayOf(0, 0)))
+        assertTrue(small.copy(bytes = null).wireValue().contentEquals(longArrayOf(0, 4)))
+        assertFailsWith<CageforgeConfigurationException> { small.copy(bytes = -1) }
+        assertFailsWith<CageforgeConfigurationException> { small.copy(connections = 0) }
+        val review = listOf("offline", "network-limits", "100", "4", "", "", "domain", "github.com:443", "deny", "allow")
+        assertEquals(
+            listOf(
+                PermissionChange.Offline,
+                PermissionChange.NetworkLimits(small, unlimited),
+                PermissionChange.Domain("github.com:443", DomainAccess.DENY, DomainAccess.ALLOW),
+            ),
+            review.changes(),
+        )
+    }
+
+    @Test
     fun snapshotsKeepWithdrawalsAndNativeCodes() {
         val change = listOf("path", "a", "read-write", "read", "domain", "example.org:443", "allow", "deny").changes()
         assertEquals(PermissionChange.Filesystem(Path.of("a"), Access.READ_WRITE, Access.READ), change.first())

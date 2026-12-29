@@ -58,7 +58,7 @@ pub enum Command {
         override_usage = format!("{CLI_NAME} check [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} check --config PATH [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Check(RunArgs),
-    /// Show the selected policy. Omit --profile to also list profiles in the file.
+    /// Show permissions and limits. Omit --profile to list profiles too.
     #[command(after_help = launch_help("explain"),
         override_usage = format!("{CLI_NAME} explain [OPTIONS] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]

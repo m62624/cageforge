@@ -38,6 +38,7 @@ class RequestBuilder<T> private constructor(
     private var text: String? = null
 
     private var disabled = false
+    private var budget: NetworkLimits? = null
 
     fun path(
         path: Path,
@@ -85,6 +86,12 @@ class RequestBuilder<T> private constructor(
     /** Close IP access. A later allow opens only the newly approved destination. */
     fun offline(): RequestBuilder<T> = apply { disabled = true }
 
+    /**
+     * Request a new total budget for this session. Previous usage still counts.
+     * [build] rejects this on a command request or when an owner limit would be exceeded.
+     */
+    fun networkLimits(limits: NetworkLimits): RequestBuilder<T> = apply { budget = limits }
+
     /** Optional text for review. Omit it or pass null if no explanation is required. */
     fun reason(value: String?): RequestBuilder<T> = apply { text = value }
 
@@ -95,7 +102,17 @@ class RequestBuilder<T> private constructor(
     fun build(): T {
         oneShot?.consumeOnce()
         return runtime.useNative {
-            wrap(NativeBridge.nativeAccessRequest(it, command, paths.toTypedArray(), domains.toTypedArray(), disabled, text))
+            wrap(
+                NativeBridge.nativeAccessRequest(
+                    it,
+                    command,
+                    paths.toTypedArray(),
+                    domains.toTypedArray(),
+                    disabled,
+                    budget?.wireValue(),
+                    text,
+                ),
+            )
         }
     }
 }
@@ -168,7 +185,8 @@ sealed class AccessRequest<T> protected constructor(
             values[1].wireEnum(),
             values[2].wireEnum(),
             values[3].wireEnum(),
-            values.drop(4).chunked(2).map { (domain, access) -> DomainRule(domain, access.wireEnum()) },
+            values.drop(6).chunked(2).map { (domain, access) -> DomainRule(domain, access.wireEnum()) },
+            values.listIterator(4).readNetworkLimits(),
         )
     }
 
@@ -177,7 +195,10 @@ sealed class AccessRequest<T> protected constructor(
 
     protected fun fields(code: Int): List<String> = useNative { NativeBridge.nativeAccessFields(it, code).toList() }
 
-    /** Remove additions before approval. Inspect the fresh request before proceeding. */
+    /**
+     * Remove additions before approval. For session limits, keep only reductions.
+     * Inspect the fresh request before proceeding.
+     */
     fun narrow(subset: PermissionSet): T =
         narrow(
             subset.filesystem.map { it.operation.wireName() to it.path },

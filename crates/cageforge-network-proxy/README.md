@@ -25,6 +25,11 @@ fn main() -> Result<(), GatewayConfigError> {
 }
 ```
 
+Use `GatewayConfig::with_relay_byte_limit` for one HTTP exchange or tunnel.
+To share a [traffic and connection budget](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#session-limits)
+across commands, set `NetworkLimits` on the network policy. Each session
+counts bytes in both directions, including traffic before an approved change.
+
 ## Create a gateway for one destination
 
 The default `runtime` feature includes the gateway. For configuration alone, disable default features.

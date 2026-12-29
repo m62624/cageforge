@@ -19,6 +19,8 @@
 @JvmSynthetic NativeHandle$Companion  public final java.lang.Object useAll(java.util.List, kotlin.jvm.functions.Function1)
 @JvmSynthetic NativeHelpers  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
 @JvmSynthetic NativeHelpers$Companion  public final NativeHelpers fromHandle(long)
+@JvmSynthetic NetworkLimits  public final long[] wireValue$cageforge_java()
+@JvmSynthetic NetworkLimitsKt  public static final NetworkLimits readNetworkLimits(java.util.Iterator)
 @JvmSynthetic OneShot$Companion  public final OneShot invoke(Cageforge)
 @JvmSynthetic PermissionGrant  public final java.lang.Object useNative$cageforge_java(kotlin.jvm.functions.Function1)
 @JvmSynthetic PermissionGrant$Companion  public final PermissionGrant fromHandle(long)
@@ -77,6 +79,7 @@ Cageforge  public final Command command() [return!]
 Cageforge  public final Command command(CommandRequest) [return!,0!]
 Cageforge  public final Command command(java.util.List<java.lang.String>) [return!,0!]
 Cageforge  public final GatewayConfig getGateway() [return!]
+Cageforge  public final NetworkLimits getNetworkLimits() [return!]
 Cageforge  public final OneShot oneShot() [return!]
 Cageforge  public final SandboxProcess launch() [return!]
 Cageforge  public final SandboxProcess launch(java.util.List<java.lang.String>) [return!,0?]
@@ -227,6 +230,7 @@ CeilingLayer  public final DomainMode getDomainMode() [return!]
 CeilingLayer  public final EnvironmentBase getEnvironmentBase() [return!]
 CeilingLayer  public final FilesystemMode getFilesystemMode() [return!]
 CeilingLayer  public final LocalNetworkAccess getLocalNetworkAccess() [return!]
+CeilingLayer  public final NetworkLimits getNetworkLimits() [return!]
 CeilingLayer  public final NetworkMode getNetworkMode() [return!]
 CeilingLayer  public final SystemPaths getSystem() [return?]
 CeilingLayer  public final Temp getTemp() [return?]
@@ -543,7 +547,7 @@ NativeBridge  static native byte[] nativeReleaseManifest() ()[B
 NativeBridge  static native byte[] nativeVerifiedHelperBytes(long, java.lang.String) (JLjava/lang/String;)[B
 NativeBridge  static native int nativeId(long) (J)I
 NativeBridge  static native int nativeWriteStdin(long, byte[]) (J[B)I
-NativeBridge  static native java.lang.String nativeConfigToml(java.lang.String[], java.lang.String[], java.lang.String, java.lang.String[], java.lang.String, java.lang.String, java.lang.String, boolean, boolean, java.lang.String[], boolean, java.lang.String, long, java.lang.String) ([Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ[Ljava/lang/String;ZLjava/lang/String;JLjava/lang/String;)Ljava/lang/String;
+NativeBridge  static native java.lang.String nativeConfigToml(java.lang.String[], java.lang.String[], java.lang.String, java.lang.String[], java.lang.String, java.lang.String, java.lang.String, boolean, boolean, java.lang.String[], boolean, long[], java.lang.String, long, java.lang.String) ([Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ[Ljava/lang/String;Z[JLjava/lang/String;JLjava/lang/String;)Ljava/lang/String;
 NativeBridge  static native java.lang.String nativeExplain(long) (J)Ljava/lang/String;
 NativeBridge  static native java.lang.String nativeLaunchScope(long) (J)Ljava/lang/String;
 NativeBridge  static native java.lang.String nativePermissionGrantRequestDigest(long) (J)Ljava/lang/String;
@@ -561,9 +565,12 @@ NativeBridge  static native java.lang.String nativeTemplateToml(java.lang.String
 NativeBridge  static native java.lang.String nativeTraceSupportJson() ()Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeAccessFields(long, int) (JI)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeCeilingLayers(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeCeilingNetworkLimits(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeCeilingRoots(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeGateway(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeHelperInfo(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeNetworkLimits(long) (J)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeNetworkUsage(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativePermissionRequestFilesystem(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativePermissionRequestNetwork(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativePermissionStoreListPage(long, int, java.lang.String) (JILjava/lang/String;)[Ljava/lang/String;
@@ -576,10 +583,10 @@ NativeBridge  static native java.lang.String[] nativeWindowsSetupStatus(java.lan
 NativeBridge  static native java.lang.String[] nativeWindowsStats(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsUninstall(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsUpdateMaintenance(java.lang.String, java.lang.String, boolean, long, long, long, long, long) (Ljava/lang/String;Ljava/lang/String;ZJJJJJ)[Ljava/lang/String;
-NativeBridge  static native long nativeAccessRequest(long, NativeBridge$Options, java.lang.String[], java.lang.String[], boolean, java.lang.String) (JLai/cageforge/NativeBridge$Options;[Ljava/lang/String;[Ljava/lang/String;ZLjava/lang/String;)J
+NativeBridge  static native long nativeAccessRequest(long, NativeBridge$Options, java.lang.String[], java.lang.String[], boolean, long[], java.lang.String) (JLai/cageforge/NativeBridge$Options;[Ljava/lang/String;[Ljava/lang/String;Z[JLjava/lang/String;)J
 NativeBridge  static native long nativeApproveAccess(long, java.lang.String) (JLjava/lang/String;)J
 NativeBridge  static native long nativeApprovePermissionRequest(long, java.lang.String) (JLjava/lang/String;)J
-NativeBridge  static native long nativeBuildCeiling(java.lang.String[], java.lang.String[], boolean, java.lang.String, java.lang.String[], java.lang.String, boolean, boolean, java.lang.String) ([Ljava/lang/String;[Ljava/lang/String;ZLjava/lang/String;[Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;)J
+NativeBridge  static native long nativeBuildCeiling(java.lang.String[], java.lang.String[], boolean, long[], java.lang.String, java.lang.String[], java.lang.String, boolean, boolean, java.lang.String) ([Ljava/lang/String;[Ljava/lang/String;Z[JLjava/lang/String;[Ljava/lang/String;Ljava/lang/String;ZZLjava/lang/String;)J
 NativeBridge  static native long nativeCreate(java.lang.String, boolean, java.lang.String, java.lang.String, java.lang.String, java.lang.String, long, long) (Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJ)J
 NativeBridge  static native long nativeGetAccess(long, long) (JJ)J
 NativeBridge  static native long nativeIntersectCeilings(long[]) ([J)J
@@ -663,6 +670,16 @@ NativeLoader  public final java.lang.String targetId() [return!]
 NativeLoader  public final java.nio.file.Path load() [return!]
 NativeLoader  public final void verifyPackaged()
 NativeLoader  public static final NativeLoader INSTANCE [return!]
+NetworkLimits  public NetworkLimits()
+NetworkLimits  public NetworkLimits(java.lang.Long, java.lang.Integer) [0?,1?]
+NetworkLimits  public boolean equals(java.lang.Object) [0?]
+NetworkLimits  public final NetworkLimits copy(java.lang.Long, java.lang.Integer) [return!,0?,1?]
+NetworkLimits  public final java.lang.Integer component2() [return?]
+NetworkLimits  public final java.lang.Integer getConnections() [return?]
+NetworkLimits  public final java.lang.Long component1() [return?]
+NetworkLimits  public final java.lang.Long getBytes() [return?]
+NetworkLimits  public int hashCode()
+NetworkLimits  public java.lang.String toString() [return!]
 NetworkMode  public static NetworkMode valueOf(java.lang.String)
 NetworkMode  public static NetworkMode[] values()
 NetworkMode  public static final NetworkMode DISABLED
@@ -676,6 +693,15 @@ NetworkRoute  public static final NetworkRoute EXTERNAL
 NetworkRoute  public static final NetworkRoute OFFLINE
 NetworkRoute  public static final NetworkRoute PROXY
 NetworkRoute  public static kotlin.enums.EnumEntries<NetworkRoute> getEntries() [return!]
+NetworkUsage  public NetworkUsage(long, int)
+NetworkUsage  public boolean equals(java.lang.Object) [0?]
+NetworkUsage  public final NetworkUsage copy(long, int) [return!]
+NetworkUsage  public final int component2()
+NetworkUsage  public final int getConnections()
+NetworkUsage  public final long component1()
+NetworkUsage  public final long getBytes()
+NetworkUsage  public int hashCode()
+NetworkUsage  public java.lang.String toString() [return!]
 OneShot  public final Command command() [return!]
 OneShot  public final Command command(CommandRequest) [return!,0!]
 OneShot  public final Command command(java.util.List<java.lang.String>) [return!,0!]
@@ -725,6 +751,15 @@ PermissionChange$Filesystem  public final java.nio.file.Path component1() [retur
 PermissionChange$Filesystem  public final java.nio.file.Path getPath() [return!]
 PermissionChange$Filesystem  public int hashCode()
 PermissionChange$Filesystem  public java.lang.String toString() [return!]
+PermissionChange$NetworkLimits  public PermissionChange$NetworkLimits(NetworkLimits, NetworkLimits) [0!,1!]
+PermissionChange$NetworkLimits  public boolean equals(java.lang.Object) [0?]
+PermissionChange$NetworkLimits  public final NetworkLimits component1() [return!]
+PermissionChange$NetworkLimits  public final NetworkLimits component2() [return!]
+PermissionChange$NetworkLimits  public final NetworkLimits getAfter() [return!]
+PermissionChange$NetworkLimits  public final NetworkLimits getBefore() [return!]
+PermissionChange$NetworkLimits  public final PermissionChange$NetworkLimits copy(NetworkLimits, NetworkLimits) [return!,0!,1!]
+PermissionChange$NetworkLimits  public int hashCode()
+PermissionChange$NetworkLimits  public java.lang.String toString() [return!]
 PermissionChange$Offline  public boolean equals(java.lang.Object) [0?]
 PermissionChange$Offline  public int hashCode()
 PermissionChange$Offline  public java.lang.String toString() [return!]
@@ -782,6 +817,7 @@ PermissionStore  public static final PermissionStore open(java.nio.file.Path) [r
 PermissionStore  public static final PermissionStore$Companion Companion [return!]
 PermissionStore  public void close()
 PermissionStore$Companion  public final PermissionStore open(java.nio.file.Path) [return!,0!]
+PolicyCeiling  public final NetworkLimits getNetworkLimits() [return!]
 PolicyCeiling  public final PolicyCeiling intersect(PolicyCeiling) [return!,0!]
 PolicyCeiling  public final java.util.List<CeilingLayer> getLayers() [return!]
 PolicyCeiling  public final java.util.List<java.nio.file.Path> getWorkspaceRoots() [return?]
@@ -801,6 +837,7 @@ PolicyCeilingBuilder  public PolicyCeilingBuilder()
 PolicyCeilingBuilder  public final PolicyCeiling build() [return!]
 PolicyCeilingBuilder  public final PolicyCeiling build(RuntimeContext) [return!,0!]
 PolicyCeilingBuilder  public final PolicyCeilingBuilder net(java.lang.String, DomainAccess) [return!,0!,1!]
+PolicyCeilingBuilder  public final PolicyCeilingBuilder networkLimits(NetworkLimits) [return!,0!]
 PolicyCeilingBuilder  public final PolicyCeilingBuilder offline() [return!]
 PolicyCeilingBuilder  public final PolicyCeilingBuilder path(java.nio.file.Path, Access) [return!,0!,1!]
 PolicyCeilingBuilder  public final PolicyCeilingBuilder paths(java.lang.Iterable<? extends java.nio.file.Path>, Access) [return!,0!,1!]
@@ -810,18 +847,21 @@ PolicyCeilingBuilder  public final PolicyCeilingBuilder temp(Temp) [return!,0!]
 PolicyCeilingBuilder  public final PolicyCeilingBuilder windowsOsPipes() [return!]
 PolicyCeilingBuilder  public final PolicyCeilingBuilder windowsOsSockets() [return!]
 PolicyReview  public PolicyReview(PermissionSet, NetworkMode, DomainMode, NetworkRoute, LocalNetworkAccess, java.util.List<DomainRule>) [0!,1!,2!,3!,4!,5!]
+PolicyReview  public PolicyReview(PermissionSet, NetworkMode, DomainMode, NetworkRoute, LocalNetworkAccess, java.util.List<DomainRule>, NetworkLimits) [0!,1!,2!,3!,4!,5!,6!]
 PolicyReview  public boolean equals(java.lang.Object) [0?]
 PolicyReview  public final DomainMode component3() [return!]
 PolicyReview  public final DomainMode getDomainMode() [return!]
 PolicyReview  public final LocalNetworkAccess component5() [return!]
 PolicyReview  public final LocalNetworkAccess getLocalNetworkAccess() [return!]
+PolicyReview  public final NetworkLimits component7() [return!]
+PolicyReview  public final NetworkLimits getNetworkLimits() [return!]
 PolicyReview  public final NetworkMode component2() [return!]
 PolicyReview  public final NetworkMode getNetworkMode() [return!]
 PolicyReview  public final NetworkRoute component4() [return!]
 PolicyReview  public final NetworkRoute getRoute() [return!]
 PolicyReview  public final PermissionSet component1() [return!]
 PolicyReview  public final PermissionSet getPermissions() [return!]
-PolicyReview  public final PolicyReview copy(PermissionSet, NetworkMode, DomainMode, NetworkRoute, LocalNetworkAccess, java.util.List<DomainRule>) [return!,0!,1!,2!,3!,4!,5!]
+PolicyReview  public final PolicyReview copy(PermissionSet, NetworkMode, DomainMode, NetworkRoute, LocalNetworkAccess, java.util.List<DomainRule>, NetworkLimits) [return!,0!,1!,2!,3!,4!,5!,6!]
 PolicyReview  public final java.util.List<DomainRule> component6() [return!]
 PolicyReview  public final java.util.List<DomainRule> getDomains() [return!]
 PolicyReview  public int hashCode()
@@ -841,6 +881,7 @@ ProcessResult  public final java.util.List<LaunchWarning> getWarnings() [return!
 ProcessResult  public int hashCode()
 ProcessResult  public java.lang.String toString() [return!]
 RequestBuilder  public final RequestBuilder<T> net(java.lang.String, DomainAccess) [return!,0!,1!]
+RequestBuilder  public final RequestBuilder<T> networkLimits(NetworkLimits) [return!,0!]
 RequestBuilder  public final RequestBuilder<T> offline() [return!]
 RequestBuilder  public final RequestBuilder<T> path(java.lang.String, Access) [return!,0!,1!]
 RequestBuilder  public final RequestBuilder<T> path(java.nio.file.Path, Access) [return!,0!,1!]
@@ -880,6 +921,7 @@ SandboxBuilder  public final SandboxBuilder ceiling(PolicyCeiling) [return!,0!]
 SandboxBuilder  public final SandboxBuilder description(java.lang.String) [return!,0!]
 SandboxBuilder  public final SandboxBuilder helpers(NativeHelpers) [return!,0!]
 SandboxBuilder  public final SandboxBuilder net(java.lang.String, DomainAccess) [return!,0!,1!]
+SandboxBuilder  public final SandboxBuilder networkLimits(NetworkLimits) [return!,0!]
 SandboxBuilder  public final SandboxBuilder offline() [return!]
 SandboxBuilder  public final SandboxBuilder path(java.nio.file.Path, Access) [return!,0!,1!]
 SandboxBuilder  public final SandboxBuilder paths(java.lang.Iterable<? extends java.nio.file.Path>, Access) [return!,0!,1!]
@@ -917,6 +959,8 @@ Session  public final Command command() [return!]
 Session  public final Command command(CommandRequest) [return!,0!]
 Session  public final Command command(java.util.List<java.lang.String>) [return!,0!]
 Session  public final GatewayConfig getGateway() [return!]
+Session  public final NetworkLimits getNetworkLimits() [return!]
+Session  public final NetworkUsage getNetworkUsage() [return!]
 Session  public final RequestBuilder<SessionRequest> request() [return!]
 Session  public final SandboxProcess launch() [return!]
 Session  public final SandboxProcess launch(java.util.List<java.lang.String>) [return!,0?]
@@ -1174,8 +1218,11 @@ public final class NativeHandle$Companion
 public final class NativeHelpers implements java.lang.AutoCloseable
 public final class NativeHelpers$Companion
 public final class NativeLoader
+public final class NetworkLimits
+public final class NetworkLimitsKt
 public final class NetworkMode extends java.lang.Enum<NetworkMode>
 public final class NetworkRoute extends java.lang.Enum<NetworkRoute>
+public final class NetworkUsage
 public final class OneShot
 public final class OneShot$Companion
 public final class Output
@@ -1183,6 +1230,7 @@ public final class OwnerDirectoryPolicy extends java.lang.Enum<OwnerDirectoryPol
 public final class PermissionApprover
 public final class PermissionChange$Domain implements PermissionChange
 public final class PermissionChange$Filesystem implements PermissionChange
+public final class PermissionChange$NetworkLimits implements PermissionChange
 public final class PermissionChange$Offline implements PermissionChange
 public final class PermissionGrant implements java.lang.AutoCloseable
 public final class PermissionGrant$Companion

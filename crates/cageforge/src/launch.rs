@@ -129,7 +129,8 @@ pub struct SandboxBuilder {
     windows_backend: Option<crate::WindowsBackendMode>,
     paths: Vec<(PathBuf, Access)>,
     domains: Vec<(String, DomainAccess)>,
-    ceiling: Option<PolicyCeiling>,
+    network_limits: crate::NetworkLimits,
+    ceiling: Option<Box<PolicyCeiling>>,
     composition: Option<Box<EmbeddedPolicy>>,
     policy_configured: bool,
     conflicting: bool,
@@ -510,6 +511,11 @@ impl LaunchPlan {
         self.effective()
     }
 
+    /// Effective aggregate limits for this command, including all owner limits.
+    pub fn network_limits(&self) -> crate::NetworkLimits {
+        self.runtime.network_limits()
+    }
+
     /// Return the IP transport after composition and before native checks.
     pub fn network_route(&self) -> NetworkRoute {
         self.runtime.network_route()
@@ -557,7 +563,7 @@ impl LaunchPlan {
     ) -> Result<(), RunError> {
         let prepare = |backend: &dyn Backend| -> Result<(), RunError> {
             proposed.verify_objects()?;
-            let effective = proposed.0.for_environment(self.command.environment())?;
+            let effective = self.effective_for(proposed)?;
             let request = BackendRequest::new(&self.command, &effective);
             let bound = crate::temp::TempStorage::default().bind(request, proposed.context())?;
             backend.check_session_policy(bound.request(request), &bound.context)?;
@@ -664,19 +670,17 @@ impl Sandbox {
         &self.0.context
     }
 
+    /// Aggregate proxy limits after intersecting all owner policies.
+    pub fn network_limits(&self) -> crate::NetworkLimits {
+        self.0.effective.network().network_limits()
+    }
+
     /// Report the required IP transport. This does not contact a proxy.
     pub fn network_route(&self) -> NetworkRoute {
         let requirements = self.0.effective.network().requirements();
-        // Seatbelt also routes IP through the gateway when the policy
-        // restricts Unix sockets. Other backends select IP transport separately.
-        let proxy = requirements.resolved_targets()
-            || (cfg!(target_os = "macos")
-                && (requirements.local_ipc_isolation()
-                    || requirements.local_ipc_rules()
-                    || requirements.local_ipc_deny_rules()));
         match requirements.mode() {
             crate::NetworkMode::Disabled => NetworkRoute::Offline,
-            crate::NetworkMode::Enabled if proxy => NetworkRoute::Proxy,
+            crate::NetworkMode::Enabled if requirements.requires_proxy() => NetworkRoute::Proxy,
             crate::NetworkMode::Enabled => NetworkRoute::Direct,
             crate::NetworkMode::External => NetworkRoute::External,
         }
@@ -949,6 +953,14 @@ impl SandboxBuilder {
         self
     }
 
+    /// Set the initial aggregate proxy limits for each independent session
+    /// or one-shot launch. This does not open any network destinations.
+    pub fn network_limits(mut self, limits: crate::NetworkLimits) -> Self {
+        self.policy_configured = true;
+        self.network_limits = limits;
+        self
+    }
+
     /// Set a rule on the restricted network. A deny never enables other hosts.
     /// An explicit deny here blocks later approval. To keep a host closed
     /// until approval, omit it from the allowlist and enable on-demand requests.
@@ -1019,8 +1031,13 @@ impl SandboxBuilder {
     /// Apply a mandatory owner limit to every command and session.
     /// Multiple owner limits intersect. They never grant access on their own.
     pub fn ceiling(mut self, ceiling: &PolicyCeiling) -> Self {
-        self.ceiling =
-            PolicyCeiling::intersection(self.ceiling.into_iter().chain([ceiling.clone()]));
+        self.ceiling = PolicyCeiling::intersection(
+            self.ceiling
+                .into_iter()
+                .map(|value| *value)
+                .chain([ceiling.clone()]),
+        )
+        .map(Box::new);
         self
     }
 
@@ -1128,14 +1145,14 @@ impl SandboxBuilder {
                 net = net.with_unix_socket_mode(crate::UnixSocketMode::Enabled);
             }
         }
-        let policy = SandboxPolicy::new(fs, net);
+        let policy = SandboxPolicy::new(fs, net.with_network_limits(self.network_limits));
         let context = checked_context(&policy, context.with_temp(self.temp), directory.is_some())?;
         let (effective, ceiling) = bind_policy(
             &policy,
             &env,
             &roots,
             self.approval.mode(),
-            self.ceiling,
+            self.ceiling.map(|value| *value),
             &context,
         )?;
         let state = EmbeddedPolicy {

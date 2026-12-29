@@ -41,7 +41,7 @@ where
         stream,
         upstream,
         gateway.inner.config.relay_idle_timeout(),
-        gateway.inner.config.relay_byte_limit(),
+        gateway.inner.transfer_budget(),
     )
     .await
 }

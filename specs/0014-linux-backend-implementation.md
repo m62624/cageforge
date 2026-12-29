@@ -209,6 +209,9 @@ the error once. The helper writes its own error to stderr if delivery fails.
   Unix/TCP bridge and the [gateway](0013-network-proxy.md). Direct child traffic cannot reach
   host destinations outside the gateway.
 
+Each command keeps its own bridge. Its gateway counts traffic against
+the [session limits](0013-network-proxy.md#session-limits).
+
 Mount only the pinned gateway socket inode read-only. Unlink its host name
 and remove its empty directory after readiness and before releasing the
 command. A failed unlink rejects launch. Keep each command's token, ingress,

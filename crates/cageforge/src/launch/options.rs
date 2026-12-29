@@ -156,7 +156,21 @@ impl LaunchPlan {
     }
 
     pub(super) fn effective(&self) -> Result<EffectiveSandbox, RunError> {
-        self.runtime.0.for_environment(self.command.environment())
+        self.effective_for(&self.runtime)
+    }
+
+    pub(super) fn effective_for(
+        &self,
+        runtime: &crate::Sandbox,
+    ) -> Result<EffectiveSandbox, RunError> {
+        let effective = runtime.0.for_environment(self.command.environment())?;
+        // A cached backend can serve different sessions. Carry the meter on
+        // the command, including isolated approvals and adapter handoffs.
+        if let Some(session) = &self.session {
+            let scope = session.upgrade().ok_or(RunError::SessionClosed)?;
+            return Ok(effective.with_network_meter(scope.network_meter()));
+        }
+        Ok(effective)
     }
 }
 

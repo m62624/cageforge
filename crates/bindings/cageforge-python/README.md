@@ -83,8 +83,10 @@ with Cageforge.from_toml_file("search.toml") as sandbox:
 Expect `2:ready`. The file's parent anchors relative rules. Changing
 the working directory affects only this invocation. `check()` checks the
 command without running it. Use `sandbox.explain()` to inspect the policy.
-Read proxy limits from `sandbox.gateway` or `session.gateway`, for example
-`session.gateway.dns_timeout_ms`.
+Read proxy settings from `sandbox.gateway` or `session.gateway`, for example
+`session.gateway.dns_timeout_ms`. Use `session.network_limits` for the
+[shared limits](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#session-limits)
+and `session.network_usage` for total payload bytes and open connections.
 
 For a string, use `Cageforge.from_toml(text, context=RuntimeContext(root))`
 with an absolute base. Pass `context` to the file loader to override its base.
@@ -155,7 +157,7 @@ commands and waits. On timeout, active commands continue. Retry `close(ms)` or
 call `shutdown()` to stop them. Leaving the session's `with` block calls
 `shutdown()`. See the [session example](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
 
-Set a separate limit with `PolicyCeiling.from_toml_file(owner_file, "owner")`
+Set an optional [owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#what-can-an-agent-request) with `PolicyCeiling.from_toml_file(owner_file, "owner")`
 and pass it as `ceiling=limits`. Inspect `limits.layers` to see which owner
 restricts each resource. Repeated `builder.ceiling(limits)` calls enforce all
 the limits together. A limit alone grants no access.
@@ -170,6 +172,12 @@ If you close a port with `DomainAccess.DENY` and `apply()`, you can
 [reopen it](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access).
 Request `DomainAccess.ALLOW` for the same host and port, then get a fresh
 approval and apply the new grant.
+
+To raise the session's allowance to 500 MiB, pass
+`NetworkLimits(bytes=500 * 1024**2, connections=session.network_limits.connections)`
+to `session.request().network_limits(...)`. Build, review, approve and apply
+the request as above. Check `session.network_usage` for bytes already
+charged to the [session budget](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
 
 Use `ApprovalPersistence` in the policy to limit how long the host can
 remember a decision. Choose a `PermissionScope` for each approval.

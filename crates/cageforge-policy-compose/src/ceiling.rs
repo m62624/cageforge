@@ -11,8 +11,8 @@ use cageforge_command::{
 use cageforge_path::{NativePathKey, NativeRootIndex, is_within};
 use cageforge_policy::{
     Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
-    FilesystemTarget, NetworkPolicy, PathSelector, PolicyError, SandboxPolicy, SystemPaths, Temp,
-    UnixSocketMode, WindowsNamedPipeMode,
+    FilesystemTarget, NetworkLimits, NetworkPolicy, PathSelector, PolicyError, SandboxPolicy,
+    SystemPaths, Temp, UnixSocketMode, WindowsNamedPipeMode,
 };
 
 use crate::model::{normalize_roots, validate_root};
@@ -33,6 +33,7 @@ pub struct PolicyCeilingBuilder {
     domains: Vec<(String, DomainAccess)>,
     system: Option<SystemPaths>,
     temp: Option<Temp>,
+    limits: NetworkLimits,
     offline: bool,
     windows_os_pipes: bool,
     windows_os_sockets: bool,
@@ -63,6 +64,16 @@ pub struct CeilingSource {
 }
 
 impl PolicyCeiling {
+    /// The strictest aggregate limits across all owners. Missing dimensions
+    /// impose no additional maximum.
+    pub fn network_limits(&self) -> NetworkLimits {
+        self.layers
+            .iter()
+            .fold(NetworkLimits::UNLIMITED, |limits, layer| {
+                limits.intersect(layer.policy.network().network_limits())
+            })
+    }
+
     /// Creates a complete policy ceiling with no workspace-root limit.
     pub fn new(policy: SandboxPolicy, environment: EnvironmentSpec) -> Self {
         Self {
@@ -367,6 +378,13 @@ impl PolicyCeilingBuilder {
         self
     }
 
+    /// Cap the total proxy traffic and simultaneous connections without
+    /// granting access to any destination.
+    pub fn network_limits(mut self, limits: NetworkLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
     /// Disable IP access. Combining this with domain rules is invalid.
     pub fn offline(mut self) -> Self {
         self.offline = true;
@@ -391,7 +409,8 @@ impl PolicyCeilingBuilder {
             return Err(invalid_rule("offline conflicts with domain rules"));
         }
         let has_filesystem = self.paths.is_some() || self.system.is_some() || self.temp.is_some();
-        let has_network = self.offline || !self.domains.is_empty();
+        let has_network =
+            self.offline || !self.domains.is_empty() || self.limits != NetworkLimits::UNLIMITED;
         let paths = self.paths.unwrap_or_default();
         let base = paths
             .iter()
@@ -442,6 +461,15 @@ impl PolicyCeilingBuilder {
                 policy = policy.with_unix_socket_mode(UnixSocketMode::Enabled);
             }
             network = Some(policy);
+        }
+        if self.limits != NetworkLimits::UNLIMITED {
+            let policy = match network {
+                Some(policy) => policy,
+                None => NetworkPolicy::unrestricted()
+                    .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
+                    .map_err(invalid_ceiling)?,
+            };
+            network = Some(policy.with_network_limits(self.limits));
         }
         if !has_filesystem && network.is_none() {
             return Err(invalid_rule("an owner ceiling needs at least one limit"));

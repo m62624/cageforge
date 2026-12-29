@@ -25,7 +25,7 @@ use std::{
     sync::Arc,
 };
 
-use jni::objects::{JClass, JObjectArray, JString};
+use jni::objects::{JClass, JLongArray, JObjectArray, JString};
 use jni::sys::{jboolean, jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
@@ -188,6 +188,7 @@ fn runtime_from_config(
         helpers.as_deref(),
     )
     .map_err(access::runtime_error)?;
+    policy::check_limits(state.network_limits().map_err(access::runtime_error)?)?;
     handles::RUNTIMES.insert(state)
 }
 
@@ -227,11 +228,13 @@ fn resolve_profile(
 ) -> Result<cageforge::ResolvedProfile, BindingError> {
     let platform = cageforge::PlatformId::current()
         .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error.to_string()))?;
-    match profile_name {
+    let resolved = match profile_name {
         Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
         _ => config.resolve_default_for_platform(platform),
     }
-    .map_err(|error| BindingError::configuration(config.report_error(error)))
+    .map_err(|error| BindingError::configuration(config.report_error(error)))?;
+    policy::check_limits(resolved.policy().network().network_limits())?;
+    Ok(resolved)
 }
 
 fn runtime_input_binding_error(error: cageforge::RuntimeInputError) -> BindingError {
@@ -337,6 +340,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
     os_sockets: jni::sys::jboolean,
     domains: JObjectArray<'caller, JString<'caller>>,
     offline: jni::sys::jboolean,
+    limits: JLongArray<'caller>,
     approval: JString<'caller>,
     timeout: jlong,
     persistence: JString<'caller>,
@@ -352,6 +356,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
         }
         let profile = cageforge::BindingProfile {
             domains: policy::domains(string_values(env, domains, "domain rules")?)?,
+            network_limits: policy::network_limits(env, limits)?,
             offline,
             approval: policy::approval(
                 java_string(env, approval, "approval mode")?,

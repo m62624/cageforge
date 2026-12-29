@@ -17,7 +17,7 @@ use cageforge_policy::{DomainAccess, DomainRule};
 
 use crate::model::{
     RawAccessMode, RawApproval, RawCommand, RawEnvironment, RawFilesystem, RawFilesystemMode,
-    RawFilesystemRule, RawGatewayConfig, RawLocalIpc, RawNetwork, RawNetworkMode,
+    RawFilesystemRule, RawGatewayConfig, RawLocalIpc, RawNetwork, RawNetworkLimits, RawNetworkMode,
     RawPlatformProfile, RawProfile, RawRuntime, RawStdio, RawTimeout,
 };
 
@@ -48,6 +48,7 @@ pub(crate) struct MergedProfile {
     pub(crate) description: Option<String>,
     pub(crate) filesystem: Option<RawFilesystem>,
     pub(crate) network: Option<RawNetwork>,
+    pub(crate) network_limits: RawNetworkLimits,
     pub(crate) local_ipc: Option<RawLocalIpc>,
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
@@ -92,6 +93,9 @@ impl ProfileMerger {
         if let Some(network) = &profile.network {
             self.merge_network(network);
         }
+        if let Some(limits) = profile.network_limits {
+            self.merge_network_limits(limits);
+        }
         if let Some(local_ipc) = &profile.local_ipc {
             self.merge_local_ipc(local_ipc);
         }
@@ -126,6 +130,9 @@ impl ProfileMerger {
         }
         if let Some(network) = &overlay.network {
             self.merge_network(network);
+        }
+        if let Some(limits) = overlay.network_limits {
+            self.merge_network_limits(limits);
         }
         if let Some(local_ipc) = &overlay.local_ipc {
             self.merge_local_ipc(local_ipc);
@@ -269,6 +276,12 @@ impl ProfileMerger {
                 merged.paths.push(rule.clone());
             }
         }
+    }
+
+    fn merge_network_limits(&mut self, child: RawNetworkLimits) {
+        let limits = &mut self.merged.network_limits;
+        limits.bytes = child.bytes.or(limits.bytes);
+        limits.connections = child.connections.or(limits.connections);
     }
 
     fn merge_network(&mut self, child: &RawNetwork) {

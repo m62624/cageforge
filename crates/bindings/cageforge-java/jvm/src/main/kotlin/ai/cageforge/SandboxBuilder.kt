@@ -65,6 +65,7 @@ class SandboxBuilder {
 
     private val domains = mutableListOf<String>()
     private var disabled = false
+    private var budget: NetworkLimits? = null
     private var mode = PermissionMode.DISABLED
     private var deadline = 10_000L
     private var persistence = ApprovalPersistence.SESSION
@@ -90,6 +91,9 @@ class SandboxBuilder {
     }
 
     fun offline() = apply { disabled = true }
+
+    /** Limit aggregate proxy traffic and concurrent connections in each session. */
+    fun networkLimits(limits: NetworkLimits) = apply { budget = limits }
 
     /**
      * [mode] selects when to ask. [persistence] caps the scope of a decision.
@@ -163,6 +167,7 @@ class SandboxBuilder {
             sockets,
             domains.toTypedArray(),
             disabled,
+            budget?.wireValue(),
             mode.wireName(),
             deadline,
             persistence.wireName(),

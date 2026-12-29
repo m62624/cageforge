@@ -45,6 +45,9 @@ class Cageforge private constructor(
     /** The resolved gateway settings. A limit alone never enables network access. */
     val gateway: GatewayConfig get() = native.use { GatewayConfig.fromFields(NativeBridge.nativeGateway(it)) }
 
+    /** Effective proxy budget for each new session after applying all owner limits. */
+    val networkLimits: NetworkLimits get() = native.use { NativeBridge.nativeNetworkLimits(it).iterator().readNetworkLimits() }
+
     /** Describe the resolved sandbox without launching a process. */
     fun explain(): String = native.use(NativeBridge::nativeExplain)
 

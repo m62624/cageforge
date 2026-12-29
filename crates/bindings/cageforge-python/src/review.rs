@@ -4,17 +4,21 @@
 
 use std::{
     ffi::OsString,
+    num::{NonZeroU32, NonZeroU64},
     path::{Path, PathBuf},
 };
 
-use pyo3::prelude::{Bound, PyModule, PyModuleMethods, PyResult, pyclass};
-use pyo3_stub_gen::derive::gen_stub_pyclass;
+use pyo3::{
+    exceptions::{PyOverflowError, PyValueError},
+    prelude::{Bound, PyModule, PyModuleMethods, PyResult, pyclass, pymethods},
+};
+use pyo3_stub_gen::derive::{gen_stub_pyclass, gen_stub_pymethods};
 
 use crate::{
     options::{
         Access, Builtin, DomainAccess, DomainMode, EnvironmentBase, EnvironmentFilterAction,
-        FilesystemMode, LocalNetworkAccess, NetworkMode, SystemPaths, Temp, UnixSocketMode,
-        WindowsNamedPipeMode,
+        FilesystemMode, Integer, LocalNetworkAccess, NetworkMode, SystemPaths, Temp,
+        UnixSocketMode, WindowsNamedPipeMode,
     },
     request::environment_filters,
 };
@@ -33,6 +37,7 @@ pub(super) struct CeilingLayer {
     system: Option<SystemPaths>,
     temp: Option<Temp>,
     network_mode: NetworkMode,
+    network_limits: NetworkLimits,
     domain_mode: DomainMode,
     domains: Vec<(String, DomainAccess)>,
     local_network_access: LocalNetworkAccess,
@@ -55,6 +60,28 @@ struct CeilingSource {
     network: bool,
     local_ipc: bool,
     environment: bool,
+}
+
+/// Total proxy payload bytes and concurrent connections. Use positive
+/// integers up to 2**64 - 1 bytes and 2**32 - 1 connections. None leaves
+/// that resource unlimited by this layer.
+/// A session request replaces both fields. Keep the existing value for
+/// any field that should stay unchanged.
+#[gen_stub_pyclass]
+#[pyclass(frozen, eq, skip_from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct NetworkLimits {
+    pub(super) inner: cageforge::NetworkLimits,
+}
+
+/// A snapshot of proxy payload admitted in both directions and currently
+/// open ingress connections. Limits can change without resetting usage.
+#[gen_stub_pyclass]
+#[pyclass(frozen, eq, get_all, module = "cageforge._cageforge")]
+#[derive(PartialEq, Eq)]
+pub(super) struct NetworkUsage {
+    bytes: u64,
+    connections: usize,
 }
 
 /// Effective gateway settings. Durations are milliseconds.
@@ -98,6 +125,7 @@ impl From<&cageforge::CeilingLayer> for CeilingLayer {
             system,
             temp: layer.temp().map(Temp),
             network_mode: NetworkMode(net.mode()),
+            network_limits: net.network_limits().into(),
             domain_mode: DomainMode(net.domain_mode()),
             domains: net
                 .domains()
@@ -137,6 +165,56 @@ impl From<&cageforge::CeilingSource> for CeilingSource {
     }
 }
 
+#[gen_stub_pymethods]
+#[pymethods]
+impl NetworkLimits {
+    #[new]
+    #[pyo3(signature = (bytes=None, connections=None))]
+    fn new(bytes: Option<Integer>, connections: Option<Integer>) -> PyResult<Self> {
+        let bytes = bytes
+            .map(|value| {
+                NonZeroU64::new(value.0)
+                    .ok_or_else(|| PyValueError::new_err("bytes must be positive"))
+            })
+            .transpose()?;
+        let connections = connections
+            .map(|value| {
+                let count = u32::try_from(value.0).map_err(|_| {
+                    PyOverflowError::new_err("connections exceeds the 32-bit limit")
+                })?;
+                NonZeroU32::new(count)
+                    .ok_or_else(|| PyValueError::new_err("connections must be positive"))
+            })
+            .transpose()?;
+        Ok(cageforge::NetworkLimits { bytes, connections }.into())
+    }
+
+    #[getter]
+    fn bytes(&self) -> Option<u64> {
+        self.inner.bytes.map(NonZeroU64::get)
+    }
+
+    #[getter]
+    fn connections(&self) -> Option<u32> {
+        self.inner.connections.map(NonZeroU32::get)
+    }
+}
+
+impl From<cageforge::NetworkLimits> for NetworkLimits {
+    fn from(inner: cageforge::NetworkLimits) -> Self {
+        Self { inner }
+    }
+}
+
+impl From<cageforge::NetworkUsage> for NetworkUsage {
+    fn from(usage: cageforge::NetworkUsage) -> Self {
+        Self {
+            bytes: usage.bytes,
+            connections: usage.connections,
+        }
+    }
+}
+
 impl From<cageforge::GatewayConfig> for GatewayConfig {
     fn from(gateway: cageforge::GatewayConfig) -> Self {
         Self {
@@ -157,5 +235,7 @@ impl From<cageforge::GatewayConfig> for GatewayConfig {
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CeilingLayer>()?;
     module.add_class::<CeilingSource>()?;
+    module.add_class::<NetworkLimits>()?;
+    module.add_class::<NetworkUsage>()?;
     module.add_class::<GatewayConfig>()
 }

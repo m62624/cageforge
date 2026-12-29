@@ -79,6 +79,8 @@ these limits intact.
 
 A profile selects a ceiling with `ceiling = "owner"`. Give that ceiling a
 table for each area you want to limit. An omitted area imposes no limit.
+For example, a ceiling that lists only paths still lets an offline agent
+[ask for network access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#offline-profiles-and-network-access) in on-demand mode.
 An empty definition fails validation. Each parent keeps its limits and
 the selected platform can add more. An application can also impose a
 separate trusted limit, even when a user supplies the profile.
@@ -87,6 +89,7 @@ separate trusted limit, even when a user supplies the profile.
 | --- | --- |
 | `filesystem` | `mode = "restricted"` closes the list. `paths = []` grants no project files. Add `system = "standard"`, `"minimal"` or an absolute list for read-only runtime paths. The default `temp = "disabled"` blocks private storage. Keep the default protection for `.git`. Use `additional_protected_paths`, `security` and `glob_scan_max_depth` as in a profile. |
 | `network` | Use `mode = "disabled"` to require offline operation. A `domains` list defaults to `domain_mode = "restricted"`. An empty restricted list permits no domains. `local_network_access` defaults to `"deny"` for IP rules. The socket settings are `unix_socket_mode` and `unix_sockets`. |
+| `network_limits` | Limit total `bytes` and simultaneous `connections` for one session. Neither field grants access to a server. |
 | `local_ipc` | Use `unix_sockets` for individual paths or `windows_named_pipe_mode` on Windows. For a Windows proxy, explicitly select compatible Unix socket delegation in both the profile and the ceiling. A domain request cannot supply it. |
 | `environment` | `inherit` is a maximum. Omitting it keeps the requested base. `filters` and `remove` restrict variables. If the final command explicitly sets a blocked variable, planning fails before launch. |
 | `platforms.linux`, `platforms.macos`, `platforms.windows` | Include applicable limit tables on that platform. An explicit common restriction remains in effect. |
@@ -191,6 +194,21 @@ Use [direct access](https://github.com/m62624/cageforge/blob/main/crates/cagefor
 On Windows, compare the profiles in [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
 Use `cageforge-cli setup install --windows-backend both` to try both proxy profiles on an MXC host.
 Use `mxc-proxy` for a client you start directly. Use `acl-proxy` for a program that starts a network helper.
+
+### Limit traffic in a session
+
+Save [network-limits.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml).
+Use a local HTTP server that serves a short response at
+`http://127.0.0.1:8080/probe`. Run `cageforge-cli run --config network-limits.toml`.
+Expect the response body from that server. If the port changes, update
+both the URL and the allowed destination.
+
+In a library, commands in the same session share 100 MiB and four
+simultaneous connections. The owner allows the host to approve up to
+1 GiB and eight connections. Raising the limit keeps the current usage.
+Each new CLI invocation starts with its own allowance.
+See [session network limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#session-network-limits)
+for the fields and defaults.
 
 ### First launch and local IPC
 

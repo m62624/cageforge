@@ -23,6 +23,10 @@ class PolicyCeiling private constructor(id: Long) : AutoCloseable {
     val layers: List<CeilingLayer>
         get() = useNative { NativeBridge.nativeCeilingLayers(it).ceilingLayers() }
 
+    /** Maximum session budget permitted by all owners together. */
+    val networkLimits: NetworkLimits
+        get() = useNative { NativeBridge.nativeCeilingNetworkLimits(it).iterator().readNetworkLimits() }
+
     /** Null means no root limit. An empty list excludes every workspace root. */
     val workspaceRoots: List<Path>?
         get() = useNative { id -> NativeBridge.nativeCeilingRoots(id)?.let { java.util.List.copyOf(it.map(Path::of)) } }
@@ -89,6 +93,7 @@ class PolicyCeilingBuilder {
     private val filesystem = mutableListOf<String>()
     private val domains = mutableListOf<String>()
     private var disabled = false
+    private var budget: NetworkLimits? = null
     private var selected: SystemPaths? = null
     private var custom: List<Path>? = null
     private var storage: Temp? = null
@@ -118,6 +123,9 @@ class PolicyCeilingBuilder {
 
     fun offline() = apply { disabled = true }
 
+    /** Set the maximum proxy budget that the host can approve. A null field adds no limit. */
+    fun networkLimits(limits: NetworkLimits) = apply { budget = limits }
+
     fun system(set: SystemPaths) =
         apply {
             selected = set
@@ -144,6 +152,7 @@ class PolicyCeilingBuilder {
                 filesystem.toTypedArray(),
                 domains.toTypedArray(),
                 disabled,
+                budget?.wireValue(),
                 selected?.wireName(),
                 custom?.map { it.nativePath() }?.toTypedArray(),
                 storage?.wireName(),

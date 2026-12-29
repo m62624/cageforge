@@ -28,6 +28,75 @@ def test_package_exports_the_public_extension_api() -> None:
     assert len(exports) == len(cageforge.__all__)
 
 
+def test_network_limits_validate_and_round_trip_profiles(tmp_path: Path) -> None:
+    from cageforge import (
+        Cageforge,
+        NetworkLimits,
+        PermissionMode,
+        PolicyCeiling,
+        RuntimeContext,
+    )
+
+    assert NetworkLimits().bytes is None and NetworkLimits().connections is None
+    for invalid, exc in ((0, ValueError), (-1, OverflowError), (True, TypeError)):
+        with pytest.raises(exc):
+            NetworkLimits(bytes=invalid)
+        with pytest.raises(exc):
+            NetworkLimits(connections=invalid)
+    with pytest.raises(OverflowError):
+        NetworkLimits(bytes=2**64)
+    with pytest.raises(OverflowError):
+        NetworkLimits(connections=2**32)
+
+    context = RuntimeContext(tmp_path)
+    large = NetworkLimits(bytes=2**64 - 1, connections=2**32 - 1)
+    assert PolicyCeiling.builder(context).network_limits(large).build().network_limits == large
+    with pytest.raises(cageforge.CageforgeConfigurationError) as rejected:
+        Cageforge.builder(context).network_limits(large).build()
+    assert rejected.value.code == "invalid_value" and rejected.value.field == "network_limits.bytes"
+    start = NetworkLimits(bytes=100, connections=2)
+    with pytest.raises(AttributeError):
+        start.bytes = 99  # type: ignore[misc]
+    first = NetworkLimits(bytes=1024, connections=6)
+    second = NetworkLimits(connections=4)
+    owner = PolicyCeiling.builder(context).network_limits(first).build().intersect(
+        PolicyCeiling.builder(context).network_limits(second).build()
+    )
+    assert owner.network_limits == NetworkLimits(bytes=1024, connections=4)
+    assert [layer.network_limits for layer in owner.layers] == [first, second]
+    profile = """
+    default_profile = "agent"
+    [profiles.agent]
+    ceiling = "owner"
+    [profiles.agent.approval]
+    mode = "preflight-and-on-demand"
+    [profiles.agent.network_limits]
+    bytes = 100
+    connections = 2
+    [ceilings.owner.network_limits]
+    bytes = 1024
+    connections = 4
+    """
+    file = tmp_path / "agent.toml"
+    file.write_text(profile, encoding="utf-8")
+    assert PolicyCeiling.from_toml_file(file, "owner").network_limits == owner.network_limits
+    builder = Cageforge.builder(context).approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+    assert builder.network_limits(start) is builder
+    for sandbox in (
+        builder.ceiling(owner).build(),
+        Cageforge.from_toml(profile, context=context),
+        Cageforge.from_toml_file(file),
+    ):
+        with sandbox:
+            assert sandbox.network_limits == start
+            command = sandbox.command([sys.executable]).request()
+            assert not hasattr(command, "network_limits")
+            review = command.build()
+            assert review.current().network_limits == review.current_network_limits() == start
+            assert review.proposed().network_limits == review.proposed_network_limits() == start
+            assert review.changes().network_limits is None
+
+
 def test_launch_review_and_grant_scope_without_starting_a_process(tmp_path: Path) -> None:
     profile = """
     default_profile = "review"

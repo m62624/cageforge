@@ -496,6 +496,15 @@ impl Cageforge {
         SandboxBuilder::new(context)
     }
 
+    /// Aggregate proxy limits for each new session or standalone command.
+    #[getter]
+    fn network_limits(&self, py: Python<'_>) -> PyResult<review::NetworkLimits> {
+        let runtime = session::snapshot(self)?;
+        py.detach(|| runtime.network_limits())
+            .map(review::NetworkLimits::from)
+            .map_err(access::runtime_error)
+    }
+
     /// The resolved gateway limits, including inherited values.
     #[getter]
     fn gateway(&self, py: Python<'_>) -> PyResult<review::GatewayConfig> {
@@ -673,6 +682,7 @@ impl Cageforge {
             windows_os_pipes,
             windows_os_sockets,
             domains: Vec::new(),
+            network_limits: None,
             approval: Default::default(),
             offline: true,
         };

@@ -445,6 +445,7 @@ untrusted store contents in the report.
 | policy_invalid_local_ipc_endpoint | configuration | config_resolve |
 | policy_unsupported_glob_access | unsupported | config_resolve |
 | composition_invalid_requested_policy | composition | compose |
+| composition_network_limits_require_proxy | composition | compose |
 | composition_invalid_ceiling | composition | compose |
 | composition_invalid_workspace_root | composition | compose |
 | composition_invalid_path_context | composition | compose |

@@ -27,6 +27,7 @@
 #![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 
+mod budget;
 mod ceiling;
 mod compose;
 mod context;
@@ -37,6 +38,7 @@ mod lowering;
 mod model;
 mod ownership;
 
+pub use budget::{NetworkMeter, NetworkPermit, NetworkUsage, SessionBudget};
 pub use cageforge_command::{CoreEnvironment, EnvironmentInput};
 pub use ceiling::{CeilingLayer, CeilingSource, PolicyCeiling, PolicyCeilingBuilder};
 pub use compose::compose;

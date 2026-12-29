@@ -66,6 +66,7 @@ Read the [diagnostic report](https://github.com/m62624/cageforge/blob/main/specs
 Select the named ceiling from trusted TOML. The returned object keeps its
 own path base even when the caller attaches it to a different profile.
 Use `PolicyCeiling::from_file(path, name)` for a trusted file.
+Here the [offline ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#offline-profiles-and-network-access) keeps the tool offline even with on-demand approval.
 
 ```rust
 use cageforge_config::{LoadPolicyCeiling, PolicyCeiling};
@@ -86,6 +87,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
+
+To limit traffic across commands, set [session network limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#session-network-limits).
+Read the requested values with `profile.policy().network().network_limits()`
+and the owner's maximum with `owner.network_limits()`.
 
 ## Resolve inherited rules
 

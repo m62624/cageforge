@@ -174,7 +174,10 @@ per launch. Seatbelt allows that ingress port and the exact authorized Unix
 paths. Inject the proof inside ingress. Keep it out of argv and environment.
 The [gateway](0013-network-proxy.md) checks the selected address before connect.
 
-Each proxy ingress and gateway owns its policy, key, listener, and limits.
+Each launch has its own policy, key, listener and gateway limits. Gateways
+in a session share its [network budget](0013-network-proxy.md#session-limits).
+If the client disconnects during a reply, stop forwarding and release
+both the ingress permit and the session slot.
 Dropping one child closes and joins only its own runtime. A second instance
 cannot reuse the first instance's policy merely because both are on loopback.
 The owning `GatewayRuntime` also retains a duplicate of the bound listener

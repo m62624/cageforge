@@ -9,7 +9,7 @@ Usage: cageforge-cli [OPTIONS] <COMMAND>
 Commands:
   run          Run a program in a separate OneShot sandbox
   check        Check sandbox support for a policy without launching
-  explain      Show the selected policy. Omit --profile to also list profiles in the file
+  explain      Show permissions and limits. Omit --profile to list profiles too
   doctor       Check the native backend and host prerequisites
   profile      List, inspect or export TOML templates
   schema       Print the JSON schema for Cageforge TOML profiles

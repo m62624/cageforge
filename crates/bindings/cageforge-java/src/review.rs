@@ -6,13 +6,14 @@
 use std::ffi::OsStr;
 
 use cageforge::{
-    Access, DomainAccess, PermissionChange, PermissionSet, RunError, SandboxPolicy, TimeoutPolicy,
-    binding::Request,
+    Access, DomainAccess, NetworkLimits, PermissionChange, PermissionSet, RunError, SandboxPolicy,
+    TimeoutPolicy, binding::Request,
 };
 
 use super::{
     access::runtime_error,
     error::{BindingError, BindingErrorKind},
+    policy::limit_fields,
 };
 
 pub(super) fn native_text(value: &OsStr, name: &str) -> Result<String, BindingError> {
@@ -36,7 +37,11 @@ fn permissions(set: &PermissionSet) -> Vec<String> {
         .collect()
 }
 
-fn network(policy: &SandboxPolicy, route: &str) -> Vec<String> {
+fn network(
+    policy: &SandboxPolicy,
+    route: &str,
+    limits: NetworkLimits,
+) -> Result<Vec<String>, BindingError> {
     let net = policy.network();
     let mut result = vec![
         format!("{:?}", net.mode()),
@@ -44,12 +49,13 @@ fn network(policy: &SandboxPolicy, route: &str) -> Vec<String> {
         route.to_owned(),
         format!("{:?}", net.local_network_access()),
     ];
+    result.extend(limit_fields(limits)?);
     result.extend(
         net.domains()
             .iter()
             .flat_map(|rule| [rule.pattern().to_owned(), domain_access(rule.access())]),
     );
-    result
+    Ok(result)
 }
 
 pub(super) fn domain_access(value: DomainAccess) -> String {
@@ -72,34 +78,34 @@ pub(super) fn path_access(value: Access) -> String {
 fn changes(request: &Request) -> Result<Vec<String>, BindingError> {
     let mut values = Vec::new();
     for change in request.changes() {
-        values.extend(match change {
+        match change {
             PermissionChange::Path {
                 path,
                 before,
                 after,
-            } => [
+            } => values.extend([
                 "path".to_owned(),
                 native_text(path.as_os_str(), "permission path")?,
                 path_access(*before),
                 path_access(*after),
-            ],
+            ]),
             PermissionChange::Domain {
                 domain,
                 before,
                 after,
-            } => [
+            } => values.extend([
                 "domain".to_owned(),
                 domain.clone(),
                 domain_access(*before),
                 domain_access(*after),
-            ],
-            PermissionChange::Offline => [
-                "offline".to_owned(),
-                String::new(),
-                String::new(),
-                String::new(),
-            ],
-        });
+            ]),
+            PermissionChange::Offline => values.push("offline".to_owned()),
+            PermissionChange::NetworkLimits { before, after } => {
+                values.push("network-limits".to_owned());
+                values.extend(limit_fields(*before)?);
+                values.extend(limit_fields(*after)?);
+            }
+        }
     }
     Ok(values)
 }
@@ -122,9 +128,17 @@ pub(super) fn fields(request: &Request, index: i32) -> Result<Vec<String>, Bindi
         7 => permissions(request.additional()),
         8 => permissions(request.revoked()),
         9 => permissions(&request.current_permissions().map_err(runtime_error)?),
-        10 => network(request.current(), request.current_route().as_str()),
+        10 => network(
+            request.current(),
+            request.current_route().as_str(),
+            request.current_network_limits(),
+        )?,
         11 => permissions(&request.proposed_permissions().map_err(runtime_error)?),
-        12 => network(request.proposed(), request.proposed_route().as_str()),
+        12 => network(
+            request.proposed(),
+            request.proposed_route().as_str(),
+            request.proposed_network_limits(),
+        )?,
         13 => changes(request)?,
         14 => request
             .command()

@@ -1,0 +1,34 @@
+# Serve a file named probe at http://127.0.0.1:8080/probe.
+# The CLI runs curl once. In a library, commands in one session share the limits.
+default_profile = "agent"
+
+# The host can approve up to 1 GiB and eight simultaneous connections.
+[ceilings.owner.network_limits]
+bytes = 1073741824
+connections = 8
+
+[profiles.agent]
+ceiling = "owner"
+approval.mode = "on-demand"
+
+# Start with 100 MiB and four simultaneous connections.
+[profiles.agent.network_limits]
+bytes = 104857600
+connections = 4
+
+# Setting a limit grants no access. Allow this local service separately.
+[profiles.agent.network]
+mode = "enabled"
+domain_mode = "restricted"
+local_network_access = "allow"
+domains = [{ pattern = "127.0.0.1:8080", access = "allow" }]
+
+[profiles.agent.command]
+program = "/usr/bin/curl"
+args = ["-q", "-fsS", "--max-time", "10", "http://127.0.0.1:8080/probe"]
+
+# Windows Proxy needs OS control of pipes and pathname sockets.
+[profiles.agent.platforms.windows]
+command.program = 'C:\Windows\System32\curl.exe'
+local_ipc.windows_named_pipe_mode = "os_policy"
+network.unix_socket_mode = "enabled"

@@ -44,6 +44,21 @@ impl Session {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Session {
+    /// Current shared proxy limits, including any stricter owner limits.
+    #[getter]
+    fn network_limits(&self, py: Python<'_>) -> PyResult<crate::review::NetworkLimits> {
+        self.runtime.network_limits(py)
+    }
+
+    /// Read the session's proxy payload and open connections at one instant.
+    #[getter]
+    fn network_usage(&self, py: Python<'_>) -> PyResult<crate::review::NetworkUsage> {
+        let state = snapshot(&self.runtime)?;
+        py.detach(|| state.network_usage())
+            .map(crate::review::NetworkUsage::from)
+            .map_err(runtime_error)
+    }
+
     /// Read the current gateway settings without starting a command.
     #[getter]
     fn gateway(&self, py: Python<'_>) -> PyResult<crate::review::GatewayConfig> {
@@ -75,6 +90,10 @@ impl Session {
     /// closed with `apply()`, request `DomainAccess.ALLOW` for the same
     /// host and port, get a fresh approval and apply the new grant.
     /// An initial deny or owner limit blocks the request at `build()`.
+    ///
+    /// A new proxy budget preserves usage. Lowering it limits the next
+    /// payload chunk and new connections. Running commands cannot use a
+    /// raise beyond their original maximum.
     ///
     /// This call keeps the session open. It does not wait for commands to exit.
     /// A script waiting for a signal and any children it starts later keep

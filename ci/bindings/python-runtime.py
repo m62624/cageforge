@@ -20,6 +20,7 @@ from cageforge import (
     CommandRequest,
     EnvironmentFilterAction,
     LaunchRequest,
+    NetworkLimits,
     PermissionApprover,
     PermissionScope,
     RuntimeContext,
@@ -66,6 +67,10 @@ persistence = "session"
 
 [profiles.fixture.filesystem]
 paths = [{{ path = "app", access = "read" }}]
+
+[profiles.fixture.network_limits]
+bytes = 100
+connections = 1
 
 [profiles.fixture.network]
 mode = "disabled"
@@ -212,6 +217,20 @@ def permission_lifetime(
         )
 
     with sandbox.start() as sibling:
+        initial = NetworkLimits(bytes=100, connections=1)
+        increased = NetworkLimits(bytes=200, connections=2)
+        assert sandbox.network_limits == session.network_limits == initial
+        quota = session.request().network_limits(increased).build()
+        quota.check()
+        assert quota.current_network_limits() == initial
+        assert quota.proposed_network_limits() == increased
+        increase = host.approve(quota, PermissionScope.SESSION)
+        assert session.network_limits == initial
+        session.apply(increase)
+        assert session.network_limits == increased
+        assert sibling.network_limits == initial
+        assert session.network_usage.bytes == session.network_usage.connections == 0
+        check_gateway(session)
         probe(session, False)
 
         def read_request() -> LaunchRequest:
@@ -392,6 +411,7 @@ def main(binary: Path, backend: str) -> None:
             command_options(session, str(program), app, backend)
             timeout(session, str(program))
             permission_lifetime(sandbox, session, str(program), report)
+            assert session.network_limits == NetworkLimits(bytes=200, connections=2)
             close_retry(session, str(program))
         print("python-preflight-effective=ok")
         print("python-command-options=ok")

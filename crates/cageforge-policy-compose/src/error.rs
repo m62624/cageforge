@@ -17,6 +17,9 @@ pub enum CompositionError {
     /// An explicit environment override is outside an owner limit.
     #[error("the policy ceiling prohibits an environment override")]
     EnvironmentOverrideDenied,
+    /// Direct traffic bypasses the proxy that accounts for session usage.
+    #[error("network limits require Offline or Proxy throughout the session")]
+    NetworkLimitsRequireProxy,
     /// The requested policy failed its own invariant checks.
     #[error("requested sandbox policy is invalid: {source}")]
     InvalidRequestedPolicy {
@@ -139,6 +142,12 @@ impl CompositionError {
                 operation: "compose",
                 summary: "An owner ceiling prohibits an explicit environment assignment.",
                 policy_denied: true,
+            },
+            Self::NetworkLimitsRequireProxy => CompositionDiagnosticMetadata {
+                code: "composition_network_limits_require_proxy",
+                operation: "compose",
+                summary: "Network limits require Offline or Proxy throughout the session.",
+                policy_denied: false,
             },
             Self::InvalidRequestedPolicy { .. } => CompositionDiagnosticMetadata {
                 code: "composition_invalid_requested_policy",

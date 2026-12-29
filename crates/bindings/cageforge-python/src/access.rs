@@ -32,6 +32,7 @@ use crate::{
         PermissionScope, RequestTarget, StdioMode, Target, TimeoutMode,
     },
     permission_scope, permission_set_from_parts,
+    review::NetworkLimits,
     session::snapshot,
 };
 
@@ -81,6 +82,7 @@ pub(super) struct LaunchGrant {
 struct PolicyReview {
     permissions: PermissionSet,
     network_mode: NetworkMode,
+    network_limits: NetworkLimits,
     domain_mode: DomainMode,
     domains: Vec<(String, DomainAccess)>,
 }
@@ -113,6 +115,14 @@ struct DomainChange {
     after: DomainAccess,
 }
 
+/// Total proxy limits before and after this session change.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+struct NetworkLimitsChange {
+    before: NetworkLimits,
+    after: NetworkLimits,
+}
+
 /// Changes to review together. Offline affects IP networking as a whole.
 #[gen_stub_pyclass]
 #[pyclass(frozen, module = "cageforge._cageforge")]
@@ -121,7 +131,7 @@ struct PermissionChanges {
 }
 
 macro_rules! request_builder {
-    ($builder:ident, $request:ident) => {
+    ($builder:ident, $request:ident $(, $extra:item)*) => {
         #[gen_stub_pymethods]
         #[pymethods]
         impl $builder {
@@ -157,6 +167,8 @@ macro_rules! request_builder {
                 slf.rules.domains.push((domain, access.0));
                 slf
             }
+
+            $($extra)*
 
             /// Request that all IP networking be disabled. Running commands stay unchanged.
             fn offline(mut slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> {
@@ -194,7 +206,19 @@ impl SessionBuilder {
             .map_err(runtime_error)
     }
 }
-request_builder!(SessionBuilder, SessionRequest);
+request_builder!(
+    SessionBuilder,
+    SessionRequest,
+    /// Propose a replacement for both session limits. None removes a cap
+    /// if allowed by the owner. Approval and apply preserve the counters.
+    fn network_limits<'py>(
+        mut slf: PyRefMut<'py, Self>,
+        limits: &NetworkLimits,
+    ) -> PyRefMut<'py, Self> {
+        slf.rules.network_limits = Some(limits.inner);
+        slf
+    }
+);
 
 impl LaunchBuilder {
     pub(super) fn new(command: Command) -> Self {
@@ -230,6 +254,16 @@ macro_rules! review {
                 self.inner.scopes().into_iter().map(PermissionScope).collect()
             }
 
+            /// Effective proxy limits before this request.
+            fn current_network_limits(&self) -> NetworkLimits {
+                self.inner.current_network_limits().into()
+            }
+
+            /// Effective proxy limits after the proposed change.
+            fn proposed_network_limits(&self) -> NetworkLimits {
+                self.inner.proposed_network_limits().into()
+            }
+
             /// Effective IP network route for the original command or session.
             fn current_route(&self) -> NetworkRoute {
                 NetworkRoute(self.inner.current_route())
@@ -242,12 +276,12 @@ macro_rules! review {
 
             fn current(&self, py: Python<'_>) -> PyResult<PolicyReview> {
                 let permissions = py.detach(|| self.inner.current_permissions()).map_err(runtime_error)?;
-                Ok(PolicyReview::new(&permissions, self.inner.current()))
+                Ok(PolicyReview::new(&permissions, self.inner.current(), self.current_network_limits()))
             }
 
             fn proposed(&self, py: Python<'_>) -> PyResult<PolicyReview> {
                 let permissions = py.detach(|| self.inner.proposed_permissions()).map_err(runtime_error)?;
-                Ok(PolicyReview::new(&permissions, self.inner.proposed()))
+                Ok(PolicyReview::new(&permissions, self.inner.proposed(), self.proposed_network_limits()))
             }
 
             fn additional(&self) -> PermissionSet {
@@ -430,11 +464,16 @@ impl LaunchGrant {
 }
 
 impl PolicyReview {
-    fn new(permissions: &cageforge::PermissionSet, policy: &cageforge::SandboxPolicy) -> Self {
+    fn new(
+        permissions: &cageforge::PermissionSet,
+        policy: &cageforge::SandboxPolicy,
+        network_limits: NetworkLimits,
+    ) -> Self {
         let net = policy.network();
         Self {
             permissions: PermissionSet::new(permissions),
             network_mode: NetworkMode(net.mode()),
+            network_limits,
             domain_mode: DomainMode(net.domain_mode()),
             domains: net
                 .domains()
@@ -470,6 +509,18 @@ impl PermissionSet {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PermissionChanges {
+    /// A change to the session limits, or None when both stay the same.
+    #[getter]
+    fn network_limits(&self) -> Option<NetworkLimitsChange> {
+        self.inner.iter().find_map(|c| match c {
+            PermissionChange::NetworkLimits { before, after } => Some(NetworkLimitsChange {
+                before: (*before).into(),
+                after: (*after).into(),
+            }),
+            _ => None,
+        })
+    }
+
     #[getter]
     fn paths(&self) -> Vec<PathChange> {
         self.inner
@@ -559,6 +610,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PolicyReview>()?;
     module.add_class::<PermissionSet>()?;
     module.add_class::<PermissionChanges>()?;
+    module.add_class::<NetworkLimitsChange>()?;
     module.add_class::<PathChange>()?;
     module.add_class::<DomainChange>()
 }

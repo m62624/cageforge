@@ -492,7 +492,26 @@ fn route_preview_accounts_for_owner_socket_limits_on_macos() {
             .with_unix_socket(&socket, DomainAccess::Deny)
             .unwrap(),
     ] {
-        assert_eq!(route(limit), expected);
+        assert_eq!(route(limit.clone()), expected);
+        let budget = cageforge::NetworkLimits {
+            bytes: std::num::NonZeroU64::new(1),
+            connections: None,
+        };
+        let owner = PolicyCeiling::from_limits(
+            None,
+            Some(limit.with_network_limits(budget)),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let input = CompositionRequest::new(&requested, &environment, &owner);
+        let result = Sandbox::builder().composition(input, &context).build();
+        if expected == NetworkRoute::Proxy {
+            assert_eq!(result.unwrap().network_limits(), budget);
+        } else {
+            assert!(result.is_err());
+        }
     }
 }
 

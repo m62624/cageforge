@@ -15,6 +15,117 @@ To review every command, use `preflight` with launch scope. Select
 Keep the queue in the host. Build the request when the user can review it.
 Discard a denied request. Ask again if the request expires.
 
+## What can an agent request?
+
+| Control | What it decides |
+| --- | --- |
+| `SandboxPolicy` | Which files and destinations the program can use, subject to the owner's limits. |
+| `PolicyCeiling` | Which limits the host must respect, even when approving more access. |
+| `approve()` | Whether the host agrees to this specific request. It returns a grant. |
+
+Suppose an AI agent starts offline with `on-demand` approval. It can read
+`/project`. The initial policy explicitly denies access to `/secrets`.
+The owner sets a ceiling that allows the agent to ask for writes to
+`/project`, reads from `/reports` and connections to `github.com:443`.
+
+| What the agent wants to do | Result |
+| --- | --- |
+| Read `/project` | Already allowed |
+| Write to `/project` | Can ask for approval |
+| Read `/reports` | Can ask for approval |
+| Write to `/reports` | Exceeds the owner's read limit |
+| Read `/secrets` | Explicitly denied from the start |
+| Read `/other` | Outside the owner's list of paths |
+| Connect to `github.com:443` | Can ask for approval |
+| Connect to `google.com:443` | Outside the owner's list of destinations |
+
+For a change to the session, Cageforge checks the request before the host
+can approve it.
+
+```text
+Build the session request
+    ├── Initial deny → build() fails
+    ├── Above the owner's limit → build() fails
+    └── Valid request → host review
+        ├── Decline → discard the request
+        └── approve() → session.apply(grant) → future commands
+```
+
+A ceiling is optional. Omit it to review requests for new paths and
+destinations without listing them in advance. Set one to keep those
+requests within a fixed list. An initial `Deny` always stands. If you
+blocked access later with `apply()`, you can [request it again](#changing-access)
+within the same limits.
+
+### Offline profiles and network access
+
+An offline **profile** starts with no IP access. An offline **ceiling**
+keeps it that way. A ceiling that lists only paths adds no network limit.
+
+Each column shows whether the host can approve that destination for an
+offline agent in `on-demand` mode. Assume no other limits or explicit denies.
+
+| Owner ceiling | `github.com:443` | `github.com:80` | `google.com:443` |
+| --- | --- | --- | --- |
+| None | Yes | Yes | Yes |
+| Paths only | Yes | Yes | Yes |
+| Only `github.com:443` | Yes | No | No |
+| `.offline()` | No | No | No |
+
+An unused grant leaves the session offline. Check that the backend can
+enforce the proposed [Proxy route](0013-network-proxy.md) before approval.
+
+In TOML, set `mode = "disabled"` under `[ceilings.owner.network]` to
+keep a profile with `ceiling = "owner"` offline. See the
+[TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+for a profile that starts offline and can request one destination.
+[Multiple ceilings](0010-policy-composition.md#independent-ceilings) all apply.
+
+## Session network limits
+
+Set `NetworkLimits` to cap total proxy payload and simultaneous connections
+across commands. A budget grants no access to destinations. In the
+[TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml)
+an agent starts with 100 MiB. The host sets a 1 GiB ceiling.
+
+| Requested total | Decision in on-demand mode |
+| --- | --- |
+| 500 MiB | The host can approve it. |
+| 1 GiB | The host can approve it. |
+| 2 GiB | `build()` rejects it before approval. |
+| Remove the byte limit | `build()` rejects it before approval. |
+
+Each owner can cap either field independently. The smallest maximum for
+each field wins. Without a maximum the host can approve any valid total
+or remove that limit. A session request replaces **both** fields. Start
+from `session.network_limits()?` to keep one unchanged. Omitting the
+whole change keeps both. Review `changes()` for the old and new limits.
+`additional()` lists paths and destinations only. Narrowing a request
+drops budget increases and keeps reductions.
+
+Use `session.request().network_limits(limits).build()?`, check the
+request and approve it for the session. Only `session.apply(grant)?`
+changes the totals. A command grant cannot change them. Check
+`session.network_usage()?` for bytes admitted so far and connections
+currently open. If the agent spent 80 MiB before the increase to 500 MiB,
+it has 420 MiB left.
+
+- All gateways count against the same session, including commands with
+  one-time grants. Going offline and reopening a destination keeps
+  the counters. A new session or an independent `OneShot` starts fresh.
+- Existing commands keep their launch ceilings. Tightening the session
+  limit affects the next payload chunk or connection. Open connections
+  keep their slots until they close. Already admitted bytes stay charged.
+- Start offline or use Proxy. A session that started with Direct or
+  external networking cannot adopt a budget later. Earlier processes
+  could still send traffic outside the proxy.
+- [Gateway settings](0013-network-proxy.md#session-limits) still apply
+  per gateway, request or tunnel. Changing the budget preserves
+  timeouts, protocol settings and the relay byte limit.
+
+The [Rust example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network_limits.rs)
+keeps a connection open while the host approves a second slot.
+
 ## Review deadlines
 
 The approval mode selects which actions need a decision. Persistence limits
@@ -137,7 +248,7 @@ The selected backend must support the resulting policy. On Windows,
 check [Proxy and Unix socket requirements](0016-windows-backend-implementation.md#windows-backend-compatibility).
 
 Review additions and revocations together. A reduction requires on-demand
-approval too. A session request must change access. A command without
+approval too. A session request must change access or a resource limit. A command without
 changes uses preflight. Narrowing can remove additions. It cannot remove
 restrictions. Reject conflicting settings for one target in one request.
 Keep initial denies, owner limits and nested exclusions. Adding a

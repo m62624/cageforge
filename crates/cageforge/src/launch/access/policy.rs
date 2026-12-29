@@ -30,6 +30,9 @@ impl Sandbox {
                 PermissionChange::Domain { domain, after, .. } => {
                     net = replace_destination(state, &net, Some((domain, *after)))?;
                 }
+                PermissionChange::NetworkLimits { after, .. } => {
+                    net = net.with_network_limits(*after);
+                }
                 PermissionChange::Offline => {
                     net = replace_destination(state, &net, None)?;
                 }
@@ -306,8 +309,15 @@ fn replace_destination(
             next = next.with_unix_socket(rule.path(), rule.access())?;
         }
     }
-    Ok(next.with_unix_socket_mode(current.unix_socket_mode()))
+    Ok(next
+        .with_unix_socket_mode(current.unix_socket_mode())
+        .with_network_limits(current.network_limits()))
 }
+
+fn describe_limits(limits: crate::NetworkLimits) -> serde_json::Value {
+    serde_json::json!({"bytes":limits.bytes, "connections":limits.connections})
+}
+
 fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
     let state = &sandbox.0;
     let network = state.effective.network();
@@ -347,6 +357,7 @@ fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
         .collect();
     Ok(serde_json::json!({
         "permissions": sandbox.resolved_permissions()?,
+        "network_limits": describe_limits(sandbox.network_limits()),
         "network_mode": format!("{:?}", network.requirements().mode()),
         "network_route": sandbox.network_route().as_str(),
         "domain_mode": format!("{domains:?}"),
@@ -380,6 +391,7 @@ impl Review {
             "changes": self.changes.items.iter().map(|item| match item {
                 PermissionChange::Path {path,before,after}=>serde_json::json!({"path":path,"before":format!("{before:?}"),"after":format!("{after:?}")}),
                 PermissionChange::Domain {domain,before,after}=>serde_json::json!({"domain":domain,"before":format!("{before:?}"),"after":format!("{after:?}")}),
+                PermissionChange::NetworkLimits {before,after}=>serde_json::json!({"network_limits":{"before":describe_limits(*before),"after":describe_limits(*after)}}),
                 PermissionChange::Offline=>serde_json::json!({"offline":true}),
             }).collect::<Vec<_>>(),
             "proposed": describe_policy(&self.next)?,

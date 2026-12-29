@@ -2,6 +2,8 @@
 
 #![cfg(feature = "runtime")]
 
+#[path = "gateway/session.rs"]
+mod session;
 mod support;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

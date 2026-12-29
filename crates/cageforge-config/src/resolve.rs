@@ -259,6 +259,7 @@ impl Config {
         let policy = build::build_policy(
             merged.filesystem.as_ref(),
             merged.network.as_ref(),
+            merged.network_limits.into(),
             merged.local_ipc.as_ref(),
             name,
         )?;
@@ -443,6 +444,9 @@ impl Config {
             "filesystem.paths",
             "filesystem",
             "network",
+            "network_limits",
+            "network_limits.bytes",
+            "network_limits.connections",
             "local_ipc",
             "command",
             "command.program",

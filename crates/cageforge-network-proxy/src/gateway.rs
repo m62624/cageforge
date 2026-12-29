@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use cageforge_policy::NetworkMode;
-use cageforge_policy_compose::EffectiveNetworkPolicy;
+use cageforge_policy_compose::{EffectiveNetworkPolicy, NetworkMeter};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, BufReader};
 use tokio::sync::Semaphore;
 use tokio::time::timeout;
@@ -19,7 +19,8 @@ use crate::{
 ///
 /// Clones share the same policy, ingress authentication key, and connection
 /// semaphore. Construct a separate gateway when executions must use different
-/// effective policies or independent resource budgets.
+/// effective policies. Their effective policies can still belong to the same
+/// session and share its byte and connection limits.
 pub struct NetworkGateway<R> {
     pub(crate) inner: Arc<GatewayInner<R>>,
 }
@@ -30,6 +31,13 @@ pub(crate) struct GatewayInner<R> {
     pub(crate) config: GatewayConfig,
     pub(crate) ingress_key: GatewayIngressKey,
     pub(crate) connections: Arc<Semaphore>,
+    meter: Option<NetworkMeter>,
+}
+
+impl<R> GatewayInner<R> {
+    pub(crate) fn transfer_budget(&self) -> Arc<crate::relay::TransferBudget> {
+        crate::relay::TransferBudget::new(self.config.relay_byte_limit(), self.meter.clone())
+    }
 }
 
 impl<R: NetworkResolver> NetworkGateway<R> {
@@ -57,6 +65,9 @@ impl<R: NetworkResolver> NetworkGateway<R> {
         let connections = Arc::new(Semaphore::new(config.max_concurrent_connections().get()));
         Ok(Self {
             inner: Arc::new(GatewayInner {
+                // A standalone policy creates one meter for this gateway.
+                // Keep it across every connection, including cloned handles.
+                meter: policy.meter(),
                 policy,
                 resolver,
                 config,
@@ -84,6 +95,16 @@ impl<R: NetworkResolver> NetworkGateway<R> {
         let _permit = Arc::clone(&self.inner.connections)
             .try_acquire_owned()
             .map_err(|_| GatewayError::ConnectionLimitReached)?;
+        let _session_permit = self
+            .inner
+            .meter
+            .as_ref()
+            .map(|meter| {
+                meter
+                    .try_connect()
+                    .ok_or(GatewayError::SessionConnectionLimitReached)
+            })
+            .transpose()?;
         timeout(
             self.inner.config.handshake_timeout(),
             self.inner.ingress_key.verify(&mut stream),

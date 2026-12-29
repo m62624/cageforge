@@ -279,9 +279,25 @@ with an external ceiling fails to prevent loss of owner restrictions.
 Use `Cageforge.checkTomlFile(file)` or `checkToml(text, …)` for profile
 validation. Read `gateway` on a sandbox or session to inspect all ten
 resolved gateway limits. Durations use whole milliseconds. A null
-`relayByteLimit` means unlimited. Configure the limits in TOML.
-The settings alone cannot enable a network route. A session grant changes
-access without changing these limits. To use new limits, open a new sandbox.
+`relayByteLimit` means unlimited for a single HTTP exchange or tunnel.
+Configure gateway settings in TOML. They stay fixed for the sandbox.
+
+Use `networkLimits(NetworkLimits(bytes, connections))` on the sandbox
+builder for a shared proxy budget and on the ceiling builder for owner
+maxima. The corresponding TOML table is `network_limits` on a profile or
+ceiling. Each field accepts a positive `Long` (bytes) or `Int` (connections).
+Null means unlimited. The budget grants no network access. Offline can
+carry limits for later use. Direct traffic cannot enforce these limits.
+
+Only a session request may replace the two fields. Compare
+`request.current.networkLimits` and `request.proposed.networkLimits`
+or inspect `PermissionChange.NetworkLimits`. The owner can cap each
+field independently. A request above either maximum fails before approval.
+Narrowing a permission set keeps reductions and drops increases.
+After `apply()`, `session.networkLimits` reflects the approved budget.
+`session.networkUsage` tracks total HTTP body and tunnel bytes in both
+directions and active proxy connections. Changing limits preserves usage.
+Existing commands remain subject to their own cap and the shared budget.
 
 Use `command()` for the template, or `command(argv)` to replace its program
 and arguments. An explicit list must have a nonempty program. Empty later
@@ -320,7 +336,8 @@ Call `check()` to validate without execution or approval.
 - Use `withExpiry` before approving a launch. Its deadline and
   `LaunchGrant.expiresAt` are Unix seconds. Read the grant before consuming it.
   Call `session.apply(grant)` only for a reviewed session change. Already
-  running commands and their future descendants keep their previous policy.
+  running commands and their future descendants keep their previous access.
+  Their proxy traffic counts against the shared session budget.
 - OneShot builders share one opportunity. The first execution attempt or
   approval request consumes it, including a failed attempt. A session command
   uses the policy in effect when the host prepares its launch or review.

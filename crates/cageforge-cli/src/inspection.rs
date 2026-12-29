@@ -582,7 +582,7 @@ pub(crate) fn describe_request(
             } => {
                 writeln!(out, "Change        {before:?} -> {after:?} {domain:?}")?;
             }
-            PermissionChange::Offline => {}
+            PermissionChange::Offline | PermissionChange::NetworkLimits { .. } => {}
         }
     }
     for cap in request.additional().filesystem() {
@@ -644,6 +644,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     for d in net.domains() {
         writeln!(out, "  {:?} {:?}", d.access(), d.pattern())?;
     }
+    describe_limits(&mut out, net.network_limits())?;
     let label = MessageStyle::Info.paint("Unix sockets");
     writeln!(out, "{label}  {:?}", net.unix_socket_mode())?;
     for endpoint in net.local_ipc() {
@@ -704,6 +705,16 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     }
     for path in context.executable_roots() {
         writeln!(out, "  Executable root {path:?}")?;
+    }
+    Ok(())
+}
+
+fn describe_limits(out: &mut impl Write, limits: cageforge::NetworkLimits) -> io::Result<()> {
+    if let Some(bytes) = limits.bytes {
+        writeln!(out, "  Proxy bytes {bytes}")?;
+    }
+    if let Some(connections) = limits.connections {
+        writeln!(out, "  Connections {connections} at once")?;
     }
     Ok(())
 }
