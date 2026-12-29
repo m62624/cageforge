@@ -233,11 +233,14 @@ also supply `--trusted-manifest FILE` from a separate trusted location.
 Use absolute paths. On Windows, repeat these options for every `setup`
 command except `prune --recovery` and `prune --discard-recovery`.
 
-```text
+Reuse `search.toml` and `job.log` from the example above. Replace `PATH` with
+the helper directory and `FILE` with your saved manifest. Expect `2:ready`.
+
+```sh
 cageforge-cli helpers verify --directory PATH --trusted-manifest FILE
 cageforge-cli doctor --helpers-dir PATH --trusted-manifest FILE
-cageforge-cli check --helpers-dir PATH --trusted-manifest FILE --config sandbox.toml -- git status
-cageforge-cli run --helpers-dir PATH --trusted-manifest FILE --config sandbox.toml -- git status
+cageforge-cli check --helpers-dir PATH --trusted-manifest FILE --config search.toml
+cageforge-cli run --helpers-dir PATH --trusted-manifest FILE --config search.toml
 ```
 
 These options grant no file access to the command. If verification fails, the CLI stops.

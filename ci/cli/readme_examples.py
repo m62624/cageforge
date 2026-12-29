@@ -26,6 +26,7 @@ SCENARIOS = {
     "explain": ("linux", "offline", "--profile rust"),
     "review": ("linux", "offline", "permission-on-demand.toml"),
     "help": ("linux", "offline", "cageforge-cli manual"),
+    "helpers": ("linux", "offline", "helpers verify --directory"),
 }
 # Prepare equivalent files directly, without running arbitrary shell text from a README.
 PREPARATION = {
@@ -136,7 +137,24 @@ def invoke(cli, cwd, args):
     return result
 
 
+def selected_helpers(cli, directory, script):
+    # Keep both the executables and the trusted manifest outside the readable workspace.
+    helpers = directory.parent / "selected-helpers"
+    invoke(cli, directory, ["helpers", "embedded", "--directory", helpers])
+    pins = (helpers / "manifest.json").rename(directory.parent / "trusted-helpers.json")
+    shutil.copyfile(EXAMPLES / "search.toml", directory / "search.toml")
+    paths = {"PATH": str(helpers), "FILE": str(pins)}
+    verify, doctor, check, run = (
+        invoke(cli, directory, [paths.get(arg, arg) for arg in args]).stdout
+        for args in commands(script)
+    )
+    assert str(helpers) in verify and "Verified" in verify
+    assert str(helpers) in doctor and "No workload started" in check
+    assert run.splitlines() == ["2:ready"]
+
+
 def portable(cli, directory, scripts):
+    selected_helpers(cli, directory, scripts["helpers"])
     policies = directory / "policies"
     for folder in ("app", "reports", "private"):
         (policies / folder).mkdir(parents=True)

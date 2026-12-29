@@ -109,7 +109,9 @@ class EvidenceChecks(unittest.TestCase):
     def test_cli_readme_orphaned_stale_and_missing_blocks(self):
         examples = evidence.readme_examples
         text = examples.README.read_text(encoding="utf-8")
-        for broken in [text + "\n```sh\ncageforge-cli new\n```\n", text.replace("mkdir out", "mkdir else")]:
+        self.assertIn("helpers", {row["id"] for row in examples.expected("linux", "offline")})
+        for broken in [text + "\n```sh\ncageforge-cli new\n```\n", text.replace("mkdir out", "mkdir else"),
+                       text.replace("helpers verify --directory", "helpers unknown --directory")]:
             with self.assertRaises(ValueError):
                 examples.discover(broken)
         with patch.object(evidence, "PLATFORM", "linux"):
