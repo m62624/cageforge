@@ -4,6 +4,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -12,13 +13,13 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
+from time import monotonic
 
 
-# Spec 0008 and a separate stdout suppression case. CLI unit tests cover
-# the full cross product without starting 27 processes per job.
+# The eight examples in spec 0008 plus a separate stdout suppression case.
 I, N, P = "inherit", "null", "pipe"
-ROWS = [(I, I, I), (N, P, P), (P, P, P), (N, N, N),
-        (N, I, I), (I, P, P), (P, I, N), (N, P, N)]
+SAMPLES = [(I, I, I), (N, P, P), (P, P, P), (N, N, N),
+           (N, I, I), (I, P, P), (P, I, N), (N, P, N), (P, N, P)]
 LIMIT = 60
 
 
@@ -80,7 +81,7 @@ class Suite:
                     proc.kill()
                     proc.wait(timeout=LIMIT)
 
-    def matrix(self):
+    def matrix(self, all_modes):
         (self.root / "out").mkdir()
         marker = self.root / "out" / "started"
         writable = ["--read-write", "out", "--windows-os-sockets"]
@@ -90,21 +91,34 @@ class Suite:
             assert result.returncode == 7 and marker.read_bytes() == b"yes", result
             marker.unlink()
 
-        for modes in [*ROWS, (P, N, P)]:
+        start = monotonic()
+        launched = rejected = 0
+        rows = product((I, N, P), repeat=3) if all_modes else SAMPLES
+        for modes in rows:
             incompatible = self.mxc and modes.count(I) in (1, 2)
             if incompatible:
                 for action in ["check", "run"]:
                     result = self.run(self.command(modes, "mark", action=action, options=writable))
                     assert not marker.exists(), modes
                     self.reject(result, modes)
+                rejected += 1
                 continue
-            result = self.run(self.command(modes, "echo", "7", action="check"))
-            assert result.returncode == 0, result
+            # On macOS keep the original nine preflights. Only run the extra
+            # combinations, reusing the same probe, helpers and directory.
+            if sys.platform != "darwin" or modes in SAMPLES:
+                result = self.run(self.command(modes, "echo", "7", action="check"))
+                assert result.returncode == 0, result
             result = self.run(self.command(modes, "echo", "7"), b"input")
             assert result.returncode == 7, result
             visible = b"out:" + (b"" if modes[0] == N else b"input")
             assert result.stdout == (b"" if modes[1] == N else visible), result
             assert result.stderr == (b"" if modes[2] == N else b"err"), result
+            launched += 1
+        if all_modes:
+            expected = (9, 18) if self.mxc else (27, 0)
+            assert (launched, rejected) == expected, (launched, rejected)
+        print(f"Stream combinations: {launched} launched, {rejected} rejected before launch "
+              f"in {monotonic() - start:.2f}s", flush=True)
 
     @staticmethod
     def reject(result, modes):
@@ -259,12 +273,14 @@ def main():
     args.add_argument("cli", type=Path)
     args.add_argument("--fixture", type=Path, help="use a precompiled stream-probe binary")
     args.add_argument("--backend", choices=["acl", "mxc"])
+    args.add_argument("--all-modes", action="store_true", default=sys.platform == "darwin",
+                      help="exercise all 27 standard stream combinations (default on macOS)")
     options = args.parse_args()
     os.environ.pop("CAGEFORGE_CONFIG", None)
     cli = options.cli.resolve(strict=True)
     with TemporaryDirectory() as tmp, TemporaryDirectory() as logs:
         suite = Suite(cli, Path(tmp).resolve(), options.fixture, options.backend)
-        suite.matrix()
+        suite.matrix(options.all_modes)
         suite.configured()
         suite.approval(Path(logs).resolve() / "result.json")
         suite.duplex()
