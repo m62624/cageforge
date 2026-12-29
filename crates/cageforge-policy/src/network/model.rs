@@ -10,6 +10,7 @@ use crate::LocalIpcEndpoint;
 /// Network restrictions passed to a platform backend or network proxy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkPolicy {
+    pub(super) limits: NetworkLimits,
     pub(super) mode: NetworkMode,
     pub(super) domain_mode: DomainMode,
     pub(super) unix_socket_mode: UnixSocketMode,
@@ -18,6 +19,17 @@ pub struct NetworkPolicy {
     pub(super) unix_sockets: Vec<UnixSocketRule>,
     pub(super) windows_named_pipe_mode: WindowsNamedPipeMode,
     pub(super) local_ipc: Vec<LocalIpcRule>,
+}
+
+/// Shared proxy limits for a session, or a single independent command.
+/// Each absent value leaves that resource uncapped by this layer. These
+/// limits never open a destination or replace the per-gateway limits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetworkLimits {
+    /// Combined payload bytes in both directions across requests and tunnels.
+    pub bytes: Option<std::num::NonZeroU64>,
+    /// Concurrent proxy connections across all commands in the session.
+    pub connections: Option<std::num::NonZeroU32>,
 }
 
 /// A normalized domain pattern and its access decision.

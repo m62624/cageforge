@@ -5,8 +5,10 @@ package ai.cageforge.examples;
 import ai.cageforge.Access;
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
+import ai.cageforge.CageforgeEncodingException;
 import ai.cageforge.CageforgeLaunchException;
 import ai.cageforge.CageforgePermissionException;
+import ai.cageforge.CommandRequest;
 import ai.cageforge.DomainAccess;
 import ai.cageforge.FilesystemCapability;
 import ai.cageforge.FilesystemOperation;
@@ -60,22 +62,24 @@ public final class SessionPolicy {
             if (Boolean.getBoolean("cageforge.examples.reviewOnly")) return;
 
             var host = new PermissionApprover();
+            // Bind the same description to each policy. It carries no approval.
+            var read = CommandRequest.of(argv).currentDir(app).timeout(Duration.ofSeconds(10));
             try (var owner = PolicyCeiling.fromTomlFile(config, "owner");
                  var sandbox = Cageforge.fromTomlFile(config, "agent", null, owner);
                  var session = sandbox.start();
                  var sibling = sandbox.start()) {
                 session.command().check();
                 marker(session.command().output(), "app");
-                denied(session.command(argv).output());
+                denied(session.command(read).output());
                 var privateArgs = List.of(tool, "error", secret.resolve("job.log").toString());
                 denied(session.command(privateArgs).output());
                 try (var declined = session.request().path(reports, Access.READ).build()) {
                     require(!declined.getAdditional().getFilesystem().isEmpty());
                     // Decline by closing without approval.
                 }
-                denied(session.command(argv).output());
-                try (var request = session.command(argv).currentDir(app).env("LANG", "C")
-                        .envRemove("RUST_LOG").timeout(Duration.ofSeconds(10))
+                denied(session.command(read).output());
+                // Approve one command. A later command must ask again.
+                try (var request = session.command(read.env("LANG", "C").envRemove("RUST_LOG"))
                         .stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
                         .request().path(Path.of("reports"), Access.READ).build()) {
                     request.check();
@@ -90,9 +94,9 @@ public final class SessionPolicy {
                         marker(request.run(grant, log), "reports");
                     }
                 }
-                denied(session.command(argv).output());
+                denied(session.command(read).output());
                 long expiresAt = Instant.now().plusSeconds(120).getEpochSecond();
-                try (var proposal = session.command(argv).stdin(StdioMode.PIPE)
+                try (var proposal = session.command(read).stdin(StdioMode.PIPE)
                         .stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
                         .request().path(reports, Access.READ).build();
                      var request = proposal.withExpiry(expiresAt);
@@ -106,14 +110,15 @@ public final class SessionPolicy {
                         require(new String(bytes, StandardCharsets.UTF_8).strip().equals("error reports"));
                     }
                 }
-                denied(session.command(argv).output());
-                denied(sandbox.oneShot().command(argv).output());
+                denied(session.command(read).output());
+                denied(sandbox.oneShot().command(read).output());
+                // Only future launches through this session gain the read.
                 apply(session, host, reports, Access.DENY, Access.READ);
-                marker(session.command(argv).output(), "reports");
-                denied(sibling.command(argv).output());
-                denied(sandbox.oneShot().command(argv).output());
+                marker(session.command(read).output(), "reports");
+                denied(sibling.command(read).output());
+                denied(sandbox.oneShot().command(read).output());
                 apply(session, host, reports, Access.READ, Access.DENY);
-                denied(session.command(argv).output());
+                denied(session.command(read).output());
                 marker(session.command().output(), "app");
                 denied(session.command(privateArgs).output());
                 require(session.waitIdle(Duration.ofSeconds(10)));
@@ -135,7 +140,10 @@ public final class SessionPolicy {
         Cageforge.verifyPackagedHelpers();
         var helpers = root.resolve("absent-helpers");
         var manager = Cageforge.helpers().directory(helpers);
-        require(manager.status() == null && !manager.hasEmbedded());
+        try (var status = manager.status()) {
+            require(status.getDirectory().equals(helpers) && status.getVerified() == null);
+        }
+        require(!manager.hasEmbedded());
         require(manager.automatic() == null && manager.releaseUrl().startsWith("https://"));
         require(!Files.exists(helpers));
         String text = Files.readString(file);
@@ -148,8 +156,21 @@ public final class SessionPolicy {
         var context = new RuntimeContext(root);
         try (var ceiling = PolicyCeiling.fromToml(text, "owner", context)) {
             Cageforge.checkToml(text, "agent", context, ceiling);
+            Cageforge.checkTomlFile(file, "agent", context, ceiling);
+            // Shared rules and platform-specific rules keep separate sources.
+            var layers = ceiling.getLayers();
+            var layer = layers.stream().filter(it -> "owner".equals(it.getSource().getName()))
+                    .findFirst().orElseThrow();
+            require(layer.getSource().getFilesystem() && layer.getSource().getNetwork());
+            if (WindowsSetup.isSupported()) {
+                require(layers.stream().anyMatch(it -> "owner.platforms.windows".equals(it.getSource().getName())
+                        && it.getSource().getLocalIpc()));
+            }
+            require(layer.getDomains().get(0).getDomain().equals("github.com:443"));
+            require(layer.getPaths().stream().anyMatch(p -> app.toString().equals(p.getPath())
+                    && p.getAccess() == Access.READ_WRITE));
         }
-        var argv = List.of(tool, "", "space and \u03bb", "quotes \" \\", "private-argument");
+        var argv = List.of(tool, "", "space and \u03bb", "quotes \" \\", "private-argument", "valid \ufffd \ud83d\udcda");
         var reports = root.resolve("reports");
         var preflight = Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND);
         if (WindowsSetup.isSupported()) preflight.windowsOsPipes();
@@ -160,13 +181,20 @@ public final class SessionPolicy {
             require(request.getAdditional().getFilesystem().equals(List.of(
                     new FilesystemCapability(FilesystemOperation.READ, reports.toString()))));
         }
-        var owner = PolicyCeiling.builder().path(app, Access.READ).net("example.org:443", DomainAccess.ALLOW);
+        var owner = PolicyCeiling.builder().net("example.org:443", DomainAccess.ALLOW);
         var profile = Cageforge.builder().path(app, Access.READ).approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND);
         if (WindowsSetup.isSupported()) {
             owner.windowsOsPipes().windowsOsSockets();
             profile.windowsOsPipes().windowsOsSockets();
         }
-        try (var limits = owner.build(); var sandbox = profile.ceiling(limits).build(context)) {
+        try (var files = PolicyCeiling.builder().path(app, Access.READ).build(context);
+             var limits = owner.build(context);
+             var combined = files.intersect(limits);
+             var sandbox = profile.ceiling(files).ceiling(limits).build(context)) {
+            require(combined.getWorkspaceRoots() == null);
+            var layers = combined.getLayers();
+            require(layers.size() == 2 && layers.get(0).getSource().getFilesystem()
+                    && layers.get(1).getSource().getNetwork());
             var selected = sandbox.oneShot();
             var command = selected.command(argv).currentDir(app).env("TEST", "secret-value")
                     .envRemove("TEST").timeout(Duration.ofMillis(1234));
@@ -195,8 +223,15 @@ public final class SessionPolicy {
                 try (var ignored = sandbox.command(List.of(tool, invalid)).request().build()) {
                     throw new AssertionError("Invalid argument accepted");
                 } catch (CageforgeConfigurationException expected) {
-                    require(expected.getMessage().contains("argv"));
+                    require(invalid.endsWith("\0") && expected.getMessage().contains("argv"));
+                } catch (CageforgeEncodingException expected) {
+                    require(!invalid.endsWith("\0") && expected.getMessage().contains("argv"));
                 }
+            }
+            try (var ignored = sandbox.command(argv).request().net("other.example:443", DomainAccess.ALLOW).build()) {
+                throw new AssertionError("Exceeded the owner's network limit");
+            } catch (CageforgePermissionException expected) {
+                require("approval_ceiling_exceeded".equals(expected.getCode()));
             }
             try (var ignored = sandbox.command(argv).request().path(app, Access.READ_WRITE).build()) {
                 throw new AssertionError("Exceeded the owner's limit");
@@ -226,7 +261,8 @@ public final class SessionPolicy {
     }
 
     private static void marker(Output output, String directory) {
-        require(Integer.valueOf(0).equals(output.getExitCode()));
+        require(Integer.valueOf(0).equals(output.getStatus().getExitCode()));
+        require(!output.getTerminated() && output.getSignal() == null);
         require(!output.getStdoutTruncated() && !output.getStderrTruncated());
         require(new String(output.getStdout(), StandardCharsets.UTF_8).strip().equals("error " + directory));
     }

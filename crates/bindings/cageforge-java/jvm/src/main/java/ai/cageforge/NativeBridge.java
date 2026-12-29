@@ -6,10 +6,12 @@ final class NativeBridge {
     private NativeBridge() {}
 
     record Options(String[] argv, String cwd, String[] names, String[] values,
-                   String stdin, String stdout, String stderr, String timeoutMode, long timeoutMillis) {}
+                   String stdin, String stdout, String stderr, String timeoutMode, long timeoutMillis,
+                   String base, String[] filters) {}
 
     static native long nativeManageHelpers(
-            String operation, String directory, String source, boolean replace, byte[] manifest, String manifestFile);
+            String operation, String directory, String source, boolean replace, byte[] manifest, String manifestFile,
+            String[] missingDirectory);
 
     static native String[] nativeHelperInfo(long helpers);
 
@@ -34,9 +36,25 @@ final class NativeBridge {
     static native long nativeReadCeiling(String source, boolean file, String name, String base);
 
     static native long nativeBuildCeiling(
-            String[] paths, String[] domains, boolean offline,
+            String[] paths, String[] domains, boolean offline, long[] limits,
             String system, String[] custom, String temp,
             boolean pipes, boolean sockets, String base);
+
+    static native long nativeIntersectCeilings(long[] ceilings);
+
+    static native String[] nativeCeilingLayers(long ceiling);
+
+    static native String[] nativeCeilingRoots(long ceiling);
+
+    static native String[] nativeCeilingNetworkLimits(long ceiling);
+
+    static native String nativeNetworkRoute(long runtime);
+
+    static native String[] nativeNetworkLimits(long runtime);
+
+    static native String[] nativeNetworkUsage(long runtime);
+
+    static native String[] nativeGateway(long runtime);
 
     static native String nativeExplain(long runtime);
 
@@ -53,13 +71,14 @@ final class NativeBridge {
 
     static native String nativeConfigToml(
             String[] paths, String[] accesses, String system, String[] systemPaths,
+            String currentDirectory, String[] environment,
             String temp, String description, String backend, boolean osPipes, boolean osSockets,
-            String[] domains, boolean offline, String approval, long timeoutMillis, String persistence);
+            String[] domains, boolean offline, long[] limits, String approval, long timeoutMillis, String persistence);
 
     static native String[] nativeProfileNames(String toml);
 
     static native void nativeCheckToml(
-            String toml,
+            String toml, boolean file,
             String profile,
             String currentDirectory,
             String minimalDirectory, long ceiling);
@@ -72,7 +91,7 @@ final class NativeBridge {
             String toolId,
             String toolVersion,
             String manifestDigest,
-            String configDigest);
+            String configDigest, long ceiling);
 
     static native String nativeTraceSupportJson();
 
@@ -83,6 +102,12 @@ final class NativeBridge {
     static native String nativePermissionRequestToolVersion(long request);
 
     static native String nativePermissionRequestPlatform(long request);
+
+    static native String nativePermissionRequestArchitecture(long request);
+
+    static native String nativePermissionRequestManifestDigest(long request);
+
+    static native String nativePermissionRequestConfigDigest(long request);
 
     static native String nativePermissionRequestDigest(long request);
 
@@ -97,7 +122,7 @@ final class NativeBridge {
     static native long nativeApprovePermissionRequest(long request, String scope);
 
     static native long nativeAccessRequest(
-            long runtime, Options command, String[] filesystem, String[] network, boolean offline, String reason);
+            long runtime, Options command, String[] filesystem, String[] network, boolean offline, long[] limits, String reason);
 
     static native void nativeCheckRequest(long request);
 
@@ -137,6 +162,12 @@ final class NativeBridge {
 
     static native String nativePermissionGrantScope(long grant);
 
+    static native long nativePermissionGrantIssuedAt(long grant);
+
+    static native String[] nativePermissionGrantApproved(long grant);
+
+    static native boolean nativePermissionGrantMatches(long grant, long request);
+
     static native long nativePermissionGrantExpiresAt(long grant);
 
     static native void nativeClosePermissionGrant(long grant);
@@ -160,6 +191,10 @@ final class NativeBridge {
     static native long nativeStartSession(long runtime);
 
     static native void nativeShutdownSession(long runtime);
+
+    static native String[] nativeEnvironmentOverrides(String[] names, String[] values);
+
+    static native String[] nativeEnvironmentFilters(String[] filters);
 
     static native void nativeCheckCommand(long runtime, Options command);
 
@@ -185,6 +220,8 @@ final class NativeBridge {
 
     static native ProcessResult nativeWait(long process);
 
+    static native ProcessResult nativeWaitTimeout(long process, long millis);
+
     static native void nativeKill(long process);
 
     static native byte[] nativeReadStdout(long process, int size);
@@ -199,25 +236,26 @@ final class NativeBridge {
 
     static native void nativeCloseProcess(long process);
 
-    static native void nativeWindowsInstall(String nativeDirectory, String target);
+    static native void nativeWindowsInstall(String nativeDirectory, long helpers, String target);
 
     static native String[] nativeWindowsSetupStatus(
-            String nativeDirectory, String backend, boolean usesProxy);
+            String nativeDirectory, long helpers, String backend, boolean usesProxy);
 
-    static native void nativeWindowsVerify(String nativeDirectory);
+    static native void nativeWindowsVerify(String nativeDirectory, long helpers);
 
-    static native String[] nativeWindowsMaintenance(String nativeDirectory);
+    static native String[] nativeWindowsMaintenance(String nativeDirectory, long helpers);
 
     static native String[] nativeWindowsUpdateMaintenance(
-            String nativeDirectory, String revision, boolean enabled,
+            String nativeDirectory, long helpers, String revision, boolean enabled,
             long checkIntervalHours, long unusedDays, long maxDatabaseMib,
             long targetDatabaseMib, long idleSeconds);
 
-    static native String[] nativeWindowsStats(String nativeDirectory);
+    static native String[] nativeWindowsStats(String nativeDirectory, long helpers);
 
-    static native String[] nativeWindowsPrune(String nativeDirectory, String project, boolean all, boolean dryRun);
+    static native String[] nativeWindowsPrune(
+            String nativeDirectory, long helpers, String project, boolean all, boolean dryRun);
 
-    static native String[] nativeWindowsUninstall(String nativeDirectory);
+    static native String[] nativeWindowsUninstall(String nativeDirectory, long helpers);
 
-    static native String[] nativeWindowsPruneRecovery(String nativeDirectory, boolean discard, boolean dryRun);
+    static native String[] nativeWindowsPruneRecovery(boolean discard, boolean dryRun);
 }

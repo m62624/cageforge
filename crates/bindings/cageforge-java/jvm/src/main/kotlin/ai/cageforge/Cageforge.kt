@@ -38,9 +38,18 @@ class Cageforge private constructor(
      */
     @JvmOverloads
     fun launch(
-        argv: List<String> = emptyList(),
+        argv: List<String>? = null,
         diagnosticLog: Path? = null,
-    ): SandboxProcess = command(argv).spawn(diagnosticLog)
+    ): SandboxProcess = (if (argv == null) command() else command(argv)).spawn(diagnosticLog)
+
+    /** The effective route after applying all owner limits. */
+    val networkRoute: NetworkRoute get() = native.use { NativeBridge.nativeNetworkRoute(it).wireEnum() }
+
+    /** The resolved gateway settings. A limit alone never enables network access. */
+    val gateway: GatewayConfig get() = native.use { GatewayConfig.fromFields(NativeBridge.nativeGateway(it)) }
+
+    /** Effective proxy budget for each new session after applying all owner limits. */
+    val networkLimits: NetworkLimits get() = native.use { NativeBridge.nativeNetworkLimits(it).iterator().readNetworkLimits() }
 
     /** Describe the resolved sandbox without launching a process. */
     fun explain(): String = native.use(NativeBridge::nativeExplain)
@@ -48,13 +57,18 @@ class Cageforge private constructor(
     /** Launches a native sandbox child through the standard Java `Process` API. */
     @JvmOverloads
     fun launchProcess(
-        argv: List<String> = emptyList(),
+        argv: List<String>? = null,
         diagnosticLog: Path? = null,
     ): CageforgeProcess = launch(argv, diagnosticLog).asJavaProcess()
 
-    /** Configure one independent command. Call request() for approval. */
-    @JvmOverloads
-    fun command(argv: List<String> = emptyList()): Command = Command(this, argv)
+    /** Replace the profile program and arguments while keeping its other command settings. */
+    fun command(argv: List<String>): Command = Command(this, argv)
+
+    /** Bind the profile's command template. */
+    fun command(): Command = Command(this)
+
+    /** Bind a complete command independently of the profile template. */
+    fun command(request: CommandRequest): Command = Command(this, request)
 
     @JvmSynthetic
     internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
@@ -136,10 +150,31 @@ class Cageforge private constructor(
             ceiling: PolicyCeiling? = null,
         ) {
             require(toml.isNotEmpty()) { "TOML must not be empty" }
+            checkSource(toml, false, profileName, context, ceiling)
+        }
+
+        /** Resolve the file against its parent unless the caller supplies a context. */
+        @JvmStatic
+        @JvmOverloads
+        fun checkTomlFile(
+            file: Path,
+            profileName: String? = null,
+            context: RuntimeContext? = null,
+            ceiling: PolicyCeiling? = null,
+        ) = checkSource(file.toAbsolutePath().nativePath(), true, profileName, context, ceiling)
+
+        private fun checkSource(
+            source: String,
+            file: Boolean,
+            profileName: String?,
+            context: RuntimeContext?,
+            ceiling: PolicyCeiling?,
+        ) {
             NativeLoader.load()
             ceiling.withHandle { limits ->
                 NativeBridge.nativeCheckToml(
-                    toml,
+                    source,
+                    file,
                     profileName,
                     context?.currentDirectory?.nativePath(),
                     context?.minimalPath?.nativePath(),
@@ -159,20 +194,24 @@ class Cageforge private constructor(
             toolVersion: String? = null,
             manifestDigest: String? = null,
             configDigest: String? = null,
+            ceiling: PolicyCeiling? = null,
         ): PermissionRequest {
             require(toml.isNotEmpty()) { "TOML must not be empty" }
             NativeLoader.load()
             val handle =
-                NativeBridge.nativePermissionRequest(
-                    toml,
-                    profileName,
-                    context?.currentDirectory?.nativePath(),
-                    context?.minimalPath?.nativePath(),
-                    toolId,
-                    toolVersion,
-                    manifestDigest,
-                    configDigest,
-                )
+                ceiling.withHandle { limit ->
+                    NativeBridge.nativePermissionRequest(
+                        toml,
+                        profileName,
+                        context?.currentDirectory?.nativePath(),
+                        context?.minimalPath?.nativePath(),
+                        toolId,
+                        toolVersion,
+                        manifestDigest,
+                        configDigest,
+                        limit,
+                    )
+                }
             if (handle == 0L) throw CageforgeException("Cageforge permission request failed")
             return PermissionRequest.fromHandle(handle)
         }

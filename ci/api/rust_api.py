@@ -199,7 +199,7 @@ def record(current, previous):
                     for key in sorted(set(group) | set(old)) if group.get(key) != old.get(key)
                 )
                 previous_delta.setdefault(owner, {}).setdefault(delta, []).append(system)
-    output = ["{", '  "since_0_16": {']
+    output = ["{", '  "since_0_17": {']
     output.append(",\n".join(
         f'    "{owner}": ' + json.dumps({" ".join(labels): delta for delta, labels in groups.items()})
         for owner, groups in sorted(previous_delta.items())))

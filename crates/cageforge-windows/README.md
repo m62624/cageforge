@@ -3,6 +3,8 @@
 # cageforge-windows
 
 Run commands on Windows with [Cageforge](https://github.com/m62624/cageforge).
+The examples run the tools installed on your PC. They read local files without starting a VM.
+If you grant write access, changes to those files persist.
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a Windows system program.
 
 Use this crate to check setup and [run a command directly](https://docs.rs/cageforge-windows/latest/cageforge_windows/#run-an-offline-command).
@@ -32,7 +34,7 @@ To include the setup program and the runner in your application, run
 `cargo add cageforge-windows --features embedded-helpers`.
 If you already use the facade, import the setup types from `cageforge`.
 
-This [status check](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs) reads the installation state without elevation, extraction or repair.
+This check reads the installation state without elevation, extraction or repair.
 
 ```rust,no_run
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -118,8 +120,11 @@ The 30-second limit applies to each search.
 
 ### Change access during a session
 
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access),
 [`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
+A new grant can [reopen a port](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs) closed by `apply()`.
+[Initial denies and owner limits](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) still apply.
+
 On MXC and ACL, a running script and any children it starts later keep their original rights.
 If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
 
@@ -176,50 +181,43 @@ On upgrade, check `status()` separately even if MXC needs no setup. For
 `install()` keeps ACL. For MXC alone, wait for `uninstall()` to succeed before
 you call `install_for(WindowsSetupTarget::Mxc)`.
 
-Set `requested` to the same mode you pass to `WindowsBackendConfig::with_backend`.
-Set `uses_proxy` to `true` only for Proxy. The example checks the selected component.
-If it is missing, pass `--install` to this example only with the user's approval.
-An ACL installation creates two local accounts. MXC setup installs the proxy receiver
-and its firewall rule.
+For an offline command, check whether Auto selected ACL before offering setup.
+Run this example without arguments to see if you need setup. Pass `--install`
+only if the user agrees to create two local ACL accounts.
+For MXC Proxy, check `info.backends().includes_mxc()` instead. Installing
+`WindowsSetupTarget::Mxc` adds the receiver and its firewall rule.
 
 ```rust,no_run
 use cageforge_windows::{
-    WindowsBackend, WindowsBackendMode::{Acl, Auto, Mxc}, WindowsSetup,
-    WindowsSetupConfig, WindowsSetupStatus::{Missing, Ready, Stale}, WindowsSetupTarget,
+    WindowsBackend, WindowsBackendMode, WindowsSetup, WindowsSetupConfig,
+    WindowsSetupStatus, WindowsSetupTarget,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let requested = Auto;
-    let uses_proxy = false;
-    let selected = WindowsBackend::select_mode(requested)?;
-    if selected == Mxc && !uses_proxy {
-        println!("Mxc needs no setup");
+    let selected = WindowsBackend::select_mode(WindowsBackendMode::Auto)?;
+    if selected == WindowsBackendMode::Mxc {
+        println!("MXC needs no setup for offline commands");
         return Ok(());
     }
 
     let setup = WindowsSetup::new(WindowsSetupConfig::new());
-    let ready = match setup.status()? {
-        Ready(info) if selected == Acl => info.backends().includes_acl(),
-        Ready(info) => info.backends().includes_mxc(),
-        Stale { reason, .. } => return Err(format!("Check Windows setup ({reason:?})").into()),
-        Missing { .. } => false,
-    };
-    if !ready {
-        if std::env::args().nth(1).as_deref() != Some("--install") {
-            return Err(format!("{selected:?} requires setup").into());
+    match setup.status()? {
+        WindowsSetupStatus::Ready(info) if info.backends().includes_acl() => {}
+        WindowsSetupStatus::Stale { reason, .. } => {
+            return Err(format!("Check Windows setup ({reason:?})").into());
         }
-        match requested {
-            Auto => setup.install()?,
-            Acl => setup.install_for(WindowsSetupTarget::Acl)?,
-            Mxc => setup.install_for(WindowsSetupTarget::Mxc)?,
-        };
+        WindowsSetupStatus::Missing { .. } | WindowsSetupStatus::Ready(_) => {
+            if std::env::args().nth(1).as_deref() != Some("--install") {
+                return Err("Offline commands need ACL setup on this PC".into());
+            }
+            setup.install_for(WindowsSetupTarget::Acl)?;
+        }
     }
-    println!("{selected:?} ready");
+    println!("ACL ready");
     Ok(())
 }
 ```
 
-Expect `Mxc needs no setup` or `Acl ready` if the offline examples can proceed.
 With `embedded-helpers`, `install()` prepares both files automatically.
 For a [custom helper pair](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust), pass the verified files to `WindowsSetupConfig::with_helpers`.
 
@@ -262,61 +260,95 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Run an offline command
 
-Use only `cageforge-windows`. This example lets `cmd.exe` read System32.
-It uses Windows pipe permissions and disables IP and Unix sockets.
+Run `cmd.exe` in a test directory with two files. Let it read the directory
+except for `private.txt`. First check that your own account can open both
+files. This way a missing file cannot pass for a blocked read.
+
+In PowerShell, create the files in an empty directory. Run the Rust program
+from that directory. It uses Windows pipe permissions and disables networking.
+
+```powershell
+Set-Content public.txt demo -Encoding ascii
+Set-Content private.txt demo -Encoding ascii
+```
 
 ```rust,no_run
 use cageforge_windows::{
     Access, BackendRequest, CommandRequest, CommandSpec, CompositionRequest, FilesystemPolicy,
     FilesystemRule, NetworkPolicy, PathResolutionContext, PathSelector, PolicyCeiling,
-    SandboxPolicy, StdioMode, StdioSpec, WindowsBackend, WindowsBackendConfig,
-    WindowsNamedPipeMode, compose, windows_runtime_roots,
+    SandboxPolicy, WindowsBackend, WindowsBackendConfig, WindowsNamedPipeMode,
+    compose, windows_runtime_roots,
 };
+use std::{env, fs::File};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    File::open("public.txt")?;
+    File::open("private.txt")?;
     let backend = WindowsBackend::new(WindowsBackendConfig::new())?;
     let system = windows_runtime_roots().into_iter().next().ok_or("Missing System32")?;
+    let folder = env::current_dir()?;
     let paths = PathResolutionContext::new()
         .with_minimal_path(&system)?
-        .with_current_directory(&system)?;
+        .with_current_directory(&folder)?
+        .with_workspace_root(&folder)?;
     let files = FilesystemPolicy::restricted([
         FilesystemRule::new(PathSelector::runtime(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
+        FilesystemRule::new(PathSelector::workspace("private.txt")?, Access::Deny),
     ]);
     let network = NetworkPolicy::disabled()
         .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)?;
     let policy = SandboxPolicy::new(files, network);
-    let program = CommandSpec::new(system.join("cmd.exe"))?.with_args(["/d", "/c", "exit", "7"])?;
-    let command = CommandRequest::new(program)
-        .with_stdio(StdioSpec::new(StdioMode::Pipe, StdioMode::Pipe, StdioMode::Pipe));
-    let env = command.environment();
-    let owner = PolicyCeiling::new(policy.clone(), env.clone());
-    let effective = compose(CompositionRequest::new(&policy, env, &owner))?;
-    let prepared = backend.prepare(BackendRequest::new(&command, &effective), &paths)?;
-    let mut child = backend.spawn(prepared)?;
-    let status = child.wait()?;
-    assert_eq!(status.code(), Some(7));
-    println!("{:?} exit 7", backend.mode());
+    let program = system.join("cmd.exe");
+    for file in ["public.txt", "private.txt"] {
+        let reader = CommandSpec::new(&program)?.with_args(["/d", "/c", "type", file])?;
+        let command = CommandRequest::new(reader);
+        let env = command.environment();
+        let owner = PolicyCeiling::new(policy.clone(), env.clone());
+        let effective = compose(CompositionRequest::new(&policy, env, &owner))?;
+        let prepared = backend.prepare(BackendRequest::new(&command, &effective), &paths)?;
+        let mut child = backend.spawn(prepared)?;
+        let mut text = String::new();
+        child.stdout().ok_or("missing output")?.read_to_string(&mut text)?;
+        let status = child.wait()?;
+        if file == "public.txt" {
+            assert!(status.success());
+            assert_eq!(text.trim(), "demo");
+            println!("{}", text.trim());
+        } else {
+            assert_eq!(status.code(), Some(1));
+            assert!(text.is_empty());
+        }
+    }
     Ok(())
 }
 ```
 
-Expect `Acl exit 7` or `Mxc exit 7`. The command sets this exit code.
-A launch failure returns an error before the exit check.
+Only the first command prints `demo`. The second exits with code 1.
+To check the exact reason for the failure, use the reader below.
 
-## More examples
+## Check which file Windows denied
 
 From a checkout with the [helper assets](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md),
-run `cargo run -p cageforge-windows --features embedded-helpers --example windows_auto`.
-Replace the example name to run a different check.
+pass the directory containing both files to the [reader](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_launch.rs).
+Replace `.\demo` with the path to your test directory.
+The reader runs a copy of itself in the sandbox and checks for `PermissionDenied`.
+The [status example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_status.rs) shows which components you need.
+Neither example installs anything.
 
-| Example | Expected result |
-| --- | --- |
-| [windows_auto](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_auto.rs) | Prints the selected engine and the setup requirement. |
-| [windows_acl](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_acl.rs) | Checks if the ACL component is ready. |
-| [windows_mxc](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_mxc.rs) | Reports MXC availability and checks its proxy component on a supported host. |
-| [windows_launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/examples/windows_launch.rs) | Runs `cmd.exe` offline. Expects `Acl exit 7` or `Mxc exit 7`. Pass `-- acl` or `-- mxc` to require one engine. |
+```powershell
+cargo run -p cageforge-windows --features embedded-helpers --example windows_status
+cargo run -p cageforge-windows --features embedded-helpers --example windows_launch -- .\demo
+cargo run -p cageforge-windows --features embedded-helpers --example windows_launch -- .\demo acl --trace
+cargo run -p cageforge-windows --features embedded-helpers --example windows_launch -- .\demo mxc
+```
 
-None of these programs changes the installation. Complete the required setup in a dedicated environment before launch.
+Expect `Acl: public.txt readable, private.txt denied` or the same result with `Mxc`.
+The first launch uses Auto. Choose `acl` or `mxc` to require that backend.
+On ACL, `--trace` also looks for the reader's failed open of `private.txt`.
+A matching event shows the file path and `NTSTATUS 0xc0000022` (access denied).
+Windows can omit the event. The reader still checks both files.
+See [Windows diagnostic auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing).
 
 ## Windows isolation and network access
 

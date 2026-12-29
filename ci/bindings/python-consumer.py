@@ -29,6 +29,13 @@ GATEWAY = Path(__file__).resolve().parents[2] / (
 # are both updated to the same invalid spelling.
 ENUMS = {
     "Access": "read read-write deny",
+    "ApprovalPersistence": "launch session persistent",
+    "EnvironmentBase": "all core none",
+    "EnvironmentFilterAction": "include exclude",
+    "FilesystemMode": "restricted unrestricted external",
+    "LocalNetworkAccess": "allow deny",
+    "UnixSocketMode": "disabled enabled restricted",
+    "WindowsNamedPipeMode": "strict os_policy",
     "DomainAccess": "allow deny",
     "PermissionMode": "disabled preflight on-demand preflight-and-on-demand",
     "PermissionScope": "launch session persistent",
@@ -102,7 +109,14 @@ def installed_stub(wheel: Path, variant: str) -> ast.Module:
 
 def check_docs(stub: ast.Module) -> None:
     for owner, methods in (
-        (cageforge.Session, ("apply", "is_idle", "wait_idle", "close", "shutdown")),
+        (cageforge.Cageforge, ("command",)),
+        (cageforge.CommandRequest, ("timeout_ms",)),
+        (cageforge.LaunchRequest, ("check",)),
+        (cageforge.PolicyCeiling, ("intersect",)),
+        (cageforge.SandboxBuilder, ("path", "net", "approval")),
+        (cageforge.SessionBuilder, ("net", "build")),
+        (cageforge.LaunchBuilder, ("net", "build")),
+        (cageforge.Session, ("request", "apply", "is_idle", "wait_idle", "close", "shutdown")),
         (cageforge.WindowsSetup, ("maintenance", "update_maintenance")),
         (cageforge.WindowsMaintenanceSettings, ("with_enabled", "with_unused_days")),
     ):
@@ -159,6 +173,7 @@ def check_review() -> tuple:
     from cageforge import (
         Access,
         Cageforge,
+        CommandRequest,
         FilesystemOperation,
         PermissionMode,
         RequestTarget,
@@ -178,7 +193,9 @@ def check_review() -> tuple:
             profile.windows_os_pipes()
         with profile.build() as sandbox:
             argv = [sys.executable, "a b", "", "é"]
-            command = sandbox.command(argv).stdin(StdioMode.NULL).timeout_ms(1257)
+            reusable = CommandRequest(argv).stdin(StdioMode.NULL).timeout_ms(1257)
+            command = sandbox.command(reusable)
+            expect("command.template", reusable.argv, argv)
             request = command.request().path("reports", Access.READ).build()
             expect("command.argv", request.argv(), argv)
             mode, interval = request.timeout()
@@ -225,8 +242,23 @@ def check_gateway() -> None:
                 Cageforge.from_toml_file(file, name) as loaded,
             ):
                 for kind, sandbox in (("string", inline), ("file", loaded)):
-                    actual = json.loads(sandbox.explain())["gateway"]["dns_timeout_ms"]
-                    expect(f"{name} {kind} {field}", actual, expected)
+                    limits = {
+                        "handshake_timeout_ms": 1500,
+                        "dns_timeout_ms": expected,
+                        "connect_timeout_ms": 2500,
+                        "response_header_timeout_ms": 4000,
+                        "relay_idle_timeout_ms": 30000,
+                        "max_concurrent_connections": 32,
+                        "max_requests_per_connection": 16,
+                        "max_resolved_addresses": 8,
+                        "http_header_bytes": 16384,
+                        "relay_byte_limit": 1048576 if name == "gateway-base" else None,
+                    }
+                    gateway = sandbox.gateway
+                    typed = {key: getattr(gateway, key) for key in limits}
+                    explained = json.loads(sandbox.explain())["gateway"]
+                    expect(f"{name} {kind} typed gateway", typed, limits)
+                    expect(f"{name} {kind} explained gateway", explained, limits)
 
         invalid = source.replace("dns_timeout_ms = 750", "dns_timeout_ms = 0")
         expect("negative DNS fixture", invalid != source, True)

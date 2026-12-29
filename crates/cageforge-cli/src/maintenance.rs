@@ -16,8 +16,15 @@ use cageforge::{
 use crate::{CliError, MaintenanceArgs};
 
 #[cfg(target_os = "windows")]
-pub(crate) fn setup_config(state_dir: Option<&Path>) -> Result<WindowsSetupConfig, CliError> {
+pub(crate) fn setup_config(
+    state_dir: Option<&Path>,
+    helpers: Option<&cageforge::NativeHelpers>,
+) -> Result<WindowsSetupConfig, CliError> {
     let config = WindowsSetupConfig::new();
+    let config = match helpers {
+        Some(set) => config.with_helpers(set)?,
+        None => config,
+    };
     Ok(match state_dir {
         Some(path) => config.with_state_directory(path)?,
         None => config,

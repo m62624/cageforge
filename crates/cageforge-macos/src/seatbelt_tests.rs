@@ -78,6 +78,27 @@ fn write_only_carveouts_remain_readable_in_the_profile() {
 }
 
 #[test]
+fn nested_read_excludes_only_the_broader_write_grant() {
+    let mut plan = filesystem_plan("/workspace/private");
+    plan.read_roots.push("/workspace/shared".into());
+    plan.write_roots.push("/workspace/shared/out".into());
+    let profile = SeatbeltProfile::build(
+        &plan,
+        &MacosNetworkPlan::Disabled {
+            unix: Default::default(),
+        },
+    )
+    .unwrap();
+    let policy = profile.policy();
+    let exclusion = r#"(require-not (subpath (param "WRITE_DENIED_PATH_1")))"#;
+    let write_rule = |root: &str| policy.lines().find(|line| line.contains(root)).unwrap();
+    assert!(write_rule(r#""WRITE_ROOT_0""#).contains(exclusion));
+    assert!(!write_rule(r#""WRITE_ROOT_1""#).contains(exclusion));
+    assert!(!policy.contains(r#"(deny file-write* (subpath (param "WRITE_DENIED_PATH_1")))"#));
+    assert!(policy.contains(r#"(deny file-write* (subpath (param "WRITE_DENIED_PATH_0")))"#));
+}
+
+#[test]
 fn glob_denials_follow_write_allows_in_the_profile() {
     let profile = SeatbeltProfile::build(
         &filesystem_plan("/workspace/private"),

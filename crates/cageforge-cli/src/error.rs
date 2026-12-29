@@ -167,6 +167,9 @@ impl CliError {
             "invalid_ceiling" => {
                 Some("Check the owner limit and its platform settings in the selected file.")
             }
+            "composition_network_limits_require_proxy" => {
+                Some("Set network.mode = \"disabled\" or restrict destinations to use the proxy.")
+            }
             "approval_ceiling_exceeded" => Some(
                 "Use explain --config PATH to review owner limits. Approval cannot override them.",
             ),

@@ -153,16 +153,17 @@ impl<'scope, 'request, B: SandboxBackend> FilesystemCollector<'scope, 'request, 
                         let Some(native_path) = native_path else {
                             continue;
                         };
+                        // A narrower grant in another layer can still cover a carve-out.
+                        self.collect_read_only_subpaths(&native_path, rule.read_only_subpaths())?;
                         match decision {
-                            FilesystemDecision::Read => self.insert_read(native_path.clone()),
-                            FilesystemDecision::Write => {
-                                self.insert_write(native_path.clone());
-                                self.collect_read_only_subpaths(
-                                    &native_path,
-                                    rule.read_only_subpaths(),
-                                )?;
+                            FilesystemDecision::Read => self.insert_read(native_path),
+                            FilesystemDecision::Write => self.insert_write(native_path),
+                            FilesystemDecision::Deny if rule.access() == Access::Deny => {
+                                self.insert_denied(native_path);
                             }
-                            FilesystemDecision::Deny => self.insert_denied(native_path),
+                            // The default denies an unmatched grant at this path. An
+                            // explicit subtree deny would mask an allowed descendant.
+                            FilesystemDecision::Deny => {}
                             FilesystemDecision::ExternallyEnforced => {
                                 return Err(MacosFilesystemError::ExternalOwnership);
                             }
@@ -487,10 +488,105 @@ fn canonicalize_glob_static_prefix(pattern: &str) -> Result<Option<String>, Maco
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+    use std::path::Path;
 
+    use cageforge_backend_api::{
+        BackendCapabilities, BackendIdentity, BackendRequest, SandboxBackend,
+    };
+    use cageforge_command::{CommandRequest, EnvironmentSpec};
+    use cageforge_policy::{
+        Access, FilesystemPolicy, FilesystemRule, NetworkPolicy, PathResolutionContext,
+        PathSelector, SandboxPolicy,
+    };
+    use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
     use tempfile::TempDir;
 
-    use super::canonicalize_glob_static_prefix;
+    use super::{MacosFilesystemPlan, canonicalize_glob_static_prefix};
+    use crate::network::MacosNetworkPlan;
+    use crate::seatbelt::SeatbeltProfile;
+
+    // Only the prepared policy and generated profile are under test.
+    struct PlanBackend(BackendIdentity, BackendCapabilities);
+
+    impl SandboxBackend for PlanBackend {
+        fn identity(&self) -> &BackendIdentity {
+            &self.0
+        }
+
+        fn capabilities(&self) -> BackendCapabilities {
+            self.1.clone()
+        }
+    }
+
+    #[test]
+    fn file_grants_intersect_parent_rules_in_either_layer() {
+        let temp = TempDir::new().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let cwd = base.join("cwd");
+        let parent = base.join("project");
+        let file = parent.join("shared λ.txt");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::write(&file, b"allowed").unwrap();
+        let context = PathResolutionContext::new()
+            .with_current_directory(&cwd)
+            .unwrap();
+        let env = EnvironmentSpec::inherit_core();
+        let cmd = CommandRequest::from_argv([std::ffi::OsStr::new("/bin/cat"), file.as_os_str()])
+            .unwrap()
+            .with_environment(env.clone());
+        let policy = |path: &Path, access| {
+            SandboxPolicy::new(
+                FilesystemPolicy::restricted([
+                    FilesystemRule::new(PathSelector::absolute(&cwd).unwrap(), Access::Read),
+                    FilesystemRule::new(PathSelector::absolute(path).unwrap(), access),
+                ]),
+                NetworkPolicy::disabled(),
+            )
+        };
+
+        let offline = MacosNetworkPlan::Disabled {
+            unix: Default::default(),
+        };
+        let modes = [Access::Deny, Access::Read, Access::ReadWrite];
+        for outer in modes {
+            for inner in modes {
+                let folder = policy(&parent, outer);
+                let leaf = policy(&file, inner);
+                let expected = outer.most_restrictive(inner);
+                for (requested, owner) in [(&folder, &leaf), (&leaf, &folder)] {
+                    let ceiling = PolicyCeiling::new(owner.clone(), env.clone());
+                    let effective =
+                        compose(CompositionRequest::new(requested, &env, &ceiling)).unwrap();
+                    let request = BackendRequest::new(&cmd, &effective);
+                    let backend =
+                        PlanBackend(BackendIdentity::new(), request.required_capabilities());
+                    let prepared = request.prepare_for(&backend, &context).unwrap();
+                    let plan = MacosFilesystemPlan::lower(&backend, &prepared).unwrap();
+                    assert!(!plan.read_roots().contains(&parent));
+                    assert!(!plan.write_roots().contains(&parent));
+                    assert_eq!(plan.denied_paths().contains(&parent), outer == Access::Deny);
+                    assert_eq!(plan.denied_paths().contains(&file), inner == Access::Deny);
+                    assert_eq!(plan.read_roots().contains(&file), expected.can_read());
+                    assert_eq!(plan.write_roots().contains(&file), expected.can_write());
+
+                    let profile = SeatbeltProfile::build(&plan, &offline).unwrap();
+                    let literal = |prefix: &str| {
+                        profile.definitions().iter().any(|d| {
+                            let name = d.name();
+                            d.value() == file
+                                && name.starts_with(prefix)
+                                && profile
+                                    .policy()
+                                    .contains(&format!(r#"(literal (param "{name}"))"#))
+                        })
+                    };
+                    assert_eq!(literal("READ_ROOT_"), expected.can_read());
+                    assert_eq!(literal("WRITE_ROOT_"), expected.can_write());
+                }
+            }
+        }
+    }
 
     #[test]
     fn canonicalizes_a_glob_static_prefix_through_a_symlink() {

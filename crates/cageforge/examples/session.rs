@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Run two commands with the same read permission in a temporary project.
-//! Both must read `passed`. On success the program exits without output.
+//! Both commands read the same report.
 
 mod support;
 
@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let builder = project.builder.path(&project.data, Access::Read);
     let sandbox = support::build(builder, &project.tool)?;
     let session = sandbox.start()?;
-    for _ in 0..2 {
+    for index in 1..=2 {
         let result = session
             .command(&project.tool)
             .arg("read")
@@ -21,6 +21,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .output()?;
         assert!(result.status.success());
         assert_eq!(result.stdout, b"passed");
+        println!("Read {index}: {}", std::str::from_utf8(&result.stdout)?);
     }
     assert!(session.wait_idle(Duration::from_secs(5))?);
     session.shutdown()?;

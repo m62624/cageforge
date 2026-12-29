@@ -13,10 +13,11 @@ use super::{
     LocalIpcEndpoint, PermissionGrant, PermissionRequest, PermissionStore, RevokeResult,
     grant_inner, permission_scope, request_inner, store_inner,
 };
+use crate::access::PermissionSet;
 use crate::error::{
     attach_diagnostic_report, permission_error, permission_model_error, store_error,
 };
-use crate::options::PermissionScope;
+use crate::options::{Integer, PermissionScope};
 
 #[gen_stub_pymethods]
 #[pymethods]
@@ -47,6 +48,21 @@ impl PermissionRequest {
     /// Returns the selected platform.
     fn platform(&self) -> PyResult<&str> {
         Ok(request_inner(self)?.platform().as_str())
+    }
+
+    /// Architecture of the target used for this request.
+    fn architecture(&self) -> PyResult<&str> {
+        Ok(request_inner(self)?.architecture())
+    }
+
+    /// Manifest identity supplied by the host or the binding.
+    fn manifest_digest(&self) -> PyResult<&str> {
+        Ok(request_inner(self)?.manifest_digest())
+    }
+
+    /// Configuration identity supplied by the host or computed from normalized TOML.
+    fn config_digest(&self) -> PyResult<&str> {
+        Ok(request_inner(self)?.config_digest())
     }
 
     /// Returns the request digest.
@@ -303,6 +319,26 @@ impl PermissionGrant {
     /// Returns the optional Unix expiration timestamp.
     fn expires_at(&self) -> PyResult<Option<u64>> {
         Ok(grant_inner(self)?.expires_at())
+    }
+
+    /// Unix timestamp in seconds when the host issued this grant.
+    fn issued_at(&self) -> PyResult<u64> {
+        Ok(grant_inner(self)?.issued_at())
+    }
+
+    /// The approved capabilities, which may be a subset of the request.
+    fn approved(&self) -> PyResult<PermissionSet> {
+        Ok(PermissionSet::new(grant_inner(self)?.approved()))
+    }
+
+    /// Check the request identity and subset. Expiration is checked separately.
+    fn matches(&self, request: &PermissionRequest) -> PyResult<bool> {
+        Ok(grant_inner(self)?.matches(request_inner(request)?))
+    }
+
+    /// Check expiration at a Unix timestamp in seconds.
+    fn is_valid_at(&self, unix_seconds: Integer) -> PyResult<bool> {
+        Ok(grant_inner(self)?.is_valid_at(unix_seconds.0))
     }
 
     /// Releases the grant and makes later operations fail closed.

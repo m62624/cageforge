@@ -5,17 +5,14 @@
 
 use std::{
     path::PathBuf,
-    process::ExitStatus,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
-use cageforge::{LaunchPlan, RunError, TimeoutPolicy, binding::CommandOptions};
+use cageforge::{ChildCompletion, LaunchPlan, RunError, TimeoutPolicy, binding::CommandOptions};
 use pyo3::{
-    exceptions::PyValueError,
     prelude::{Bound, PyRefMut, PyResult, Python, pyclass, pymethods},
     types::PyBytes,
 };
@@ -27,10 +24,11 @@ use crate::{
     error::{launch_diagnostic_error, launch_error},
     open_journal,
     options::{Integer, StdioMode},
+    request::{CommandInput, time_limit},
     session::snapshot,
 };
 
-/// Options for one explicit argv or the profile command.
+/// Options for one command bound to its sandbox or session.
 #[gen_stub_pyclass]
 #[pyclass(module = "cageforge._cageforge")]
 pub(super) struct Command {
@@ -58,7 +56,7 @@ pub(super) struct Output {
 impl Command {
     pub(super) fn new(
         owner: &Cageforge,
-        argv: Option<Vec<String>>,
+        argv: Option<CommandInput>,
         admission: Admission,
     ) -> PyResult<Self> {
         snapshot(owner)?;
@@ -66,10 +64,7 @@ impl Command {
             owner: Cageforge {
                 state: owner.state.clone(),
             },
-            options: CommandOptions {
-                argv: argv.unwrap_or_default(),
-                ..Default::default()
-            },
+            options: argv.map(|arg| arg.0).unwrap_or_default(),
             admission,
         })
     }
@@ -152,10 +147,7 @@ impl Command {
 
     /// Set a positive process lifetime in milliseconds. Use wait_timeout for a bounded wait.
     fn timeout_ms(mut slf: PyRefMut<'_, Self>, value: Integer) -> PyResult<PyRefMut<'_, Self>> {
-        if value.0 == 0 {
-            return Err(PyValueError::new_err("timeout_ms must be positive"));
-        }
-        slf.options.timeout = Some(TimeoutPolicy::Limit(Duration::from_millis(value.0)));
+        slf.options.timeout = Some(time_limit(value)?);
         Ok(slf)
     }
 
@@ -206,11 +198,12 @@ impl Command {
             .map(SandboxProcess::new)
     }
 
-    /// Wait without capturing output. A nonzero exit code is a workload result.
+    /// Wait without capturing output. Explicit pipes require spawn() instead.
+    /// A nonzero exit code is a workload result.
     #[pyo3(signature = (*, diagnostic_log=None))]
     fn status(&self, py: Python<'_>, diagnostic_log: Option<PathBuf>) -> PyResult<ProcessResult> {
         self.execute(py, diagnostic_log, RuntimeState::status)
-            .map(|(status, warnings)| ProcessResult::completed(Some(status), &warnings))
+            .map(|(status, warnings)| ProcessResult::completed(status, &warnings))
     }
 
     /// Close stdin and drain stdout and stderr concurrently. Each retains at most 1 MiB.
@@ -231,7 +224,13 @@ impl Output {
 
     #[getter]
     fn signal(&self) -> Option<i32> {
-        signal(self.inner.status)
+        self.inner.status.signal()
+    }
+
+    /// True only if termination was confirmed without a native exit status.
+    #[getter]
+    fn terminated(&self) -> bool {
+        matches!(self.inner.status, ChildCompletion::Terminated)
     }
 
     #[getter]
@@ -270,13 +269,13 @@ impl SandboxProcess {
 
 impl ProcessResult {
     pub(super) fn completed(
-        status: Option<ExitStatus>,
+        status: ChildCompletion,
         warnings: &[cageforge::LaunchWarning],
     ) -> Self {
         Self {
-            exit_code: status.and_then(|status| status.code()),
-            signal: status.and_then(signal),
-            terminated: status.is_none(),
+            exit_code: status.code(),
+            signal: status.signal(),
+            terminated: matches!(status, ChildCompletion::Terminated),
             warnings: launch_warnings(warnings),
         }
     }
@@ -290,15 +289,4 @@ pub(super) fn launch_warnings(warnings: &[cageforge::LaunchWarning]) -> Vec<Laun
             message: w.message.to_owned(),
         })
         .collect()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn signal(status: ExitStatus) -> Option<i32> {
-    use std::os::unix::process::ExitStatusExt;
-    status.signal()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn signal(_: ExitStatus) -> Option<i32> {
-    None
 }

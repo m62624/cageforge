@@ -45,7 +45,7 @@ pub struct ResolvedProfile {
     system: cageforge_policy::SystemPaths,
     temp: cageforge_policy::Temp,
     policy: SandboxPolicy,
-    command: Option<CommandRequest>,
+    command: build::ProfileCommand,
     stdin_explicit: bool,
     network_gateway: GatewayConfig,
     approval: ApprovalConfig,
@@ -84,7 +84,34 @@ struct ResolveFrame {
     next_parent: usize,
 }
 
+// Canonicalize only physical line endings. In particular, do not trim
+// values, rewrite escaped characters or change whether a final LF exists.
+fn canonical_source(source: &str) -> std::borrow::Cow<'_, str> {
+    if !source.as_bytes().contains(&b'\r') {
+        return std::borrow::Cow::Borrowed(source);
+    }
+    let mut out = String::with_capacity(source.len());
+    let mut chunks = source.split('\r');
+    out.push_str(chunks.next().unwrap_or_default());
+    for chunk in chunks {
+        out.push('\n');
+        out.push_str(chunk.strip_prefix('\n').unwrap_or(chunk));
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 impl Config {
+    /// Compute the default approval digest from a TOML string. CRLF and
+    /// CR become LF, as in [Self::from_file] and [Self::from_toml].
+    /// An explicit digest supplied by a host remains the host's responsibility.
+    pub fn source_digest(source: &str) -> String {
+        use sha2::Digest;
+        sha2::Sha256::digest(canonical_source(source).as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     /// Parses a strict Cageforge TOML document.
     pub fn from_toml(source: &str) -> Result<Self, ConfigError> {
         Self::from_toml_reported(source).map_err(ReportedConfigError::into_error)
@@ -137,13 +164,17 @@ impl Config {
         Ok(config)
     }
 
-    /// Computes a caller-selected fingerprint over the exact bytes used for parsing.
+    /// Computes a caller-selected fingerprint over the LF-normalized TOML used for parsing.
     /// A later change to the backing file cannot change this profile's identity.
     pub fn source_fingerprint<T>(&self, digest: impl FnOnce(&[u8]) -> T) -> T {
         digest(self.source.text.as_bytes())
     }
 
     fn from_source(source: String, path: Option<PathBuf>) -> Result<Self, ReportedConfigError> {
+        let source = match canonical_source(&source) {
+            std::borrow::Cow::Borrowed(_) => source,
+            std::borrow::Cow::Owned(normalized) => normalized,
+        };
         let raw = toml::from_str(&source).map_err(|error| {
             let location = error.span().map(|span| source_location(&source, span));
             ReportedConfigError::with_source(
@@ -259,6 +290,7 @@ impl Config {
         let policy = build::build_policy(
             merged.filesystem.as_ref(),
             merged.network.as_ref(),
+            merged.network_limits.into(),
             merged.local_ipc.as_ref(),
             name,
         )?;
@@ -287,7 +319,7 @@ impl Config {
             })
             .unwrap_or_default();
         let approval = build_approval(merged.approval.as_ref(), name)?;
-        let source_context = self.source_context(name, platform, command.as_ref());
+        let source_context = self.source_context(name, platform, command.template());
         let ceilings = merged
             .ceilings
             .iter()
@@ -443,6 +475,9 @@ impl Config {
             "filesystem.paths",
             "filesystem",
             "network",
+            "network_limits",
+            "network_limits.bytes",
+            "network_limits.connections",
             "local_ipc",
             "command",
             "command.program",
@@ -470,7 +505,7 @@ impl Config {
 }
 
 impl ResolvedProfile {
-    /// Return the SHA-256 digest of the TOML bytes used for this resolution.
+    /// Return the SHA-256 digest of the LF-normalized TOML used for this resolution.
     /// Combine this with the profile name, platform and effective policy when
     /// matching an approval. This value does not cover runtime inputs.
     pub fn document_digest(&self) -> &[u8; 32] {
@@ -519,7 +554,24 @@ impl ResolvedProfile {
 
     /// Returns the optional resolved command request.
     pub fn command(&self) -> Option<&CommandRequest> {
-        self.command.as_ref()
+        self.command.template()
+    }
+
+    /// Directory used by a template or by host-supplied argv. A relative
+    /// directory uses the profile base and grants no access to that path.
+    pub fn working_directory(&self) -> Option<&Path> {
+        match &self.command {
+            build::ProfileCommand::Template(c) => c.working_directory(),
+            build::ProfileCommand::Defaults { directory, .. } => directory.as_deref(),
+        }
+    }
+
+    /// Environment defaults for commands, including profiles without a program.
+    pub fn environment(&self) -> &cageforge_command::EnvironmentSpec {
+        match &self.command {
+            build::ProfileCommand::Template(c) => c.environment(),
+            build::ProfileCommand::Defaults { environment, .. } => environment,
+        }
     }
 
     /// Returns the stdin mode selected by the profile, its parents or a platform overlay.

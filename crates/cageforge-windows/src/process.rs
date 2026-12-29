@@ -6,8 +6,8 @@ mod audit;
 
 pub(crate) use audit::AuditStart;
 
+use crate::ChildCompletion;
 use std::io::{Read, Write};
-use std::process::ExitStatus;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -31,6 +31,14 @@ pub struct WindowsChild {
     network_route: Option<WindowsProxyRoute>,
     filesystem_enforcement: Option<FilesystemAclEnforcement>,
     active_lease: Option<CapabilityActiveLease>,
+}
+
+// Both engines retain confirmed command deadlines separately from native
+// exits. A cleanup request must not turn a deadline into an explicit stop.
+#[derive(Clone, Copy)]
+pub(crate) enum Completion {
+    Complete(ChildCompletion),
+    TimedOut,
 }
 
 struct WindowsBoundaryRecovery {
@@ -172,7 +180,7 @@ impl WindowsChild {
     }
 
     /// Checks whether the command has exited without blocking.
-    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, WindowsBackendError> {
+    pub fn try_wait(&mut self) -> Result<Option<ChildCompletion>, WindowsBackendError> {
         if let Some(child) = &mut self.container {
             return child.try_wait();
         }
@@ -217,7 +225,7 @@ impl WindowsChild {
     }
 
     /// Waits for completion while enforcing the prepared timeout.
-    pub fn wait(&mut self) -> Result<ExitStatus, WindowsBackendError> {
+    pub fn wait(&mut self) -> Result<ChildCompletion, WindowsBackendError> {
         if let Some(child) = &mut self.container {
             return child.wait();
         }
@@ -249,7 +257,8 @@ impl WindowsChild {
         result
     }
 
-    /// Terminates the complete parent-owned Job Object and command runner.
+    /// Confirms termination of the complete process tree. Subsequent waits
+    /// preserve a prior exit or timeout, or return [`ChildCompletion::Terminated`].
     pub fn kill(&mut self) -> Result<(), WindowsBackendError> {
         if let Some(child) = &mut self.container {
             return child.kill();
@@ -287,6 +296,15 @@ impl WindowsChild {
         self.session.as_mut().ok_or_else(|| {
             WindowsBackendError::runner_session(RunnerSessionError::LifecycleConsumed)
         })
+    }
+}
+
+impl Completion {
+    pub(crate) fn result<E>(self, timed_out: E) -> Result<ChildCompletion, E> {
+        match self {
+            Self::Complete(status) => Ok(status),
+            Self::TimedOut => Err(timed_out),
+        }
     }
 }
 
@@ -337,11 +355,11 @@ impl cageforge_backend_api::SandboxChild for WindowsChild {
         }
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
         WindowsChild::try_wait(self)
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         WindowsChild::wait(self)
     }
 

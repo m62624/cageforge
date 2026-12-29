@@ -138,6 +138,8 @@ explicit common limits and all applicable platform limits remain in force.
 - A domain or socket list implies restricted access unless an explicit
   mode says otherwise. An empty restricted list allows no destinations.
   A local IPC limit alone leaves IP access unchanged.
+- A `network_limits` table sets [session limits](#session-network-limits).
+  It leaves the list of destinations, local addresses and IPC rules unchanged.
 - The environment may limit `inherit`, `filters` and `remove`. Omitting
   the inheritance limit preserves the requested base. An explicit base
   can narrow inheritance. No owner can assign a value, select a command
@@ -146,6 +148,54 @@ explicit common limits and all applicable platform limits remain in force.
 A [bound policy](0010-policy-composition.md#independent-ceilings) retains
 these limits when a host adds a separate ceiling, changes a command or
 approves access. A requested rule grants nothing beyond their intersection.
+
+## Session network limits
+
+Use `network_limits` to share one allowance across the commands in a
+session. Set the starting values in the profile. To cap what the host
+can approve later, set the maximum values in a trusted ceiling.
+
+```toml
+[ceilings.owner.network_limits]
+bytes = 1073741824
+connections = 8
+
+[profiles.agent]
+ceiling = "owner"
+approval.mode = "on-demand"
+
+[profiles.agent.network_limits]
+bytes = 104857600
+connections = 4
+```
+
+This profile starts offline. If the host approves a destination, the
+session can transfer up to 100 MiB with four simultaneous connections.
+The owner permits increases up to 1 GiB and eight connections. A change
+to the allowance keeps the bytes already spent.
+
+| Field | Value | What it counts |
+| --- | --- | --- |
+| `bytes` | Positive 64-bit unsigned integer | Proxy payload in both directions across all requests and tunnels |
+| `connections` | Positive integer up to 4294967295 | Simultaneous client connections to the proxy |
+
+For profiles shared with the JVM, keep `bytes` within a positive `Long`
+and `connections` within a positive `Int`.
+
+Include at least one field. Omit the table for no additional limit.
+Each profile field inherits independently. A platform overlay can replace
+one value and keep the other. Each owner field applies independently too.
+The lowest specified value wins across all owners and the requested policy.
+An omitted owner field adds no restriction.
+
+Use Offline or Proxy for the entire session. Cageforge rejects finite
+limits on Direct and externally managed routes because their traffic
+bypasses the proxy. If the session started with Direct, start a new
+session to enforce a limit.
+`network.gateway.relay_byte_limit` still bounds one HTTP exchange or
+tunnel. Each `OneShot` launch has its own allowance. See the
+[accounting rules](0013-network-proxy.md#session-limits) and the
+[runnable profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml).
 
 ## Approval
 
@@ -190,6 +240,10 @@ separate from the optional reason supplied by the application.
   on the target, and the relay byte ceiling can be removed only through the
   explicit `relay_byte_limit = "unlimited"` spelling. Construction delegates to
   proxy-crate builders so TOML and direct Rust callers share one invariant.
+- All file and string loaders convert CRLF and lone CR to LF before parsing,
+  reporting source locations and computing the default approval digest.
+  Escaped characters, spaces and a final newline still affect identity.
+  A host that supplies its own digest is responsible for its input.
 - `Config::from_file` records the absolute directory containing the file.
   The host can supply an explicit absolute base for this document.
   In-memory TOML needs a supplied base when a selected rule, working
@@ -221,11 +275,16 @@ separate from the optional reason supplied by the application.
 - Glob rules only support `deny`. Reject `read` and `read-write`.
 - Unknown TOML fields are errors. A typo must not silently produce a weaker
   policy.
-- Unknown profiles, invalid profile names, missing command programs, inheritance
+- Unknown profiles, invalid profile names, missing programs in templates, inheritance
   cycles, invalid enum values, and invalid policy/command values are errors.
 - A profile without a filesystem section resolves to a restricted policy with standard system reads.
   A profile without a network section resolves to disabled networking.
 - A profile may omit `command`; this is useful for policy-only consumers.
+  To set defaults for programs supplied by the caller, specify only
+  `working_directory` or `environment` or both in the command table.
+  These settings grant no filesystem access. A command with arguments,
+  stdio or a timeout requires a program after inheritance. An empty
+  command table is invalid.
 - `ResolvedProfile::policy` returns the request. Pass its owner limits
   and all independent limits to `cageforge-policy-compose` to obtain the
   effective policy.

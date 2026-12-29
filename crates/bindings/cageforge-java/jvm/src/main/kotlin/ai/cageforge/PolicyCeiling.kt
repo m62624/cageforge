@@ -19,10 +19,31 @@ class PolicyCeiling private constructor(id: Long) : AutoCloseable {
     @JvmSynthetic
     internal fun <T> useNative(block: (Long) -> T): T = native.use(block)
 
+    /** Each source remains visible in declaration order. The snapshot survives close. */
+    val layers: List<CeilingLayer>
+        get() = useNative { NativeBridge.nativeCeilingLayers(it).ceilingLayers() }
+
+    /** Maximum session budget permitted by all owners together. */
+    val networkLimits: NetworkLimits
+        get() = useNative { NativeBridge.nativeCeilingNetworkLimits(it).iterator().readNetworkLimits() }
+
+    /** Null means no root limit. An empty list excludes every workspace root. */
+    val workspaceRoots: List<Path>?
+        get() = useNative { id -> NativeBridge.nativeCeilingRoots(id)?.let { java.util.List.copyOf(it.map(Path::of)) } }
+
+    /** Keep the restrictions of both owners in a separately owned ceiling. */
+    fun intersect(other: PolicyCeiling): PolicyCeiling = intersection(listOf(this, other))
+
     override fun close() = cleanup.clean()
 
     companion object {
         private val cleaner = Cleaner.create()
+
+        @JvmSynthetic
+        internal fun intersection(sources: List<PolicyCeiling>): PolicyCeiling =
+            NativeHandle.useAll(sources.map { it.native }) { ids ->
+                fromHandle(NativeBridge.nativeIntersectCeilings(ids))
+            }
 
         @JvmStatic
         fun builder(): PolicyCeilingBuilder = PolicyCeilingBuilder()
@@ -36,7 +57,7 @@ class PolicyCeiling private constructor(id: Long) : AutoCloseable {
             context: RuntimeContext? = null,
         ): PolicyCeiling {
             NativeLoader.load()
-            return PolicyCeiling(NativeBridge.nativeReadCeiling(toml, false, name, context?.currentDirectory?.nativePath()))
+            return fromHandle(NativeBridge.nativeReadCeiling(toml, false, name, context?.currentDirectory?.nativePath()))
         }
 
         /** Resolve against this file's directory, independently of the profile. */
@@ -48,13 +69,19 @@ class PolicyCeiling private constructor(id: Long) : AutoCloseable {
             context: RuntimeContext? = null,
         ): PolicyCeiling {
             NativeLoader.load()
-            return PolicyCeiling(
+            return fromHandle(
                 NativeBridge.nativeReadCeiling(file.toAbsolutePath().nativePath(), true, name, context?.currentDirectory?.nativePath()),
             )
         }
 
         @JvmSynthetic
-        internal fun fromHandle(id: Long): PolicyCeiling = PolicyCeiling(id)
+        internal fun fromHandle(id: Long): PolicyCeiling =
+            try {
+                PolicyCeiling(id)
+            } catch (error: Throwable) {
+                NativeBridge.nativeFreeAccess(id)
+                throw error
+            }
     }
 }
 
@@ -63,9 +90,10 @@ internal fun <T> PolicyCeiling?.withHandle(block: (Long) -> T): T = if (this == 
 
 /** Declare maximum permissions. Omitted sections impose no additional limit. */
 class PolicyCeilingBuilder {
-    private val filesystem = mutableListOf<String>()
+    private var filesystem: MutableList<String>? = null
     private val domains = mutableListOf<String>()
     private var disabled = false
+    private var budget: NetworkLimits? = null
     private var selected: SystemPaths? = null
     private var custom: List<Path>? = null
     private var storage: Temp? = null
@@ -76,14 +104,20 @@ class PolicyCeilingBuilder {
         path: Path,
         access: Access,
     ) = apply {
-        filesystem.add(access.wireName())
-        filesystem.add(path.nativePath())
+        val text = path.nativePath()
+        val rules = filesystem ?: mutableListOf<String>().also { filesystem = it }
+        rules.add(access.wireName())
+        rules.add(text)
     }
 
+    /** An empty list still limits the filesystem to the selected system paths. */
     fun paths(
         paths: Iterable<Path>,
         access: Access,
-    ) = apply { paths.forEach { path(it, access) } }
+    ) = apply {
+        if (filesystem == null) filesystem = mutableListOf()
+        paths.forEach { path(it, access) }
+    }
 
     fun net(
         domain: String,
@@ -94,6 +128,9 @@ class PolicyCeilingBuilder {
     }
 
     fun offline() = apply { disabled = true }
+
+    /** Set the maximum proxy budget that the host can approve. A null field adds no limit. */
+    fun networkLimits(limits: NetworkLimits) = apply { budget = limits }
 
     fun system(set: SystemPaths) =
         apply {
@@ -118,9 +155,10 @@ class PolicyCeilingBuilder {
         NativeLoader.load()
         return PolicyCeiling.fromHandle(
             NativeBridge.nativeBuildCeiling(
-                filesystem.toTypedArray(),
+                filesystem?.toTypedArray(),
                 domains.toTypedArray(),
                 disabled,
+                budget?.wireValue(),
                 selected?.wireName(),
                 custom?.map { it.nativePath() }?.toTypedArray(),
                 storage?.wireName(),

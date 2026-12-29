@@ -17,6 +17,9 @@ Run `cargo add cageforge`. The [crate](https://crates.io/crates/cageforge) inclu
 On Windows, [check setup](https://docs.rs/cageforge/latest/cageforge/#check-windows-setup) for ACL or MXC Proxy.
 MXC needs no setup for this offline search.
 
+Cageforge runs your local copy of `grep` or `findstr` on the files you allow,
+without starting a virtual machine. If you grant write access, changes to those files persist.
+
 Create `job.log` in an empty directory with `start`, `ready` and `done` on separate lines.
 Run the example from that directory. It searches the file twice in one session.
 
@@ -77,6 +80,8 @@ The two searches print `2:ready` and `3:done`. Both exit with code 0.
 Each command starts its own process tree in the same session.
 A nonzero child status can mean no match. Check `result.stderr` for file access errors.
 A failed launch returns `RunError`. See the [diagnostic guide](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md).
+For a [live trace](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace),
+use `command.spawn_with_journal(journal)?` or `request.spawn_with_journal(grant, journal)?`.
 
 | Method | Use |
 | --- | --- |
@@ -155,16 +160,22 @@ fn run_tool(session: &cageforge::Session, tool: &std::path::Path)
 }
 ```
 
-A command timeout stops the process tree. Use `child.wait_timeout(duration)`
-to limit only the wait. An idle check preserves the command result.
+A command timeout stops the process tree. `child.wait_timeout(duration)`
+returns `None` if the command is still running when the wait ends.
+
+`child.wait()`, `command.status()` and `output.status` give you a
+[ChildCompletion](https://docs.rs/cageforge/latest/cageforge/enum.ChildCompletion.html).
+`Exited(status)` preserves the exit code or Unix signal.
+After a [confirmed stop](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_lifecycle.rs)
+without a native status, you get `Terminated`.
 
 ## Approve a permission change
 
 Set `.approval(PermissionMode::OnDemand)` on the builder before `build()`.
 Call `allow_reports(&session, &host, reports, confirm)?` with the directory and your approval function.
 The host calls `approve` only after confirmation.
-Use [a ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
-to set a limit that approval cannot exceed. Use `Access::Read` to remove write
+An optional [ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_ceiling.rs)
+limits [what the host can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change). Use `Access::Read` to remove write
 access or `Access::Deny` to block the path for [future commands](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_session.rs).
 
 ```rust,no_run
@@ -182,6 +193,8 @@ fn allow_reports(session: &Session, host: &GrantAuthority, reports: &std::path::
 
 [`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands.
 It keeps the session open and does not wait for commands to exit.
+A command builder uses the current policy when you plan or run it.
+After a change, rebuild any plans and approval requests you saved earlier.
 If a script exits after a denial, run it again only if it is safe to repeat the work.
 A script waiting for a signal is still active. It keeps its original rights, even
 for children it starts later. To give a running service the new rights, stop it
@@ -198,6 +211,22 @@ If it times out, active commands continue. Retry `close` or call `shutdown`.
 See [what happens to a waiting script](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
 
 For [one command](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/permission_launch.rs), use `command.request()` and `PermissionScope::Launch`.
+
+### Can I reopen a port?
+
+With on-demand approval, even an offline session can request `api.example.org:443`.
+Check the current network route with `session.network_route()?`.
+If you closed it with `apply()`, [request it again](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs)
+and apply a fresh grant. Approval alone leaves it closed.
+An [initial deny or owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
+that blocks the port makes `build()` fail before approval. The same distinction applies to files.
+
+To share a [network budget](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits)
+across commands, set `network_limits` and check `session.network_usage()?`.
+An approved increase keeps the bytes already spent. Read the separate
+gateway settings with `session.gateway()?`.
+Set timeouts in the [profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml)
+or [in Rust](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/embedded_gateway.rs) when you build the sandbox.
 
 ### Review each command before it starts
 
@@ -285,7 +314,7 @@ fn project_sandbox() -> Result<cageforge::Sandbox, cageforge::RunError> {
 The inline rules above use the directory where you started the application.
 Changing a command's working directory does not move the rules. Writes to allowed files persist.
 A deny rule also blocks descendants. Each path is one value, even if it contains spaces.
-Private storage sets `TEMP`, `TMP` and `TMPDIR`. The directory lasts until session shutdown or OneShot completion.
+Private storage sets `TEMP`, `TMP` and `TMPDIR`.
 If a tool always uses `/tmp`, you can grant `.path("/tmp", Access::ReadWrite)` instead.
 This exposes other files there. Prefer a dedicated directory.
 
@@ -295,56 +324,54 @@ ACL requires at least Windows 10 or Windows Server 2016.
 MXC requires build 26100.9278 or later on Windows 11 24H2.
 Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
 
-Pass the same backend mode to `ensure_setup` and `.windows_backend()`.
-Set `uses_proxy` to `true` only for Proxy. MXC Offline and Direct skip setup.
-ACL needs setup for all network modes. It creates two local users.
-Windows requires administrator approval to install, update or remove components.
-You can check status and run commands as a regular user.
-[Windows setup and removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#1-remove-windows-setup) explains which files and accounts remain.
+Before `sandbox.start()`, use `let plan = sandbox.command(tool).plan()?;` to
+check the backend and network route without starting the program. ACL needs
+setup even for the offline search above. It creates two local users.
+MXC needs setup only for Proxy.
 
-Call this from your installer with the user's approval. `status()` is read-only.
-A ready installation may contain only the other backend. Add the missing
-component before you start a session. Stop on a stale installation or an error.
-On upgrade, check `status()` separately even if MXC needs no setup. For
-[`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
-`install()` keeps ACL.
+Call `ensure_setup(&plan, confirm)?` with a function that asks the user before
+installing the missing component. `status()` is read-only. A ready installation
+can contain just the other backend. Windows requires administrator approval
+to install, update or remove components.
 
 ```rust,no_run
 #[cfg(windows)]
 fn ensure_setup(
-    requested: cageforge::WindowsBackendMode,
-    uses_proxy: bool,
+    plan: &cageforge::LaunchPlan,
+    confirm: impl FnOnce(cageforge::WindowsSetupTarget) -> bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use cageforge::{
-        WindowsBackend, WindowsBackendMode::{Acl, Auto, Mxc}, WindowsSetup,
-        WindowsSetupConfig, WindowsSetupStatus::{Missing, Ready, Stale}, WindowsSetupTarget,
+        NetworkRoute, WindowsBackend, WindowsBackendMode, WindowsSetup, WindowsSetupConfig,
+        WindowsSetupStatus::{Missing, Ready, Stale}, WindowsSetupTarget::{Acl, Both, Mxc},
     };
 
-    let selected = WindowsBackend::select_mode(requested)?;
-    if selected == Mxc && !uses_proxy {
+    let selected = WindowsBackend::select_mode(plan.windows_backend())?;
+    let target = if selected == WindowsBackendMode::Acl {
+        Acl
+    } else if plan.network_route() == NetworkRoute::Proxy {
+        Mxc
+    } else {
         return Ok(());
-    }
+    };
 
     let setup = WindowsSetup::new(WindowsSetupConfig::new());
     match setup.status()? {
-        Ready(info) if selected == Acl && info.backends().includes_acl() => return Ok(()),
-        Ready(info) if selected == Mxc && info.backends().includes_mxc() => return Ok(()),
+        Ready(info) if info.backends() == target || info.backends() == Both => return Ok(()),
         Stale { reason, .. } => return Err(format!("Check Windows setup ({reason:?})").into()),
         Missing { .. } | Ready(_) => {}
     }
-
-    match requested {
-        Auto => setup.install()?,
-        Acl => setup.install_for(WindowsSetupTarget::Acl)?,
-        Mxc => setup.install_for(WindowsSetupTarget::Mxc)?,
-    };
+    if !confirm(target) {
+        return Err("Windows setup declined".into());
+    }
+    setup.install_for(target)?;
     Ok(())
 }
 ```
 
-For the offline examples, call `ensure_setup(WindowsBackendMode::Auto, false)?`.
-For the MXC proxy profile below, call `ensure_setup(WindowsBackendMode::Mxc, true)?`.
-See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection).
+On upgrade, check `status()` even if MXC needs no setup. For
+[`WindowsSetupStaleReason::LegacyAcl`](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#upgrade-an-older-acl-installation),
+`install()` keeps ACL. See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection)
+and [which files and accounts remain after removal](https://github.com/m62624/cageforge/blob/main/INSTALL.md#1-remove-windows-setup).
 
 If the user requests [removal](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#setup-removal),
 stop all sessions and call `let report = setup.uninstall()?;`. This removes
@@ -398,7 +425,8 @@ Paths in the profile start at the file's directory.
 
 Use the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) to inspect a command without starting it.
 The separate [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) profile `errors` closes stdin and selects ACL on Windows.
-Before running that profile on Windows, call `ensure_setup(WindowsBackendMode::Acl, false)?`.
+For the [Windows setup check](https://docs.rs/cageforge/latest/cageforge/#check-windows-setup),
+use `let plan = sandbox.template_command()?.plan()?;`.
 
 ## Unified execution API
 
@@ -422,6 +450,7 @@ fn print_log() -> Result<(), Box<dyn std::error::Error>> {
         .path(".", Access::Read)
         .plan()?
         .terminal();
+    plan.check()?;
     println!("Program {:?}", plan.command().command().program());
     let mut child = plan.into_authorized()?.launch()?;
     println!("Result {}", child.wait()?);
@@ -442,12 +471,19 @@ fn print_log() -> Result<(), Box<dyn std::error::Error>> {
         .path(".", Access::Read)
         .plan()?
         .terminal();
+    plan.check()?;
     println!("Program {:?}", plan.command().command().program());
     let mut child = plan.into_authorized()?.launch()?;
     println!("Result {}", child.wait()?);
     Ok(())
 }
 ```
+
+To [reuse a complete command](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/reusable_command.rs)
+in two sessions, pass the same `&CommandRequest` to each session's `plan`.
+Use `template_command()` to keep the profile's program and arguments.
+[Check a request](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_preflight.rs)
+with `request.check()?` before asking for approval.
 
 For a custom backend, use [cageforge-backend-api](https://crates.io/crates/cageforge-backend-api).
 
@@ -471,7 +507,8 @@ and [Windows](https://crates.io/crates/cageforge-windows) crates leave embedding
 The CLI embeds the helpers. Python wheels and JVM packages carry them as separate files.
 
 Use `Cageforge::helpers().resolve()` to check existing files without creating any.
-For another source, [select a helper set in Rust](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust) and pass it to the builder.
+For another source, [select a helper set in Rust](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#supplying-helpers-from-rust).
+Use `builder.helpers(&set)` or `Cageforge::from_file(path)?.with_helpers(&set).default_profile()?`.
 See the [custom directory example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/helpers.rs)
 and the [helper guide](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#managing-helpers)
 for downloads, local builds and verification.

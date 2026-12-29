@@ -4,15 +4,14 @@
 
 use std::{
     io::{Read, Write},
-    process::ExitStatus,
     time::{Duration, Instant},
 };
 
 use cageforge_policy::PathResolutionContext;
 
 use crate::{
-    BackendRequest, DiagnosticTraceRecorder, LaunchWarning, PreparedBackendRequest, SandboxBackend,
-    SandboxExecutionError, TraceOperation, TraceOutcome,
+    BackendRequest, ChildCompletion, DiagnosticTraceRecorder, LaunchWarning,
+    PreparedBackendRequest, SandboxBackend, SandboxExecutionError, TraceOperation, TraceOutcome,
 };
 
 struct ErasedChild<C> {
@@ -194,35 +193,46 @@ pub trait SandboxChild {
     /// The native lifecycle error type.
     type Error: std::error::Error + 'static;
 
-    /// Checks for completion without waiting for the command.
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error>;
+    /// Reports the first confirmed completion, or `None` while still running.
+    /// A command deadline is an error even after termination is confirmed.
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error>;
 
     /// Wait for up to `timeout` without changing the process deadline.
     /// A zero interval polls once. On `None` the caller still owns the live
     /// process and can wait again. Drain both piped outputs while waiting.
-    fn wait_timeout(&mut self, timeout: Duration) -> Result<Option<ExitStatus>, Self::Error> {
-        let started = Instant::now();
-        loop {
-            if let Some(status) = self.try_wait()? {
-                return Ok(Some(status));
-            }
-            let remaining = timeout.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                return Ok(None);
-            }
-            std::thread::sleep(remaining.min(Duration::from_millis(10)));
-        }
+    fn wait_timeout(&mut self, timeout: Duration) -> Result<Option<ChildCompletion>, Self::Error> {
+        wait_for(timeout, Duration::from_millis(10), || self.try_wait())
     }
 
     /// Waits for completion while enforcing the prepared timeout policy.
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error>;
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error>;
 
     /// Collects available native evidence after a successful wait. Call once per
     /// traced run, before recording its exit. Collection is independent of the exit status.
     fn collect_completed_trace(&self, _recorder: &mut DiagnosticTraceRecorder) {}
 
-    /// Terminates and confirms the complete sandbox boundary.
+    /// Terminates and confirms the complete sandbox boundary. Subsequent
+    /// waits preserve an earlier result or report [`ChildCompletion::Terminated`]
+    /// when no native command status was available.
     fn kill(&mut self) -> Result<(), Self::Error>;
+}
+
+pub(crate) fn wait_for<E>(
+    timeout: Duration,
+    interval: Duration,
+    mut poll: impl FnMut() -> Result<Option<ChildCompletion>, E>,
+) -> Result<Option<ChildCompletion>, E> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = poll()? {
+            return Ok(Some(status));
+        }
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        std::thread::sleep(remaining.min(interval));
+    }
 }
 
 impl<C> SandboxChild for ErasedChild<C>
@@ -264,7 +274,7 @@ where
         self.child.take_stderr()
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
         self.child
             .try_wait()
             .map_err(|source| SandboxExecutionError::TryWait {
@@ -272,7 +282,7 @@ where
             })
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         self.child
             .wait()
             .map_err(|source| SandboxExecutionError::Wait {

@@ -5,6 +5,10 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
+The program runs directly on your computer and can use the tools and libraries
+already installed there, within the permissions you grant. Cageforge does not
+start a virtual machine. Changes to writable files persist after the program exits.
+
 ## Start with the CLI
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md).

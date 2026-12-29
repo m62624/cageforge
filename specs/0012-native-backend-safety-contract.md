@@ -48,6 +48,12 @@ proxy when resolved targets must be checked. Direct access requires that
 no layer demand those checks. Local IPC has separate rules. Failure to
 establish the required route must fail the launch.
 
+For a finite [session budget](0013-network-proxy.md#session-limits),
+keep traffic offline or route it through the gateway. Never fall back to
+Direct. Pass the effective network policy to each gateway with its meter
+intact. All commands in the same session share the counters, even across
+policy changes. Native admission limits still apply before gateway entry.
+
 For a restricted destination, the backend must resolve the host once,
 construct one `ResolvedNetworkTarget` containing every result, and use
 only an address from that snapshot. Immediately before connecting it must check the exact
@@ -63,13 +69,14 @@ through its own trusted setup and must fail closed when it cannot do so.
 
 ## Required verification
 
-Each native backend must add tests on its own operating-system runner for:
+Run these tests on each backend's own operating system.
 
-- symlink, junction, and reparse-point escapes;
-- mount or drive-root escapes;
-- validation/use races and safe handle-relative operations;
-- exact resolved-address enforcement and DNS-rebinding attempts; and
-- unsupported capability paths returning typed errors.
+- Block symlink, junction, reparse-point, mount and drive-root escapes.
+- Check validation races and safe handle-relative operations.
+- Enforce exact resolved addresses and reject DNS rebinding.
+- Disconnect a client during a proxy reply. Release the connection slot,
+  keep the bytes already charged and admit the next client in that session.
+- Return typed errors for unsupported capabilities.
 
 These tests cannot be replaced by portable lexical unit tests.
 

@@ -9,7 +9,9 @@ Choose which files the program can change and which servers it can contact.
 
 The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
 
-Use Python 3.10 or later in a private virtual environment.
+Use Python 3.10 or later. A private virtual environment is recommended.
+On Windows, run pip from a regular terminal. Only the separate
+[Windows setup](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/README.md#check-windows-setup) can require administrator approval.
 
 ```sh
 python -m pip install cageforge
@@ -60,7 +62,8 @@ Check `result.stderr` before changing permissions.
 ## Run one command from TOML
 
 Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)
-next to `job.log`. It selects the search program for your system.
+next to `job.log` and run the script there. The profile selects the search
+program for your system.
 Use `one_shot()` for one run with the initial policy.
 For repeated searches, reuse a session. [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings)
 can slow the first launch on large trees.
@@ -82,10 +85,17 @@ with Cageforge.from_toml_file("search.toml") as sandbox:
 Expect `2:ready`. The file's parent anchors relative rules. Changing
 the working directory affects only this invocation. `check()` checks the
 command without running it. Use `sandbox.explain()` to inspect the policy.
+Read the effective route from `sandbox.network_route` or `session.network_route`.
+Read proxy settings from `sandbox.gateway` or `session.gateway`, for example
+`session.gateway.dns_timeout_ms`. Use `session.network_limits` for the
+[shared limits](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#session-limits)
+and `session.network_usage` for total payload bytes and open connections.
 
 For a string, use `Cageforge.from_toml(text, context=RuntimeContext(root))`
 with an absolute base. Pass `context` to the file loader to override its base.
 Validate profiles with `check_toml` or `check_toml_file`.
+When building a sandbox in Python, use `builder.current_dir(path)` and
+`builder.env(name, value)` to set defaults for its commands.
 Use `Cageforge.template_toml("read-only")` for a sample profile or
 `Cageforge.config_toml` to export an offline policy.
 
@@ -96,35 +106,55 @@ in a new test directory. Create all three directories in the profile,
 including the blocked directory `private`. Put `error in app` in `app/job.log`
 and `error missing report` in `reports/job.log`. Run the script beside the profile.
 
-The host trusts this profile. It lets commands read `app` and sets the maximum
-access the host can approve. Type `yes` to let this session read `reports`.
+The profile lets commands read `app`. Its owner allows the host to approve
+reads of `reports` but blocks `private`. Type `yes` to allow the read for this
+session or `no` to leave access unchanged. The default approval window is
+ten seconds. If it expires, build and review a fresh request.
 
 ```python
 import os
 from pathlib import Path
-from cageforge import Access, Cageforge, FilesystemOperation, PermissionApprover, PermissionScope
+from cageforge import (
+    Access, Cageforge, CommandRequest, FilesystemOperation, PermissionApprover, PermissionScope,
+)
 
 reports = Path.cwd() / "reports"
 tool = r"C:\Windows\System32\findstr.exe" if os.name == "nt" else "/usr/bin/grep"
-argv = [tool, "error", str(reports / "job.log")]
+search = CommandRequest([tool, "error", str(reports / "job.log")]).current_dir("app")
 with Cageforge.from_toml_file("permission-ceiling.toml") as sandbox, sandbox.start() as session:
     request = session.request().path(reports, Access.READ).build()
     added = request.additional()
     if added.filesystem != [(FilesystemOperation.READ, reports)] or added.network:
         raise PermissionError("Unexpected access request")
+    request.check()
     print(f"Allow this session to read {reports}?")
-    if input() == "yes":
+    approved = input() == "yes"
+    if approved:
         grant = PermissionApprover().approve(request, PermissionScope.SESSION)
         session.apply(grant)
-    result = session.command(argv).output()
-    print(result.stdout.decode("ascii").strip() if result.exit_code == 0 else "No access")
+    result = session.command(search).output()
+    if approved:
+        if result.exit_code != 0:
+            raise RuntimeError(f"Search exited with {result.exit_code}")
+        print(result.stdout.decode("ascii").strip())
+    elif result.exit_code in (None, 0) or result.stdout:
+        raise RuntimeError("Expected the report to stay unreadable")
+    else:
+        print("No access")
 ```
 
 A confirmed read prints `error missing report`. A refusal prints `No access`.
-`apply()` keeps the session open. It does not wait for commands to finish.
+
+Use `command()` for the profile command or `command(argv)` to replace only
+its program and arguments. A `CommandRequest` supplies its own settings.
+Each setter returns a new request. Reuse the same search across sessions.
+Each session checks its own permissions.
+
+`approve()` returns a grant. Only `session.apply(grant)` changes the rights
+of future commands. It keeps the session open and returns without waiting.
 A waiting script and any children it starts later keep the old rights.
 To use new rights, stop the service when safe and start it again with
-`session.command(argv)`. Cageforge does not repeat failed work.
+`session.command(search)`. Cageforge does not repeat failed work.
 
 Use `session.is_idle()` for a snapshot. `session.wait_idle(ms)` keeps accepting
 commands and returns `False` on timeout. `session.close(ms)` rejects new
@@ -132,10 +162,35 @@ commands and waits. On timeout, active commands continue. Retry `close(ms)` or
 call `shutdown()` to stop them. Leaving the session's `with` block calls
 `shutdown()`. See the [session example](https://github.com/m62624/cageforge/blob/main/specs/0018-cageforge-facade.md#session-lifetime).
 
-Set a separate limit with `PolicyCeiling.from_toml_file(owner_file, "owner")`
-and pass it as `ceiling=limits`. A limit alone grants no access.
-Use `Access.DENY` to revoke a path or `DomainAccess.DENY` to close a destination.
+Set an optional [owner limit](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) with `PolicyCeiling.from_toml_file(owner_file, "owner")`
+and pass it as `ceiling=limits`. Inspect `limits.layers` to see which owner
+restricts each resource. Repeated `builder.ceiling(limits)` calls enforce all
+the limits together. A limit alone grants no access.
+Use `Access.DENY` to revoke a path.
 
+Inspect `request.proposed().route` and `request.proposed().permissions`
+before approval. The owner can block a host listed in `requested_domains`.
+On a command request, `environment_overrides()` shows the final assignments
+and removals. Avoid logging these values.
+
+With on-demand approval, you can request a destination missing from the
+profile's allowlist. This example starts offline, but the owner allows a
+request for `github.com:443`. If the initial profile explicitly denies the
+destination or the owner blocks it, `build()` fails before approval.
+
+If you close a port with `DomainAccess.DENY` and `apply()`, you can
+[reopen it](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access).
+Request `DomainAccess.ALLOW` for the same host and port, then get a fresh
+approval and apply the new grant.
+
+To raise the session's allowance to 500 MiB, pass
+`NetworkLimits(bytes=500 * 1024**2, connections=session.network_limits.connections)`
+to `session.request().network_limits(...)`. Build, review, approve and apply
+the request as above. Check `session.network_usage` for bytes already
+charged to the [session budget](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
+
+Use `ApprovalPersistence` in the policy to limit how long the host can
+remember a decision. Choose a `PermissionScope` for each approval.
 Review `current()`, `additional()`, `revoked()`, `proposed()` and `scopes()`.
 For one command, set the final streams before `command.request().build()`.
 Show `request.argv()` separately. Approve with `PermissionScope.LAUNCH`,
@@ -148,8 +203,10 @@ in a private host directory. Keep arguments and environment values out of logs.
 
 Save [permissions.py](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/examples/permissions.py)
 next to `permission-ceiling.toml` and run `python permissions.py permission-ceiling.toml`.
-It creates its own data, checks both allowed and denied reads, approves one
-launch, applies and revokes a session grant, and reuses the owner's limits.
+It creates temporary logs and prints five checks ending in `=ok`.
+`one-launch-read=ok` means the next command still cannot read the report.
+`session-read-revoked=ok` means future commands gained access and then lost it.
+The last check reuses the same owner limits in a new sandbox.
 
 ## Manage a process
 
@@ -171,13 +228,19 @@ with Cageforge.from_toml_file("search.toml") as sandbox, sandbox.start() as sess
 ```
 
 If you pipe both outputs, read them concurrently. Close stdin after writing.
-Use `command.status()` to wait without capture. `command.output()` closes
-stdin and captures up to 1 MiB per output. Check `stdout_truncated` and
-`stderr_truncated`. `child.wait_timeout(ms)`
-returns `None` while the child is running. A command timeout stops the tree.
+Use `command.status()` to wait without capture. It inherits unspecified
+streams by default. On Windows MXC, inherit all three streams together or
+set each one to `StdioMode.PIPE` or `StdioMode.NULL` for `spawn()`.
+For a silent `status()`, set all three to `StdioMode.NULL`.
+`command.output()` closes stdin and captures up to 1 MiB per output. Check `stdout_truncated` and
+`stderr_truncated`. A result reports an `exit_code`, a Unix `signal` or
+`terminated=True` for a confirmed stop without a native exit status.
+`child.wait_timeout(ms)` returns `None` while the child is running.
+A command timeout stops the tree.
 Waiting on that child raises `CageforgeProcessError`. Use `child.kill()` to stop it early.
-[Cancel an asynchronous wait](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#public-error-and-lifecycle-contract)
-with `wait_for_async` to terminate the tree.
+For asyncio, import `wait_for_async` from `cageforge` and call
+`await wait_for_async(child)`. [Cancelling the wait](https://github.com/m62624/cageforge/blob/main/specs/0021-cageforge-python-binding.md#public-error-and-lifecycle-contract)
+terminates the process tree.
 
 Pass `diagnostic_log=path` to [record live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace)
 on direct and approved launches. Inspect `warnings` after startup.
@@ -259,14 +322,24 @@ Call `WindowsSetup.update_maintenance(settings)` to save them.
 If another app changed the file, read the new settings before retrying.
 Use `with_enabled(False)` to turn off automatic cleanup. You can still
 preview manual cleanup with `WindowsSetup.prune(all=True, dry_run=True)`.
+Read `report.restored` and `report.shared` on the returned report.
+For a single project, choose an ID from `WindowsSetup.stats().projects` and
+pass `project=project.id` instead of `all=True`.
 
 ## Verify native helpers
 
-Use `Cageforge.packaged_helpers().verify()` to verify the wheel's native
-helpers. If you get `helper_unsafe_path`, check who can change the helper
-directory and its files. Create the environment as the user who runs Python.
-Hosts managing a separate cache can select an absolute directory
-with `Cageforge.helpers().directory(path)`. Inspect `status()` before
-choosing `download()` or `build_from_source()` explicitly. Pass the verified
-selection as `helpers=selection` when loading a profile. See
+Cageforge checks the wheel's helpers when it prepares the backend.
+Call `Cageforge.packaged_helpers()` to check them earlier. System installations
+can belong to Administrators on Windows or root on Linux and macOS. For
+`helper_unsafe_path`, check `error.hint` before reinstalling.
+
+For your own build, start with `manager = Cageforge.helpers().directory(path)`
+in a private directory. Use `pair = manager.source(checkout).build_from_source()`
+and save `pair.manifest()` separately. To reuse it later, load
+`pair = manager.trusted_manifest_file(manifest_path).resolve()`.
+
+Pass `helpers=pair` when loading the profile. On Windows, use the same
+selection for `WindowsSetup.install(backend="acl", helpers=pair)`,
+`WindowsSetup.verify(helpers=pair)` and `WindowsSetup.uninstall(helpers=pair)`.
+See
 [helper distribution](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).

@@ -25,6 +25,52 @@ fn invoke(home: &Path, args: &[&str], code: i32) -> String {
 }
 
 #[test]
+fn supplied_program_uses_the_same_profile_defaults_on_every_line_ending() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let path = home.join("defaults.toml");
+    fs::create_dir(home.join("work")).unwrap();
+    let args = [
+        "explain",
+        "--config",
+        "defaults.toml",
+        "--profile",
+        "tool",
+        "--",
+        "reader",
+    ];
+    let source = "[profiles.tool.command]\nworking_directory = 'work'\nenvironment.set.KEY = 'private-value'\n";
+    let mut previews = Vec::new();
+    let mut diagnostics = Vec::new();
+    for newline in ["\n", "\r\n", "\r"] {
+        fs::write(&path, source.replace('\n', newline)).unwrap();
+        previews.push(invoke(home, &args, 0));
+        let broken = format!("{source}unknown_setting = true\n");
+        fs::write(&path, broken.replace('\n', newline)).unwrap();
+        let rejected = cli(home).args(args).output().unwrap();
+        assert!(!rejected.status.success());
+        diagnostics.push(String::from_utf8(rejected.stderr).unwrap());
+    }
+    assert!(previews.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(
+        previews[0]
+            .lines()
+            .any(|line| line.contains("Directory") && line.contains("work"))
+    );
+    assert!(previews[0].contains("1 overrides"));
+    assert!(diagnostics.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(diagnostics[0].contains("[invalid_toml]"));
+    assert!(diagnostics[0].contains("defaults.toml:4:1"));
+    assert!(!diagnostics[0].contains("unknown_setting"));
+    assert!(
+        previews
+            .iter()
+            .chain(&diagnostics)
+            .all(|text| !text.contains("private-value"))
+    );
+}
+
+#[test]
 fn templates_do_not_create_a_profile_store() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
@@ -356,6 +402,79 @@ fn unknown_ceiling_error_points_to_the_selection() {
 }
 
 #[test]
+fn proxy_limits_show_the_stricter_value_for_each_field() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../cageforge-config/examples/network-limits.toml")
+        .replace("connections = 8", "connections = 2");
+    fs::write(dir.path().join("limits.toml"), source).unwrap();
+    let preview = invoke(dir.path(), &["explain", "--config", "limits.toml"], 0);
+    let view = preview
+        .lines()
+        .filter(|line| {
+            line.starts_with("Requested policy")
+                || line.starts_with("Ceiling")
+                || line.starts_with("Effective policy")
+                || line.starts_with("  Proxy bytes")
+                || line.starts_with("  Connections")
+                || line.starts_with("Network route")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    insta::assert_snapshot!(view, @r#"
+    Requested policy
+      Proxy bytes 104857600
+      Connections 4 at once
+    Ceiling       "owner"
+      Proxy bytes 1073741824
+      Connections 2 at once
+    Effective policy (all ceilings apply)
+      Proxy bytes 104857600
+      Connections 2 at once
+    Network route Proxy
+    "#);
+}
+
+#[test]
+fn direct_traffic_with_a_limit_fails_before_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("direct.toml"),
+        r#"
+        default_profile = "direct"
+        [profiles.direct]
+        network.mode = "enabled"
+        network.local_network_access = "allow"
+        network.unix_socket_mode = "enabled"
+        network_limits.connections = 1
+        command.program = "must-not-run"
+    "#,
+    )
+    .unwrap();
+    for action in ["explain", "check", "run"] {
+        let error = invoke(
+            dir.path(),
+            &[
+                action,
+                "--config",
+                "direct.toml",
+                "--diagnostic-format",
+                "json",
+            ],
+            2,
+        );
+        let report: serde_json::Value = serde_json::from_str(&error).unwrap();
+        assert_eq!(report["code"], "composition_network_limits_require_proxy");
+        assert_eq!(report["stage"], "compose");
+        assert!(
+            report["hint"]
+                .as_str()
+                .unwrap()
+                .contains("restrict destinations")
+        );
+    }
+}
+
+#[test]
 fn request_shows_route_change_without_opening_a_connection() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("app")).unwrap();
@@ -375,6 +494,8 @@ fn request_shows_route_change_without_opening_a_connection() {
         ],
         0,
     );
+    assert!(!preview.contains("  Proxy bytes"));
+    assert!(!preview.contains("  Connections"));
     let view = preview
         .lines()
         .filter(|line| {

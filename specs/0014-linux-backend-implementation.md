@@ -118,6 +118,12 @@ tmpfs. Bind roots in specificity order. Apply narrower read-only mounts and
 masks after writable parents. Remount `/` read-only last. Explicit writable
 child mounts retain their own modes.
 
+When only a file or subdirectory is granted under an owner root, expose
+the parent as a private, traversal-only directory. Create the file mount
+points before sealing that directory read-only. Keep explicit denials
+inside any granted subdirectory. Pin a writable file before skipping
+directory-only protections such as `.git` beneath it.
+
 Keep each nested writable root and each intervening writable directory as
 a separate descriptor-backed mount. Do not infer write access through a
 read-only boundary, an empty mask or the private device tree. Ordinary siblings
@@ -203,6 +209,9 @@ the error once. The helper writes its own error to stderr if delivery fails.
   Unix/TCP bridge and the [gateway](0013-network-proxy.md). Direct child traffic cannot reach
   host destinations outside the gateway.
 
+Each command keeps its own bridge. Its gateway counts traffic against
+the [session limits](0013-network-proxy.md#session-limits).
+
 Mount only the pinned gateway socket inode read-only. Unlink its host name
 and remove its empty directory after readiness and before releasing the
 command. A failed unlink rejects launch. Keep each command's token, ingress,
@@ -246,6 +255,10 @@ Keep the command result until the caller drops the child. The watchdog uses
 a pidfd to stop the Bubblewrap boundary. A signal can succeed after exit.
 Report a timeout only when the watchdog sent SIGKILL and the boundary
 terminated with that signal. Preserve an earlier exit on a late poll.
+Read the command's code or signal from its status frame. An explicit stop
+that reaps Bubblewrap without a command status returns
+[`ChildCompletion::Terminated`](0011-backend-api-contract.md#process-ownership).
+A missing frame during a normal wait remains a protocol error.
 
 Cleanup is transactional with respect to enforcement ownership. Watchdogs,
 gateway runtimes, protected-path monitors, and synthetic mount targets remain
@@ -271,8 +284,10 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 
 | Codex area under `codex-rs/` | Cageforge behavior |
 | --- | --- |
+| `core/src/exec.rs` | Preserve the command's native status. Return a typed deadline error or confirmed stop without manufacturing a command status. |
 | `sandboxing/src/manager.rs`, `linux-sandbox/src/launcher.rs` | Backend-bound preparation replaces product request translation. |
 | `linux-sandbox/src/bwrap.rs` and `helper_mounts.rs` | Anchor nested writable paths and check file-mask parent identity. Cageforge checks each fresh launch at the helper handshake without caching a prepared helper. |
+| `linux-sandbox/src/bwrap.rs` | Keep traversal-only parents and nonrecursive read-only remounts. Cageforge also handles individual read and write files under a masked owner root and reapplies denials after either kind of bind. |
 | `sandboxing/src/bwrap.rs`, `linux-sandbox/src/linux_run_main.rs` | Mounts, masks and namespace setup use pinned executables, isolated IPC, explicit capability drop and no nested user namespaces. |
 | `linux-sandbox/src/seccomp.rs`, `process-hardening/src/lib.rs` | Preserve ABI and key-request restrictions. Cageforge also covers IPC tracing, offline socket grants, lifetime tracing and a private keyring. |
 | `linux-sandbox/src/proxy_routing.rs` | Ingress uses a per-launch key, an unlinked socket and bounded relay cleanup. |
@@ -283,7 +298,11 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 Codex's Linux launcher can dispatch through its current executable. Cageforge
 uses the separate `cageforge-linux-helper` executable for the CLI and facade.
 Keep the authenticated handoff, sealed snapshots, seccomp and namespace checks.
-Verify managed snapshots against the selected digests before use.
+For an installed binding, use the release digests compiled into the native
+library. For a trusted local build, use the host's selected digests. Check
+the sealed helper before launch and the sealed bundled Bubblewrap before
+probing it. Its adjacent `bwrap.sha256` alone cannot authorize a replacement.
+Keep using the same sealed files for the lifetime of that backend.
 See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ### Shared deny scans

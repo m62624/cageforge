@@ -38,7 +38,7 @@ const NETWORK_GATEWAY_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const NETWORK_GATEWAY_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 const NETWORK_GATEWAY_SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
-/// One independently budgeted host gateway owned by one launched process.
+/// One launch's host gateway. Its session can share limits across launches.
 pub(crate) struct GatewayRuntime {
     directory: Option<TempDir>,
     socket_file: File,

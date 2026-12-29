@@ -19,6 +19,7 @@ expected_markers=(
     'typed-errors=ok'
     'missing-preflight-grant-report=ok'
     'owner-directory-report=ok'
+    'explicit-helpers=ok'
     'concurrent-instances=ok'
     'consumer-smoke=ok'
     'java-package-review=ok'

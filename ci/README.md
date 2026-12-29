@@ -51,6 +51,7 @@ python3 ci/checks/test-check-links.py
 bash ci/checks/cargo-common.sh doc --no-deps
 python3 ci/checks/check-links.py --rustdoc target/doc
 python3 ci/cli/cli-manual.py
+python3 ci/cli/test_config_evidence.py
 python3 ci/routing/test-ci-routing.py
 python3 ci/routing/test-reuse.py
 python3 ci/routing/test-artifacts.py
@@ -71,7 +72,8 @@ job checks the generated Javadoc for both timed and immediate session methods.
 The workspace job runs `python3 ci/api/rust_api.py` for each supported OS.
 Install the Rust toolchain and targets listed in [CI](https://github.com/m62624/cageforge/blob/main/.github/workflows/ci.yml).
 For an intentional change, compile the reference checkout with the same
-toolchain. Use `--baseline PATH` to regenerate the Rust inventory. Review
+toolchain. Use `--baseline PATH` with a prepared `v0.17.0` checkout to regenerate
+the Rust inventory and its `since_0_17` changes. Review
 the differences and assign each operation in `ci/api/operations.json`.
 Update both binding inventories and the native scenario. The final job
 checks the selected build and consumer reports for the tested revision.

@@ -14,13 +14,12 @@ pub use event::{
 };
 
 use std::io::{self, Write};
-use std::process::ExitStatus;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 
-use crate::{DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport};
+use crate::{ChildCompletion, DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport};
 
 const MAX_EVENTS: usize = 128;
 const MAX_EVENT_BYTES: usize = 32 * 1024;
@@ -447,19 +446,17 @@ impl DiagnosticTraceRecorder {
 
     /// Records a reported child outcome without classifying nonzero exits
     /// as policy failures.
-    pub fn record_workload_exit(&mut self, status: ExitStatus) {
+    pub fn record_workload_exit(&mut self, status: ChildCompletion) {
+        if status == ChildCompletion::Terminated {
+            self.record(TraceOperation::WorkloadTerminated, TraceOutcome::Completed);
+            return;
+        }
         self.trace.exit_status_source = self.trace.backend.map(|backend| match backend {
             TraceBackend::Linux => TraceExitStatusSource::LinuxHelperCommandStatus,
             TraceBackend::Macos => TraceExitStatusSource::MacosSeatbeltProcessStatus,
             TraceBackend::Windows => TraceExitStatusSource::WindowsRunnerStatus,
         });
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let signal = {
-            use std::os::unix::process::ExitStatusExt;
-            status.signal()
-        };
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        let signal = None;
+        let signal = status.signal();
         #[cfg(windows)]
         let exit_code = status.code().map(|code| i64::from(code as u32));
         #[cfg(not(windows))]

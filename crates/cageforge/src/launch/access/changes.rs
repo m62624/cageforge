@@ -4,7 +4,7 @@
 //! change set is editable. The initial denies and owner layers are immutable.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -37,6 +37,13 @@ pub enum PermissionChange {
         before: DomainAccess,
         /// Access after the request.
         after: DomainAccess,
+    },
+    /// Replace the shared proxy limits. Existing payload use still counts.
+    NetworkLimits {
+        /// Effective limits at review time.
+        before: crate::NetworkLimits,
+        /// Proposed totals, including an explicit removal of either limit.
+        after: crate::NetworkLimits,
     },
     /// Close IP networking and discard the previous IP grants.
     Offline,
@@ -112,24 +119,18 @@ impl<T> RequestBuilder<T> {
                 }
                 continue;
             }
-            let before = domain_access(
+            let mut before = domain_access(
                 base.0
                     .effective
                     .network()
                     .decision_for_domain(&domain)
                     .map_err(RuntimeInputError::from)?,
             )?;
-            if before == after
-                && !(after == DomainAccess::Deny
-                    && base.0.policy.network().domains().iter().any(|rule| {
-                        rule.access() == DomainAccess::Allow
-                            && rule
-                                .pattern()
-                                .strip_prefix(&domain)
-                                .is_some_and(|suffix| suffix.starts_with(':'))
-                    }))
-            {
-                return Err(RunError::AccessConflict);
+            if before == after {
+                if after != DomainAccess::Deny || !has_allowed_port(base, &domain)? {
+                    return Err(RunError::AccessConflict);
+                }
+                before = DomainAccess::Allow;
             }
             entries.push(PermissionChange::Domain {
                 domain,
@@ -137,8 +138,68 @@ impl<T> RequestBuilder<T> {
                 after,
             });
         }
+        if let Some(after) = self.network_limits {
+            let before = base.network_limits();
+            let allowed = after.intersect(base.0.ceiling.network_limits());
+            if allowed != after {
+                return Err(RunError::CeilingExceeded {
+                    field: if allowed.bytes != after.bytes {
+                        "network_limits.bytes"
+                    } else {
+                        "network_limits.connections"
+                    },
+                });
+            }
+            if before != after {
+                entries.push(PermissionChange::NetworkLimits { before, after });
+            }
+        }
         Changes::new(entries, base)
     }
+}
+
+// A portless query deliberately ignores port-specific grants. For a
+// whole-host revocation, check one port in every interval where a rule
+// can change the effective decision, including the owner's restrictions.
+fn has_allowed_port(base: &Sandbox, domain: &str) -> Result<bool, RunError> {
+    let host = if domain.parse::<std::net::Ipv6Addr>().is_ok() {
+        format!("[{domain}]")
+    } else if domain.contains(':') {
+        return Ok(false); // Already checked this exact endpoint.
+    } else {
+        domain.to_owned()
+    };
+    let network = base.0.effective.network();
+    let mut ports = BTreeSet::from([0u16]);
+    for layer in network.lowering().layers() {
+        for rule in layer.domains() {
+            // The canonical form brackets IPv6 only when a port is present.
+            let Some((name, range)) = rule.pattern().rsplit_once(':') else {
+                continue;
+            };
+            if name.contains(':') && !name.ends_with(']') {
+                continue;
+            }
+            let (first, last) = range.split_once('-').unwrap_or((range, range));
+            ports.insert(first.parse().map_err(|_| RunError::AccessConflict)?);
+            if let Some(next) = last
+                .parse::<u16>()
+                .map_err(|_| RunError::AccessConflict)?
+                .checked_add(1)
+            {
+                ports.insert(next);
+            }
+        }
+    }
+    for port in ports {
+        let decision = network
+            .decision_for_domain(&format!("{host}:{port}"))
+            .map_err(RuntimeInputError::from)?;
+        if domain_access(decision)? == DomainAccess::Allow {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Changes {
@@ -172,6 +233,7 @@ impl Changes {
                         DomainAccess::Deny => revoked = revoked.with_network(cap),
                     }
                 }
+                PermissionChange::NetworkLimits { .. } => {}
                 PermissionChange::Offline => {
                     let previous = base.resolved_permissions()?;
                     for endpoint in previous.network() {
@@ -242,7 +304,14 @@ impl Changes {
                         });
                     }
                 }
-                PermissionChange::Offline => {}
+                PermissionChange::NetworkLimits { after, .. }
+                    if *after != sandbox.network_limits() =>
+                {
+                    return Err(RunError::CeilingExceeded {
+                        field: "network_limits",
+                    });
+                }
+                PermissionChange::Offline | PermissionChange::NetworkLimits { .. } => {}
             }
         }
         Ok(())
@@ -256,6 +325,18 @@ impl Review {
         }
         let mut items = Vec::new();
         for change in &self.changes.items {
+            // PermissionSet contains destinations, not quantities. A narrowed
+            // grant cannot silently keep a resource increase.
+            if let PermissionChange::NetworkLimits { before, after } = change {
+                let reduced = before.intersect(*after);
+                if reduced != *before {
+                    items.push(PermissionChange::NetworkLimits {
+                        before: *before,
+                        after: reduced,
+                    });
+                }
+                continue;
+            }
             let keep = match change {
                 PermissionChange::Path {
                     path,
@@ -308,6 +389,9 @@ fn domain_access(decision: NetworkDecision) -> Result<DomainAccess, RunError> {
 }
 
 fn file(path: &Path, op: FilesystemOperation) -> Result<FilesystemCapability, RunError> {
-    FilesystemCapability::new(op, path.to_str().ok_or(RunError::AccessConflict)?)
-        .map_err(|e| PreflightError::from(e).into())
+    FilesystemCapability::new(
+        op,
+        path.to_str().ok_or(crate::PreflightError::PathEncoding)?,
+    )
+    .map_err(|e| PreflightError::from(e).into())
 }

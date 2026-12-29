@@ -38,6 +38,7 @@ class RequestBuilder<T> private constructor(
     private var text: String? = null
 
     private var disabled = false
+    private var budget: NetworkLimits? = null
 
     fun path(
         path: Path,
@@ -67,6 +68,12 @@ class RequestBuilder<T> private constructor(
         access: Access,
     ): RequestBuilder<T> = apply { values.forEach { path(it, access) } }
 
+    /**
+     * Request access to a host or a specific `host:port`. With on-demand approval,
+     * an unlisted destination can be requested even from an offline session.
+     * To reverse a session deny, request `DomainAccess.ALLOW` for the same
+     * destination, obtain a new grant and call [Session.apply].
+     */
     fun net(
         domain: String,
         access: DomainAccess,
@@ -76,15 +83,36 @@ class RequestBuilder<T> private constructor(
             domains.add(domain)
         }
 
+    /** Close IP access. A later allow opens only the newly approved destination. */
     fun offline(): RequestBuilder<T> = apply { disabled = true }
+
+    /**
+     * Request a new total budget for this session. Previous usage still counts.
+     * [build] rejects this on a command request or when an owner limit would be exceeded.
+     */
+    fun networkLimits(limits: NetworkLimits): RequestBuilder<T> = apply { budget = limits }
 
     /** Optional text for review. Omit it or pass null if no explanation is required. */
     fun reason(value: String?): RequestBuilder<T> = apply { text = value }
 
+    /**
+     * Prepare the request for review. This fails before approval if the requested
+     * access violates an explicit deny in the initial policy or an owner limit.
+     */
     fun build(): T {
         oneShot?.consumeOnce()
         return runtime.useNative {
-            wrap(NativeBridge.nativeAccessRequest(it, command, paths.toTypedArray(), domains.toTypedArray(), disabled, text))
+            wrap(
+                NativeBridge.nativeAccessRequest(
+                    it,
+                    command,
+                    paths.toTypedArray(),
+                    domains.toTypedArray(),
+                    disabled,
+                    budget?.wireValue(),
+                    text,
+                ),
+            )
         }
     }
 }
@@ -115,8 +143,8 @@ class SessionGrant private constructor(id: Long) : AccessHandle(id) {
 
 /** Only the reviewed launch can consume this grant. */
 class LaunchGrant private constructor(id: Long) : AccessHandle(id) {
-    /** Read the scope before launch. Values are launch, session and persistent. */
-    val scope: String get() = useNative(NativeBridge::nativeLaunchScope)
+    /** Read the selected lifetime before launch. */
+    val scope: PermissionScope get() = useNative(NativeBridge::nativeLaunchScope).wireEnum()
 
     /** Unix seconds, or null when no decision deadline applies. Read before launch. */
     val expiresAt: Long? get() = useNative(NativeBridge::nativeLaunchExpiry).takeIf { it >= 0 }
@@ -157,7 +185,8 @@ sealed class AccessRequest<T> protected constructor(
             values[1].wireEnum(),
             values[2].wireEnum(),
             values[3].wireEnum(),
-            values.drop(4).chunked(2).map { (domain, access) -> DomainRule(domain, access.wireEnum()) },
+            values.drop(6).chunked(2).map { (domain, access) -> DomainRule(domain, access.wireEnum()) },
+            values.listIterator(4).readNetworkLimits(),
         )
     }
 
@@ -166,7 +195,10 @@ sealed class AccessRequest<T> protected constructor(
 
     protected fun fields(code: Int): List<String> = useNative { NativeBridge.nativeAccessFields(it, code).toList() }
 
-    /** Remove additions before approval. Inspect the fresh request before proceeding. */
+    /**
+     * Remove additions before approval. For session limits, keep only reductions.
+     * Inspect the fresh request before proceeding.
+     */
     fun narrow(subset: PermissionSet): T =
         narrow(
             subset.filesystem.map { it.operation.wireName() to it.path },
@@ -196,20 +228,31 @@ class SessionRequest private constructor(id: Long) : AccessRequest<SessionReques
 
 /** Capture at most 1 MiB per stream. */
 class Output(
-    val exitCode: Int?,
+    val status: ProcessResult,
     val stdout: ByteArray,
     val stderr: ByteArray,
     val stdoutTruncated: Boolean,
     val stderrTruncated: Boolean,
-    warningValues: Array<String>,
 ) {
-    val warnings: List<LaunchWarning> = warningValues.launchWarnings()
+    val exitCode: Int? get() = status.exitCode
+    val signal: Int? get() = status.signal
+    val terminated: Boolean get() = status.terminated
+    val warnings: List<LaunchWarning> get() = status.warnings
 }
 
 /** A grant for this invocation does not change the session policy. */
 class LaunchRequest private constructor(id: Long) : AccessRequest<LaunchRequest>(id, ::LaunchRequest) {
+    /** Revoke the stored decision for this exact invocation using [PermissionStore.revoke]. */
+    val grantId: GrantId get() = GrantId.fromHex(fields(16).single())
     val argv: List<String> get() = fields(3)
     val currentDir: Path? get() = fields(14).singleOrNull()?.let { Path.of(it) }
+
+    /** Review the prepared command's environment rules. Inherited values stay private. */
+    val environmentBase: EnvironmentBase get() = fields(17).single().wireEnum()
+    val environmentFilters: List<EnvironmentFilter> get() = fields(18).environmentFilters()
+
+    /** Includes explicit values, which can contain secrets. Keep them out of logs. */
+    val environmentOverrides: List<EnvironmentOverride> get() = fields(19).environmentOverrides()
     val stdin: StdioMode get() = fields(15)[0].wireEnum()
     val stdout: StdioMode get() = fields(15)[1].wireEnum()
     val stderr: StdioMode get() = fields(15)[2].wireEnum()

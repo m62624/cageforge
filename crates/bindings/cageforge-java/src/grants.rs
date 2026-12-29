@@ -134,6 +134,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequest<'c
     tool_version: JString<'caller>,
     manifest_digest: JString<'caller>,
     config_digest: JString<'caller>,
+    ceiling: jlong,
 ) -> jlong {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
         let toml = java_string(env, toml, "TOML")?;
@@ -152,7 +153,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequest<'c
             java_string(env, manifest_digest, "manifest digest")?
         };
         let config_digest = if config_digest.is_null() {
-            cageforge::sha256_digest(toml.as_bytes())
+            cageforge::Config::source_digest(&toml)
         } else {
             java_string(env, config_digest, "config digest")?
         };
@@ -172,6 +173,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequest<'c
             current_directory,
             minimal_directory.as_deref(),
             identity,
+            super::policy::ceiling_ref(ceiling)?.as_deref(),
         )?;
         PREFLIGHT.insert(request)
     })
@@ -200,6 +202,21 @@ permission_request_string_getter!(
 permission_request_string_getter!(
     Java_ai_cageforge_NativeBridge_nativePermissionRequestToolVersion,
     tool_version
+);
+
+permission_request_string_getter!(
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestArchitecture,
+    architecture
+);
+
+permission_request_string_getter!(
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestManifestDigest,
+    manifest_digest
+);
+
+permission_request_string_getter!(
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestConfigDigest,
+    config_digest
 );
 
 /// Returns the target platform from an opaque permission request.
@@ -281,6 +298,48 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestNet
             .iter()
             .map(|capability| capability.endpoint().to_owned());
         java_string_array(env, values)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionGrantApproved<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    grant: jlong,
+) -> jobjectArray {
+    ffi_call_kind(&mut raw, BindingErrorKind::Permission, |env| {
+        java_string_array(
+            env,
+            super::review::permissions(grant_ref(grant)?.approved()),
+        )
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionGrantIssuedAt<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    grant: jlong,
+) -> jlong {
+    ffi_call_kind(&mut raw, BindingErrorKind::Permission, |_| {
+        i64::try_from(grant_ref(grant)?.issued_at()).map_err(|_| {
+            BindingError::new(
+                BindingErrorKind::Permission,
+                "Grant timestamp exceeds JVM range",
+            )
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionGrantMatches<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    grant: jlong,
+    request: jlong,
+) -> jni::sys::jboolean {
+    ffi_call_kind(&mut raw, BindingErrorKind::Permission, |_| {
+        Ok(grant_ref(grant)?.matches(request_ref(request)?.as_ref()))
     })
 }
 

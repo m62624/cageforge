@@ -9,6 +9,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 from cageforge import (
     Access,
@@ -16,21 +17,54 @@ from cageforge import (
     CageforgeLaunchError,
     CageforgePermissionError,
     CageforgeProcessError,
+    CommandRequest,
+    EnvironmentFilterAction,
     LaunchRequest,
+    NetworkLimits,
+    NetworkLimitsChange,
+    NetworkRoute,
+    NetworkUsage,
     PermissionApprover,
+    PermissionMode,
     PermissionScope,
+    PolicyCeiling,
     RuntimeContext,
     Session,
     StdioMode,
+    WindowsBackend,
     native_target,
 )
 
 VARIABLE = "CAGEFORGE_FIXTURE_VAR"
 MARKER = b"verified\r\n"
 LIMIT = 1 << 20
+GATEWAY = {
+    "handshake_timeout_ms": 1100,
+    "dns_timeout_ms": 555,
+    "connect_timeout_ms": 2300,
+    "response_header_timeout_ms": 3400,
+    "relay_idle_timeout_ms": 4500,
+    "max_concurrent_connections": 21,
+    "max_requests_per_connection": 13,
+    "max_resolved_addresses": 7,
+    "http_header_bytes": 16384,
+    "relay_byte_limit": None,
+}
+
+
+def check_gateway(source: Cageforge | Session) -> None:
+    gateway = source.gateway
+    actual = {key: getattr(gateway, key) for key in GATEWAY}
+    explained = json.loads(source.explain())["gateway"]
+    assert actual == GATEWAY, actual
+    assert explained == GATEWAY, explained
 
 
 def settings(program: Path, backend: str) -> str:
+    limits = "\n".join(
+        f"{key} = {value}" if value is not None else f'{key} = "unlimited"'
+        for key, value in GATEWAY.items()
+    )
     profile = f"""
 default_profile = "fixture"
 [profiles.fixture.approval]
@@ -40,8 +74,15 @@ persistence = "session"
 [profiles.fixture.filesystem]
 paths = [{{ path = "app", access = "read" }}]
 
+[profiles.fixture.network_limits]
+bytes = 100
+connections = 1
+
 [profiles.fixture.network]
 mode = "disabled"
+
+[profiles.fixture.network.gateway]
+{limits}
 
 [profiles.fixture.command]
 program = {json.dumps(str(program))}
@@ -80,12 +121,13 @@ def preflight_effective(base: Path) -> None:
             assert ("write", app) not in rights
 
 
-def command_options(session: Session, tool: str, application: Path) -> None:
+def command_options(session: Session, tool: str, application: Path, backend: str) -> None:
     values = ["", "two words", 'a"b', "c\\d", "строка"]
     command = session.command([tool, "argv", *values])
     command.check()
     captured = command.timeout_backend_default().output()
     assert captured.exit_code == 0 and captured.stderr == b""
+    assert not captured.terminated and captured.signal is None
     assert captured.stdout == b"".join(arg.encode() + b"\0" for arg in values)
     assert not captured.stdout_truncated and not captured.stderr_truncated
 
@@ -102,7 +144,32 @@ def command_options(session: Session, tool: str, application: Path) -> None:
     assert deleted.exit_code == 7 and not deleted.stdout
     empty = session.command().env_remove(VARIABLE).env(VARIABLE, "").output()
     assert empty.exit_code == 0 and empty.stdout == b""
-    assert session.command([]).output().stdout == b"profile"
+    # An argv replacement inherits the template environment. A complete
+    # command can be reused without importing any template values.
+    argv = [tool, "env", VARIABLE]
+    assert session.command(argv).output().stdout == b"profile"
+    command_request = CommandRequest(argv).current_dir(application)
+    status = session.command(command_request).status()
+    assert status.exit_code == 7 and not status.terminated and status.signal is None
+    changed = command_request.env_filter("UNUSED*", EnvironmentFilterAction.EXCLUDE)
+    explicit = changed.env(VARIABLE, "request")
+    quiet = explicit.stdout(StdioMode.NULL).stderr(StdioMode.NULL)
+    if backend == "mxc":
+        # status() inherits unspecified streams. MXC requires all or none.
+        try:
+            session.command(quiet).status()
+        except CageforgeLaunchError as error:
+            assert error.diagnostic_json
+            report = json.loads(error.diagnostic_json)
+            assert error.code == report["code"] == "windows_mxc_policy"
+            assert error.category == report["category"] == "unsupported"
+            assert report["stage"] == "prepare"
+        else:
+            raise AssertionError("MXC accepted mixed inherited and null streams")
+        quiet = quiet.stdin(StdioMode.NULL)
+    assert session.command(quiet).status().exit_code == 0
+    assert session.command(quiet).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE).output().stdout == b"request"
+    assert session.command(explicit).output().stdout == b"request"
     assert session.command().env_remove(VARIABLE).status().exit_code == 7
     assert session.command().output().stdout == b"profile"
 
@@ -146,21 +213,35 @@ def timeout(session: Session, tool: str) -> None:
 def permission_lifetime(
     sandbox: Cageforge, session: Session, tool: str, report: Path
 ) -> None:
-    argv = [tool, "read", str(report)]
+    command = CommandRequest([tool, "read", str(report)]).current_dir(Path(tool).parent)
     host = PermissionApprover()
 
     def probe(source: Session, allowed: bool) -> None:
-        outcome = source.command(argv).output()
+        outcome = source.command(command).output()
         assert (outcome.exit_code, outcome.stdout) == (
             (0, MARKER) if allowed else (7, b"")
         )
 
     with sandbox.start() as sibling:
+        initial = NetworkLimits(bytes=100, connections=1)
+        increased = NetworkLimits(bytes=200, connections=2)
+        assert sandbox.network_limits == session.network_limits == initial
+        quota = session.request().network_limits(increased).build()
+        quota.check()
+        assert quota.current_network_limits() == initial
+        assert quota.proposed_network_limits() == increased
+        increase = host.approve(quota, PermissionScope.SESSION)
+        assert session.network_limits == initial
+        session.apply(increase)
+        assert session.network_limits == increased
+        assert sibling.network_limits == initial
+        assert session.network_usage.bytes == session.network_usage.connections == 0
+        check_gateway(session)
         probe(session, False)
 
         def read_request() -> LaunchRequest:
             return (
-                session.command(argv)
+                session.command(command)
                 .stdin(StdioMode.NULL)
                 .stdout(StdioMode.PIPE)
                 .stderr(StdioMode.PIPE)
@@ -170,6 +251,14 @@ def permission_lifetime(
             )
 
         once = read_request()
+        once.check()
+        foreign = sibling.command(command).request().path(report.parent, Access.READ).build()
+        try:
+            foreign.run(host.approve(once, PermissionScope.LAUNCH))
+        except CageforgePermissionError as error:
+            assert error.code == "approval_foreign_grant"
+        else:
+            raise AssertionError("accepted a sibling session's launch grant")
         grant = host.approve(once, PermissionScope.LAUNCH)
 
         def consume() -> str:
@@ -192,6 +281,7 @@ def permission_lifetime(
         with streamed.spawn(permission) as reader:
             result = reader.wait_timeout(30_000)
             assert result is not None and result.exit_code == 0
+            assert not result.terminated and result.signal is None
             assert reader.read_stdout(1024) == MARKER
             assert reader.read_stderr(1024) == b""
         try:
@@ -202,11 +292,12 @@ def permission_lifetime(
             raise AssertionError("reused a launch grant after spawn")
         probe(session, False)
         probe(sibling, False)
-        assert sandbox.one_shot().command(argv).output().exit_code == 7
+        assert sandbox.one_shot().command(command).output().exit_code == 7
 
         for access, old_permission in ((Access.READ, False), (Access.DENY, True)):
             request = session.request().path(report.parent, access).build()
             request.check()
+            change = host.approve(request, PermissionScope.SESSION)
             # The waiting parent starts its reader only after the new policy
             # is active. Both belong to the previous process tree.
             waiting = session.command([tool, "read-after-stdin", str(report)]).stdin(
@@ -215,17 +306,61 @@ def permission_lifetime(
             with waiting.spawn() as child:
                 assert child.read_stdout(1) == b"R"
                 assert child.wait_timeout(10) is None and not session.is_idle()
-                session.apply(host.approve(request, PermissionScope.SESSION))
-                probe(session, not old_permission)
+                # A second approval racing apply must be stale at the latest
+                # by the time it is used.
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    decision = pool.submit(host.approve, request, PermissionScope.SESSION)
+                    session.apply(change)
+                check_gateway(session)
+                try:
+                    session.apply(decision.result())
+                except CageforgePermissionError as error:
+                    assert error.code == "approval_stale_request"
+                else:
+                    raise AssertionError("applied a stale grant")
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = [
+                        pool.submit(probe, session, not old_permission),
+                        pool.submit(probe, sibling, False),
+                    ]
+                    for completed in results:
+                        completed.result()
                 assert child.write_stdin(b"x") == 1
                 child.close_stdin()
                 result = child.wait_timeout(30_000)
                 assert result is not None
                 assert result.exit_code == (0 if old_permission else 7)
                 assert child.read_stdout(1024) == (MARKER if old_permission else b"")
-            probe(sibling, False)
-            assert sandbox.one_shot().command(argv).output().exit_code == 7
+            assert sandbox.one_shot().command(command).output().exit_code == 7
             assert session.command().output().stdout == b"profile"
+            check_gateway(session)
+        shutdown_race(sibling, command)
+
+
+def shutdown_race(session: Session, command: CommandRequest) -> None:
+    # Each operation can be admitted before shutdown or rejected by it.
+    checking, starting = session.command(command), session.command(command)
+    barrier = Barrier(3, timeout=30)
+
+    def check() -> None:
+        barrier.wait()
+        checking.check()
+
+    def spawn() -> None:
+        barrier.wait()
+        with starting.spawn() as child:
+            assert child.wait_timeout(30_000) is not None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(check), pool.submit(spawn)]
+        barrier.wait()
+        session.shutdown()
+        for call in calls:
+            try:
+                call.result(timeout=30)
+            except CageforgeLaunchError as error:
+                assert error.code == "session_closed"
+    session.shutdown()
 
 
 def close_retry(session: Session, tool: str) -> None:
@@ -248,9 +383,67 @@ def close_retry(session: Session, tool: str) -> None:
         else:
             raise AssertionError("reopened a closing session")
         child.kill()
-        assert child.wait_timeout(30_000) is not None
+        killed = child.wait_timeout(30_000)
+        assert killed is not None
+        final = (killed.exit_code, killed.signal, killed.terminated)
+        assert sum((killed.exit_code is not None, killed.signal is not None, killed.terminated)) == 1
+        for result in (child.try_wait(), child.wait(), child.wait_timeout(1)):
+            assert result is not None
+            assert (result.exit_code, result.signal, result.terminated) == final
     session.close(30_000)
     session.close(30_000)
+
+
+def session_network_limits(tmp_path: Path, backend: str) -> None:
+    context = RuntimeContext(tmp_path)
+    initial = NetworkLimits(bytes=100, connections=2)
+    maximum = NetworkLimits(bytes=1024, connections=4)
+    owner = PolicyCeiling.builder(context).network_limits(maximum).build()
+    builder = (
+        Cageforge.builder(context)
+        .path(tmp_path, Access.READ)
+        .approval(PermissionMode.ON_DEMAND)
+        .network_limits(initial)
+        .ceiling(owner)
+    )
+    if sys.platform == "win32":
+        mode = WindowsBackend.MXC if backend == "mxc" else WindowsBackend.ACL
+        builder.windows_os_pipes().windows_backend(mode)
+    with builder.build() as sandbox, sandbox.start() as session, sandbox.start() as sibling:
+        assert session.network_route is sandbox.network_route is NetworkRoute.OFFLINE
+        usage = session.network_usage
+        assert isinstance(usage, NetworkUsage) and usage.bytes == usage.connections == 0
+        for rejected, field in (
+            (NetworkLimits(bytes=1025, connections=4), "network_limits.bytes"),
+            (NetworkLimits(bytes=1024, connections=5), "network_limits.connections"),
+            (NetworkLimits(), "network_limits.bytes"),
+        ):
+            try:
+                session.request().network_limits(rejected).build()
+            except CageforgePermissionError as error:
+                assert error.code == "approval_ceiling_exceeded"
+                assert error.field == field
+            else:
+                raise AssertionError(f"accepted a request above {field}")
+        request = session.request().network_limits(maximum).build()
+        assert request.current_network_limits() == request.current().network_limits == initial
+        assert request.proposed_network_limits() == request.proposed().network_limits == maximum
+        change = request.changes().network_limits
+        assert isinstance(change, NetworkLimitsChange)
+        assert change.before == initial and change.after == maximum
+        assert json.loads(request.review_json())["changes"] == [
+            {"network_limits": {
+                "before": {"bytes": 100, "connections": 2},
+                "after": {"bytes": 1024, "connections": 4},
+            }}
+        ]
+        grant = PermissionApprover().approve(request, PermissionScope.SESSION)
+        assert session.network_limits == initial
+        session.apply(grant)
+        assert session.network_limits == maximum
+        assert session.network_usage == usage
+        assert session.gateway.relay_byte_limit == sandbox.gateway.relay_byte_limit
+        assert sibling.network_limits == sandbox.network_limits == initial
 
 
 def main(binary: Path, backend: str) -> None:
@@ -262,24 +455,31 @@ def main(binary: Path, backend: str) -> None:
         app.mkdir()
         reports.mkdir()
         preflight_effective(base)
+        session_network_limits(base, backend)
         report = reports / "job.log"
         report.write_bytes(MARKER)
         program = Path(shutil.copy2(binary, app / binary.name))
         profile = settings(program, backend)
         Cageforge.check_toml(profile, context=RuntimeContext(base))
         with (
-            Cageforge.from_toml(profile, context=RuntimeContext(base)) as sandbox,
+            Cageforge.from_toml(
+                profile, context=RuntimeContext(base), helpers=Cageforge.packaged_helpers()
+            ) as sandbox,
             sandbox.start() as session,
         ):
-            command_options(session, str(program), app)
+            check_gateway(sandbox)
+            check_gateway(session)
+            command_options(session, str(program), app, backend)
             timeout(session, str(program))
             permission_lifetime(sandbox, session, str(program), report)
+            assert session.network_limits == NetworkLimits(bytes=200, connections=2)
             close_retry(session, str(program))
         print("python-preflight-effective=ok")
         print("python-command-options=ok")
         print("python-timeout=ok")
         print("python-permission-lifetime=ok")
         print("python-close-retry=ok")
+        print("python-session-network-limits=ok")
 
 
 if __name__ == "__main__":

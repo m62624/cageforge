@@ -13,7 +13,10 @@ enum class HelperSource {
 
 data class HelperFile(val name: String, val sha256: String)
 
-/** A verified set selected by the host. Close after constructing the required sandboxes. */
+/**
+ * Verified files selected by the host. Pass the same set to [WindowsSetup] and
+ * [SandboxBuilder.helpers]. Close it after building the sandboxes and completing setup calls.
+ */
 class NativeHelpers private constructor(id: Long, fields: Array<String>) : AutoCloseable {
     private val native =
         NativeHandle(id, NativeBridge::nativeCloseHelpers) {
@@ -51,6 +54,13 @@ class NativeHelpers private constructor(id: Long, fields: Array<String>) : AutoC
                 NativeBridge.nativeCloseHelpers(id)
                 throw failure
             }
+    }
+}
+
+/** Close this snapshot when finished with the optional verified set. */
+class HelperStatus internal constructor(val directory: Path, val verified: NativeHelpers?) : AutoCloseable {
+    override fun close() {
+        verified?.close()
     }
 }
 
@@ -111,8 +121,14 @@ class HelperManager {
 
     fun embedded(): NativeHelpers = NativeHelpers.fromHandle(invoke("embedded"))
 
-    /** Return null for a missing set. Invalid files raise an initialization exception. */
-    fun status(): NativeHelpers? = invoke("status").takeIf { it != 0L }?.let(NativeHelpers::fromHandle)
+    /** Inspect the managed location without creating it. Invalid files raise an initialization exception. */
+    fun status(): HelperStatus {
+        val missing = arrayOfNulls<String>(1)
+        val id = invoke("status", missing)
+        if (id == 0L) return HelperStatus(Path.of(checkNotNull(missing.single())), null)
+        val helpers = NativeHelpers.fromHandle(id)
+        return HelperStatus(helpers.directory, helpers)
+    }
 
     fun resolve(): NativeHelpers = NativeHelpers.fromHandle(invoke("resolve"))
 
@@ -131,7 +147,10 @@ class HelperManager {
         invoke("remove")
     }
 
-    private fun invoke(operation: String): Long {
+    private fun invoke(
+        operation: String,
+        missingDirectory: Array<String?>? = null,
+    ): Long {
         NativeLoader.load()
         return NativeBridge.nativeManageHelpers(
             operation,
@@ -140,6 +159,7 @@ class HelperManager {
             replace,
             manifest,
             manifestFile?.nativePath(),
+            missingDirectory,
         )
     }
 }

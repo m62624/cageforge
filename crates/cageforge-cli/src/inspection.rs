@@ -7,20 +7,20 @@ mod ceilings;
 
 #[cfg(target_os = "linux")]
 mod host {
-    use super::{CliError, MessageStyle, native_config, probe_program};
+    use super::{CliError, MessageStyle, probe_program};
     use cageforge::{
-        BubblewrapOrigin, Config, GatewayConfig, LinuxBackend, ResourceDirectorySource, Sandbox,
+        Backend, BackendRequest, BubblewrapOrigin, Config, LinuxBackend, ResourceDirectorySource,
+        Sandbox,
     };
     use std::io::Write;
 
-    pub(super) fn backend(gateway: GatewayConfig) -> Result<LinuxBackend, CliError> {
-        Ok(LinuxBackend::new(native_config(gateway)?)?)
-    }
-
-    pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
+    pub(super) fn diagnose(
+        out: &mut impl Write,
+        helpers: Option<cageforge::NativeHelpers>,
+    ) -> Result<(), CliError> {
         // The version is useful even before the user prepares the helpers.
         write_abi(out, landlock_abi())?;
-        let backend = LinuxBackend::new(super::inspect_config(out)?)?;
+        let backend = LinuxBackend::new(super::inspect_config(out, helpers)?)?;
         writeln!(
             out,
             "Bubblewrap and user namespaces: {}",
@@ -62,12 +62,18 @@ mod host {
         // establish support for a specific right, including on backports.
         let config = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?;
         let cwd = std::env::current_dir()?;
-        let plan = |name| -> Result<_, CliError> {
+        // Probe the very helper paths printed above, even for a custom installation.
+        let check = |name| -> Result<_, CliError> {
             let profile = config.resolve_for_platform(name, cageforge::PlatformId::Linux)?;
-            Ok(Sandbox::from_profile(&profile, &cwd, None)?.plan(vec![probe_program()?])?)
+            let plan = Sandbox::from_profile(&profile, &cwd, None)?
+                .command(probe_program()?)
+                .plan()?;
+            let policy = plan.effective_policy()?;
+            Ok(backend
+                .check_session_policy(BackendRequest::new(plan.command(), &policy), plan.context()))
         };
-        plan("offline")?.check(&backend)?;
-        offline_report(out, plan("probe")?.check(&backend))
+        check("offline")??;
+        offline_report(out, check("probe")?)
     }
 
     // Linux UAPI on the two supported LP64 targets (asm-generic and x86-64).
@@ -183,16 +189,15 @@ mod host {
 
 #[cfg(target_os = "macos")]
 mod host {
-    use super::{CliError, MessageStyle, native_config};
-    use cageforge::{GatewayConfig, MacosBackend};
+    use super::{CliError, MessageStyle};
+    use cageforge::MacosBackend;
     use std::io::Write;
 
-    pub(super) fn backend(gateway: GatewayConfig) -> Result<MacosBackend, CliError> {
-        Ok(MacosBackend::new(native_config(gateway)?)?)
-    }
-
-    pub(super) fn diagnose(out: &mut impl Write) -> Result<(), CliError> {
-        MacosBackend::new(super::inspect_config(out)?)?;
+    pub(super) fn diagnose(
+        out: &mut impl Write,
+        helpers: Option<cageforge::NativeHelpers>,
+    ) -> Result<(), CliError> {
+        MacosBackend::new(super::inspect_config(out, helpers)?)?;
         writeln!(
             out,
             "Seatbelt and process identity: {}",
@@ -204,20 +209,9 @@ mod host {
 
 #[cfg(target_os = "windows")]
 mod host {
-    use super::{CliError, MessageStyle, native_config};
-    use cageforge::{
-        Cageforge, GatewayConfig, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupDetails,
-    };
+    use super::{CliError, MessageStyle};
+    use cageforge::{Cageforge, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupDetails};
     use std::io::Write;
-
-    pub(super) fn backend(
-        gateway: GatewayConfig,
-        mode: cageforge::WindowsBackendMode,
-    ) -> Result<WindowsBackend, CliError> {
-        Ok(WindowsBackend::new(
-            native_config(gateway)?.with_backend(mode),
-        )?)
-    }
 
     pub(super) fn diagnose(
         out: &mut impl Write,
@@ -225,6 +219,7 @@ mod host {
         mode: cageforge::WindowsBackendMode,
         has_globs: bool,
         state_dir: Option<&std::path::Path>,
+        helpers: Option<cageforge::NativeHelpers>,
     ) -> Result<(), CliError> {
         writeln!(out, "Requested backend: {mode:?}")?;
         let support = WindowsBackend::probe_mxc_support();
@@ -246,14 +241,17 @@ mod host {
         }
         // An installed pair can work without a local cache. Inspect both,
         // without opening a launch backend or running journal recovery.
-        let installation = WindowsSetup::new(crate::maintenance::setup_config(state_dir)?);
+        let installation = WindowsSetup::new(crate::maintenance::setup_config(
+            state_dir,
+            helpers.as_ref(),
+        )?);
         let setup = installation
             .status()
             .and_then(WindowsSetupDetails::try_from);
         let offer_mxc = matches!(selected, Ok(cageforge::WindowsBackendMode::Mxc)) && !has_globs;
         if let Err(cageforge::WindowsSetupError::LegacyAcl) = &setup {
             writeln!(out, "Windows setup: legacy ACL installation")?;
-            if human && state_dir.is_none() {
+            if human && state_dir.is_none() && helpers.is_none() {
                 writeln!(
                     out,
                     "{}",
@@ -261,7 +259,10 @@ mod host {
                 )?;
             }
         }
-        let cache = Cageforge::helpers().status();
+        let cache = match helpers {
+            Some(set) => Ok(HelperStatus::Verified(set)),
+            None => Cageforge::helpers().status(),
+        };
         match &cache {
             Ok(HelperStatus::Verified(set)) => crate::helpers::show_verified(out, set)?,
             Ok(HelperStatus::Missing(_)) => {
@@ -594,7 +595,7 @@ pub(crate) fn describe_request(
             } => {
                 writeln!(out, "Change        {before:?} -> {after:?} {domain:?}")?;
             }
-            PermissionChange::Offline => {}
+            PermissionChange::Offline | PermissionChange::NetworkLimits { .. } => {}
         }
     }
     for cap in request.additional().filesystem() {
@@ -656,6 +657,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     for d in net.domains() {
         writeln!(out, "  {:?} {:?}", d.access(), d.pattern())?;
     }
+    describe_limits(&mut out, net.network_limits())?;
     let label = MessageStyle::Info.paint("Unix sockets");
     writeln!(out, "{label}  {:?}", net.unix_socket_mode())?;
     for endpoint in net.local_ipc() {
@@ -720,9 +722,25 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     Ok(())
 }
 
+fn describe_limits(out: &mut impl Write, limits: cageforge::NetworkLimits) -> io::Result<()> {
+    if let Some(bytes) = limits.bytes {
+        writeln!(out, "  Proxy bytes {bytes}")?;
+    }
+    if let Some(connections) = limits.connections {
+        writeln!(out, "  Connections {connections} at once")?;
+    }
+    Ok(())
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn inspect_config(out: &mut impl Write) -> Result<cageforge::NativeSandboxConfig, CliError> {
-    let helpers = Cageforge::helpers().resolve()?;
+fn inspect_config(
+    out: &mut impl Write,
+    helpers: Option<cageforge::NativeHelpers>,
+) -> Result<cageforge::NativeSandboxConfig, CliError> {
+    let helpers = match helpers {
+        Some(set) => set,
+        None => Cageforge::helpers().resolve()?,
+    };
     crate::helpers::show_verified(out, &helpers)?;
     Ok(cageforge::NativeSandboxConfig::new().with_helpers(&helpers)?)
 }
@@ -730,8 +748,12 @@ fn inspect_config(out: &mut impl Write) -> Result<cageforge::NativeSandboxConfig
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn native_config(
     gateway: cageforge::GatewayConfig,
+    helpers: Option<&cageforge::NativeHelpers>,
 ) -> Result<cageforge::NativeSandboxConfig, CliError> {
     let config = cageforge::NativeSandboxConfig::new().with_network_gateway(gateway);
+    if let Some(set) = helpers {
+        return Ok(config.with_helpers(set)?);
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let config = config.with_helpers(&cageforge::Cageforge::helpers().prepare()?)?;
     Ok(config)
@@ -741,19 +763,23 @@ pub(crate) fn native_config(
 pub(crate) fn check(
     plan: &LaunchPlan,
     request: Option<&cageforge::LaunchRequest>,
+    helpers: Option<&cageforge::NativeHelpers>,
     policy_only: bool,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
-    let backend = host::backend(
-        plan.gateway().clone(),
-        #[cfg(target_os = "windows")]
-        plan.windows_backend(),
-    )?;
-    if let Some(request) = request {
-        request.check(&backend)?;
-        describe_request(presentation.terminal_stdout().lock(), request)?;
+    if let Some(set) = helpers {
+        plan.check_with_helpers(request, set)?;
     } else {
-        plan.check(&backend)?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Cageforge::helpers().prepare()?;
+        if let Some(request) = request {
+            request.check()?;
+        } else {
+            plan.check()?;
+        }
+    }
+    if let Some(request) = request {
+        describe_request(presentation.terminal_stdout().lock(), request)?;
     }
     let scope = if policy_only {
         "policy (system program probe)"
@@ -790,6 +816,7 @@ pub(crate) fn doctor(
     } else {
         cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?
     };
+    let helpers = args.helpers.selected()?;
     let mut out = presentation.terminal_stdout().lock();
     writeln!(
         out,
@@ -800,7 +827,7 @@ pub(crate) fn doctor(
     writeln!(out, "System files: {:?}", profile.system())?;
     writeln!(out, "Temp: {:?}", profile.temp())?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    host::diagnose(&mut out)?;
+    host::diagnose(&mut out, helpers)?;
     #[cfg(target_os = "windows")]
     host::diagnose(
         &mut out,
@@ -817,6 +844,7 @@ pub(crate) fn doctor(
             .iter()
             .any(|rule| matches!(rule.target(), FilesystemTarget::Glob(_))),
         args.state_dir.as_deref(),
+        helpers,
     )?;
     writeln!(
         out,
@@ -829,6 +857,7 @@ pub(crate) fn doctor(
 pub(crate) fn check(
     _: &LaunchPlan,
     _: Option<&cageforge::LaunchRequest>,
+    _: Option<&cageforge::NativeHelpers>,
     _: bool,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {

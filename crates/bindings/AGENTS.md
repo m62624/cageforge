@@ -24,6 +24,9 @@ sections below for package-specific checks.
 - Distinguish a session change, a command from the profile template and an explicit
   argument vector. Preserve empty arguments, path identity, timeout units, byte streams
   and absent values.
+- Let the shared TOML loader normalize physical line endings before parsing and
+  computing the default config digest. Test LF, CRLF and lone CR with the same
+  host identity. Preserve explicit digests and all non-configuration bytes.
 - Bind each grant to its reviewed target and scope. Use one consumption path across
   aliases and failed attempts. Keep request, grant, process and stream lifetimes
   independent where the API promises this.

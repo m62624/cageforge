@@ -5,7 +5,8 @@
 #[path = "process/timeout.rs"]
 pub(crate) mod timeout;
 
-use crate::error::LinuxBackendError;
+use crate::ChildCompletion;
+use crate::error::{LinuxBackendError, StatusFrameError};
 use crate::filesystem::protected_create::ProtectedCreateMonitor;
 use crate::filesystem::synthetic::SyntheticMountTarget;
 use crate::network::GatewayRuntime;
@@ -41,7 +42,7 @@ pub struct LinuxChild {
 
 #[derive(Clone, Copy)]
 enum Completion {
-    Exited(ExitStatus),
+    Complete(ChildCompletion),
     TimedOut,
 }
 
@@ -107,8 +108,9 @@ impl LinuxChild {
     }
 
     /// Checks whether the child has exited.
-    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, LinuxBackendError> {
+    pub fn try_wait(&mut self) -> Result<Option<ChildCompletion>, LinuxBackendError> {
         if let Some(completion) = self.completion {
+            self.cleanup_boundaries()?;
             return completion.result().map(Some);
         }
         if let Err(error) = self.check_protected_create_health() {
@@ -153,8 +155,9 @@ impl LinuxChild {
     }
 
     /// Waits for the child while enforcing its prepared timeout policy.
-    pub fn wait(&mut self) -> Result<ExitStatus, LinuxBackendError> {
+    pub fn wait(&mut self) -> Result<ChildCompletion, LinuxBackendError> {
         if let Some(completion) = self.completion {
+            self.cleanup_boundaries()?;
             return completion.result();
         }
         if self.timeout_watchdog.is_some()
@@ -177,8 +180,24 @@ impl LinuxChild {
     }
 
     /// Terminates and confirms the complete Bubblewrap process boundary.
+    /// A forced stop without a command status reports [`ChildCompletion::Terminated`].
     pub fn kill(&mut self) -> Result<(), LinuxBackendError> {
         self.terminate_boundary()?;
+        if self.completion.is_none() {
+            // A deadline can already have stopped an unpolled command.
+            // Never present Bubblewrap's own status as the command's signal.
+            let timed_out = self.finish_timeout_watchdog()?
+                && self
+                    .child_mut()?
+                    .try_wait()
+                    .map_err(|source| LinuxBackendError::ProcessWaitFailed { source })?
+                    .is_some_and(|status| status.signal() == Some(libc::SIGKILL));
+            self.completion = Some(if timed_out {
+                Completion::TimedOut
+            } else {
+                Completion::Complete(ChildCompletion::Terminated)
+            });
+        }
         self.cleanup_boundaries()
     }
 
@@ -204,12 +223,11 @@ impl LinuxChild {
         }
     }
 
-    fn command_status(
-        &mut self,
-        boundary_status: ExitStatus,
-    ) -> Result<ExitStatus, LinuxBackendError> {
+    fn command_status(&mut self) -> Result<ChildCompletion, LinuxBackendError> {
         let Some(mut channel) = self.status_channel.take() else {
-            return Ok(boundary_status);
+            return Err(LinuxBackendError::CommandStatusFailed {
+                source: StatusFrameError::MissingFrame,
+            });
         };
         self.delivered_live = self.live_reader.take().is_some();
         match read_status(&mut channel) {
@@ -218,7 +236,7 @@ impl LinuxChild {
                     self.access_report =
                         crate::access_transport::AccessReport::receive(&mut channel);
                 }
-                Ok(status)
+                Ok(ChildCompletion::Exited(status))
             }
             Ok(HelperExecutionResult::HelperFailed(failure)) => {
                 Err(LinuxBackendError::HardeningHelperRuntimeFailed { failure })
@@ -230,18 +248,19 @@ impl LinuxChild {
     fn finish_status(
         &mut self,
         boundary_status: ExitStatus,
-    ) -> Result<ExitStatus, LinuxBackendError> {
+    ) -> Result<ChildCompletion, LinuxBackendError> {
         // A pidfd can still accept a signal after exit and before reaping.
         // The signal alone cannot turn an earlier command exit into a timeout.
         let result = match self.finish_timeout_watchdog() {
             Ok(true) if boundary_status.signal() == Some(libc::SIGKILL) => Ok(Completion::TimedOut),
-            Ok(_) => self.command_status(boundary_status).map(Completion::Exited),
+            Ok(_) => self.command_status().map(Completion::Complete),
             Err(error) => Err(error),
         };
+        // A cleanup retry must reuse the authenticated result. The status
+        // channel is consumed exactly once, even when cleanup fails.
+        self.completion = result.as_ref().ok().copied();
         self.cleanup_boundaries()?;
-        let completion = result?;
-        self.completion = Some(completion);
-        completion.result()
+        result?.result()
     }
 
     fn check_gateway_health(&mut self) -> Result<(), LinuxBackendError> {
@@ -363,9 +382,9 @@ impl LinuxChild {
 }
 
 impl Completion {
-    fn result(self) -> Result<ExitStatus, LinuxBackendError> {
+    fn result(self) -> Result<ChildCompletion, LinuxBackendError> {
         match self {
-            Self::Exited(status) => Ok(status),
+            Self::Complete(completion) => Ok(completion),
             Self::TimedOut => Err(LinuxBackendError::ProcessTimedOut),
         }
     }
@@ -405,11 +424,11 @@ impl cageforge_backend_api::SandboxChild for LinuxChild {
             .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
         LinuxChild::try_wait(self)
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         LinuxChild::wait(self)
     }
 

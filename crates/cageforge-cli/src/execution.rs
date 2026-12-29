@@ -55,6 +55,7 @@ enum Action {
 #[cfg(feature = "config")]
 struct Invocation {
     launch: cageforge::AuthorizedLaunch,
+    helpers: Option<cageforge::NativeHelpers>,
     source: Option<cageforge::ProfileSourceContext>,
 }
 
@@ -284,7 +285,9 @@ fn execute_run(
     presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
     use cageforge::{PermissionMode, Sandbox};
-    if action != Action::Run && (args.approve || args.permission_store.is_some()) {
+    if (action != Action::Run && (args.approve || args.permission_store.is_some()))
+        || (action == Action::Explain && args.helpers.explicit())
+    {
         return Err(CliError::InvalidOptions);
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
@@ -342,7 +345,13 @@ fn execute_run(
         }
         argv.push(crate::inspection::probe_program()?);
     }
-    let launch = runtime.one_shot().plan(argv)?.terminal();
+    let mut argv = argv.into_iter();
+    let launch = match argv.next() {
+        Some(program) => runtime.one_shot().command(program).args(argv),
+        None => runtime.one_shot().template_command()?,
+    }
+    .plan()?
+    .terminal();
     #[cfg(target_os = "windows")]
     if launch
         .policy()
@@ -410,16 +419,22 @@ fn execute_run(
         );
     }
     let source = context;
+    let helpers = args.helpers.selected()?;
     if action == Action::Check {
-        return crate::inspection::check(&launch, request.as_ref(), missing, presentation).map_err(
-            |error| {
-                #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-                if let Some(source) = source {
-                    return enrich_native_error(source, error);
-                }
-                error
-            },
-        );
+        return crate::inspection::check(
+            &launch,
+            request.as_ref(),
+            helpers.as_ref(),
+            missing,
+            presentation,
+        )
+        .map_err(|error| {
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+            if let Some(source) = source {
+                return enrich_native_error(source, error);
+            }
+            error
+        });
     }
     let launch = if let Some(request) = request {
         authorize_command(
@@ -432,7 +447,11 @@ fn execute_run(
     } else {
         launch.into_authorized()?
     };
-    let invocation = Invocation { launch, source };
+    let invocation = Invocation {
+        launch,
+        source,
+        helpers,
+    };
     execute_native(invocation, trace, presentation)
 }
 
@@ -650,22 +669,21 @@ fn execute_setup(
 ) -> Result<i32, CliError> {
     use std::io::Write as _;
     let mut stdout = presentation.terminal_stdout().lock();
-    let config = match &operation {
-        SetupCommand::Status { state_dir }
-        | SetupCommand::Stats { state_dir }
-        | SetupCommand::Maintenance { state_dir, .. } => {
-            crate::maintenance::setup_config(state_dir.as_deref())?
-        }
-        SetupCommand::Install {
-            helpers_dir: Some(dir),
+    let state_dir = match &operation {
+        SetupCommand::Status { state_dir, .. }
+        | SetupCommand::Stats { state_dir, .. }
+        | SetupCommand::Maintenance { state_dir, .. } => state_dir.as_deref(),
+        SetupCommand::Prune { recovery: true, .. }
+        | SetupCommand::Prune {
+            discard_recovery: true,
             ..
+        } if operation.helpers().explicit() => {
+            return Err(CliError::InvalidOptions);
         }
-        | SetupCommand::Uninstall {
-            helpers_dir: Some(dir),
-        } => cageforge::WindowsSetupConfig::new()
-            .with_helpers(&cageforge::Cageforge::helpers().directory(dir).resolve()?)?,
-        _ => cageforge::WindowsSetupConfig::new(),
+        _ => None,
     };
+    let helpers = operation.helpers().selected()?;
+    let config = crate::maintenance::setup_config(state_dir, helpers.as_ref())?;
     let setup = cageforge::WindowsSetup::new(config);
     match operation {
         SetupCommand::Install {
@@ -744,6 +762,7 @@ fn execute_setup(
             recovery,
             discard_recovery,
             dry_run,
+            ..
         } => match (project.as_deref(), all, recovery, discard_recovery) {
             (None, false, true, false) | (None, false, false, true) => {
                 let report = setup.prune_recovery(discard_recovery, dry_run)?;
@@ -768,14 +787,14 @@ fn execute_setup(
             // Callers can construct a command without going through clap.
             _ => return Err(CliError::InvalidOptions),
         },
-        SetupCommand::Status { state_dir } => match setup.status()? {
+        SetupCommand::Status { state_dir, .. } => match setup.status()? {
             cageforge::WindowsSetupStatus::Missing { marker_path } => {
                 writeln!(
                     stdout,
                     "{} ({marker_path:?})",
                     MessageStyle::Warning.paint("Windows Cageforge setup is missing")
                 )?;
-                if presentation.is_human() && state_dir.is_none() {
+                if presentation.is_human() && state_dir.is_none() && helpers.is_none() {
                     writeln!(stdout, "{}", crate::helper_advice::setup_hint())?;
                 }
             }
@@ -788,7 +807,7 @@ fn execute_setup(
                     "{} ({marker_path:?}, reason: {reason:?})",
                     MessageStyle::Warning.paint("Windows Cageforge setup is stale")
                 )?;
-                if presentation.is_human() && state_dir.is_none() {
+                if presentation.is_human() && state_dir.is_none() && helpers.is_none() {
                     let hint = if reason == cageforge::WindowsSetupStaleReason::LegacyAcl {
                         crate::helper_advice::legacy_setup_hint(matches!(
                             cageforge::WindowsSetup::automatic_target(),
@@ -868,7 +887,10 @@ fn execute_native_inner(
     if let (Some(recorder), Some(backend)) = (trace.as_deref_mut(), TraceBackend::current()) {
         recorder.set_backend(backend);
     }
-    let config = crate::inspection::native_config(invocation.launch.gateway().clone())?;
+    let config = crate::inspection::native_config(
+        invocation.launch.gateway().clone(),
+        invocation.helpers.as_ref(),
+    )?;
     #[cfg(target_os = "windows")]
     let config = config.with_backend(invocation.launch.windows_backend());
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
@@ -911,8 +933,12 @@ fn execute_native(
     _trace: Option<&mut DiagnosticTraceRecorder>,
     _presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
-    let Invocation { launch, source } = _invocation;
-    drop((launch, source));
+    let Invocation {
+        launch,
+        helpers,
+        source,
+    } = _invocation;
+    drop((launch, helpers, source));
     Err(CliError::NativeSandbox(
         cageforge::NativeSandboxError::UnsupportedPlatform {
             target_os: std::env::consts::OS,
@@ -978,10 +1004,15 @@ stderr = "null"
             ("child", PlatformId::Windows, StdioMode::Null),
         ] {
             let profile = config.resolve_for_platform(name, platform).unwrap();
-            for argv in [vec![], vec!["replacement".into()]] {
+            for replacement in [false, true] {
                 let cwd = std::env::current_dir().unwrap();
                 let runtime = cageforge::Sandbox::from_profile(&profile, &cwd, None).unwrap();
-                let plan = runtime.plan(argv).unwrap().terminal();
+                let command = if replacement {
+                    runtime.command("replacement")
+                } else {
+                    runtime.template_command().unwrap()
+                };
+                let plan = command.plan().unwrap().terminal();
                 let request = plan.command();
                 assert_eq!(
                     request.stdio(),

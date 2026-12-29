@@ -12,10 +12,11 @@ or follow the [CLI log example](https://github.com/m62624/cageforge/blob/main/cr
 
 Set `default_profile` at the top of the file. An explicit name takes priority.
 Cageforge never selects the first profile by position. Each profile can have
-a one-line description of up to 160 Unicode characters.
+a one-line description of up to 160 Unicode characters. This profile leaves
+the choice of program to the caller.
 
 ```rust
-use cageforge_config::{Config, ConfigError};
+use cageforge_config::{Config, ConfigError, NetworkMode};
 
 fn main() -> Result<(), ConfigError> {
     let config = Config::from_toml(r#"
@@ -24,13 +25,13 @@ fn main() -> Result<(), ConfigError> {
         description = "Read the build report"
         [profiles.report.filesystem]
         paths = [{ path = "report.txt", access = "read" }]
-        temp = "private"
         [profiles.report.network]
         mode = "disabled"
     "#)?;
     assert_eq!(config.default_profile_name(), Some("report"));
     let report = config.resolve_default()?;
     assert_eq!(report.description(), Some("Read the build report"));
+    assert_eq!(report.policy().network().mode(), NetworkMode::Disabled);
     assert!(report.command().is_none());
     Ok(())
 }
@@ -65,6 +66,7 @@ Read the [diagnostic report](https://github.com/m62624/cageforge/blob/main/specs
 Select the named ceiling from trusted TOML. The returned object keeps its
 own path base even when the caller attaches it to a different profile.
 Use `PolicyCeiling::from_file(path, name)` for a trusted file.
+Here the [offline ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#offline-profiles-and-network-access) keeps the tool offline even with on-demand approval.
 
 ```rust
 use cageforge_config::{LoadPolicyCeiling, PolicyCeiling};
@@ -79,10 +81,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mode = "disabled"
     "#;
     let owner = PolicyCeiling::from_toml(source, "review", &base)?;
-    assert_eq!(owner.sources().next().unwrap().name(), Some("review"));
+    let layer = owner.layers().next().ok_or("missing owner limit")?;
+    assert_eq!(layer.source().name(), Some("review"));
+    assert_eq!(layer.source().base_directory(), Some(base.as_path()));
     Ok(())
 }
 ```
+
+To limit traffic across commands, set [session network limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#session-network-limits).
+Read the requested values with `profile.policy().network().network_limits()`
+and the owner's maximum with `owner.network_limits()`.
 
 ## Resolve inherited rules
 

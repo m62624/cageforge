@@ -27,9 +27,14 @@ class Coverage(unittest.TestCase):
         for member in ("Command.unreviewed", "NetworkRoute.NewRoute"):
             with self.subTest(member=member), self.assertRaisesRegex(ValueError, member):
                 owner, name = member.split(".")
-                self.inventory["since_0_16"]["cageforge::" + owner] = {"linux": "+" + name}
+                self.inventory["since_0_17"]["cageforge::" + owner] = {"linux": "+" + name}
                 self.verify()
             self.inventory = contract.read(rust_api.CONTRACT)
+
+    def test_removal_since_baseline_requires_a_replacement(self):
+        self.inventory["since_0_17"]["cageforge::Session"] = {"linux": "-retired"}
+        with self.assertRaisesRegex(ValueError, "Session.retired: unmapped Rust removal"):
+            self.verify()
 
     def test_removed_rust_method(self):
         self.rust.remove("cageforge::Session.apply")

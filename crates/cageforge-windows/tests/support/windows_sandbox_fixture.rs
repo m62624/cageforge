@@ -112,12 +112,14 @@ fn main() -> ExitCode {
 
 fn check_trees() -> Result<(), String> {
     let mut args = std::env::args_os().skip(2);
-    let count = args
-        .next()
-        .and_then(|arg| arg.to_str()?.parse::<usize>().ok())
-        .ok_or("missing tree count")?;
+    let (count, writable) = match args.next().as_deref().and_then(|arg| arg.to_str()) {
+        Some("1") => (1, false),
+        Some("2") => (2, false),
+        Some("2-write") => (2, true),
+        _ => return Err("invalid tree count".into()),
+    };
     let files = args.map(PathBuf::from).collect::<Vec<_>>();
-    if files.len() != 3 || !matches!(count, 1 | 2) {
+    if files.len() != 3 {
         return Err("invalid tree fixture".into());
     }
     for (index, file) in files.iter().enumerate() {
@@ -127,7 +129,10 @@ fn check_trees() -> Result<(), String> {
             other => return Err(format!("trees {count}, read {index}: {other:?}")),
         }
         match std::fs::OpenOptions::new().write(true).open(file) {
-            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {}
+            Ok(_) if writable && index == 1 => {}
+            Err(err)
+                if !(writable && index == 1)
+                    && err.kind() == std::io::ErrorKind::PermissionDenied => {}
             other => return Err(format!("trees {count}, write {index}: {other:?}")),
         }
     }

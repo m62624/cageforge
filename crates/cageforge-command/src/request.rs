@@ -9,6 +9,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::command::contains_nul;
@@ -23,8 +24,8 @@ use cageforge_path::contains_parent_traversal;
 /// descriptors, process ids, or OS-specific user/token settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandRequest {
-    command: CommandSpec,
-    working_directory: Option<PathBuf>,
+    command: Arc<CommandSpec>,
+    working_directory: Option<Arc<Path>>,
     environment: EnvironmentSpec,
     stdio: StdioSpec,
     timeout: TimeoutPolicy,
@@ -48,11 +49,12 @@ pub enum TimeoutPolicy {
 }
 
 impl CommandRequest {
-    /// Creates a request with the captured-stdio and inherited-environment
-    /// defaults.
+    /// Create a request with captured output, null input and the core environment.
+    /// Cloning a request shares its immutable arguments, directory and environment.
+    /// Replacing a field leaves earlier plans unchanged.
     pub fn new(command: CommandSpec) -> Self {
         Self {
-            command,
+            command: Arc::new(command),
             working_directory: None,
             environment: EnvironmentSpec::default(),
             stdio: StdioSpec::default(),
@@ -78,7 +80,7 @@ impl CommandRequest {
         S: Into<OsString>,
     {
         Ok(Self {
-            command: command_from_argv(argv)?,
+            command: Arc::new(command_from_argv(argv)?),
             working_directory: self.working_directory.clone(),
             environment: self.environment.clone(),
             stdio: self.stdio,
@@ -106,7 +108,7 @@ impl CommandRequest {
         if contains_parent_traversal(&path) {
             return Err(CommandError::WorkingDirectoryParentTraversal { path });
         }
-        self.working_directory = Some(path);
+        self.working_directory = Some(path.into());
         Ok(self)
     }
 

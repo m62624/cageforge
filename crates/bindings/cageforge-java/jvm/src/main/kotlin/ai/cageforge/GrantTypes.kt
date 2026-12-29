@@ -54,7 +54,7 @@ data class GrantSummary(
     val toolVersion: String,
     val platform: String,
     val architecture: String,
-    val scope: String,
+    val scope: PermissionScope,
     val issuedAt: Long,
     val expiresAt: Long?,
 )

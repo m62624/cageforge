@@ -6,9 +6,9 @@ use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cageforge_backend_api::{
-    DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport, DiagnosticStage,
-    DiagnosticTraceOptions, DiagnosticTraceRecorder, TraceAttribution, TraceCollectorAvailability,
-    TraceOperation, TraceOutcome,
+    ChildCompletion, DiagnosticCategory, DiagnosticDecisionSource, DiagnosticReport,
+    DiagnosticStage, DiagnosticTraceOptions, DiagnosticTraceRecorder, TraceAttribution,
+    TraceCollectorAvailability, TraceOperation, TraceOutcome,
 };
 
 struct BrokenSink;
@@ -153,7 +153,7 @@ fn nonzero_workload_exit_is_an_observation_not_a_policy_failure() {
         std::process::ExitStatus::from_raw(7)
     };
     let mut recorder = DiagnosticTraceRecorder::new(Default::default());
-    recorder.record_workload_exit(status);
+    recorder.record_workload_exit(ChildCompletion::Exited(status));
     let trace = recorder.finish();
     assert_eq!(
         trace.events[0].operation,
@@ -161,6 +161,23 @@ fn nonzero_workload_exit_is_an_observation_not_a_policy_failure() {
     );
     assert_eq!(trace.events[0].outcome, TraceOutcome::Completed);
     assert_eq!(trace.events[0].attribution, TraceAttribution::Observation);
+}
+
+#[test]
+fn confirmed_stop_without_status_has_no_invented_exit_source() {
+    let mut recorder = DiagnosticTraceRecorder::new(Default::default());
+    recorder.set_backend(cageforge_backend_api::TraceBackend::Windows);
+    recorder.record_workload_exit(ChildCompletion::Terminated);
+    let trace = recorder.finish();
+    assert!(trace.exit_status_source.is_none());
+    let event = &trace.events[0];
+    assert_eq!(event.operation, TraceOperation::WorkloadTerminated);
+    assert_eq!(event.outcome, TraceOutcome::Completed);
+    assert_eq!(event.attribution, TraceAttribution::Observation);
+    let json = serde_json::to_value(event).unwrap();
+    assert_eq!(json["operation"], "workload_terminated");
+    assert!(json.get("signal").is_none() && json.get("exit_code").is_none());
+    assert!(trace.render_human().contains("workload terminated"));
 }
 
 #[test]
@@ -178,7 +195,7 @@ fn exit_status_origin_requires_a_reported_status() {
 
         let mut recorder = DiagnosticTraceRecorder::new(Default::default());
         recorder.set_backend(backend);
-        recorder.record_workload_exit(std::process::ExitStatus::default());
+        recorder.record_workload_exit(ChildCompletion::Exited(std::process::ExitStatus::default()));
         let trace = recorder.finish();
         assert_eq!(
             serde_json::to_value(&trace).unwrap()["exit_status_source"],
@@ -199,7 +216,7 @@ fn windows_workload_exit_keeps_the_unsigned_status_in_both_formats() {
     use std::os::windows::process::ExitStatusExt;
     let status = std::process::ExitStatus::from_raw(0x8000_0201);
     let mut recorder = DiagnosticTraceRecorder::new(Default::default());
-    recorder.record_workload_exit(status);
+    recorder.record_workload_exit(ChildCompletion::Exited(status));
     let trace = recorder.finish();
     assert_eq!(
         trace.events[0].operation,
@@ -329,7 +346,7 @@ fn windows_audit_denials_are_separate_observations_even_when_the_service_succeed
     };
     recorder.record_windows_file_audit(scan);
     recorder.record_windows_file_audit(scan);
-    recorder.record_workload_exit(std::process::ExitStatus::default());
+    recorder.record_workload_exit(ChildCompletion::Exited(std::process::ExitStatus::default()));
     let trace = recorder.finish();
     assert_eq!(trace.events.len(), 4);
     for event in &trace.events[..2] {

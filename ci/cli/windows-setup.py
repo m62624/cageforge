@@ -54,6 +54,28 @@ def absent():
     assert resources() == (set(), [])
 
 
+def check_setup_helper_pins(work):
+    """A rejected pair must never fall back to the CLI's intact embedded helpers."""
+    # Let Cageforge create both owner-only directories even on elevated runners.
+    pair = Path(work).resolve() / "trusted" / "helpers"
+    command("helpers", "embedded", "--directory", pair)
+    pins = (pair / "manifest.json").rename(pair.parent / "pins.json")
+    original = pins.read_bytes()
+    selected = ["--helpers-dir", pair, "--trusted-manifest", pins]
+    for name in ("cageforge-windows-setup.exe", "cageforge-windows-command-runner.exe"):
+        manifest = json.loads(original)
+        entry, = [item for item in manifest["files"] if item["name"] == name]
+        entry["sha256"] = "0" * 64
+        pins.write_text(json.dumps(manifest), encoding="utf-8")
+        for operation in ("install", "uninstall"):
+            result = command("--diagnostic-format", "json", "setup", operation,
+                             *selected, success=False)
+            assert json.loads(result.stderr)["code"] == "helper_checksum_mismatch", result
+    pins.write_bytes(original)
+    absent()
+    return selected
+
+
 def installed(target):
     status = command("setup", "status").stdout
     assert f"Installed backends: {target.title()}" in status
@@ -346,8 +368,8 @@ def check_legacy_upgrade(accounts):
     assert "legacy ACL installation" not in command("doctor").stdout
 
 
-def uninstall():
-    result = command("setup", "uninstall")
+def uninstall(*helpers):
+    result = command("setup", "uninstall", *helpers)
     assert "Windows Cageforge setup was removed" in result.stdout, result
     assert "Cleanup records pending" not in result.stdout, result
     # This suite captures both streams. Progress belongs on the terminal.
@@ -362,7 +384,7 @@ def check_recovery_preview():
             assert "does not restore permissions" in result.stdout, result
 
 
-def uninstall_with_moved_file():
+def uninstall_with_moved_file(*helpers):
     """An outstanding ACL must not keep either account or require a reinstall."""
     with TemporaryDirectory() as work:
         root = Path(work) / "cache"
@@ -378,7 +400,7 @@ def uninstall_with_moved_file():
         )
         assert result.stdout.strip() == "verified", result
         index.rename(moved)
-        result = command("setup", "uninstall")
+        result = command("setup", "uninstall", *helpers)
         assert "Cleanup records pending" in result.stdout, result
         assert "setup prune --recovery" in result.stdout, result
         assert "setup prune --discard-recovery --dry-run" in result.stdout, result
@@ -395,11 +417,12 @@ def uninstall_with_moved_file():
         assert not archive.exists() and index.read_bytes() == b"verified"
 
 
-def lifecycle(first, second=None, *, quiet=False):
+def lifecycle(first, second=None, *, quiet=False, helpers=()):
     free = shutil.disk_usage(os.environ["SystemRoot"]).free
     expected = first or ("mxc" if sys.argv[2] == "psec" else "acl")
     options = ["--windows-backend", first] if first else []
-    result = command("setup", "install", *options, CAGEFORGE_ACL_WARNING="never" if quiet else "always")
+    result = command("setup", "install", *options, *helpers,
+                     CAGEFORGE_ACL_WARNING="never" if quiet else "always")
     accounts = installed(expected)
     assert (WARNING in result.stderr) == (bool(accounts) and not quiet), result
     assert ("MXC is unavailable" in result.stdout) == (first is None and expected == "acl"), result
@@ -442,9 +465,9 @@ def lifecycle(first, second=None, *, quiet=False):
         check_recovery_preview()
         assert "setup is ready" in command("setup", "status").stdout
     if (first is None and expected == "acl") or first == "both":
-        uninstall_with_moved_file()
+        uninstall_with_moved_file(*helpers)
     else:
-        uninstall()
+        uninstall(*helpers)
     check_profiles_removed(profiles)
     if sys.argv[2] == "server":
         print("System volume net bytes after uninstall", free - shutil.disk_usage(os.environ["SystemRoot"]).free, flush=True)
@@ -463,7 +486,8 @@ if __name__ == "__main__":
     if not __debug__ or sys.argv[2] not in ("server", "psec"):
         raise SystemExit("Run with assertions on a server or psec runner.")
     absent()
-    lifecycle(None)
+    with TemporaryDirectory() as work:
+        lifecycle(None, helpers=check_setup_helper_pins(work))
     if sys.argv[2] == "psec":
         lifecycle("acl", quiet=True)
         lifecycle("acl", "mxc")

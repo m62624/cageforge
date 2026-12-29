@@ -15,8 +15,9 @@ use std::path::PathBuf;
 
 /// Runtime paths needed to resolve platform-independent policy selectors.
 ///
-/// The context is supplied by a harness or a platform backend. Constructing it
-/// never reads the filesystem, follows symlinks, or infers a workspace.
+/// The context tells selectors which paths to match. The rules in
+/// [`crate::FilesystemPolicy`] determine access. Constructing a context never
+/// reads the filesystem, follows symlinks, or infers a workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PathResolutionContext {
     root_paths: Vec<PathBuf>,
@@ -107,7 +108,31 @@ impl PathResolutionContext {
         Ok(self)
     }
 
-    /// Adds one absolute workspace root.
+    /// Adds an absolute base directory for workspace selectors.
+    ///
+    /// Adding a root grants no access by itself. Existing workspace rules
+    /// apply to every root you add.
+    ///
+    /// ```
+    /// use cageforge_policy::{
+    ///     Access, FilesystemDecision, FilesystemPolicy, FilesystemRule,
+    ///     PathResolutionContext, PathSelector,
+    /// };
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let root = std::env::current_dir()?;
+    /// let paths = PathResolutionContext::new().with_workspace_root(&root)?;
+    /// let file = root.join("job.log");
+    ///
+    /// let empty = FilesystemPolicy::restricted([]);
+    /// assert_eq!(empty.access_for_path(&file, &paths)?, FilesystemDecision::Deny);
+    ///
+    /// let rule = FilesystemRule::new(PathSelector::workspace_root(), Access::Read);
+    /// let files = FilesystemPolicy::restricted([rule]);
+    /// assert_eq!(files.access_for_path(&file, &paths)?, FilesystemDecision::Read);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn with_workspace_root(mut self, path: impl Into<PathBuf>) -> Result<Self, PolicyError> {
         let path = validated_absolute(path.into())?;
         if self.workspace_root_keys.insert(NativePathKey::new(&path)) {
@@ -165,8 +190,8 @@ impl PathResolutionContext {
     /// Sets the absolute runtime current directory used for command cwd
     /// resolution and for commands that otherwise inherit their cwd.
     ///
-    /// This is runtime input only; the context never reads the directory or
-    /// changes the process cwd.
+    /// This grants no access, leaves workspace roots unchanged and does
+    /// not change the host process's working directory.
     pub fn with_current_directory(mut self, path: impl Into<PathBuf>) -> Result<Self, PolicyError> {
         self.current_directory = Some(validated_absolute(path.into())?);
         Ok(self)

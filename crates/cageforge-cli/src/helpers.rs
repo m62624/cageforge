@@ -4,7 +4,10 @@
 
 use cageforge::{Cageforge, HelperStatus};
 use clap::Subcommand;
-use std::{io::Write, path::PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use crate::{
     CliError,
@@ -48,6 +51,40 @@ pub enum HelpersCommand {
     },
 }
 
+fn manager(
+    directory: Option<&Path>,
+    trusted_manifest: Option<&Path>,
+) -> Result<cageforge::HelperManager, CliError> {
+    let mut manager = Cageforge::helpers();
+    if let Some(dir) = directory {
+        manager = manager.directory(dir);
+    }
+    if let Some(path) = trusted_manifest {
+        manager = manager.trusted_manifest_file(path)?;
+    }
+    Ok(manager)
+}
+
+impl crate::HelperArgs {
+    pub(crate) fn explicit(&self) -> bool {
+        self.helpers_dir.is_some() || self.trusted_manifest.is_some()
+    }
+
+    #[cfg(any(feature = "config", target_os = "windows"))]
+    pub(crate) fn selected(&self) -> Result<Option<cageforge::NativeHelpers>, CliError> {
+        if !self.explicit() {
+            return Ok(None);
+        }
+        // Explicit resources are read-only selections. Never prepare a replacement
+        // or fall back to a different default set if verification fails.
+        let manager = manager(
+            self.helpers_dir.as_deref(),
+            self.trusted_manifest.as_deref(),
+        )?;
+        Ok(Some(manager.resolve()?))
+    }
+}
+
 pub(crate) fn execute(
     command: HelpersCommand,
     directory: Option<PathBuf>,
@@ -55,13 +92,7 @@ pub(crate) fn execute(
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let explicit = directory.is_some() || trusted_manifest.is_some();
-    let mut manager = Cageforge::helpers();
-    if let Some(dir) = directory {
-        manager = manager.directory(dir)
-    }
-    if let Some(path) = trusted_manifest {
-        manager = manager.trusted_manifest_file(path)?;
-    }
+    let mut manager = manager(directory.as_deref(), trusted_manifest.as_deref())?;
     if matches!(
         &command,
         HelpersCommand::Embedded { replace: true }

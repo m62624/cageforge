@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Python wheel consumer executed inside the native QEMU guest."""
 
+import asyncio
 import atexit
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import os
@@ -10,12 +12,12 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 from cageforge import (
     Access,
     Cageforge,
+    CageforgeInitializationError,
     CageforgeLaunchError,
     CageforgePermissionError,
     CageforgeProcessError,
@@ -24,6 +26,7 @@ from cageforge import (
     RuntimeContext,
     StdioMode,
     Temp,
+    wait_for_async,
 )
 
 
@@ -46,6 +49,50 @@ paths = [
 mode = "disabled"
 """
 
+def check_helper_copies() -> None:
+    # Only the disposable fixture is writable. Force bundled Bubblewrap even
+    # if the guest image also includes a compatible system installation.
+    import cageforge._cageforge as extension
+    from unittest.mock import patch
+
+    packaged = Cageforge.packaged_helpers()
+    directory = smoke_directory / "native" / Cageforge.native_target()
+    directory.parent.mkdir(mode=0o700)
+    shutil.copytree(packaged.directory, directory)
+    directory.chmod(0o700)
+    for file in directory.iterdir():
+        file.chmod(file.stat().st_mode & ~0o022)
+    selected = Cageforge.helpers().directory(directory).trusted_manifest(packaged.manifest()).resolve()
+    with patch.dict(os.environ, {"PATH": str(smoke_directory)}):
+        with Cageforge.builder().helpers(selected).build() as custom:
+            assert custom.command(["/bin/true"]).status().exit_code == 0
+        directory.chmod(0o775)
+        for file in ("bwrap", "cageforge-linux-helper"):
+            (directory / file).chmod(0o775)
+        try:
+            selected.verify()
+        except CageforgeInitializationError as error:
+            assert error.code == "helper_unsafe_path"
+        else:
+            raise AssertionError("accepted a group-writable custom directory")
+        with patch.object(extension, "__file__", str(smoke_directory / "module.so")):
+            with Cageforge.builder().build() as sandbox:
+                for file in ("bwrap", "cageforge-linux-helper"):
+                    path = directory / file
+                    original = path.read_bytes()
+                    path.write_bytes(b"changed after backend creation")
+                    assert sandbox.command(["/bin/true"]).status().exit_code == 0
+                    try:
+                        Cageforge.builder().build()
+                    except CageforgeInitializationError as error:
+                        assert error.code == "helper_checksum_mismatch"
+                    else:
+                        raise AssertionError(f"accepted changed package file {file}")
+                    path.write_bytes(original)
+    print("python-sealed-helpers=ok")
+
+
+check_helper_copies()
 Cageforge.check_toml(
     config, context=RuntimeContext(smoke_directory)
 )
@@ -109,30 +156,42 @@ try:
 finally:
     runtime.close()
 
-runtime = Cageforge.from_toml(
-    config, context=RuntimeContext(smoke_directory)
-)
-try:
-    process = runtime.launch(["/bin/sh", "-c", "sleep 1"])
+
+async def cancel_busy_worker(process):
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    started = asyncio.Event()
     completed = threading.Event()
 
-    def waiter() -> None:
-        process.wait()
-        completed.set()
+    class ObservedChild:
+        def wait(self):
+            loop.call_soon_threadsafe(started.set)
+            try:
+                return process.wait()
+            finally:
+                completed.set()
 
-    thread = threading.Thread(target=waiter)
-    thread.start()
-    counter = 0
-    deadline = time.monotonic() + 0.25
-    while time.monotonic() < deadline:
-        counter += 1
-    assert counter > 1_000
-    process.kill()
-    thread.join(timeout=5)
-    assert completed.is_set()
-    process.close()
-finally:
-    runtime.close()
+        def kill(self):
+            process.kill()
+
+    task = asyncio.create_task(wait_for_async(ObservedChild()))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=10)
+        # Python must make progress while the sole worker waits in native code.
+        assert not completed.is_set()
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=10)
+        assert task in done and task.cancelled()
+        assert completed.wait(5)
+    finally:
+        if not completed.is_set():
+            process.kill()
+
+
+with Cageforge.from_toml(config, context=RuntimeContext(smoke_directory)) as runtime:
+    with runtime.launch(["/bin/sh", "-c", "sleep 30"]) as process:
+        asyncio.run(cancel_busy_worker(process))
+print("python-busy-worker-cancellation=ok")
 
 # A working directory and an argv entry never grant access. Private temp
 # is writable for this session only, including when the project is closed.
@@ -233,8 +292,15 @@ with tempfile.TemporaryDirectory() as outside, ExitStack() as owned:
     with session.launch(argv) as after:
         assert after.wait().exit_code != 0
     request = session.request().path(additional, Access.READ).build()
+    pending = session.command(argv)
     session.apply(host.approve(request, PermissionScope.SESSION))
-    with session.launch(argv) as allowed:
+    try:
+        request.check()
+    except CageforgePermissionError as error:
+        assert error.code == "approval_stale_request"
+    else:
+        raise AssertionError("accepted a request for the previous session policy")
+    with pending.spawn() as allowed:
         assert allowed.wait().exit_code == 0
         assert allowed.read_stdout(64) == b"approved"
     assert session.wait_idle(30_000)

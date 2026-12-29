@@ -109,7 +109,9 @@ class EvidenceChecks(unittest.TestCase):
     def test_cli_readme_orphaned_stale_and_missing_blocks(self):
         examples = evidence.readme_examples
         text = examples.README.read_text(encoding="utf-8")
-        for broken in [text + "\n```sh\ncageforge-cli new\n```\n", text.replace("mkdir out", "mkdir else")]:
+        self.assertIn("helpers", {row["id"] for row in examples.expected("linux", "offline")})
+        for broken in [text + "\n```sh\ncageforge-cli new\n```\n", text.replace("mkdir out", "mkdir else"),
+                       text.replace("helpers verify --directory", "helpers unknown --directory")]:
             with self.assertRaises(ValueError):
                 examples.discover(broken)
         with patch.object(evidence, "PLATFORM", "linux"):
@@ -175,7 +177,10 @@ class EvidenceChecks(unittest.TestCase):
         for system in ["windows", "linux", "darwin"]:
             samples = docs.readme(published, system)
             self.assertIn("run_tool(", samples["command_options"]["code"])
-            self.assertIn("helpers", docs.discover(system))
+            discovered = docs.discover(system)
+            self.assertIn("helpers", discovered)
+            self.assertEqual(discovered["journal"]["origin"], "src/journal.rs")
+            self.assertIn("spawn_with_journal(", discovered["journal"]["code"])
             self.assertEqual("proxy" in samples, system == "windows")
             orphan = published + "\n### Unassigned\n\n```rust,ignore\nfn new_api() {}\n```\n"
             with self.assertRaisesRegex(ValueError, "Unclassified"):
@@ -190,6 +195,22 @@ class EvidenceChecks(unittest.TestCase):
             rows[0]["source"] = "wrong"
             with self.assertRaisesRegex(ValueError, "inconsistent"):
                 docs.validate(rows, system)
+
+    def test_facade_journal_requires_one_successful_exit(self):
+        docs = GATE["FACADE"]["facade_docs"]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.jsonl"
+            for codes in ([], [7], [0, 0], [0]):
+                with self.subTest(codes=codes):
+                    events = [{"operation": "spawn_workload"}]
+                    events.extend({"operation": "workload_exit", "exit_code": code} for code in codes)
+                    path.write_text("".join(json.dumps({"event": event}) + "\n" for event in events),
+                                    encoding="utf-8")
+                    if codes == [0]:
+                        docs.check_journal(path)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "successful workload exit"):
+                            docs.check_journal(path)
 
     def test_each_os_guide_has_standalone_facade_and_native_programs(self):
         rust = GATE["RUST"]
@@ -223,7 +244,8 @@ class EvidenceChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong Rust target or revision"):
             GATE["verify_rust"](report, "windows", "another")
         mxc = next(row for row in results if row["id"] == "windows_launch_mxc")
-        mxc.update(backend="acl", actual="Acl exit 7", expected="Acl exit 7")
+        acl = next(row for row in results if row["id"] == "windows_launch_acl")
+        mxc.update(backend="acl", actual=acl["actual"], expected=acl["expected"])
         with self.assertRaisesRegex(ValueError, "windows_launch_mxc"):
             GATE["verify_rust"](report, "windows", "test")
         results.remove(mxc)
@@ -262,6 +284,23 @@ class EvidenceChecks(unittest.TestCase):
                                      ("missing owner limit", '"limit"', '"unused"')]:
             with self.assertRaisesRegex(ValueError, field):
                 evidence.verify_preview(preview.replace(before, after), document, "app")
+
+    def test_proxy_limits_must_match_the_effective_policy(self):
+        document = {
+            "profiles": {"app": {"network_limits": {"bytes": 32, "connections": 3}, "ceiling": "owner"}},
+            "ceilings": {"owner": {"network_limits": {"bytes": 64, "connections": 4},
+                                   "platforms": {"windows": {"network_limits": {"connections": 2}}}}},
+        }
+        preview = ('Source        TOML profile "app"\nTemp          Disabled\nNetwork       Disabled\n'
+                   'Approval      Disabled\n  Proxy bytes 32\n  Connections 3 at once\n'
+                   'Ceiling       "owner"\n  Proxy bytes 64\n  Connections 4 at once\n'
+                   'Effective policy (all ceilings apply)\n  Proxy bytes 32\n  Connections 2 at once\n'
+                   'Network route Offline\n')
+        evidence.verify_preview(preview, document, "app", "windows")
+        for before, after in [("2 at once", "3 at once"), ("32\n  Connections 2", "64\n  Connections 2"),
+                              ("Effective policy (all ceilings apply)", "")]:
+            with self.assertRaisesRegex(ValueError, "expected effective network_limits"):
+                evidence.verify_preview(preview.replace(before, after), document, "app", "windows")
 
 
 if __name__ == "__main__":

@@ -30,6 +30,8 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 
 ## Approval and connections
 
+Compare [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) with and without a ceiling.
+
 | Example | When to use it |
 | --- | --- |
 | [Owner ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml) | Follow the [owner limit example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits) to request read access to reports. |
@@ -40,6 +42,7 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 | [Approval inheritance](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-inheritance.toml) | Check how the Windows section changes a child profile. |
 | [On demand](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml) | Request access for a [command or session](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#requesting-access-for-a-command-or-a-session) from a host application. |
 | [Gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) | Limit destinations and ports. The local example excludes port 9005. |
+| [Session limits](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml) | [Read a local response](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#limit-traffic-in-a-session) with a limit on bytes and simultaneous connections. |
 | [Windows network profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) | Compare offline, Proxy and Direct. Use `acl-proxy` if a child process needs the proxy. |
 | [Direct network](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) | Permit unrestricted IP access, including localhost. |
 | [Local services](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) | Select socket paths or Windows pipe permissions with IP disabled. |

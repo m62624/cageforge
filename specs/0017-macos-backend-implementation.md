@@ -68,8 +68,8 @@ See [the native example](https://github.com/m62624/cageforge/blob/main/crates/ca
 ## First run
 
 Run the CLI as your regular user in a session with a user launchd domain.
-Each command has its own temporary service for supervising descendants.
-The next command creates a fresh service and can reuse the verified executable.
+Each command starts a private copy of the verified helper. Its temporary
+service supervises the command and its descendants.
 
 If `doctor` reports a missing `/usr/bin/sandbox-exec` or unsupported process
 identity checks, reinstalling the cached helper cannot supply these OS
@@ -100,7 +100,11 @@ missing API produces a typed error. No unrestricted launch follows.
 
 Intersect both layers before generating positive Seatbelt rules. Validate
 the native spelling and reject NUL, parent traversal and unsupported aliases.
-Apply explicit denials and read-only carve-outs after positive scopes. Guard
+A directory in one layer and a single file in the other grant at most that
+file. Leave the directory and its siblings under the default deny. Only an
+explicit denial blocks the entire subtree, whichever layer supplied it.
+Preserve read-only carve-outs from both layers even when only a descendant
+of their root is writable. Guard
 a writable root against replacement. Protect ancestors of read-only, denied
 and protected descendants against rename. Allow user-preference IPC only with
 unrestricted filesystem access. Backslashes are ordinary glob characters.
@@ -108,7 +112,10 @@ unrestricted filesystem access. Backslashes are ordinary glob characters.
 Combine write exclusions from all effective roots, including an explicit
 temporary directory that covers a workspace or sits inside one. A broader
 grant cannot re-enable writes to a nested read-only entry or protected
-metadata. An allowed sibling retains its ordinary permissions.
+metadata. An ordinary read rule inside a writable directory excludes its
+subtree from that grant. A more specific write rule can grant a subdirectory
+of the read scope, subject to both layers and explicit exclusions. An
+allowed sibling retains its ordinary permissions.
 
 For a restricted filesystem, deny `F_MAKECOMPRESSED` and `F_TRANSFEREXTENTS`
 with `system-fcntl` even on read-only file descriptors. Leave ordinary
@@ -167,7 +174,10 @@ per launch. Seatbelt allows that ingress port and the exact authorized Unix
 paths. Inject the proof inside ingress. Keep it out of argv and environment.
 The [gateway](0013-network-proxy.md) checks the selected address before connect.
 
-Each proxy ingress and gateway owns its policy, key, listener, and limits.
+Each launch has its own policy, key, listener and gateway limits. Gateways
+in a session share its [network budget](0013-network-proxy.md#session-limits).
+If the client disconnects during a reply, stop forwarding and release
+both the ingress permit and the session slot.
 Dropping one child closes and joins only its own runtime. A second instance
 cannot reuse the first instance's policy merely because both are on loopback.
 The owning `GatewayRuntime` also retains a duplicate of the bound listener
@@ -231,7 +241,9 @@ On timeout, kill, drop, launch failure or parent death, terminate the entire
 coalition, including detached descendants. Remove the job registration before
 accepting a zero-task count. On removal failure, still attempt termination.
 Retain recovery ownership until shutdown is confirmed. Release the gateway
-and its port last.
+and its port last. Retain the [completion](0011-backend-api-contract.md#process-ownership)
+on the child after closing XPC. Subsequent waits return the native status,
+a confirmed `Terminated` result or the command timeout without reconnecting.
 
 ## Observations
 
@@ -246,6 +258,7 @@ The reviewed revision is recorded in [UPSTREAM.md](https://github.com/m62624/cag
 
 | Codex area | Behavior reviewed | Cageforge decision |
 | --- | --- | --- |
+| `codex-rs/core/src/exec.rs` | Process results and deadlines | Keep the native status, timeout or confirmed stop after coalition cleanup. |
 | `codex-rs/sandboxing/src/seatbelt.rs` | Seatbelt command construction, closed-by-default policy, filesystem scopes, protected paths, glob denials, Unix sockets, and proxy-port rules | Independently reimplemented against `EffectiveSandbox`; no Codex command/profile types are exposed |
 | `codex-rs/sandboxing/src/seatbelt_base_policy.sbpl` | Required loader, process, device, preference, IPC, and system-service allowances | Re-authored as Cageforge policy text and reviewed for the supported command contract |
 | `codex-rs/sandboxing/src/seatbelt_network_policy.sbpl` | Minimal network service allowances needed by macOS clients | Re-authored and composed only with the selected effective network mode |
@@ -265,10 +278,24 @@ profiles. Scratch grants remain explicit in Cageforge.
 ## Native helper distribution
 
 Retain the trusted `/usr/bin/sandbox-exec` boundary used by Codex.
-Cageforge registers a separate helper with launchd. For a managed set,
-copy authenticated Mach-O bytes to a private executable for the initial
-handshake. Preserve code signatures, coalition checks and Seatbelt policy.
-See the [resource lifecycle](0027-native-helper-distribution.md).
+Cageforge also registers a helper with launchd. For a managed set,
+verify the Mach-O image against the [selected manifest](0027-native-helper-distribution.md)
+at every launch. Use the same procedure for packaged helpers and custom builds
+with independent pins. The source directory can be read-only.
+
+Create a private registration directory (0700) under the signed-in user's
+system temporary directory. Use `_CS_DARWIN_USER_TEMP_DIR` independently
+of the caller's `TMPDIR`. Create a new executable (0500) and keep the
+property list in the same directory. Check ownership, modes and extended
+ACLs. Before bootstrap, compare the executable byte for byte with the
+verified image and confirm its file identity. Preserve the embedded code
+signature. Reject a mismatch without falling back to the source path.
+
+After XPC authentication and coalition adoption, unlink the temporary
+executable before sending the command. Cleanup checks the recorded file
+identities and leaves replacements and unrelated entries untouched.
+An application using `with_helper_executable` supplies its own trusted
+standalone program. Keep the same XPC and Seatbelt checks for that program.
 
 ### Profile-local expressions
 

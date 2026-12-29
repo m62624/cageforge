@@ -9,6 +9,7 @@
 #![deny(missing_docs)]
 
 mod access;
+mod ceiling;
 mod command;
 mod error;
 mod grants;
@@ -24,8 +25,8 @@ use std::{
     sync::Arc,
 };
 
-use jni::objects::{JClass, JObjectArray, JString};
-use jni::sys::{jlong, jobjectArray, jstring};
+use jni::objects::{JClass, JLongArray, JObjectArray, JString};
+use jni::sys::{jboolean, jlong, jobjectArray, jstring};
 use jni::{Env, EnvUnowned};
 
 use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
@@ -83,16 +84,27 @@ use cageforge::binding::Runtime as RuntimeState;
 type ChildState = cageforge::SharedChild;
 
 fn java_string(env: &mut Env<'_>, value: JString<'_>, name: &str) -> Result<String, BindingError> {
+    if value.is_null() {
+        return Err(BindingError::new(
+            BindingErrorKind::Configuration,
+            format!("Missing {name}"),
+        ));
+    }
     let chars = value
         .mutf8_chars(env)
         .map_err(|_| format!("invalid {name}"))?;
     let text = chars.to_str();
     // JNI accepts unpaired surrogates. Reject a lossy modified UTF-8 decode
     // before it can select a different file, argument or environment name.
-    if text.contains('\0')
-        || (text.contains('\u{fffd}')
-            && jni::strings::JNIString::new(text.as_ref()).to_bytes() != chars.to_bytes())
+    if text.contains('\u{fffd}')
+        && jni::strings::JNIString::new(text.as_ref()).to_bytes() != chars.to_bytes()
     {
+        return Err(BindingError::new(
+            BindingErrorKind::Encoding,
+            format!("Cannot decode {name} as Unicode"),
+        ));
+    }
+    if text.contains('\0') {
         return Err(BindingError::new(
             BindingErrorKind::Configuration,
             format!("invalid {name}"),
@@ -167,15 +179,15 @@ fn runtime_from_config(
     } else {
         Some(helpers::helper_ref(helpers)?)
     };
-    let state = RuntimeState::new_with_helpers(
+    let state = RuntimeState::new_checked(
         &profile,
         &current_directory,
         minimal_directory.as_deref(),
         &native_directory,
         ceiling.as_deref(),
         helpers.as_deref(),
-    )
-    .map_err(access::runtime_error)?;
+        |sandbox| policy::check_limits(sandbox.network_limits()),
+    )?;
     handles::RUNTIMES.insert(state)
 }
 
@@ -197,16 +209,29 @@ fn permission_request_from_toml(
     current_directory: Option<PathBuf>,
     minimal_directory: Option<&Path>,
     identity: cageforge::PreflightIdentity,
+    ceiling: Option<&cageforge::PolicyCeiling>,
 ) -> Result<cageforge::PermissionRequest, BindingError> {
     let config = config_from_toml(toml)?;
     let profile = resolve_profile(&config, profile_name)?;
     let current_directory = policy::profile_base(&profile, current_directory)?;
-    let inputs = cageforge::ProfileInputs::resolve(&profile, &current_directory, minimal_directory)
-        .map_err(runtime_input_binding_error)?;
+    let inputs = checked_inputs(&profile, &current_directory, minimal_directory, ceiling)?;
     let plan = inputs.preflight(identity).map_err(|error| {
         BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
     })?;
     Ok(plan.request().clone())
+}
+
+fn checked_inputs<'a>(
+    profile: &'a cageforge::ResolvedProfile,
+    directory: &Path,
+    minimal: Option<&Path>,
+    ceiling: Option<&cageforge::PolicyCeiling>,
+) -> Result<cageforge::ProfileInputs<'a>, BindingError> {
+    let inputs =
+        cageforge::ProfileInputs::resolve_with_ceiling(profile, directory, minimal, ceiling)
+            .map_err(runtime_input_binding_error)?;
+    policy::check_limits(inputs.network_limits())?;
+    Ok(inputs)
 }
 
 fn resolve_profile(
@@ -215,11 +240,14 @@ fn resolve_profile(
 ) -> Result<cageforge::ResolvedProfile, BindingError> {
     let platform = cageforge::PlatformId::current()
         .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error.to_string()))?;
-    match profile_name {
+    let resolved = match profile_name {
         Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
         _ => config.resolve_default_for_platform(platform),
     }
-    .map_err(|error| BindingError::configuration(config.report_error(error)))
+    .map_err(|error| BindingError::configuration(config.report_error(error)))?;
+    policy::check_limits(resolved.policy().network().network_limits())?;
+    policy::gateway_fields(resolved.network_gateway())?;
+    Ok(resolved)
 }
 
 fn runtime_input_binding_error(error: cageforge::RuntimeInputError) -> BindingError {
@@ -318,6 +346,8 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
     accesses: JObjectArray<'caller, JString<'caller>>,
     system: JString<'caller>,
     system_paths: JObjectArray<'caller, JString<'caller>>,
+    current_directory: JString<'caller>,
+    environment: JObjectArray<'caller, JString<'caller>>,
     temp: JString<'caller>,
     description: JString<'caller>,
     backend: JString<'caller>,
@@ -325,6 +355,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
     os_sockets: jni::sys::jboolean,
     domains: JObjectArray<'caller, JString<'caller>>,
     offline: jni::sys::jboolean,
+    limits: JLongArray<'caller>,
     approval: JString<'caller>,
     timeout: jlong,
     persistence: JString<'caller>,
@@ -338,8 +369,26 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
                 "Each path requires one access mode.",
             ));
         }
+        let environment = string_values(env, environment, "environment")?;
+        let (pairs, rest) = environment.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(BindingError::new(
+                BindingErrorKind::Configuration,
+                "Expected environment name/value pairs",
+            ));
+        }
         let profile = cageforge::BindingProfile {
+            current_dir: if current_directory.is_null() {
+                None
+            } else {
+                Some(java_string(env, current_directory, "current directory")?)
+            },
+            env: pairs
+                .iter()
+                .map(|[name, value]| (name.clone(), value.clone()))
+                .collect(),
             domains: policy::domains(string_values(env, domains, "domain rules")?)?,
+            network_limits: policy::network_limits(env, limits)?,
             offline,
             approval: policy::approval(
                 java_string(env, approval, "approval mode")?,
@@ -391,27 +440,28 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckToml<'caller>(
     mut unowned_env: EnvUnowned<'caller>,
     _class: JClass<'caller>,
     toml: JString<'caller>,
+    file: jboolean,
     profile: JString<'caller>,
     current_directory: JString<'caller>,
     minimal_directory: JString<'caller>,
     ceiling: jlong,
 ) {
     ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
-        let config = config_from_toml(&java_string(env, toml, "TOML")?)?;
+        let config = config_source(&java_string(env, toml, "TOML")?, file)?;
         let profile = resolve_profile(&config, optional_profile(env, profile)?.as_deref())?;
         let current_directory = policy::profile_base(
             &profile,
-            optional_path(env, current_directory, "current directory")?,
+            optional_path(env, current_directory, "current directory")?
+                .or_else(|| config.base_directory().map(Path::to_owned)),
         )?;
         let ceiling = policy::ceiling_ref(ceiling)?;
         let minimal_directory = optional_path(env, minimal_directory, "minimal directory")?;
-        let _ = cageforge::ProfileInputs::resolve_with_ceiling(
+        checked_inputs(
             &profile,
             &current_directory,
             minimal_directory.as_deref(),
             ceiling.as_deref(),
-        )
-        .map_err(runtime_input_binding_error)?;
+        )?;
         Ok(())
     });
 }

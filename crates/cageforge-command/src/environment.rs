@@ -12,6 +12,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
@@ -114,6 +115,14 @@ impl CoreEnvironment {
     }
 }
 
+impl std::fmt::Debug for CoreEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoreEnvironment")
+            .field("variable_count", &self.variables.len())
+            .finish()
+    }
+}
+
 impl EnvironmentInput {
     /// Creates a validated input containing all inherited variables.
     pub fn all<I>(variables: I) -> Result<Self, CommandError>
@@ -158,17 +167,36 @@ impl EnvironmentInput {
     }
 }
 
+impl std::fmt::Debug for EnvironmentInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvironmentInput")
+            .field("base", &self.base)
+            .field("variable_count", &self.variables.len())
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for EnvironmentOverride {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Set(_) => f.write_str("Set(<redacted>)"),
+            Self::Remove => f.write_str("Remove"),
+        }
+    }
+}
+
 impl PartialEq for EnvironmentSpec {
     fn eq(&self, other: &Self) -> bool {
         self.base == other.base
-            && self.filters == other.filters
-            && self.override_names.len() == other.override_names.len()
-            && self.override_names.iter().all(|(key, name)| {
-                let Some(other_name) = other.override_names.get(key) else {
-                    return false;
-                };
-                self.overrides.get(name) == other.overrides.get(other_name)
-            })
+            && (Arc::ptr_eq(&self.rules, &other.rules)
+                || (self.rules.filters == other.rules.filters
+                    && self.rules.override_names.len() == other.rules.override_names.len()
+                    && self.rules.override_names.iter().all(|(key, name)| {
+                        let Some(other_name) = other.rules.override_names.get(key) else {
+                            return false;
+                        };
+                        self.rules.overrides.get(name) == other.rules.overrides.get(other_name)
+                    })))
     }
 }
 
@@ -180,8 +208,8 @@ impl std::fmt::Debug for EnvironmentSpec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EnvironmentSpec")
             .field("base", &self.base)
-            .field("overrides", &self.overrides)
-            .field("filters", &self.filters)
+            .field("overrides", &self.rules.overrides)
+            .field("filters", &self.rules.filters)
             .finish()
     }
 }
@@ -191,9 +219,7 @@ impl EnvironmentSpec {
     pub fn inherit_all() -> Self {
         Self {
             base: EnvironmentBase::All,
-            overrides: BTreeMap::new(),
-            override_names: HashMap::new(),
-            filters: BTreeMap::new(),
+            rules: Arc::default(),
         }
     }
 
@@ -201,9 +227,7 @@ impl EnvironmentSpec {
     pub fn empty() -> Self {
         Self {
             base: EnvironmentBase::None,
-            overrides: BTreeMap::new(),
-            override_names: HashMap::new(),
-            filters: BTreeMap::new(),
+            rules: Arc::default(),
         }
     }
 
@@ -211,9 +235,7 @@ impl EnvironmentSpec {
     pub fn inherit_core() -> Self {
         Self {
             base: EnvironmentBase::Core,
-            overrides: BTreeMap::new(),
-            override_names: HashMap::new(),
-            filters: BTreeMap::new(),
+            rules: Arc::default(),
         }
     }
 
@@ -227,19 +249,20 @@ impl EnvironmentSpec {
     /// The spelling of a name is retained for backend diagnostics, but names
     /// are one case-insensitive logical namespace for lookup and equality.
     pub fn overrides(&self) -> &BTreeMap<OsString, EnvironmentOverride> {
-        &self.overrides
+        &self.rules.overrides
     }
 
     /// Returns canonical environment filters in deterministic pattern order.
     pub fn filters(&self) -> &BTreeMap<EnvironmentPattern, EnvironmentFilterAction> {
-        &self.filters
+        &self.rules.filters
     }
 
     /// Returns the override for one variable, if present.
     pub fn override_for(&self, name: &OsStr) -> Option<&EnvironmentOverride> {
-        self.override_names
+        self.rules
+            .override_names
             .get(&EnvironmentNameKey::new(name))
-            .and_then(|name| self.overrides.get(name))
+            .and_then(|name| self.rules.overrides.get(name))
     }
 
     /// Returns the filter action for a variable name, if a filter matches.
@@ -250,7 +273,7 @@ impl EnvironmentSpec {
     /// wildcard precedence.
     pub fn filter_action_for(&self, name: &str) -> Option<EnvironmentFilterAction> {
         let mut include_matches = false;
-        for (pattern, action) in &self.filters {
+        for (pattern, action) in &self.rules.filters {
             if pattern.matches(name) {
                 match action {
                     EnvironmentFilterAction::Include => include_matches = true,
@@ -290,20 +313,21 @@ impl EnvironmentSpec {
             environment.insert(name, value);
         }
         let has_include_filter = self
+            .rules
             .filters
             .values()
             .any(|action| *action == EnvironmentFilterAction::Include);
 
         environment.retain(|name, _| {
-            self.filters.is_empty()
+            self.rules.filters.is_empty()
                 || name.to_str().is_some_and(|name| {
-                    !self.filters.iter().any(|(pattern, action)| {
+                    !self.rules.filters.iter().any(|(pattern, action)| {
                         *action == EnvironmentFilterAction::Exclude && pattern.matches(name)
                     })
                 })
         });
 
-        for (name, value) in &self.overrides {
+        for (name, value) in &self.rules.overrides {
             match value {
                 EnvironmentOverride::Set(value) => {
                     remove_environment_name(&mut environment, &mut environment_names, name);
@@ -319,12 +343,12 @@ impl EnvironmentSpec {
         if has_include_filter {
             environment.retain(|name, _| {
                 name.to_str().is_some_and(|name| {
-                    self.filters.iter().any(|(pattern, action)| {
+                    self.rules.filters.iter().any(|(pattern, action)| {
                         *action == EnvironmentFilterAction::Include && pattern.matches(name)
                     })
                 })
             });
-        } else if !self.filters.is_empty() {
+        } else if !self.rules.filters.is_empty() {
             environment.retain(|name, _| name.to_str().is_some());
         }
 
@@ -346,10 +370,14 @@ impl EnvironmentSpec {
         if contains_nul(&value) {
             return Err(CommandError::EnvironmentValueContainsNul);
         }
-        remove_environment_name(&mut self.overrides, &mut self.override_names, &name);
-        self.override_names
+        let rules = Arc::make_mut(&mut self.rules);
+        remove_environment_name(&mut rules.overrides, &mut rules.override_names, &name);
+        rules
+            .override_names
             .insert(EnvironmentNameKey::new(&name), name.clone());
-        self.overrides.insert(name, EnvironmentOverride::Set(value));
+        rules
+            .overrides
+            .insert(name, EnvironmentOverride::Set(value));
         Ok(self)
     }
 
@@ -357,10 +385,12 @@ impl EnvironmentSpec {
     pub fn without_var(mut self, name: impl Into<OsString>) -> Result<Self, CommandError> {
         let name = name.into();
         validate_name(&name)?;
-        remove_environment_name(&mut self.overrides, &mut self.override_names, &name);
-        self.override_names
+        let rules = Arc::make_mut(&mut self.rules);
+        remove_environment_name(&mut rules.overrides, &mut rules.override_names, &name);
+        rules
+            .override_names
             .insert(EnvironmentNameKey::new(&name), name.clone());
-        self.overrides.insert(name, EnvironmentOverride::Remove);
+        rules.overrides.insert(name, EnvironmentOverride::Remove);
         Ok(self)
     }
 
@@ -371,8 +401,9 @@ impl EnvironmentSpec {
         action: EnvironmentFilterAction,
     ) -> Result<Self, CommandError> {
         let pattern = EnvironmentPattern::new(pattern)?;
-        self.filters.remove(&pattern);
-        self.filters.insert(pattern, action);
+        let rules = Arc::make_mut(&mut self.rules);
+        rules.filters.remove(&pattern);
+        rules.filters.insert(pattern, action);
         Ok(self)
     }
 

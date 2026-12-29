@@ -90,6 +90,7 @@ struct RuleMatch {
 
 impl FilesystemPolicy {
     /// Creates a restricted policy from filesystem rules.
+    /// Paths that match no rule are denied, even inside a workspace root.
     pub fn restricted(entries: impl IntoIterator<Item = FilesystemRule>) -> Self {
         Self {
             mode: FilesystemMode::Restricted,

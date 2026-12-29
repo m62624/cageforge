@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Approve a read for the open session. A separate OneShot must still
-//! reject that read. Both checks pass without output.
+//! reject that read.
 
 mod support;
 
@@ -25,7 +25,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg("read")
         .arg(&file)
         .output()?;
+    assert!(inside.status.success());
     assert_eq!(inside.stdout, b"passed");
+    println!("Session: report readable");
 
     let other = sandbox
         .one_shot()
@@ -34,6 +36,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .arg(&file)
         .output()?;
     assert_eq!(other.status.code(), Some(7));
+    println!("OneShot: read denied");
     session.shutdown()?;
     Ok(())
 }

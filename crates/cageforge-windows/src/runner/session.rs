@@ -16,7 +16,7 @@ use thiserror::Error;
 use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
-use crate::WindowsStandardStreamError;
+use crate::process::Completion;
 use crate::runner::launch::{RunnerBootstrapStatus, RunnerLaunch, RunnerLaunchError};
 use crate::runner::parent::{BoundaryTerminator, ParentBoundaryError};
 use crate::runner::protocol::{
@@ -25,6 +25,7 @@ use crate::runner::protocol::{
     write_frame,
 };
 use crate::runner::stdio::ParentStdio;
+use crate::{ChildCompletion, WindowsStandardStreamError};
 
 const SPAWN_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const RUNNER_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -44,20 +45,12 @@ pub(crate) struct RunnerSession {
     dispatcher: Option<JoinHandle<()>>,
     watchdog: Option<TimeoutWatchdog>,
     timed_out: Arc<AtomicBool>,
-    explicit_exit_code: Option<u32>,
     completion: Option<Completion>,
 }
 
 pub(crate) struct RunnerSessionStartError {
     pub(crate) error: RunnerSessionError,
     pub(crate) boundary: Arc<BoundaryTerminator>,
-}
-
-#[derive(Clone, Copy)]
-enum Completion {
-    Exited(ExitStatus),
-    TimedOut,
-    Terminated,
 }
 
 enum RunnerTerminal {
@@ -331,7 +324,6 @@ impl RunnerSession {
             dispatcher: Some(dispatcher),
             watchdog,
             timed_out,
-            explicit_exit_code: None,
             completion: None,
         })
     }
@@ -389,9 +381,9 @@ impl RunnerSession {
         self.stdin = None;
     }
 
-    pub(crate) fn try_wait(&mut self) -> Result<Option<ExitStatus>, RunnerSessionError> {
+    pub(crate) fn try_wait(&mut self) -> Result<Option<ChildCompletion>, RunnerSessionError> {
         if let Some(completion) = self.completion {
-            return completion.result().map(Some);
+            return completion.result(RunnerSessionError::TimedOut).map(Some);
         }
         match self.terminal.try_recv() {
             Ok(terminal) => self.finish(terminal).map(Some),
@@ -400,9 +392,9 @@ impl RunnerSession {
         }
     }
 
-    pub(crate) fn wait(&mut self) -> Result<ExitStatus, RunnerSessionError> {
+    pub(crate) fn wait(&mut self) -> Result<ChildCompletion, RunnerSessionError> {
         if let Some(completion) = self.completion {
-            return completion.result();
+            return completion.result(RunnerSessionError::TimedOut);
         }
         let terminal = self
             .terminal
@@ -425,13 +417,17 @@ impl RunnerSession {
             .ok_or(RunnerSessionError::LifecycleConsumed)?
             .terminate(1)?;
         if !self.timed_out.load(Ordering::Acquire) {
-            self.explicit_exit_code = Some(1);
+            // The job termination code belongs to the host. It is not
+            // an authenticated exit code from the command runner.
+            self.join_dispatcher()?;
+            self.completion = Some(Completion::Complete(ChildCompletion::Terminated));
         }
         Ok(())
     }
 
     pub(crate) fn mark_termination_confirmed(&mut self) {
-        self.completion.get_or_insert(Completion::Terminated);
+        self.completion
+            .get_or_insert(Completion::Complete(ChildCompletion::Terminated));
         self.close_stdin();
         if let Some(mut watchdog) = self.watchdog.take() {
             let _ = watchdog.stop();
@@ -441,9 +437,9 @@ impl RunnerSession {
         }
     }
 
-    fn finish(&mut self, terminal: RunnerTerminal) -> Result<ExitStatus, RunnerSessionError> {
+    fn finish(&mut self, terminal: RunnerTerminal) -> Result<ChildCompletion, RunnerSessionError> {
         let completion = match self.finish_inner(terminal) {
-            Ok(status) => Completion::Exited(status),
+            Ok(status) => Completion::Complete(ChildCompletion::Exited(status)),
             // Only a successful watchdog teardown produces this variant.
             Err(RunnerSessionError::TimedOut) => Completion::TimedOut,
             Err(error) => {
@@ -455,7 +451,16 @@ impl RunnerSession {
             }
         };
         self.completion = Some(completion);
-        completion.result()
+        completion.result(RunnerSessionError::TimedOut)
+    }
+
+    fn join_dispatcher(&mut self) -> Result<(), RunnerSessionError> {
+        if let Some(dispatcher) = self.dispatcher.take()
+            && dispatcher.join().is_err()
+        {
+            return Err(RunnerSessionError::DispatcherPanic);
+        }
+        Ok(())
     }
 
     fn finish_inner(&mut self, terminal: RunnerTerminal) -> Result<ExitStatus, RunnerSessionError> {
@@ -463,14 +468,7 @@ impl RunnerSession {
         if let Some(mut watchdog) = self.watchdog.take() {
             watchdog.stop()?;
         }
-        if let Some(dispatcher) = self.dispatcher.take()
-            && dispatcher.join().is_err()
-        {
-            return Err(RunnerSessionError::DispatcherPanic);
-        }
-        if let Some(exit_code) = self.explicit_exit_code.take() {
-            return Ok(exit_status(exit_code));
-        }
+        self.join_dispatcher()?;
         match terminal {
             RunnerTerminal::Exited(exit_code, response) => {
                 let launch = self
@@ -518,16 +516,6 @@ impl Drop for RunnerSession {
         }
         if let Some(dispatcher) = self.dispatcher.take() {
             let _ = dispatcher.join();
-        }
-    }
-}
-
-impl Completion {
-    fn result(self) -> Result<ExitStatus, RunnerSessionError> {
-        match self {
-            Self::Exited(status) => Ok(status),
-            Self::TimedOut => Err(RunnerSessionError::TimedOut),
-            Self::Terminated => Err(RunnerSessionError::LifecycleConsumed),
         }
     }
 }

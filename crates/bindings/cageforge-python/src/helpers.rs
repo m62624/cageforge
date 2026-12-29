@@ -233,13 +233,43 @@ impl NativeHelpers {
     }
 }
 
+pub(super) fn packaged_helper_report(
+    error: &cageforge::HelperError,
+) -> cageforge::DiagnosticReport {
+    use cageforge::{HelperError, OwnerDirectoryError};
+
+    let mut report = cageforge::binding::helper_report(error);
+    let hint = match error {
+        HelperError::Permissions(_, OwnerDirectoryError::OwnerMismatch) if cfg!(windows) => {
+            "Install the wheel in a virtual environment owned by your account or the built-in Administrators group."
+        }
+        HelperError::Permissions(_, OwnerDirectoryError::OwnerMismatch) => {
+            "Install the wheel in a virtual environment owned by your account or root."
+        }
+        HelperError::Permissions(_, OwnerDirectoryError::ExcessAccess) if cfg!(windows) => {
+            "Other Windows users can change the helpers. Install the wheel in a private virtual environment."
+        }
+        HelperError::Permissions(_, OwnerDirectoryError::ExcessAccess) => {
+            "Use umask 022 or 077, then create a new virtual environment under a directory only you or root can change."
+        }
+        HelperError::Unsafe(_) | HelperError::Permissions(_, OwnerDirectoryError::ReparsePoint) => {
+            "Reinstall the wheel in a private directory. Avoid links in the helper path."
+        }
+        _ => return report,
+    };
+    report.hint = Some(hint.into());
+    report
+}
+
+pub(super) fn packaged_helper_error(error: cageforge::HelperError) -> PyErr {
+    initialization_error(packaged_helper_report(&error))
+}
+
 pub(super) fn helper_error(error: cageforge::HelperError) -> PyErr {
-    let report = cageforge::DiagnosticReport::new(
-        cageforge::DiagnosticCategory::Setup,
-        error.code(),
-        cageforge::DiagnosticStage::Prepare,
-        error.to_string(),
-    );
+    initialization_error(cageforge::binding::helper_report(&error))
+}
+
+pub(super) fn initialization_error(report: cageforge::DiagnosticReport) -> PyErr {
     attach_diagnostic_report(
         CageforgeInitializationError::new_err(report.render_human()),
         &report,
@@ -250,4 +280,42 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<HelperManager>()?;
     module.add_class::<HelperStatus>()?;
     module.add_class::<NativeHelpers>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::packaged_helper_report;
+    use cageforge::binding::helper_report;
+    use cageforge::{HelperError, OwnerDirectoryError};
+
+    #[test]
+    fn helper_ownership_advice_preserves_the_code_and_distinguishes_other_unsafe_paths() {
+        let error = HelperError::Permissions("native".into(), OwnerDirectoryError::OwnerMismatch);
+        let report = packaged_helper_report(&error);
+        assert_eq!(report.code, "helper_unsafe_path");
+        assert_eq!(report.causes[0].code, "owner_directory_owner_mismatch");
+        let hint = report.hint.unwrap();
+        assert_eq!(hint.contains("Administrators"), cfg!(windows));
+        assert_eq!(hint.contains("root"), cfg!(unix));
+        let managed = helper_report(&error);
+        assert!(managed.hint.unwrap().contains("current user"));
+        let unsafe_wheel = packaged_helper_report(&HelperError::Unsafe("native".into()));
+        assert!(unsafe_wheel.hint.unwrap().contains("links"));
+        let writable = packaged_helper_report(&HelperError::Permissions(
+            "native".into(),
+            OwnerDirectoryError::ExcessAccess,
+        ));
+        assert_eq!(writable.causes[0].code, "owner_directory_excess_access");
+        assert_eq!(writable.hint.unwrap().contains("umask"), cfg!(unix));
+        let denied = helper_report(&HelperError::Permissions(
+            "native".into(),
+            OwnerDirectoryError::ExcessAccess,
+        ));
+        assert_eq!(denied.code, report.code);
+        assert_eq!(denied.causes[0].code, "owner_directory_excess_access");
+        assert!(denied.hint.unwrap().contains("private directory"));
+        let unsafe_path = helper_report(&HelperError::Unsafe("native".into()));
+        assert!(unsafe_path.hint.is_none());
+        assert!(unsafe_path.causes.is_empty());
+    }
 }

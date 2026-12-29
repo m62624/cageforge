@@ -12,7 +12,7 @@ use cageforge::{
 };
 use jni::{
     Env, EnvUnowned,
-    objects::{JClass, JObject, JObjectArray, JString},
+    objects::{JClass, JLongArray, JObject, JObjectArray, JString},
     sys::{jboolean, jint, jlong, jobject, jobjectArray, jstring},
 };
 
@@ -37,6 +37,12 @@ fn decision(id: jlong) -> Result<Arc<Grant>, BindingError> {
         .ok_or_else(|| runtime_error(RunError::ForeignGrant))
 }
 
+impl From<RunError> for BindingError {
+    fn from(error: RunError) -> Self {
+        runtime_error(error)
+    }
+}
+
 pub(super) fn runtime_error(error: RunError) -> BindingError {
     if let Some(report) = error.approval_diagnostic() {
         let kind = match error {
@@ -58,6 +64,7 @@ pub(super) fn runtime_error(error: RunError) -> BindingError {
             BindingError::with_report(BindingErrorKind::Configuration, e.diagnostic_report())
         }
         RunError::Inputs(e) => super::runtime_input_binding_error(e),
+        RunError::Helpers(e) => super::helpers::helper_error(e),
         RunError::Native(e) => BindingError::initialization(e),
         RunError::Execution(e) => BindingError::with_report(
             BindingErrorKind::Launch,
@@ -102,6 +109,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeAccessRequest<'a>(
     paths: JObjectArray<'a, JString<'a>>,
     domains: JObjectArray<'a, JString<'a>>,
     offline: jboolean,
+    limits: JLongArray<'a>,
     reason: JString<'a>,
 ) -> jlong {
     ffi_call_kind(&mut raw, BindingErrorKind::Permission, |env| {
@@ -113,6 +121,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeAccessRequest<'a>(
         let rules = Rules {
             paths: policy::paths(string_values(env, paths, "paths")?)?,
             domains: policy::domains(string_values(env, domains, "domain rules")?)?,
+            network_limits: policy::network_limits(env, limits)?,
             offline,
             reason: optional_profile(env, reason)?,
         };

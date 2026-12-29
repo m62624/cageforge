@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from enum import Enum
 from pathlib import Path
 from types import TracebackType
@@ -34,8 +35,12 @@ from ._cageforge import (
     CageforgeStoreWriteError,
     CageforgeStreamError,
     CageforgeWindowsSetupError,
+    CeilingLayer,
+    CeilingSource,
     Command,
+    CommandRequest,
     DomainChange,
+    GatewayConfig,
     GrantId,
     GrantPage,
     GrantPageCursor,
@@ -48,6 +53,9 @@ from ._cageforge import (
     LaunchWarning,
     LocalIpcEndpoint,
     NativeHelpers,
+    NetworkLimits,
+    NetworkLimitsChange,
+    NetworkUsage,
     OneShot,
     Output,
     OwnerDirectoryPolicy,
@@ -71,7 +79,10 @@ from ._cageforge import (
     UnsupportedPlatformError,
     WindowsMaintenanceSettings,
     WindowsMaintenanceStatus,
+    WindowsProject,
+    WindowsPruneReport,
     WindowsSetup,
+    WindowsSetupStats,
     WindowsSetupStatus,
     WindowsUninstallReport,
     native_target,
@@ -105,7 +116,11 @@ class DomainAccess(_StringOption):
 
 
 class PermissionMode(_StringOption):
-    """Choose when the trusted host must review a command or change."""
+    """Choose when the trusted host must review a command or change.
+
+    PREFLIGHT requires command approval. ON_DEMAND requires approval for
+    permission changes. PREFLIGHT_AND_ON_DEMAND enables both checks.
+    """
 
     DISABLED = "disabled"
     PREFLIGHT = "preflight"
@@ -187,6 +202,59 @@ class TimeoutMode(_StringOption):
     DISABLED = "disabled"
 
 
+class ApprovalPersistence(_StringOption):
+    """Maximum lifetime the host may select for an approval."""
+
+    LAUNCH = "launch"
+    SESSION = "session"
+    PERSISTENT = "persistent"
+
+
+class EnvironmentBase(_StringOption):
+    """Variables inherited before command filters and overrides apply."""
+
+    ALL = "all"
+    CORE = "core"
+    NONE = "none"
+
+
+class EnvironmentFilterAction(_StringOption):
+    """Include or exclude environment names matching a pattern."""
+
+    INCLUDE = "include"
+    EXCLUDE = "exclude"
+
+
+class FilesystemMode(_StringOption):
+    """Enforcement mode of one filesystem declaration."""
+
+    RESTRICTED = "restricted"
+    UNRESTRICTED = "unrestricted"
+    EXTERNAL = "external"
+
+
+class LocalNetworkAccess(_StringOption):
+    """Whether the policy permits non-public IP destinations."""
+
+    ALLOW = "allow"
+    DENY = "deny"
+
+
+class UnixSocketMode(_StringOption):
+    """Treatment of Unix sockets outside explicit rules."""
+
+    DISABLED = "disabled"
+    ENABLED = "enabled"
+    RESTRICTED = "restricted"
+
+
+class WindowsNamedPipeMode(_StringOption):
+    """Whether to accept Windows process and pipe permissions."""
+
+    STRICT = "strict"
+    OS_POLICY = "os_policy"
+
+
 class PermissionScope(_StringOption):
     """Select the lifetime explicitly when the host approves a request."""
 
@@ -212,6 +280,10 @@ class PermissionApprover:
         request: LaunchRequest | SessionRequest | PermissionRequest,
         scope: PermissionScope,
     ) -> LaunchGrant | SessionGrant | PermissionGrant:
+        """Return a grant after the host confirms the request.
+
+        For a session change, call session.apply(grant) to update future commands.
+        """
         if not isinstance(scope, PermissionScope):
             raise TypeError("Select a PermissionScope")
         if not isinstance(request, (LaunchRequest, SessionRequest, PermissionRequest)):
@@ -303,6 +375,7 @@ class Temp(_StringOption):
 
 __all__ = [
     "Access",
+    "ApprovalPersistence",
     "Cageforge",
     "CageforgeConfigurationError",
     "CageforgeError",
@@ -325,11 +398,18 @@ __all__ = [
     "CageforgeStoreWriteError",
     "CageforgeStreamError",
     "CageforgeWindowsSetupError",
+    "CeilingLayer",
+    "CeilingSource",
     "Command",
+    "CommandRequest",
     "DomainAccess",
     "DomainChange",
     "DomainMode",
+    "EnvironmentBase",
+    "EnvironmentFilterAction",
+    "FilesystemMode",
     "FilesystemOperation",
+    "GatewayConfig",
     "GrantId",
     "GrantPage",
     "GrantPageCursor",
@@ -342,9 +422,13 @@ __all__ = [
     "LaunchRequest",
     "LaunchWarning",
     "LocalIpcEndpoint",
+    "LocalNetworkAccess",
     "NativeHelpers",
+    "NetworkLimits",
+    "NetworkLimitsChange",
     "NetworkMode",
     "NetworkRoute",
+    "NetworkUsage",
     "OneShot",
     "Output",
     "OwnerDirectoryPolicy",
@@ -374,11 +458,16 @@ __all__ = [
     "SystemPaths",
     "Temp",
     "TimeoutMode",
+    "UnixSocketMode",
     "UnsupportedPlatformError",
     "WindowsBackend",
     "WindowsMaintenanceSettings",
     "WindowsMaintenanceStatus",
+    "WindowsNamedPipeMode",
+    "WindowsProject",
+    "WindowsPruneReport",
     "WindowsSetup",
+    "WindowsSetupStats",
     "WindowsSetupStatus",
     "WindowsUninstallReport",
     "native_target",
@@ -388,14 +477,18 @@ __all__ = [
 
 
 async def wait_for_async(process: SandboxProcess) -> ProcessResult:
-    """Wait for a process without blocking the current asyncio event loop."""
+    """Wait off the event loop. Cancellation asks the process tree to stop."""
 
-    wait_task = asyncio.create_task(asyncio.to_thread(process.wait))
     try:
-        return await wait_task
+        return await asyncio.to_thread(process.wait)
     except asyncio.CancelledError:
+        # Every worker in the default executor may be waiting on a child.
+        # Start one independent worker only when cancellation needs it.
+        stop = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cageforge-stop")
         try:
-            await asyncio.to_thread(process.kill)
+            await asyncio.get_running_loop().run_in_executor(stop, process.kill)
         except CageforgeError:
             pass
+        finally:
+            stop.shutdown(wait=False)
         raise

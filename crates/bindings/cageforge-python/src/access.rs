@@ -4,12 +4,13 @@
 //! The native request retains the immutable target and owns every decision.
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use cageforge::{
-    PermissionChange, RunError, TimeoutPolicy,
+    PermissionChange, RunError,
     binding::{Grant, Request, Rules},
 };
 use pyo3::prelude::{
@@ -21,16 +22,18 @@ use crate::{
     Cageforge, GrantId, RuntimeState, SandboxProcess,
     command::{Command, Output},
     error::{
-        attach_diagnostic_report, configuration_diagnostic_error, configuration_error,
-        escalation_model_error, initialization_diagnostic_error, launch_error, permission_error,
-        runtime_input_error, store_error,
+        attach_diagnostic_report, configuration_diagnostic_error, escalation_model_error,
+        initialization_diagnostic_error, launch_error, permission_error, runtime_input_error,
+        store_error,
     },
     open_journal,
     options::{
-        Access, DomainAccess, DomainMode, FilesystemOperation, Integer, NetworkMode, NetworkRoute,
-        PermissionScope, RequestTarget, StdioMode, Target, Timeout, TimeoutMode,
+        Access, DomainAccess, DomainMode, EnvironmentBase, EnvironmentFilterAction,
+        FilesystemOperation, Integer, LocalNetworkAccess, NetworkMode, NetworkRoute,
+        PermissionScope, RequestTarget, StdioMode, Target, TimeoutMode,
     },
     permission_scope, permission_set_from_parts,
+    review::NetworkLimits,
     session::snapshot,
 };
 
@@ -74,21 +77,25 @@ pub(super) struct LaunchGrant {
     pub(super) inner: Grant,
 }
 
-/// Immutable permissions and routing information for the review UI.
+/// The effective permissions, route and proxy limits include the owner's restrictions.
+/// The requested_* fields describe the input policy before applying those restrictions.
 #[gen_stub_pyclass]
 #[pyclass(frozen, get_all, module = "cageforge._cageforge")]
 struct PolicyReview {
     permissions: PermissionSet,
-    network_mode: NetworkMode,
-    domain_mode: DomainMode,
-    domains: Vec<(String, DomainAccess)>,
+    route: NetworkRoute,
+    network_limits: NetworkLimits,
+    requested_network_mode: NetworkMode,
+    requested_domain_mode: DomainMode,
+    requested_local_network_access: LocalNetworkAccess,
+    requested_domains: Vec<(String, DomainAccess)>,
 }
 
 /// Resolved capabilities. A list copied from a review grants no authority.
 #[gen_stub_pyclass]
 #[pyclass(frozen, get_all, skip_from_py_object, module = "cageforge._cageforge")]
 #[derive(Clone)]
-struct PermissionSet {
+pub(super) struct PermissionSet {
     filesystem: Vec<(FilesystemOperation, PathBuf)>,
     network: Vec<String>,
     programs: Vec<String>,
@@ -112,6 +119,14 @@ struct DomainChange {
     after: DomainAccess,
 }
 
+/// Total proxy limits before and after this session change.
+#[gen_stub_pyclass]
+#[pyclass(frozen, get_all, module = "cageforge._cageforge")]
+struct NetworkLimitsChange {
+    before: NetworkLimits,
+    after: NetworkLimits,
+}
+
 /// Changes to review together. Offline affects IP networking as a whole.
 #[gen_stub_pyclass]
 #[pyclass(frozen, module = "cageforge._cageforge")]
@@ -120,7 +135,7 @@ struct PermissionChanges {
 }
 
 macro_rules! request_builder {
-    ($builder:ident, $request:ident) => {
+    ($builder:ident, $request:ident $(, $extra:item)*) => {
         #[gen_stub_pymethods]
         #[pymethods]
         impl $builder {
@@ -146,7 +161,8 @@ macro_rules! request_builder {
                 slf
             }
 
-            /// Propose a concrete destination. Allow and Deny both require approval.
+            /// Request access to a host or a single port, such as `github.com:443`.
+            /// Omit the port to cover all ports. Both ALLOW and DENY require approval.
             fn net(
                 mut slf: PyRefMut<'_, Self>,
                 domain: String,
@@ -155,6 +171,8 @@ macro_rules! request_builder {
                 slf.rules.domains.push((domain, access.0));
                 slf
             }
+
+            $($extra)*
 
             /// Request that all IP networking be disabled. Running commands stay unchanged.
             fn offline(mut slf: PyRefMut<'_, Self>) -> PyRefMut<'_, Self> {
@@ -170,6 +188,8 @@ macro_rules! request_builder {
             }
 
             /// Freeze the target and calculate the permission changes.
+            /// This fails before approval if the initial policy explicitly denies
+            /// the requested access or the owner's limits exclude it.
             fn build(&self, py: Python<'_>) -> PyResult<$request> {
                 self.prepare(py).map(|inner| $request { inner })
             }
@@ -190,7 +210,19 @@ impl SessionBuilder {
             .map_err(runtime_error)
     }
 }
-request_builder!(SessionBuilder, SessionRequest);
+request_builder!(
+    SessionBuilder,
+    SessionRequest,
+    /// Propose a replacement for both session limits. None removes a cap
+    /// if allowed by the owner. Approval and apply preserve the counters.
+    fn network_limits<'py>(
+        mut slf: PyRefMut<'py, Self>,
+        limits: &NetworkLimits,
+    ) -> PyRefMut<'py, Self> {
+        slf.rules.network_limits = Some(limits.inner);
+        slf
+    }
+);
 
 impl LaunchBuilder {
     pub(super) fn new(command: Command) -> Self {
@@ -226,6 +258,16 @@ macro_rules! review {
                 self.inner.scopes().into_iter().map(PermissionScope).collect()
             }
 
+            /// Effective proxy limits before this request.
+            fn current_network_limits(&self) -> NetworkLimits {
+                self.inner.current_network_limits().into()
+            }
+
+            /// Effective proxy limits after the proposed change.
+            fn proposed_network_limits(&self) -> NetworkLimits {
+                self.inner.proposed_network_limits().into()
+            }
+
             /// Effective IP network route for the original command or session.
             fn current_route(&self) -> NetworkRoute {
                 NetworkRoute(self.inner.current_route())
@@ -238,12 +280,12 @@ macro_rules! review {
 
             fn current(&self, py: Python<'_>) -> PyResult<PolicyReview> {
                 let permissions = py.detach(|| self.inner.current_permissions()).map_err(runtime_error)?;
-                Ok(PolicyReview::new(&permissions, self.inner.current()))
+                Ok(PolicyReview::new(&permissions, self.inner.current(), self.current_route(), self.current_network_limits()))
             }
 
             fn proposed(&self, py: Python<'_>) -> PyResult<PolicyReview> {
                 let permissions = py.detach(|| self.inner.proposed_permissions()).map_err(runtime_error)?;
-                Ok(PolicyReview::new(&permissions, self.inner.proposed()))
+                Ok(PolicyReview::new(&permissions, self.inner.proposed(), self.proposed_route(), self.proposed_network_limits()))
             }
 
             fn additional(&self) -> PermissionSet {
@@ -286,7 +328,7 @@ macro_rules! review {
 
             /// Remove additions and return a new request for review.
             fn narrow(&self, py: Python<'_>, filesystem: Vec<(String, PathBuf)>, network: Vec<String>) -> PyResult<Self> {
-                let subset = permission_set_from_parts(filesystem, network).map_err(escalation_model_error)?;
+                let subset = permission_set_from_parts(filesystem, network)?;
                 let inner = py.detach(|| self.inner.narrow(subset)).map_err(runtime_error)?;
                 Ok(Self { inner })
             }
@@ -339,19 +381,28 @@ review!(
         Ok(self.inner.command().map_err(runtime_error)?.can_remember())
     },
     /// Exact arguments. Escape these before showing them to the user.
-    fn argv(&self) -> PyResult<Vec<String>> {
-        let command = self.command()?.command();
-        std::iter::once(command.program())
-            .chain(command.args().iter().map(|a| a.as_os_str()))
-            .map(|v| {
-                v.to_str().map(str::to_owned).ok_or_else(|| {
-                    configuration_error("command.argv cannot be represented as text")
-                })
-            })
-            .collect()
+    fn argv(&self) -> PyResult<Vec<OsString>> {
+        Ok(crate::request::arguments(self.command()?))
     },
     fn current_dir(&self) -> PyResult<Option<PathBuf>> {
         Ok(self.command()?.working_directory().map(Path::to_path_buf))
+    },
+    /// Environment inheritance selected for the reviewed command.
+    fn environment_base(&self) -> PyResult<EnvironmentBase> {
+        Ok(EnvironmentBase(self.command()?.environment().base()))
+    },
+    /// Ordered filters applied to the inherited environment.
+    fn environment_filters(&self) -> PyResult<Vec<(String, EnvironmentFilterAction)>> {
+        Ok(crate::request::environment_filters(
+            self.command()?.environment(),
+        ))
+    },
+    /// Final assignments and removals for this command. Values may contain secrets.
+    /// Do not log them. None means remove the variable.
+    fn environment_overrides(&self) -> PyResult<Vec<(OsString, Option<OsString>)>> {
+        Ok(crate::request::environment_overrides(
+            self.command()?.environment(),
+        ))
     },
     /// Return stdin, stdout and stderr in that order.
     fn stdio(&self) -> PyResult<(StdioMode, StdioMode, StdioMode)> {
@@ -364,18 +415,7 @@ review!(
     },
     /// The selected timeout mode and the limit in milliseconds, if present.
     fn timeout(&self) -> PyResult<(TimeoutMode, Option<u64>)> {
-        Ok(match self.command()?.timeout_policy() {
-            TimeoutPolicy::BackendDefault => (TimeoutMode(Timeout::BackendDefault), None),
-            TimeoutPolicy::Disabled => (TimeoutMode(Timeout::Disabled), None),
-            TimeoutPolicy::Limit(d) => {
-                (
-                    TimeoutMode(Timeout::Limit),
-                    Some(u64::try_from(d.as_millis()).map_err(|_| {
-                        configuration_error("command timeout exceeds integer range")
-                    })?),
-                )
-            }
-        })
+        crate::request::timeout_value(self.command()?.timeout_policy())
     },
     /// Consume this grant and collect output. Review Null, Pipe and Pipe before approval.
     #[pyo3(signature=(grant,*,diagnostic_log=None))]
@@ -445,13 +485,21 @@ impl LaunchGrant {
 }
 
 impl PolicyReview {
-    fn new(permissions: &cageforge::PermissionSet, policy: &cageforge::SandboxPolicy) -> Self {
+    fn new(
+        permissions: &cageforge::PermissionSet,
+        policy: &cageforge::SandboxPolicy,
+        route: NetworkRoute,
+        network_limits: NetworkLimits,
+    ) -> Self {
         let net = policy.network();
         Self {
             permissions: PermissionSet::new(permissions),
-            network_mode: NetworkMode(net.mode()),
-            domain_mode: DomainMode(net.domain_mode()),
-            domains: net
+            route,
+            network_limits,
+            requested_network_mode: NetworkMode(net.mode()),
+            requested_domain_mode: DomainMode(net.domain_mode()),
+            requested_local_network_access: LocalNetworkAccess(net.local_network_access()),
+            requested_domains: net
                 .domains()
                 .iter()
                 .map(|r| (r.pattern().to_owned(), DomainAccess(r.access())))
@@ -461,7 +509,7 @@ impl PolicyReview {
 }
 
 impl PermissionSet {
-    fn new(permissions: &cageforge::PermissionSet) -> Self {
+    pub(super) fn new(permissions: &cageforge::PermissionSet) -> Self {
         Self {
             filesystem: permissions
                 .filesystem()
@@ -485,6 +533,18 @@ impl PermissionSet {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PermissionChanges {
+    /// A change to the session limits, or None when both stay the same.
+    #[getter]
+    fn network_limits(&self) -> Option<NetworkLimitsChange> {
+        self.inner.iter().find_map(|c| match c {
+            PermissionChange::NetworkLimits { before, after } => Some(NetworkLimitsChange {
+                before: (*before).into(),
+                after: (*after).into(),
+            }),
+            _ => None,
+        })
+    }
+
     #[getter]
     fn paths(&self) -> Vec<PathChange> {
         self.inner
@@ -574,6 +634,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PolicyReview>()?;
     module.add_class::<PermissionSet>()?;
     module.add_class::<PermissionChanges>()?;
+    module.add_class::<NetworkLimitsChange>()?;
     module.add_class::<PathChange>()?;
     module.add_class::<DomainChange>()
 }

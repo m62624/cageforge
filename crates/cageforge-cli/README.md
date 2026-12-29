@@ -5,7 +5,11 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
-Each `cageforge-cli run` starts a separate `OneShot` sandbox.
+Each `cageforge-cli run` starts a separate `OneShot` sandbox on your computer
+without a virtual machine. The command can use installed tools and libraries
+within the permissions you grant. In the examples below, files written to
+`out` stay there after the command exits.
+
 [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
 Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
@@ -133,19 +137,24 @@ rules still use the launch directory. When migrating a global file, replace
 relative project grants with trusted absolute paths. Review any saved decisions
 against the new paths before approving a command.
 
-Use [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
-to review a request without launching a command. Put `app/job.log`,
-`reports/job.log` and `private/job.log` next to the configuration as shown
-in the [guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
+Save [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+in `policies/`. Inside that directory, create `app/job.log`, `reports/job.log`
+and `private/job.log` as shown in the [guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits).
+From the parent directory, preview a request to read the reports.
 
 ```sh
 cageforge-cli explain --config policies/permission-ceiling.toml --request-read reports
 ```
 
-The profile starts offline. It can read the app log. An owner ceiling
+The profile starts offline. It can read the app log. An [owner ceiling](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change)
 permits a request to read reports and forbids writing them. The preview
 shows the current permissions, the source of each limit and the proposed
 change. A ceiling never opens a path by itself.
+
+To preview a traffic limit, try `cageforge-cli explain --config network-limits.toml`.
+The [example profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml)
+allows 100 MiB of proxy traffic in both directions combined and four simultaneous
+connections. Each `run` starts with a fresh allowance.
 
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see
@@ -216,6 +225,26 @@ This preview needs no toolchain. For a real build, add the
 [toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace).
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
 
+## Use your own helpers
+
+Use `--helpers-dir PATH` with `check`, `run` or `doctor` to select a verified
+directory for one command. For a [custom build](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#building-trusted-helpers),
+also supply `--trusted-manifest FILE` from a separate trusted location.
+Use absolute paths. On Windows, repeat these options for every `setup`
+command except `prune --recovery` and `prune --discard-recovery`.
+
+Reuse `search.toml` and `job.log` from the example above. Replace `PATH` with
+the helper directory and `FILE` with your saved manifest. Expect `2:ready`.
+
+```sh
+cageforge-cli helpers verify --directory PATH --trusted-manifest FILE
+cageforge-cli doctor --helpers-dir PATH --trusted-manifest FILE
+cageforge-cli check --helpers-dir PATH --trusted-manifest FILE --config search.toml
+cageforge-cli run --helpers-dir PATH --trusted-manifest FILE --config search.toml
+```
+
+These options grant no file access to the command. If verification fails, the CLI stops.
+
 ## Windows setup and cleanup
 
 ACL requires at least Windows 10 or Windows Server 2016.
@@ -266,7 +295,7 @@ The program keeps its standard output and error streams.
 Use `--diagnostic-file PATH` for a new report or `--diagnostic-log PATH` to append [live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace).
 Keep logs outside directories the program can change.
 See [how to read a failure report](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#reading-a-failure).
-On Windows, [set up auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) to check file access and blocked connections.
+With the Windows ACL backend, [set up auditing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing) to check file access and blocked connections.
 
 ## Manage approvals
 
@@ -277,8 +306,10 @@ or `--request-net DOMAIN` to one command. Use `--reason TEXT` for an optional
 explanation. Review the result with `check` or `explain`. The `--approve` flag
 covers only the base preflight. Extra access requires a separate decision.
 
-To preview a request, save [permission-on-demand.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
-in the project. Set `REPORT` to an existing file outside the project.
+Save [permission-on-demand.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml)
+in an empty directory and run the preview there. The profile already permits
+reads and writes in that directory. Set `REPORT` to the absolute path of an
+existing file outside it.
 
 ```sh
 cageforge-cli explain --config permission-on-demand.toml --request-read "$REPORT" -- /bin/cat "$REPORT"

@@ -22,6 +22,114 @@ const PROBE: &str = "CAGEFORGE_DESCRIPTOR_TEST";
 const MAKE_COMPRESSED: i32 = 80;
 
 #[test]
+fn nested_grants_keep_denials_and_carve_outs_from_either_layer() {
+    let backend = backend();
+    let env = EnvironmentSpec::inherit_core();
+    for reverse in [false, true] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let work = root.join("work");
+        let parent = root.join("project");
+        let child = parent.join("child");
+        fs::create_dir(&work).unwrap();
+        for name in ["blocked", "readonly/output", ".git"] {
+            fs::create_dir_all(child.join(name)).unwrap();
+        }
+        fs::write(parent.join("sibling"), b"saved").unwrap();
+        for name in [
+            "locked",
+            "blocked/file",
+            "hidden.secret",
+            "readonly/file",
+            ".git/config",
+        ] {
+            fs::write(child.join(name), b"saved").unwrap();
+        }
+
+        let path = |name: &str| PathSelector::absolute(parent.join(name)).unwrap();
+        let rule = |name, access| FilesystemRule::new(path(name), access);
+        let policy = |rules: [FilesystemRule; 3]| {
+            SandboxPolicy::new(
+                FilesystemPolicy::restricted(
+                    [
+                        FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                        FilesystemRule::new(PathSelector::workspace_root(), Access::Read),
+                    ]
+                    .into_iter()
+                    .chain(rules),
+                ),
+                NetworkPolicy::disabled(),
+            )
+        };
+        let outer = policy([
+            FilesystemRule::new(PathSelector::absolute(&parent).unwrap(), Access::ReadWrite)
+                .with_read_only_subpath(path("child/locked"))
+                .unwrap(),
+            rule("child/blocked", Access::Deny),
+            FilesystemRule::absolute_glob(child.join("*.secret").to_str().unwrap(), Access::Deny)
+                .unwrap(),
+        ]);
+        let inner = policy([
+            rule("child", Access::ReadWrite),
+            rule("child/readonly", Access::Read),
+            rule("child/readonly/output", Access::ReadWrite),
+        ]);
+        let (request, limit) = if reverse {
+            (outer, inner)
+        } else {
+            (inner, outer)
+        };
+        let ceiling = PolicyCeiling::new(limit, env.clone());
+        let effective = compose(CompositionRequest::new(&request, &env, &ceiling)).unwrap();
+        let script = r#"
+            printf ok > "$1/output" || exit 10
+            printf ok > "$1/readonly/output/result" || exit 11
+            for name in locked readonly/file; do
+                test "$(/bin/cat "$1/$name")" = saved || exit 12
+                if printf bad > "$1/$name"; then exit 13; fi
+            done
+            for file in "$1/blocked/file" "$1/hidden.secret" "$2"; do
+                if /bin/cat "$file"; then exit 14; fi
+                if printf bad > "$file"; then exit 15; fi
+            done
+            if printf bad > "$1/.git/config"; then exit 16; fi
+            exit 0
+        "#;
+        let command = CommandRequest::new(
+            shell_command(script)
+                .with_args([
+                    "sh",
+                    child.to_str().unwrap(),
+                    parent.join("sibling").to_str().unwrap(),
+                ])
+                .unwrap(),
+        )
+        .with_working_directory(&work)
+        .unwrap()
+        .with_environment(env.clone())
+        .with_stdio(StdioSpec::captured());
+        let context = context_for_command(&work, Path::new("/bin/sh"));
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .unwrap();
+        let mut process = backend.spawn(prepared).unwrap();
+        let mut error = String::new();
+        process
+            .stderr()
+            .unwrap()
+            .read_to_string(&mut error)
+            .unwrap();
+        let status = process.wait().unwrap();
+        assert!(status.success(), "reverse={reverse}: {status:?} {error}");
+        assert_eq!(
+            fs::read(child.join("readonly/output/result")).unwrap(),
+            b"ok"
+        );
+        assert_eq!(fs::read(child.join("output")).unwrap(), b"ok");
+    }
+}
+
+#[test]
 fn overlapping_temp_and_workspace_grants_preserve_both_sets_of_exclusions() {
     let backend = backend();
     for temp_is_outer in [true, false] {

@@ -6,7 +6,6 @@
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::process::ExitStatus;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 
 use std::time::{Duration, Instant};
@@ -30,6 +29,7 @@ struct Admission<'a>(&'a Mutex<State>, &'a Condvar);
 /// Shared session supervision for native language adapters.
 #[doc(hidden)]
 pub struct BackendSession {
+    budget: cageforge_policy_compose::SessionBudget,
     state: Arc<Mutex<State>>,
     changed: Arc<Condvar>,
 }
@@ -69,37 +69,76 @@ struct SessionChild {
 }
 
 impl Session {
-    pub(crate) fn policy(&self) -> Sandbox {
-        self.scope
-            .lock()
-            .policy
-            .as_ref()
-            .unwrap_or(&self.sandbox)
-            .clone()
+    pub(crate) fn policy(&self) -> Result<Sandbox, RunError> {
+        self.scope.current_policy(&self.sandbox)
     }
 
-    /// Prepare a command without changing session permissions.
+    pub(crate) fn initial_route(&self) -> crate::NetworkRoute {
+        self.sandbox.network_route()
+    }
+
+    /// Read the effective IP route for the next command. An approved change
+    /// takes effect when [Self::apply] succeeds. Running commands keep their route.
+    pub fn network_route(&self) -> Result<crate::NetworkRoute, RunError> {
+        Ok(self.policy()?.network_route())
+    }
+
+    /// Read the current aggregate proxy limits. For per-gateway settings,
+    /// see [Self::gateway].
+    pub fn network_limits(&self) -> Result<crate::NetworkLimits, RunError> {
+        Ok(self.policy()?.network_limits())
+    }
+
+    /// Read cumulative admitted proxy payload bytes and active connections.
+    /// All generations share these counters, including isolated approvals.
+    /// Direct network traffic never passes through a proxy.
+    pub fn network_usage(&self) -> Result<crate::NetworkUsage, RunError> {
+        self.scope.ensure_open()?;
+        Ok(self.scope.budget.meter().usage_snapshot())
+    }
+
+    /// Configure a command. It uses the current session policy when you
+    /// plan it, build an approval request or launch it.
     pub fn command(&self, program: impl Into<OsString>) -> Command {
-        self.policy()
+        self.sandbox
+            .clone()
             .bound_command(program.into(), Some(Arc::downgrade(&self.scope)))
     }
 
     /// Select the profile program and arguments. Options affect only this invocation.
-    /// Returns an error when the profile does not specify a program.
+    /// Uses the same policy timing as [Self::command]. Returns an error
+    /// when the profile does not specify a program.
     pub fn template_command(&self) -> Result<Command, RunError> {
-        self.policy()
+        self.sandbox
+            .clone()
             .bound_template(Some(Arc::downgrade(&self.scope)))
+    }
+
+    /// Read the gateway settings chosen when this session was opened.
+    /// [Applying a grant](Self::apply) can change which destinations are
+    /// reachable. It preserves the gateway timeouts and resource limits.
+    pub fn gateway(&self) -> Result<&crate::GatewayConfig, RunError> {
+        self.scope.ensure_open()?;
+        Ok(self.sandbox.gateway())
     }
 
     /// Show the current policy for future commands. This does not run a program.
     pub fn explain(&self) -> Result<String, RunError> {
-        self.scope.ensure_open()?;
-        self.policy().explain()
+        self.policy()?.explain()
     }
 
-    /// Plan a command for review. Empty argv selects the configured template.
-    pub fn plan(&self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
-        let mut plan = self.policy().plan(argv)?;
+    /// Bind a complete command to this session's current policy.
+    /// The plan remains independent of later edits to the original command.
+    pub fn plan(&self, command: &crate::CommandRequest) -> Result<LaunchPlan, RunError> {
+        self.plan_with(command.clone(), crate::launch::Options::default())
+    }
+
+    pub(crate) fn plan_with(
+        &self,
+        command: crate::CommandRequest,
+        options: crate::launch::Options,
+    ) -> Result<LaunchPlan, RunError> {
+        let mut plan = self.policy()?.command_plan(command, options)?;
         plan.session = Some(Arc::downgrade(&self.scope));
         Ok(plan)
     }
@@ -147,11 +186,26 @@ impl Drop for Admission<'_> {
     }
 }
 
+impl State {
+    fn check_admission(&self, base: Option<&Sandbox>) -> Result<(), RunError> {
+        if self.closing {
+            return Err(RunError::SessionClosed);
+        }
+        if let (Some(required), Some(current)) = (base, &self.policy)
+            && !required.same_version(current)
+        {
+            return Err(RunError::StaleRequest);
+        }
+        Ok(())
+    }
+}
+
 impl BackendSession {
     /// Start a session on the selected backend. Hold no database writer.
     pub fn start(backend: Arc<dyn Backend>) -> Result<Self, SandboxExecutionError> {
         let backend = backend.session_backend()?.unwrap_or(backend);
         Ok(Self {
+            budget: cageforge_policy_compose::SessionBudget::new(crate::NetworkLimits::UNLIMITED),
             state: Arc::new(Mutex::new(State {
                 resources: Some(Arc::new(Environment {
                     backend,
@@ -174,23 +228,22 @@ impl BackendSession {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    pub(crate) fn network_meter(&self) -> cageforge_policy_compose::NetworkMeter {
+        self.budget.meter()
+    }
+
     pub(crate) fn ensure_open(&self) -> Result<(), RunError> {
-        if self.lock().closing {
-            Err(RunError::SessionClosed)
-        } else {
-            Ok(())
-        }
+        self.lock().check_admission(None)
+    }
+
+    pub(crate) fn current_policy(&self, initial: &Sandbox) -> Result<Sandbox, RunError> {
+        let state = self.lock();
+        state.check_admission(None)?;
+        Ok(state.policy.as_ref().unwrap_or(initial).clone())
     }
 
     pub(crate) fn check_version(&self, base: &Sandbox) -> Result<(), RunError> {
-        let state = self.lock();
-        if state.closing {
-            return Err(RunError::SessionClosed);
-        }
-        if state.policy.as_ref().is_some_and(|p| !p.same_version(base)) {
-            return Err(RunError::StaleRequest);
-        }
-        Ok(())
+        self.lock().check_admission(Some(base))
     }
 
     // Remember an exact preflight for this version only. Never store an
@@ -203,12 +256,7 @@ impl BackendSession {
     ) -> Result<(), RunError> {
         const LIMIT: usize = 256;
         let mut state = self.lock();
-        if state.closing {
-            return Err(RunError::SessionClosed);
-        }
-        if state.policy.as_ref().is_some_and(|p| !p.same_version(base)) {
-            return Err(RunError::StaleRequest);
-        }
+        state.check_admission(Some(base))?;
         state.approvals.retain(|(id, _)| *id != key);
         if state.approvals.len() == LIMIT {
             state.approvals.pop_front();
@@ -217,40 +265,50 @@ impl BackendSession {
         Ok(())
     }
 
-    pub(crate) fn remembered(&self, key: crate::GrantId, now: u64) -> bool {
+    pub(crate) fn remembered(
+        &self,
+        base: &Sandbox,
+        key: crate::GrantId,
+        now: u64,
+    ) -> Result<bool, RunError> {
         let mut state = self.lock();
+        state.check_admission(Some(base))?;
         state
             .approvals
             .retain(|(_, expiry)| expiry.is_none_or(|time| time > now));
-        !state.closing && state.approvals.iter().any(|(id, _)| *id == key)
+        Ok(state.approvals.iter().any(|(id, _)| *id == key))
     }
 
     pub(crate) fn check_update(&self, base: &Sandbox, updated: &Sandbox) -> Result<(), RunError> {
-        self.check_version(base)?;
-        self.with_backend(|backend| {
-            updated.check_publication(backend, &crate::temp::TempStorage::default())?;
-            self.check_version(base)
+        self.check_bound(base, true, |backend| {
+            updated.check_publication(backend, &crate::temp::TempStorage::default())
         })
     }
 
     // A review borrows the live generation only for the native check.
     // Count it as an admission so shutdown waits for the resources to drop.
-    pub(crate) fn with_backend(
+    pub(crate) fn check_bound(
         &self,
+        base: &Sandbox,
+        isolated: bool,
         check: impl FnOnce(&dyn Backend) -> Result<(), RunError>,
     ) -> Result<(), RunError> {
         let _admission;
         let resources = {
             let mut state = self.lock();
-            if state.closing {
-                return Err(RunError::SessionClosed);
-            }
+            state.check_admission(Some(base))?;
             let resources = state.resources.clone().ok_or(RunError::SessionClosed)?;
             state.pending += 1;
             _admission = Admission(&self.state, &self.changed);
             resources
         };
-        check(resources.backend.as_ref())
+        let fresh = if isolated {
+            resources.backend.session_backend()?
+        } else {
+            None
+        };
+        check(fresh.as_deref().unwrap_or(resources.backend.as_ref()))?;
+        self.check_version(base)
     }
 
     pub(crate) fn publish(
@@ -259,13 +317,10 @@ impl BackendSession {
         updated: Sandbox,
         check: impl Fn() -> Result<(), RunError>,
     ) -> Result<(), RunError> {
-        self.check_version(base)?;
         let _admission;
         let prior = {
             let mut state = self.lock();
-            if state.closing {
-                return Err(RunError::SessionClosed);
-            }
+            state.check_admission(Some(base))?;
             let prior = state.resources.clone().ok_or(RunError::SessionClosed)?;
             state.pending += 1;
             _admission = Admission(&self.state, &self.changed);
@@ -282,17 +337,17 @@ impl BackendSession {
         updated.check_publication(environment.backend.as_ref(), &environment.temp)?;
         check()?;
         let mut state = self.lock();
-        if state.closing {
-            return Err(RunError::SessionClosed);
-        }
+        state.check_admission(Some(base))?;
         if !state
             .resources
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, &prior))
-            || state.policy.as_ref().is_some_and(|p| !p.same_version(base))
         {
             return Err(RunError::StaleRequest);
         }
+        // Publication is the only mutation. Approval, failed preparation,
+        // stale grants and changes to other sessions cannot affect the meter.
+        self.budget.set_limits(updated.network_limits());
         state.approvals.clear();
         let old_policy = state.policy.replace(updated);
         let old_environment = state.resources.replace(environment);
@@ -308,7 +363,14 @@ impl BackendSession {
         context: &PathResolutionContext,
         journal: Option<TraceJournal>,
     ) -> Result<Child, SandboxExecutionError> {
+        // Only the low-level backend interface requires an execution error.
         self.launch_bound(request, context, journal, None, false)
+            .map_err(|error| match error {
+                RunError::Execution(source) => source,
+                other => SandboxExecutionError::Spawn {
+                    source: Box::new(other),
+                },
+            })
     }
 
     pub(crate) fn launch_bound(
@@ -318,20 +380,10 @@ impl BackendSession {
         journal: Option<TraceJournal>,
         policy: Option<&Sandbox>,
         isolated: bool,
-    ) -> Result<Child, SandboxExecutionError> {
+    ) -> Result<Child, RunError> {
         let mut state = self.lock();
-        if state.closing {
-            return Err(SandboxExecutionError::Spawn {
-                source: Box::new(RunError::SessionClosed),
-            });
-        }
-        if let (Some(required), Some(current)) = (policy, &state.policy)
-            && !required.same_version(current)
-        {
-            return Err(SandboxExecutionError::Spawn {
-                source: Box::new(RunError::StaleRequest),
-            });
-        }
+        // Check and reserve under one lock, before any backend call.
+        state.check_admission(policy)?;
         state.pending += 1;
         let _admission = Admission(&self.state, &self.changed);
         let environment = Arc::clone(state.resources.as_ref().expect("open session"));
@@ -519,9 +571,9 @@ impl OneShot {
         self.0.bound_template(None).map(Command::once)
     }
 
-    /// Consume this launch to review the configured command or an argv override.
-    pub fn plan(self, argv: Vec<OsString>) -> Result<LaunchPlan, RunError> {
-        self.0.plan(argv).map(LaunchPlan::once)
+    /// Bind an independent command to this single launch.
+    pub fn plan(self, command: &crate::CommandRequest) -> Result<LaunchPlan, RunError> {
+        self.0.plan(command).map(LaunchPlan::once)
     }
 }
 
@@ -535,18 +587,6 @@ impl SessionChild {
     fn on_error(&self, error: &SandboxExecutionError) {
         if confirmed_timeout(error) {
             self.finished();
-        }
-    }
-
-    fn status(completion: ChildCompletion) -> Result<ExitStatus, SandboxExecutionError> {
-        match completion {
-            ChildCompletion::Exited(status) => Ok(status),
-            ChildCompletion::Terminated => Err(SandboxExecutionError::Wait {
-                source: Box::new(std::io::Error::new(
-                    std::io::ErrorKind::Interrupted,
-                    "session command terminated",
-                )),
-            }),
         }
     }
 }
@@ -586,17 +626,17 @@ impl SandboxChild for SessionChild {
         self.stderr.take()
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         self.stdin.take();
         let completion = self
             .control
             .wait()
             .inspect_err(|error| self.on_error(error))?;
         self.finished();
-        Self::status(completion)
+        Ok(completion)
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
         let completion = self
             .control
             .try_wait()
@@ -604,7 +644,7 @@ impl SandboxChild for SessionChild {
         if completion.is_some() {
             self.finished();
         }
-        completion.map(Self::status).transpose()
+        Ok(completion)
     }
 
     fn kill(&mut self) -> Result<(), Self::Error> {
@@ -630,6 +670,7 @@ impl Sandbox {
 
     pub(crate) fn start_on(&self, backend: Arc<dyn Backend>) -> Result<Session, RunError> {
         let scope = BackendSession::start(backend)?;
+        scope.budget.set_limits(self.network_limits());
         Ok(Session {
             sandbox: self.clone(),
             scope: Arc::new(scope),
@@ -659,9 +700,11 @@ mod tests {
         pause: Option<Arc<Barrier>>,
         fail_first: bool,
         on_drop: Option<Arc<Barrier>>,
+        supports_proxy: bool,
     }
 
     struct Running {
+        stopped: bool,
         poll_failure: bool,
         kills: Arc<AtomicUsize>,
         fail_first: bool,
@@ -703,9 +746,10 @@ mod tests {
             _: &PathResolutionContext,
         ) -> Result<(), SandboxExecutionError> {
             self.pause_admission();
-            if request
-                .required_capabilities()
-                .supports(crate::BackendCapability::NetworkResolvedTargets)
+            if !self.supports_proxy
+                && request
+                    .required_capabilities()
+                    .supports(crate::BackendCapability::NetworkResolvedTargets)
             {
                 return Err(SandboxExecutionError::Prepare {
                     source: Box::new(std::io::Error::other("fixture has no proxy")),
@@ -721,6 +765,7 @@ mod tests {
         ) -> Result<Child, SandboxExecutionError> {
             self.pause_admission();
             Ok(Box::new(Running {
+                stopped: false,
                 poll_failure: request.command().command().program() == "poll-error",
                 kills: self.kills.clone(),
                 fail_first: self.fail_first,
@@ -747,16 +792,16 @@ mod tests {
             None
         }
 
-        fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+        fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
             if std::mem::take(&mut self.poll_failure) {
                 return Err(SandboxExecutionError::TryWait {
                     source: Box::new(std::io::Error::from(std::io::ErrorKind::TimedOut)),
                 });
             }
-            Ok(None)
+            Ok(self.stopped.then_some(ChildCompletion::Terminated))
         }
 
-        fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+        fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
             unreachable!()
         }
 
@@ -770,11 +815,20 @@ mod tests {
                     source: Box::new(std::io::Error::other("test")),
                 });
             }
+            self.stopped = true;
             Ok(())
         }
     }
 
     fn fixture(fail_first: bool, pause: Option<Arc<Barrier>>) -> (Session, Arc<AtomicUsize>) {
+        session_fixture(fail_first, pause, false)
+    }
+
+    fn session_fixture(
+        fail_first: bool,
+        pause: Option<Arc<Barrier>>,
+        supports_proxy: bool,
+    ) -> (Session, Arc<AtomicUsize>) {
         let kills = Arc::new(AtomicUsize::default());
         let backend = TestBackend {
             identity: BackendIdentity::new(),
@@ -782,6 +836,7 @@ mod tests {
             fail_first,
             pause,
             on_drop: None,
+            supports_proxy,
         };
         (
             Session {
@@ -797,6 +852,7 @@ mod tests {
         let (session, kills) = fixture(false, None);
         let sync = Arc::new(Barrier::new(2));
         let control = Arc::new(SharedChild::new(Box::new(Running {
+            stopped: false,
             poll_failure: false,
             kills: kills.clone(),
             fail_first: false,
@@ -808,6 +864,7 @@ mod tests {
             pause: None,
             fail_first: false,
             on_drop: Some(sync.clone()),
+            supports_proxy: false,
         };
         let scope = &session.scope;
         scope.lock().children.push(Active {
@@ -862,7 +919,8 @@ mod tests {
             Err(RunError::ForeignGrant)
         ));
         let b = ask();
-        let old = first.command("old");
+        let builder = first.command("deferred");
+        let plan = first.command("planned").plan().unwrap();
         let pending = host.approve(&b, PermissionScope::Session).unwrap();
         first
             .apply(host.approve(&a, PermissionScope::Session).unwrap())
@@ -872,8 +930,14 @@ mod tests {
             host.approve(&a, PermissionScope::Session),
             Err(RunError::StaleRequest)
         ));
-        assert!(old.spawn().is_err());
-        assert!(!first.policy().same_version(&other.policy()));
+        assert!(matches!(plan.check(), Err(RunError::StaleRequest)));
+        assert!(builder.spawn().is_ok());
+        assert!(
+            !first
+                .policy()
+                .unwrap()
+                .same_version(&other.policy().unwrap())
+        );
         assert!(
             other
                 .request()
@@ -881,6 +945,316 @@ mod tests {
                 .build()
                 .is_ok()
         );
+    }
+
+    // Exercise the exact point at which an existing proxy observes a new
+    // budget, independently of network scheduling or native server timing.
+    #[test]
+    fn session_network_limits_are_atomic_and_do_not_reset_usage() {
+        use crate::{
+            GrantAuthority, NetworkLimits, PermissionChange, PermissionMode, PermissionScope,
+            PermissionSet, PolicyCeiling,
+        };
+        use std::num::{NonZeroU32, NonZeroU64};
+        let limits = |mib: u64, connections| NetworkLimits {
+            bytes: NonZeroU64::new(mib << 20),
+            connections: NonZeroU32::new(connections),
+        };
+        let initial = limits(100, 2);
+        let maximum = limits(1024, 4);
+        let owner = PolicyCeiling::builder()
+            .network_limits(maximum)
+            .build()
+            .unwrap();
+        let (mut session, _) = session_fixture(false, None, true);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .network_limits(initial)
+            .ceiling(&owner)
+            .build()
+            .unwrap();
+        session.scope.budget.set_limits(initial);
+        let request = |limits| session.request().network_limits(limits).build();
+        let meter = || {
+            session
+                .command("client")
+                .plan()
+                .unwrap()
+                .effective_policy()
+                .unwrap()
+                .network()
+                .meter()
+                .unwrap()
+        };
+        let old = meter();
+        let slot = old.try_connect().unwrap();
+        old.try_charge(80 << 20).unwrap();
+        let previous = session.network_usage().unwrap();
+        assert_eq!(previous.connections, 1);
+        assert!(request(initial).is_err());
+        for (invalid, field) in [
+            (limits(2048, 2), "network_limits.bytes"),
+            (limits(0, 2), "network_limits.bytes"),
+            (limits(100, 5), "network_limits.connections"),
+            (limits(100, 0), "network_limits.connections"),
+        ] {
+            assert!(
+                matches!(request(invalid), Err(RunError::CeilingExceeded {field: actual}) if field == actual)
+            );
+        }
+        let host = GrantAuthority::new();
+        let approve =
+            |r: &crate::SessionRequest| host.approve(r, PermissionScope::Session).unwrap();
+        let stale = approve(&request(maximum).unwrap());
+        let increase = request(limits(500, 4)).unwrap();
+        increase.check().unwrap();
+        assert_eq!(
+            increase.changes(),
+            &[PermissionChange::NetworkLimits {
+                before: initial,
+                after: limits(500, 4)
+            }]
+        );
+        assert!(increase.narrow(PermissionSet::new()).is_err());
+        assert!(host.approve(&increase, PermissionScope::Launch).is_err());
+        let (other, _) = fixture(false, None);
+        assert!(matches!(
+            other.apply(approve(&increase)),
+            Err(RunError::ForeignGrant)
+        ));
+        let grant = approve(&increase);
+        assert_eq!(session.network_limits().unwrap(), initial);
+        assert!(old.try_charge(21 << 20).is_err());
+        session.apply(grant).unwrap();
+        assert!(matches!(session.apply(stale), Err(RunError::StaleRequest)));
+        assert_eq!(session.network_limits().unwrap(), limits(500, 4));
+        assert_eq!(session.network_usage().unwrap(), previous);
+        assert!(old.try_charge(21 << 20).is_err());
+        let new = meter();
+        assert!(new.try_charge(421 << 20).is_err());
+        new.try_charge(20 << 20).unwrap();
+        let mixed = request(limits(1024, 1)).unwrap();
+        let reduced = mixed.narrow(PermissionSet::new()).unwrap();
+        assert_eq!(reduced.proposed_network_limits(), limits(500, 1));
+        session.apply(approve(&reduced)).unwrap();
+        assert!(new.try_connect().is_none());
+        drop(slot);
+        assert!(old.try_connect().is_some());
+        session
+            .apply(approve(&request(limits(50, 1)).unwrap()))
+            .unwrap();
+        assert!(new.try_charge(1).is_err());
+        assert!(meter().try_charge(1).is_err());
+        assert_eq!(session.network_usage().unwrap().bytes, 100 << 20);
+        session.apply(approve(&request(maximum).unwrap())).unwrap();
+        assert_eq!(session.network_limits().unwrap(), maximum);
+        assert_eq!(session.network_usage().unwrap().bytes, 100 << 20);
+        session.shutdown().unwrap();
+        assert!(session.network_usage().is_err());
+    }
+
+    #[test]
+    fn session_network_limits_track_unlimited_usage_and_require_on_demand() {
+        use crate::{
+            DomainAccess, GrantAuthority, NetworkLimits, NetworkRoute, PermissionMode,
+            PermissionScope,
+        };
+        let limited = NetworkLimits {
+            bytes: std::num::NonZeroU64::new(5),
+            connections: None,
+        };
+        for mode in [
+            PermissionMode::Disabled,
+            PermissionMode::Preflight,
+            PermissionMode::OnDemand,
+            PermissionMode::PreflightAndOnDemand,
+        ] {
+            let (mut session, _) = session_fixture(false, None, true);
+            session.sandbox = Sandbox::builder().approval(mode).build().unwrap();
+            let old = session
+                .command("client")
+                .plan()
+                .unwrap()
+                .effective_policy()
+                .unwrap()
+                .network()
+                .meter()
+                .unwrap();
+            old.try_charge(5).unwrap();
+            let change = session.request().network_limits(limited).build();
+            if matches!(mode, PermissionMode::Disabled | PermissionMode::Preflight) {
+                assert!(change.is_err());
+                continue;
+            }
+            let host = GrantAuthority::new();
+            let apply = |r: crate::SessionRequest| {
+                session
+                    .apply(host.approve(&r, PermissionScope::Session).unwrap())
+                    .unwrap()
+            };
+            apply(change.unwrap());
+            assert!(old.try_charge(1).is_err());
+            let open = session
+                .request()
+                .net("api.example.org:443", DomainAccess::Allow)
+                .build()
+                .unwrap();
+            assert_eq!(open.current_route(), NetworkRoute::Offline);
+            assert_eq!(open.proposed_route(), NetworkRoute::Proxy);
+            assert_eq!(open.proposed_network_limits(), limited);
+            apply(open);
+            let plan = session.command("client").plan().unwrap();
+            assert_eq!(plan.network_limits(), limited);
+            assert!(
+                plan.effective_policy()
+                    .unwrap()
+                    .network()
+                    .meter()
+                    .unwrap()
+                    .try_charge(1)
+                    .is_err()
+            );
+            apply(
+                session
+                    .request()
+                    .network_limits(NetworkLimits::UNLIMITED)
+                    .build()
+                    .unwrap(),
+            );
+            old.try_charge(1).unwrap();
+            assert_eq!(session.network_usage().unwrap().bytes, 6);
+        }
+    }
+
+    #[test]
+    fn session_network_changes_respect_ports_owner_and_offline_reset() {
+        use crate::{
+            Access, DomainAccess, FilesystemDecision, GrantAuthority,
+            NetworkDecision::{Allow, Deny},
+            NetworkRoute, PermissionMode, PermissionScope, PolicyCeiling,
+        };
+        let (mut session, _) = session_fixture(false, None, true);
+        let project = tempfile::tempdir().unwrap();
+        let owner = PolicyCeiling::builder()
+            .net("*.example.org:443", DomainAccess::Allow)
+            .net("api.example.org:8443", DomainAccess::Allow)
+            .net("blocked.example.org", DomainAccess::Deny)
+            .build()
+            .unwrap();
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .ceiling(&owner)
+            .path(project.path(), Access::Read)
+            .net("*.example.org:443", DomainAccess::Allow)
+            .net("api.example.org:8443", DomainAccess::Allow)
+            .net("private.example.org", DomainAccess::Deny)
+            .build()
+            .unwrap();
+
+        let host = GrantAuthority::new();
+        let apply = |request: crate::SessionRequest| {
+            request.check().unwrap();
+            let grant = host.approve(&request, PermissionScope::Session).unwrap();
+            session.apply(grant).unwrap();
+        };
+        let verify = |route, api, alternate, peer| {
+            let plan = session.command("client").plan().unwrap();
+            assert_eq!(plan.gateway(), session.sandbox.gateway());
+            assert_eq!(session.network_route().unwrap(), route);
+            assert_eq!(plan.network_route(), route);
+            let policy = plan.effective_policy().unwrap();
+            for (endpoint, expected) in [
+                ("api.example.org:443", api),
+                ("api.example.org:8443", alternate),
+                ("peer.example.org:443", peer),
+                ("api.example.org:80", Deny),
+                ("example.org:443", Deny),
+                ("private.example.org:443", Deny),
+                ("blocked.example.org:443", Deny),
+            ] {
+                assert_eq!(
+                    policy.network().decision_for_domain(endpoint).unwrap(),
+                    expected,
+                    "{endpoint}"
+                );
+            }
+            assert_eq!(
+                plan.policy()
+                    .filesystem()
+                    .access_for_path(project.path(), plan.context())
+                    .unwrap(),
+                FilesystemDecision::Read
+            );
+        };
+        let change = |endpoint: &str, access| session.request().net(endpoint, access).build();
+        let already_denied = |endpoint: &str| {
+            let result = change(endpoint, DomainAccess::Deny);
+            assert!(
+                matches!(result, Err(RunError::AccessConflict)),
+                "{endpoint}"
+            );
+        };
+        verify(NetworkRoute::Proxy, Allow, Allow, Allow);
+        for pattern in ["*.example.org:443", "api.example.org:443-444"] {
+            let result = change(pattern, DomainAccess::Deny);
+            assert!(matches!(result, Err(RunError::Policy(_))), "{pattern}");
+        }
+        for endpoint in [
+            "elsewhere.test",
+            "example.org",
+            "private.example.org",
+            "blocked.example.org",
+            "api.example.org:80",
+        ] {
+            already_denied(endpoint);
+        }
+        let close = change("api.example.org:443", DomainAccess::Deny).unwrap();
+        assert!(matches!(
+            host.approve(&close, PermissionScope::Launch),
+            Err(RunError::ScopeMismatch)
+        ));
+        let grant = host.approve(&close, PermissionScope::Session).unwrap();
+        // Approval alone cannot affect a running session.
+        verify(NetworkRoute::Proxy, Allow, Allow, Allow);
+        session.apply(grant).unwrap();
+        assert!(matches!(close.check(), Err(RunError::StaleRequest)));
+        verify(NetworkRoute::Proxy, Deny, Allow, Allow);
+        already_denied("api.example.org:443");
+        apply(change("api.example.org:443", DomainAccess::Allow).unwrap());
+        verify(NetworkRoute::Proxy, Allow, Allow, Allow);
+        apply(change("api.example.org", DomainAccess::Deny).unwrap());
+        verify(NetworkRoute::Proxy, Deny, Deny, Allow);
+        already_denied("api.example.org");
+        apply(change("peer.example.org", DomainAccess::Deny).unwrap());
+        verify(NetworkRoute::Proxy, Deny, Deny, Deny);
+        already_denied("peer.example.org");
+        apply(session.request().offline().build().unwrap());
+        verify(NetworkRoute::Offline, Deny, Deny, Deny);
+        already_denied("api.example.org");
+        for endpoint in [
+            "api.example.org",
+            "api.example.org:80",
+            "example.org:443",
+            "blocked.example.org:443",
+        ] {
+            let result = change(endpoint, DomainAccess::Allow);
+            let Err(RunError::CeilingExceeded { field }) = result else {
+                panic!("owner should block {endpoint}");
+            };
+            assert_eq!(field, "network.domains");
+        }
+        assert!(matches!(
+            change("private.example.org:443", DomainAccess::Allow),
+            Err(RunError::AccessConflict)
+        ));
+        verify(NetworkRoute::Offline, Deny, Deny, Deny);
+        apply(change("api.example.org:443", DomainAccess::Allow).unwrap());
+        verify(NetworkRoute::Proxy, Allow, Deny, Deny);
+        session.shutdown().unwrap();
+        assert!(matches!(
+            session.network_route(),
+            Err(RunError::SessionClosed)
+        ));
     }
 
     #[cfg(feature = "config")]
@@ -895,6 +1269,8 @@ mod tests {
             default_profile = "client"
             [profiles.client.approval]
             mode = "on-demand"
+            [profiles.client.command]
+            program = "client"
             [profiles.client.filesystem]
             paths = [{path = ".", access = "read-write"}]
             [profiles.client.network]
@@ -902,6 +1278,7 @@ mod tests {
             domain_mode = "enabled"
             local_network_access = "allow"
             unix_socket_mode = "enabled"
+            gateway.dns_timeout_ms = 1234
             [profiles.client.platforms.windows.local_ipc]
             windows_named_pipe_mode = "os_policy"
         "#,
@@ -911,13 +1288,16 @@ mod tests {
         .unwrap();
         session.sandbox = Sandbox::from_profile(&profile, data.path(), None).unwrap();
         let before = session.explain().unwrap();
-        let change = session
-            .request()
-            .path(data.path(), Access::Read)
-            .path(extra.path(), Access::Read)
-            .net("service.test:443", DomainAccess::Deny)
-            .build()
-            .unwrap();
+        let propose = |session: &Session| {
+            session
+                .request()
+                .path(data.path(), Access::Read)
+                .path(extra.path(), Access::Read)
+                .net("service.test:443", DomainAccess::Deny)
+                .build()
+                .unwrap()
+        };
+        let change = propose(&session);
         assert_eq!(change.current_route(), NetworkRoute::Direct);
         assert_eq!(change.proposed_route(), NetworkRoute::Proxy);
         assert_eq!(change.additional().filesystem().len(), 1);
@@ -929,8 +1309,35 @@ mod tests {
             .unwrap();
         assert!(session.apply(grant).is_err());
         assert_eq!(session.explain().unwrap(), before);
-        assert!(session.policy().same_version(&session.sandbox));
+        assert_eq!(session.network_route().unwrap(), NetworkRoute::Direct);
+        assert!(session.policy().unwrap().same_version(&session.sandbox));
         session.shutdown().unwrap();
+
+        let (mut compatible, _) = session_fixture(false, None, true);
+        compatible.sandbox = session.sandbox.clone();
+        let cap = crate::NetworkLimits {
+            bytes: std::num::NonZeroU64::new(100),
+            connections: None,
+        };
+        assert!(compatible.request().network_limits(cap).build().is_err());
+        let change = propose(&compatible);
+        let deferred = compatible.template_command().unwrap().arg("later");
+        let grant = GrantAuthority::new()
+            .approve(&change, PermissionScope::Session)
+            .unwrap();
+        compatible.apply(grant).unwrap();
+        // A process from the initial Direct generation can still be running.
+        assert!(compatible.request().network_limits(cap).build().is_err());
+        let plan = deferred.plan().unwrap();
+        assert_eq!(plan.command().command().args()[0], "later");
+        assert_eq!(compatible.network_route().unwrap(), NetworkRoute::Proxy);
+        assert_eq!(plan.network_route(), NetworkRoute::Proxy);
+        assert_eq!(plan.gateway(), profile.network_gateway());
+        assert_eq!(
+            plan.policy().network().unix_socket_mode(),
+            crate::UnixSocketMode::Enabled
+        );
+        compatible.shutdown().unwrap();
     }
 
     #[test]
@@ -970,6 +1377,44 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn plan_and_launch_review_recheck_admission_after_native_preparation() {
+        for review in [false, true] {
+            let sync = Arc::new(Barrier::new(2));
+            let (mut session, kills) = fixture(false, Some(sync.clone()));
+            session.sandbox = Sandbox::builder()
+                .approval(crate::PermissionMode::Preflight)
+                .build()
+                .unwrap();
+            let plan = session.command("tool").plan().unwrap();
+            let request = plan.clone().request().build().unwrap();
+            std::thread::scope(|threads| {
+                let checking = threads.spawn(|| {
+                    if review {
+                        request.check()
+                    } else {
+                        plan.check()
+                    }
+                });
+                sync.wait();
+                let stopping = threads.spawn(|| session.shutdown());
+                while !session.scope.lock().closing {
+                    std::thread::yield_now();
+                }
+                let retained = !stopping.is_finished() && session.scope.lock().resources.is_some();
+                sync.wait();
+                assert!(retained);
+                assert!(matches!(
+                    checking.join().unwrap(),
+                    Err(RunError::SessionClosed)
+                ));
+                stopping.join().unwrap().unwrap();
+            });
+            assert_eq!(kills.load(Ordering::SeqCst), 0);
+            assert!(matches!(plan.check(), Err(RunError::SessionClosed)));
+        }
     }
 
     #[test]
@@ -1055,6 +1500,9 @@ mod tests {
             host.approve(&expanded, PermissionScope::Session),
             Err(RunError::ScopeMismatch)
         ));
+        let delayed = command().plan().unwrap();
+        let pending = command().request();
+        let frozen = command().request().build().unwrap();
         let all = session
             .request()
             .path(extra.path(), Access::Read)
@@ -1063,7 +1511,24 @@ mod tests {
         session
             .apply(host.approve(&all, PermissionScope::Session).unwrap())
             .unwrap();
-        assert!(command().spawn().is_err());
+        assert!(matches!(
+            delayed.into_authorized(),
+            Err(RunError::StaleRequest)
+        ));
+        assert!(matches!(frozen.check(), Err(RunError::StaleRequest)));
+        assert!(pending.build().unwrap().check().is_ok());
+        assert!(matches!(
+            command().spawn(),
+            Err(RunError::Approval(
+                crate::PreflightAccessError::GrantRequired
+            ))
+        ));
+        let abandoned = command().plan().unwrap();
+        drop(session);
+        assert!(matches!(
+            abandoned.into_authorized(),
+            Err(RunError::SessionClosed)
+        ));
     }
 
     #[test]
@@ -1083,7 +1548,12 @@ mod tests {
         ));
         assert_eq!(kills.load(Ordering::SeqCst), 0);
         child.kill().unwrap();
+        assert_eq!(
+            child.wait_timeout(Duration::ZERO).unwrap(),
+            Some(ChildCompletion::Terminated)
+        );
         session.close(Duration::ZERO).unwrap();
+        assert_eq!(child.wait().unwrap(), ChildCompletion::Terminated);
         session.close(Duration::ZERO).unwrap();
         assert_eq!(kills.load(Ordering::SeqCst), 1);
     }
@@ -1109,6 +1579,54 @@ mod tests {
     }
 
     #[test]
+    fn session_journals_follow_the_normal_admission_and_shutdown_paths() {
+        use crate::{Access, GrantAuthority, PermissionMode, PermissionScope};
+        let (mut session, _) = fixture(false, None);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .build()
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let report = root.path().join("report");
+        let program = root.path().join("tool");
+        let log = root.path().join("trace.jsonl");
+        std::fs::write(&report, b"data").unwrap();
+        std::fs::write(&program, b"tool").unwrap();
+        let command = || session.command(&program);
+        let journal = || TraceJournal::open(&log).unwrap();
+        let request = command()
+            .request()
+            .path(&report, Access::Read)
+            .build()
+            .unwrap();
+        let grant = GrantAuthority::new()
+            .approve(&request, PermissionScope::Launch)
+            .unwrap();
+        let mut granted = request.spawn_with_journal(grant, journal()).unwrap();
+        let mut ordinary = command().spawn_with_journal(journal()).unwrap();
+        let plan = command().plan().unwrap().into_authorized().unwrap();
+        let mut planned = plan.launch_with_journal(journal()).unwrap();
+        assert!(!session.is_idle().unwrap());
+        session.shutdown().unwrap();
+        for child in [&mut ordinary, &mut planned, &mut granted] {
+            assert_eq!(child.wait().unwrap(), ChildCompletion::Terminated);
+        }
+        let events = std::fs::read_to_string(&log).unwrap();
+        let stopped: std::collections::HashSet<_> = events
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|event| event["event"]["operation"] == "workload_terminated")
+            .map(|event| event["run_id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(stopped.len(), 3);
+        assert!(matches!(
+            command().spawn_with_journal(journal()),
+            Err(RunError::SessionClosed)
+        ));
+        assert_eq!(std::fs::read_to_string(log).unwrap(), events);
+    }
+
+    #[test]
     fn failed_cleanup_after_child_drop_stays_active() {
         let (session, kills) = fixture(true, None);
         drop(session.command("script").spawn().unwrap());
@@ -1116,6 +1634,67 @@ mod tests {
         session.shutdown().unwrap();
         assert!(session.is_idle().unwrap());
         assert_eq!(kills.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_queued_launch_reports_the_session_decision_before_spawning() {
+        use crate::{Access, GrantAuthority, PermissionMode, PermissionScope};
+
+        let (mut session, kills) = fixture(false, None);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .build()
+            .unwrap();
+        let queue = || {
+            session
+                .command("tool")
+                .plan()
+                .unwrap()
+                .into_authorized()
+                .unwrap()
+        };
+        let stale = queue();
+        let dir = tempfile::tempdir().unwrap();
+        let change = session
+            .request()
+            .path(dir.path(), Access::Read)
+            .build()
+            .unwrap();
+        let grant = GrantAuthority::new()
+            .approve(&change, PermissionScope::Session)
+            .unwrap();
+        session.apply(grant).unwrap();
+
+        let closed = queue();
+        let stale_error = stale.launch().err().expect("superseded policy");
+        assert!(
+            matches!(stale_error, RunError::StaleRequest),
+            "{stale_error:?}"
+        );
+        assert_eq!(
+            stale_error.approval_diagnostic().unwrap().code,
+            "approval_stale_request"
+        );
+
+        // Place shutdown after the caller's last check. Test admission itself
+        // so an earlier check in launch() cannot mask a wrapped spawn error.
+        let base = session.policy().unwrap();
+        session.scope.check_version(&base).unwrap();
+        session.shutdown().unwrap();
+        let closed_error = session
+            .scope
+            .launch_bound(closed.request(), closed.context(), None, Some(&base), false)
+            .err()
+            .expect("closed session");
+        assert!(
+            matches!(closed_error, RunError::SessionClosed),
+            "{closed_error:?}"
+        );
+        assert_eq!(
+            closed_error.approval_diagnostic().unwrap().code,
+            "session_closed"
+        );
+        assert_eq!(kills.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -1143,6 +1722,7 @@ mod tests {
         let (session, kills) = fixture(false, None);
         let sync = Arc::new(Barrier::new(2));
         let control = Arc::new(SharedChild::new(Box::new(Running {
+            stopped: false,
             poll_failure: false,
             kills: kills.clone(),
             fail_first: false,
@@ -1205,7 +1785,8 @@ mod tests {
             let mut child = opening.join().unwrap();
             first.join().unwrap().unwrap();
             second.join().unwrap().unwrap();
-            assert!(child.wait().is_err());
+            assert_eq!(child.wait().unwrap(), ChildCompletion::Terminated);
+            assert_eq!(child.try_wait().unwrap(), Some(ChildCompletion::Terminated));
             assert_eq!(kills.load(Ordering::SeqCst), 1);
         });
     }

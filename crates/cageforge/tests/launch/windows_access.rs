@@ -25,6 +25,12 @@ fn signal(child: &mut Child, value: u8) {
 }
 
 pub(super) fn check(mode: WindowsBackendMode) {
+    let builder = Sandbox::builder().windows_backend(mode).windows_os_pipes();
+    super::file_access::check(if mode == WindowsBackendMode::Mxc {
+        builder.windows_os_sockets()
+    } else {
+        builder
+    });
     let root = tempfile::tempdir().unwrap();
     let dirs = ["project", "extra", "private"].map(|key| root.path().join(key));
     let files = dirs.each_ref().map(|path| path.join("report.txt"));
@@ -96,12 +102,21 @@ pub(super) fn check(mode: WindowsBackendMode) {
     signal(&mut parent, 1);
     signal(&mut parent, 2);
     assert!(!session.is_idle().unwrap());
-    let single = probe(&session, "2")
+    let input = probe(&session, "2")
         .stdin(cageforge::StdioMode::Null)
+        .plan()
+        .unwrap()
+        .command()
+        .clone();
+    let plan = session.plan(&input).unwrap();
+    plan.check().unwrap();
+    let single = plan
+        .clone()
         .request()
         .path(&dirs[1], Access::Read)
         .build()
         .unwrap();
+    single.check().unwrap();
     let grant = host.approve(&single, PermissionScope::Launch).unwrap();
     let output = single.run(grant).unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -118,6 +133,7 @@ pub(super) fn check(mode: WindowsBackendMode) {
         .build()
         .unwrap();
     let pending = host.approve(&stale, PermissionScope::Session).unwrap();
+    let superseded = session.plan(&input).unwrap().into_authorized().unwrap();
     session
         .apply(host.approve(&request, PermissionScope::Session).unwrap())
         .unwrap();
@@ -125,6 +141,9 @@ pub(super) fn check(mode: WindowsBackendMode) {
         session.apply(pending),
         Err(RunError::StaleRequest)
     ));
+    assert!(matches!(superseded.launch(), Err(RunError::StaleRequest)));
+    assert!(matches!(plan.check(), Err(RunError::StaleRequest)));
+    assert!(matches!(single.check(), Err(RunError::StaleRequest)));
     verify(&session, "2");
     verify(&sibling, "1");
     if mode == WindowsBackendMode::Acl {
@@ -148,10 +167,18 @@ pub(super) fn check(mode: WindowsBackendMode) {
     }
     signal(&mut parent, 1);
     signal(&mut parent, 2);
+    // Queue both launches before closing only the session with the waiting parent.
+    let queued = session.plan(&input).unwrap().into_authorized().unwrap();
+    let unaffected = probe(&sibling, "1")
+        .plan()
+        .unwrap()
+        .into_authorized()
+        .unwrap();
     assert!(matches!(
         session.close(Duration::ZERO),
         Err(RunError::CloseTimeout)
     ));
+    assert!(matches!(queued.launch(), Err(RunError::SessionClosed)));
     assert!(matches!(
         probe(&session, "2").spawn(),
         Err(RunError::SessionClosed)
@@ -161,8 +188,10 @@ pub(super) fn check(mode: WindowsBackendMode) {
     session.close(Duration::from_secs(30)).unwrap();
     assert!(parent.wait().unwrap().success());
     session.shutdown().unwrap();
-    verify(&sibling, "1");
+    assert!(unaffected.launch().unwrap().wait().unwrap().success());
+    let idle = sibling.plan(&input).unwrap().into_authorized().unwrap();
     sibling.shutdown().unwrap();
+    assert!(matches!(idle.launch(), Err(RunError::SessionClosed)));
 }
 
 #[test]

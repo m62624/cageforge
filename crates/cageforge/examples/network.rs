@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Approve one local HTTP destination, verify the response and revoke access.
-//! The system curl must reach only the approved service through the proxy.
-//! On Windows, prepare the selected backend for Proxy first.
+//! Approve local HTTP access for one command or for a session, then revoke it.
+//! On Windows, prepare Proxy first. Pass `acl` or `mxc` to select a backend
+//! or omit the argument for Auto. Enable the config feature to also narrow
+//! a Direct TOML profile to Proxy by denying the second service.
 
 use cageforge::{
-    DomainAccess, GrantAuthority, NetworkDecision, NetworkRoute, PermissionChange, PermissionMode,
-    PermissionScope, Sandbox, SandboxBuilder,
+    DomainAccess, GatewayConfig, GrantAuthority, NativeSandboxConfig, NetworkDecision,
+    NetworkRoute, PermissionChange, PermissionMode, PermissionScope, Sandbox, SandboxBuilder,
 };
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
@@ -29,9 +30,9 @@ fn main() -> Result {
     let alias = format!("localhost:{}", service.local_addr()?.port());
     let service = thread::spawn(move || serve(service));
     let admin = thread::spawn(move || serve(admin));
-    #[cfg(windows)]
+    #[cfg(target_os = "windows")]
     let curl = cageforge::windows_runtime_roots()[0].join("curl.exe");
-    #[cfg(not(windows))]
+    #[cfg(not(target_os = "windows"))]
     let curl = std::path::PathBuf::from("/usr/bin/curl");
 
     // The host checks both listeners, including the second name for the first.
@@ -48,9 +49,16 @@ fn main() -> Result {
         control(destination, "probe")?;
     }
 
-    let session = builder().offline().build()?.start()?;
+    // Set limits once. Approving a destination only changes who curl can reach.
+    let gateway = GatewayConfig::new().with_connect_timeout(Duration::from_secs(3))?;
+    let native = NativeSandboxConfig::new().with_network_gateway(gateway.clone());
     let host = GrantAuthority::new();
-    let probe = |destination: &str, direct: bool, expected: &[u8]| -> Result {
+    let check = |session: &cageforge::Session,
+                 destination: &str,
+                 direct: bool,
+                 expected: &[u8]|
+     -> Result {
+        assert_eq!(session.gateway()?, &gateway);
         let mut client = session.command(&curl).args(CLIENT);
         if direct {
             client = client.args(["--noproxy", "*"]);
@@ -67,62 +75,163 @@ fn main() -> Result {
 
     // curl reports 000 when there is no HTTP connection. The proxy returns 403
     // for a rejected destination. Both must leave the service untouched.
+    #[cfg(feature = "config")]
+    {
+        let session = direct_profile()?.start()?;
+        check(&session, &other, true, b"verified200")?;
+        let deny = session.request().net(&other, DomainAccess::Deny).build()?;
+        assert_eq!(deny.current_route(), NetworkRoute::Direct);
+        assert_eq!(deny.proposed_route(), NetworkRoute::Proxy);
+        session.apply(host.approve(&deny, PermissionScope::Session)?)?;
+        assert_eq!(session.network_route()?, NetworkRoute::Proxy);
+        check(&session, &other, false, b"403")?;
+        check(&session, &address, false, b"verified200")?;
+        check(&session, &address, true, b"000")?;
+        session.shutdown()?;
+    }
+
+    let session = builder()?.offline().build_with(native)?.start()?;
+    let probe =
+        |destination: &str, direct, expected: &[u8]| check(&session, destination, direct, expected);
     probe(&address, true, b"000")?;
-    let allow = session
+
+    // A launch grant leaves the next command offline.
+    let once = session
+        .command(&curl)
+        .args(CLIENT)
+        .arg(format!("http://{address}/probe"))
         .request()
         .net(&address, DomainAccess::Allow)
         .build()?;
-    assert_eq!(allow.current_route(), NetworkRoute::Offline);
-    assert_eq!(allow.proposed_route(), NetworkRoute::Proxy);
-    assert_eq!(allow.additional().network().len(), 1);
-    assert_eq!(allow.additional().network()[0].endpoint(), address);
-    assert!(allow.revoked().network().is_empty());
-    session.apply(host.approve(&allow, PermissionScope::Session)?)?;
+    let output = once.run(host.approve(&once, PermissionScope::Launch)?)?;
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"verified200");
+    assert_eq!(session.network_route()?, NetworkRoute::Offline);
+    probe(&address, false, b"000")?;
+
+    // A session grant applies to later commands, only on the approved port.
+    let allow = |destination: &str| -> Result {
+        let request = session
+            .request()
+            .net(destination, DomainAccess::Allow)
+            .build()?;
+        assert_eq!(request.current_route(), NetworkRoute::Offline);
+        assert_eq!(request.proposed_route(), NetworkRoute::Proxy);
+        assert_eq!(request.additional().network().len(), 1);
+        assert_eq!(request.additional().network()[0].endpoint(), destination);
+        assert!(request.revoked().network().is_empty());
+        session.apply(host.approve(&request, PermissionScope::Session)?)?;
+        assert_eq!(session.network_route()?, NetworkRoute::Proxy);
+        Ok(())
+    };
+    allow(&address)?;
     probe(&address, false, b"verified200")?;
     probe(&other, false, b"403")?;
     probe(&alias, false, b"403")?;
     probe(&address, true, b"000")?;
 
-    let deny = session
-        .request()
-        .net(&address, DomainAccess::Deny)
-        .build()?;
-    assert_eq!(deny.current_route(), NetworkRoute::Proxy);
-    assert_eq!(deny.proposed_route(), NetworkRoute::Proxy);
-    assert!(deny.additional().network().is_empty());
-    assert_eq!(deny.revoked().network().len(), 1);
-    assert_eq!(deny.revoked().network()[0].endpoint(), address);
-    session.apply(host.approve(&deny, PermissionScope::Session)?)?;
-    probe(&address, false, b"403")?;
-
+    // Going offline forgets the first port. Approving the second cannot reopen it.
     let offline = session.request().offline().build()?;
     assert_eq!(offline.current_route(), NetworkRoute::Proxy);
     assert_eq!(offline.proposed_route(), NetworkRoute::Offline);
     assert_eq!(offline.changes(), &[PermissionChange::Offline]);
     session.apply(host.approve(&offline, PermissionScope::Session)?)?;
+    assert_eq!(session.network_route()?, NetworkRoute::Offline);
     probe(&address, false, b"000")?;
+    allow(&other)?;
+    probe(&other, false, b"verified200")?;
+    probe(&address, false, b"403")?;
+
+    let deny = session.request().net(&other, DomainAccess::Deny).build()?;
+    assert_eq!(deny.current_route(), NetworkRoute::Proxy);
+    assert_eq!(deny.proposed_route(), NetworkRoute::Proxy);
+    assert!(deny.additional().network().is_empty());
+    assert_eq!(deny.revoked().network().len(), 1);
+    assert_eq!(deny.revoked().network()[0].endpoint(), other);
+    session.apply(host.approve(&deny, PermissionScope::Session)?)?;
+    probe(&other, false, b"403")?;
+
+    // A session denial can be reversed. An initial deny would reject build().
+    let reopen = session.request().net(&other, DomainAccess::Allow).build()?;
+    let grant = host.approve(&reopen, PermissionScope::Session)?;
+    probe(&other, false, b"403")?;
+    session.apply(grant)?;
+    probe(&other, false, b"verified200")?;
+    probe(&address, false, b"403")?;
     session.shutdown()?;
 
-    // Both servers must still work. Exactly one sandbox request reached either.
+    // Count host controls and successful sandbox requests at each listener.
     control(&address, "finish")?;
     control(&other, "finish")?;
-    assert_eq!(service.join().unwrap()?, 3);
-    assert_eq!(admin.join().unwrap()?, 1);
+    // The TOML session makes one successful request to each server.
+    let from_profile = usize::from(cfg!(feature = "config"));
+    assert_eq!(service.join().unwrap()?, 4 + from_profile);
+    assert_eq!(admin.join().unwrap()?, 3 + from_profile);
     Ok(())
 }
 
-fn builder() -> SandboxBuilder {
+fn builder() -> Result<SandboxBuilder> {
     let builder = Sandbox::builder().approval(PermissionMode::OnDemand);
-    #[cfg(windows)]
-    let builder = builder.windows_os_pipes().windows_os_sockets();
-    builder
+    #[cfg(target_os = "windows")]
+    let builder = builder
+        .windows_backend(backend()?)
+        .windows_os_pipes()
+        .windows_os_sockets();
+    Ok(builder)
+}
+
+#[cfg(target_os = "windows")]
+fn backend() -> Result<cageforge::WindowsBackendMode> {
+    use cageforge::WindowsBackendMode;
+    match std::env::args_os().nth(1).as_deref() {
+        None => Ok(WindowsBackendMode::Auto),
+        Some(name) if name == "acl" => Ok(WindowsBackendMode::Acl),
+        Some(name) if name == "mxc" => Ok(WindowsBackendMode::Mxc),
+        _ => Err("choose acl or mxc, or omit the backend for Auto".into()),
+    }
+}
+
+#[cfg(feature = "config")]
+fn direct_profile() -> Result<Sandbox> {
+    let config = cageforge::Config::from_toml(
+        r#"
+        default_profile = "client"
+        [profiles.base.approval]
+        mode = "on-demand"
+        [profiles.base.network]
+        mode = "enabled"
+        domain_mode = "enabled"
+        local_network_access = "allow"
+        gateway.connect_timeout_ms = 3000
+
+        [profiles.client]
+        inherits = ["base"]
+        # Seatbelt routes IP through Proxy when Unix sockets are restricted.
+        [profiles.client.platforms.macos.network]
+        unix_socket_mode = "enabled"
+        [profiles.client.platforms.windows.network]
+        unix_socket_mode = "enabled"
+        [profiles.client.platforms.windows.local_ipc]
+        windows_named_pipe_mode = "os_policy"
+    "#,
+    )?;
+    let profile = config.resolve_default_for_platform(cageforge::PlatformId::current()?)?;
+    #[cfg(target_os = "windows")]
+    let profile = profile.with_windows_backend(backend()?);
+    Ok(Sandbox::from_profile(
+        &profile,
+        &std::env::current_dir()?,
+        None,
+    )?)
 }
 
 // A host-wide allow can also be narrowed to exclude an administrative port.
 fn inspect_ports(service: &TcpListener, admin: &TcpListener) -> Result {
     let web_port = format!("service.test:{}", service.local_addr()?.port());
     let admin_port = format!("service.test:{}", admin.local_addr()?.port());
-    let sandbox = builder().net("service.test", DomainAccess::Allow).build()?;
+    let sandbox = builder()?
+        .net("service.test", DomainAccess::Allow)
+        .build()?;
     let request = sandbox
         .command("client")
         .request()

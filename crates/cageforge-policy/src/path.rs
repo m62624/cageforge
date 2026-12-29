@@ -67,7 +67,10 @@ impl PathSelector {
         })
     }
 
-    /// Creates a selector for the workspace root itself.
+    /// Selects every root added with [`PathResolutionContext::with_workspace_root`].
+    ///
+    /// Use [`crate::FilesystemRule::new`] to set access for those directories
+    /// and their contents, or [`Self::workspace`] to select a path under each root.
     pub fn workspace_root() -> Self {
         Self {
             kind: PathSelectorKind::WorkspaceRoot(PathBuf::from(".")),

@@ -240,11 +240,20 @@ pub fn compose(request: CompositionRequest<'_>) -> Result<EffectiveSandbox, Comp
     )?;
     let context_identity = ContextIdentity::new();
 
+    let network = EffectiveNetworkPolicy {
+        layers: network.into(),
+        meter: None,
+    };
+    let requirements = network.requirements();
+    if network.network_limits() != cageforge_policy::NetworkLimits::UNLIMITED
+        && requirements.mode() != NetworkMode::Disabled
+        && !requirements.requires_proxy()
+    {
+        return Err(CompositionError::NetworkLimitsRequireProxy);
+    }
     Ok(EffectiveSandbox::new(
         EffectiveFilesystemPolicy::new(filesystem, context_identity),
-        EffectiveNetworkPolicy {
-            layers: network.into(),
-        },
+        network,
         EffectiveEnvironment::new(request.requested_environment.clone(), environment),
         workspace_roots.selected,
         workspace_roots.limit,

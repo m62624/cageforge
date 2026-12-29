@@ -5,6 +5,10 @@
 Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a property list with `plutil`.
 
+Commands run directly on your Mac without a virtual machine. Seatbelt applies
+your file and network rules to installed tools such as `plutil` and the
+libraries they load. Changes to writable files persist after the command exits.
+
 Use this crate to prepare and start a [command directly](https://docs.rs/cageforge-macos/latest/cageforge_macos/#read-a-file).
 For [sessions](https://docs.rs/cageforge-macos/latest/cageforge_macos/#run-a-session), use the Rust facade.
 Run as the signed-in user with [launchd](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements).
@@ -32,6 +36,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 Expect `Seatbelt ready` and the path to the verified files.
+The source directory can be read-only. For each command, Cageforge checks
+the helper and starts a [private copy](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#native-helper-distribution)
+through launchd. For a custom build, supply [your own trusted manifest](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#building-trusted-helpers).
 
 ## Run a session
 
@@ -67,8 +74,11 @@ The 30-second limit applies to each search.
 
 ### Change access during a session
 
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md),
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access),
 [`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
+A new grant can [reopen a port](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs) closed by `apply()`.
+[Initial denies and owner limits](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) still apply.
+
 A running script and any children it starts later keep their original Seatbelt profile.
 If a service needs the new access, stop it when safe and restart it with `session.command(...)`.
 
@@ -120,8 +130,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Read a file
 
-Use only `cageforge-macos` with `embedded-helpers`. Create `public.txt` and `private.txt`
-in the current directory. Put `demo` on one line in each file.
+Use only `cageforge-macos` with `embedded-helpers`. In an empty directory, create
+`public.txt` and `private.txt` with one line of text, `demo`. Run the program there.
 The policy permits reads in that directory except for `private.txt` and disables networking.
 
 ```rust,no_run
@@ -165,7 +175,7 @@ Use the same backend to prepare and start the command.
 
 Run the [read example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-macos/examples/macos_read.rs)
 from a checkout with the [helper assets](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).
-It checks both files with the same read policy.
+It first checks that you can read both files outside the sandbox.
 
 ```sh
 directory=$(mktemp -d)
@@ -174,8 +184,9 @@ printf 'demo\n' > "$directory/private.txt"
 cargo run -p cageforge-macos --features embedded-helpers --example macos_read -- "$directory"
 ```
 
-Expect `public.txt exit 0` and `private.txt exit 1`. The example checks the output bytes
-and waits for each child. Delete the temporary directory after the check.
+Expect `public.txt exit 0` and `private.txt exit 1`. The example verifies that
+`cat` reads `demo` from the public file and no data from the private file.
+Delete the temporary directory after the check.
 
 ## How macOS restricts a command
 

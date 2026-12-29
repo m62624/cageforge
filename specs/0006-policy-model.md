@@ -124,6 +124,9 @@ dangerous request.
 - `*.example.com` matches subdomains but not the apex; `**.example.com`
   matches the apex and subdomains.
 - Deny wins when multiple matching domain rules apply.
+- `NetworkLimits` bounds payload bytes and concurrent proxy connections
+  independently of destination rules. A limit grants no reachability.
+  External policies cannot carry limits. See [session budgets](0025-dynamic-permission-escalation.md#session-network-limits).
 - Domain and Unix-socket defaults are explicit: disabled, enabled, or
   restricted allowlist; backends never infer a default from rule presence.
 - Linux and macOS support explicit absolute Unix-socket paths. On Windows,

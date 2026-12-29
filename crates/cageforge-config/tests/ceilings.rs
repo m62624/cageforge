@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::ffi::{OsStr, OsString};
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
 
 use cageforge_command::{CoreEnvironment, EnvironmentBase, EnvironmentInput};
 use cageforge_config::{
     CompositionError, CompositionRequest, Config, EnvironmentSpec, FilesystemMode,
-    LoadPolicyCeiling, PlatformId, PolicyCeiling, SandboxPolicy, SystemPaths, Temp, UnixSocketMode,
-    compose, config_schema_json,
+    LoadPolicyCeiling, NetworkLimits, PlatformId, PolicyCeiling, SandboxPolicy, SystemPaths, Temp,
+    UnixSocketMode, compose, config_schema_json,
 };
 use cageforge_policy::{
     FilesystemDecision, NetworkDecision, NetworkMode, PathResolutionContext, WindowsNamedPipeMode,
@@ -306,6 +307,193 @@ fn omitted_area_is_neutral_and_closed_empty_list_denies_access() {
             .unwrap(),
         NetworkDecision::Deny
     );
+}
+
+#[test]
+fn session_network_limits_keep_requested_and_owner_values_separate() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/network-limits.toml");
+    let agent = Config::from_file(&path).unwrap();
+    let inline = Config::from_toml(include_str!("../examples/network-limits.toml")).unwrap();
+    let tools = Config::from_toml(include_str!("../examples/network-gateway.toml")).unwrap();
+    let initial = NetworkLimits {
+        bytes: NonZeroU64::new(100 * 1024 * 1024),
+        connections: NonZeroU32::new(4),
+    };
+    let maximum = NetworkLimits {
+        bytes: NonZeroU64::new(1024 * 1024 * 1024),
+        connections: NonZeroU32::new(8),
+    };
+    for system in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        for config in [&agent, &inline] {
+            let profile = config.resolve_default_for_platform(system).unwrap();
+            let owner = profile.ceiling(&base()).unwrap().unwrap();
+            assert_eq!(owner.network_limits(), maximum);
+            let layer = owner.layers().next().unwrap();
+            assert!(layer.source().network() && !layer.source().local_ipc());
+            assert_eq!(
+                layer.policy().network().unix_socket_mode(),
+                UnixSocketMode::Enabled
+            );
+            assert_eq!(profile.policy().network().network_limits(), initial);
+            let effective = compose(CompositionRequest::new(
+                profile.policy(),
+                &EnvironmentSpec::default(),
+                &owner,
+            ))
+            .unwrap();
+            let network = effective.network();
+            assert_eq!(network.network_limits(), initial);
+            assert_eq!(
+                network.decision_for_domain("127.0.0.1:8080").unwrap(),
+                NetworkDecision::Allow
+            );
+            assert_eq!(
+                network.decision_for_domain("127.0.0.1:8081").unwrap(),
+                NetworkDecision::Deny
+            );
+            if system == PlatformId::Windows {
+                assert_eq!(
+                    network.windows_named_pipe_mode(),
+                    WindowsNamedPipeMode::OsPolicy
+                );
+            }
+        }
+        let profile = tools.resolve_for_platform("local-tools", system).unwrap();
+        let owner = profile.ceiling(&base()).unwrap().unwrap();
+        let windows = system == PlatformId::Windows;
+        assert_eq!(
+            owner.network_limits().connections,
+            NonZeroU32::new(if windows { 4 } else { 8 })
+        );
+        assert_eq!(
+            profile.policy().network().network_limits().connections,
+            windows.then_some(NonZeroU32::new(2).unwrap())
+        );
+    }
+}
+
+#[test]
+fn network_limits_merge_per_field_and_preserve_the_network_mode() {
+    let config = Config::from_toml(
+        r#"
+        [ceilings.first.network_limits]
+        bytes = 500
+        connections = 6
+        [ceilings.second.network_limits]
+        bytes = 800
+        connections = 4
+        [profiles.base]
+        ceiling = "first"
+        network_limits = { bytes = 10, connections = 3 }
+        [profiles.agent]
+        inherits = ["base"]
+        ceiling = "second"
+        network_limits.bytes = 700
+        platforms.windows.network_limits.connections = 5
+    "#,
+    )
+    .unwrap();
+    for system in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        let profile = config.resolve_for_platform("agent", system).unwrap();
+        let owner = profile.ceiling(&base()).unwrap().unwrap();
+        let requested = profile.policy().network().network_limits();
+        assert_eq!(requested.bytes, NonZeroU64::new(700));
+        let windows = system == PlatformId::Windows;
+        assert_eq!(
+            requested.connections,
+            NonZeroU32::new(if windows { 5 } else { 3 })
+        );
+        assert_eq!(
+            owner.network_limits(),
+            NetworkLimits {
+                bytes: NonZeroU64::new(500),
+                connections: NonZeroU32::new(4),
+            }
+        );
+        let effective = compose(CompositionRequest::new(
+            profile.policy(),
+            &EnvironmentSpec::default(),
+            &owner,
+        ))
+        .unwrap();
+        assert_eq!(
+            effective.network().requirements().mode(),
+            NetworkMode::Disabled
+        );
+        assert_eq!(
+            effective.network().network_limits(),
+            NetworkLimits {
+                bytes: NonZeroU64::new(500),
+                connections: NonZeroU32::new(if windows { 4 } else { 3 }),
+            }
+        );
+    }
+}
+
+#[test]
+fn network_limits_reject_empty_unknown_and_out_of_range_values() {
+    let schema = serde_json::from_str(&config_schema_json().unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for section in [
+        "profiles.agent",
+        "ceilings.owner",
+        "profiles.agent.platforms.linux",
+        "ceilings.owner.platforms.macos",
+    ] {
+        let upper = format!(
+            "[{section}.network_limits]\nbytes = {}\nconnections = {}",
+            u64::MAX,
+            u32::MAX
+        );
+        assert!(Config::from_toml(&upper).is_ok(), "{upper}");
+        let overflow = format!("[{section}.network_limits]\nbytes = 18446744073709551616");
+        assert!(Config::from_toml(&overflow).is_err(), "{overflow}");
+        for bad in [
+            "",
+            "bytes = -1",
+            "bytes = 0",
+            "bytes = 'unlimited'",
+            "connections = 0",
+            "connections = 4294967296",
+            "bandwidth = 4",
+        ] {
+            let source = format!("[{section}.network_limits]\n{bad}");
+            assert!(Config::from_toml(&source).is_err(), "{source}");
+            let raw: toml::Value = toml::from_str(&source).unwrap();
+            assert!(
+                !validator.is_valid(&serde_json::to_value(raw).unwrap()),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unrestricted_and_external_routes_cannot_ignore_a_network_limit() {
+    let config = Config::from_toml(
+        r#"
+        [profiles.external]
+        network.mode = "external"
+        network_limits.bytes = 50
+        [profiles.direct]
+        network.mode = "enabled"
+        network.local_network_access = "allow"
+        network.unix_socket_mode = "enabled"
+        network_limits.connections = 4
+    "#,
+    )
+    .unwrap();
+    assert!(config.resolve("external").is_err());
+    let direct = config.resolve("direct").unwrap();
+    let owner = PolicyCeiling::new(SandboxPolicy::full_access(), EnvironmentSpec::inherit_all());
+    assert!(matches!(
+        compose(CompositionRequest::new(
+            direct.policy(),
+            &EnvironmentSpec::default(),
+            &owner
+        )),
+        Err(CompositionError::NetworkLimitsRequireProxy)
+    ));
 }
 
 #[test]

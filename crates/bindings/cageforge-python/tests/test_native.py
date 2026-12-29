@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -28,6 +29,7 @@ from cageforge import (
     CageforgeStorePathError,
     CageforgeStreamError,
     CageforgeWindowsSetupError,
+    CommandRequest,
     GrantPageCursor,
     OneShot,
     PermissionApprover,
@@ -41,7 +43,10 @@ from cageforge import (
     Temp,
     WindowsMaintenanceSettings,
     WindowsMaintenanceStatus,
+    WindowsProject,
+    WindowsPruneReport,
     WindowsSetup,
+    WindowsSetupStats,
     WindowsUninstallReport,
     wait_for_async,
 )
@@ -109,7 +114,7 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
     with Cageforge.from_toml(smoke_toml(), context=runtime_context(project)) as runtime:
         session = runtime.start()
         failed = runtime.command().request().build()
-        retry = host.approve(failed, PermissionScope.LAUNCH)
+        retry_grant = host.approve(failed, PermissionScope.LAUNCH)
         with pytest.raises(CageforgeStreamError):
             failed.spawn(host.approve(failed, PermissionScope.LAUNCH), diagnostic_log=project)
         review = session.command().request().build()
@@ -124,16 +129,16 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
         review.check()
     with timed.spawn(grant) as child:
         assert child.wait().exit_code == 0
-    for spent, decision in ((failed, retry), (original, alias)):
+    for spent, decision in ((failed, retry_grant), (original, alias)):
         with pytest.raises(CageforgePermissionError, match="approval_grant_used"):
             spent.spawn(decision)
-    _, objects, _, _ = WindowsSetup.stats()
+    objects = WindowsSetup.stats().objects
     preview = WindowsSetup.prune_recovery(dry_run=True)
     assert preview.restored == 0 and preview.unresolved == 0
     assert WindowsSetup.prune_recovery().unresolved == 0
     assert WindowsSetup.status().state == "ready"
-    assert WindowsSetup.stats()[1] == objects
-    report = WindowsSetup.uninstall()
+    assert WindowsSetup.stats().objects == objects
+    report = WindowsSetup.uninstall(helpers=Cageforge.packaged_helpers())
     assert review.argv() == original.argv() == timed.argv()
     assert isinstance(report, WindowsUninstallReport)
     assert report.restored >= 0 and report.unresolved >= 0
@@ -149,11 +154,12 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
 def ensure_windows_setup() -> None:
     if sys.platform == "win32":
         # The Windows smoke profile explicitly selects ACL, even on an MXC host.
-        status = WindowsSetup.status(backend="acl")
+        helpers = Cageforge.packaged_helpers()
+        status = WindowsSetup.status(backend="acl", helpers=helpers)
         assert status.state != "stale", status.hint
         if status.install_target is not None:
-            WindowsSetup.install(backend=status.install_target)
-        WindowsSetup.verify()
+            WindowsSetup.install(backend=status.install_target, helpers=helpers)
+        WindowsSetup.verify(helpers=helpers)
 
 
 def runtime_context(tmp_path: Path) -> RuntimeContext:
@@ -345,13 +351,13 @@ def test_windows_setup_is_clean_with_faulthandler_enabled() -> None:
     # returns successfully. Observe that handle in a separate interpreter.
     probe = """
 import faulthandler
-from cageforge import WindowsSetup
+from cageforge import Cageforge, WindowsSetup
 
 assert faulthandler.is_enabled()
 status = WindowsSetup.status(backend="acl")
 assert status.state != "stale", status.hint
 if status.install_target is not None:
-    WindowsSetup.install(backend=status.install_target)
+    WindowsSetup.install(backend=status.install_target, helpers=Cageforge.packaged_helpers())
 ready = WindowsSetup.status(backend="acl", uses_proxy=True)
 assert ready.state == "ready" and ready.stale_reason is None and ready.hint is None
 assert "acl" in ready.installed_backends and ready.selected_backend == "acl"
@@ -380,7 +386,8 @@ print("setup verified")
 )
 def test_windows_maintenance_rejects_invalid_and_stale_edits() -> None:
     ensure_windows_setup()
-    current = WindowsSetup.maintenance()
+    helpers = Cageforge.packaged_helpers()
+    current = WindowsSetup.maintenance(helpers=helpers)
     assert isinstance(current, WindowsMaintenanceStatus)
     assert current.path.is_absolute() and current.path.name == "maintenance.toml"
     assert current.path.is_file() and not current.uses_defaults and current.issue is None
@@ -411,7 +418,7 @@ def test_windows_maintenance_rejects_invalid_and_stale_edits() -> None:
         .with_idle_seconds(90)
     )
     assert original.enabled and original.unused_days == 30
-    saved = WindowsSetup.update_maintenance(proposal)
+    saved = WindowsSetup.update_maintenance(proposal, helpers=helpers)
     assert saved.path == current.path and not saved.uses_defaults and saved.issue is None
     with pytest.raises(CageforgeWindowsSetupError) as conflict:
         WindowsSetup.update_maintenance(original.with_unused_days(2))
@@ -424,7 +431,7 @@ def test_windows_maintenance_rejects_invalid_and_stale_edits() -> None:
         assert (settings.check_interval_hours, settings.unused_days) == (12, 14)
         assert (settings.max_database_mib, settings.target_database_mib) == (1024, 768)
         assert settings.idle_seconds == 90
-    assert WindowsSetup.prune(all=True, dry_run=True)[1] == 0
+    assert WindowsSetup.prune(all=True, dry_run=True).shared == 0
     restored = WindowsSetup.update_maintenance(
         saved.settings.with_enabled(True)
         .with_check_interval_hours(24)
@@ -640,9 +647,17 @@ def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:
         with pytest.raises(CageforgeError):
             second.launch(argv)
         if WindowsSetup.is_supported():
-            before = WindowsSetup.stats()
-            assert before[3]
-            assert WindowsSetup.prune(all=True, dry_run=True) == (before[1], 0)
+            helpers = Cageforge.packaged_helpers()
+            before = WindowsSetup.stats(helpers=helpers)
+            assert isinstance(before, WindowsSetupStats)
+            assert before.database_bytes > 0 and not before.unassigned
+            assert before.projects
+            for project in before.projects:
+                assert isinstance(project, WindowsProject)
+                assert project.id and project.root.is_absolute() and project.profiles > 0
+            preview = WindowsSetup.prune(all=True, dry_run=True, helpers=helpers)
+            assert isinstance(preview, WindowsPruneReport)
+            assert preview.restored == before.objects and preview.shared == 0
             assert WindowsSetup.stats() == before
     finally:
         runtime.close()
@@ -657,14 +672,14 @@ def test_native_profile_launch_and_streams(tmp_path: Path) -> None:
     profile = tmp_path / "smoke.toml"
     profile.write_bytes(toml.encode("utf-8"))
     runtime = Cageforge.from_toml_file(
-        profile, context=context
+        profile, context=context, helpers=Cageforge.packaged_helpers()
     )
     try:
         process = approved_launch(runtime, argv)
         try:
             assert process.warnings == []
             result = process.wait()
-            assert result.exit_code == 0
+            assert result.exit_code == 0 and not result.terminated and result.signal is None
             assert process.has_stdout()
             assert process.read_stdout(4096)
         finally:
@@ -707,7 +722,9 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
         journal = tmp_path / "run.jsonl"
         process = approved_launch(runtime, argv, diagnostic_log=journal)
         try:
-            assert process.wait().exit_code == expected_status
+            for result in (process.wait(), process.try_wait(), process.wait_timeout(1)):
+                assert result is not None and result.exit_code == expected_status
+                assert result.signal is None and not result.terminated
             rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
             events = [row["event"] for row in rows if row["type"] == "event"]
             exits = [event for event in events if event["operation"] == "workload_exit"]
@@ -716,6 +733,24 @@ def test_native_nonzero_exit_is_an_ordinary_process_result(tmp_path: Path) -> No
             process.close()
     finally:
         runtime.close()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix native argv and signals")
+def test_approved_native_argv_and_signal(tmp_path: Path) -> None:
+    require_linux_guest()
+    raw = b"argument-\xff"
+    with Cageforge.from_toml(smoke_toml(), context=runtime_context(tmp_path)) as sandbox:
+        host = PermissionApprover()
+        argv = ["/bin/echo", os.fsdecode(raw)]
+        review = sandbox.command(CommandRequest(argv)).request().build()
+        assert review.argv() == argv
+        output = review.run(host.approve(review, PermissionScope.LAUNCH))
+        assert output.stdout == raw + b"\n" and output.exit_code == 0
+        stop = sandbox.command(["/bin/sh", "-c", "kill -TERM $$"]).request().build()
+        with stop.spawn(host.approve(stop, PermissionScope.LAUNCH)) as child:
+            for result in (child.wait(), child.try_wait(), child.wait_timeout(1)):
+                assert result is not None and result.signal == signal.SIGTERM
+                assert result.exit_code is None and not result.terminated
 
 
 def test_wait_releases_the_gil(tmp_path: Path, sleep_command: list[str]) -> None:
@@ -832,7 +867,12 @@ def test_async_wait_cancellation_terminates_the_process(tmp_path: Path, sleep_co
             time.sleep(0.05)
         result = process.try_wait()
         assert result is not None
-        assert result.exit_code is None
+        assert sum((result.exit_code is not None, result.signal is not None, result.terminated)) == 1
+        assert result.exit_code != 0
+        repeated = process.wait()
+        assert (repeated.exit_code, repeated.signal, repeated.terminated) == (
+            result.exit_code, result.signal, result.terminated
+        )
     finally:
         process.close()
         runtime.close()
@@ -894,8 +934,10 @@ def verify_session_access(directory: Path, backend: str) -> None:
     """
     host = PermissionApprover()
 
+    command = CommandRequest(argv).current_dir(project)
+
     def read(session: Session, allowed: bool) -> None:
-        with session.launch(argv) as process:
+        with session.launch(command) as process:
             assert (process.wait().exit_code == 0) == allowed
             assert process.read_stdout(128).strip() == (b"verified" if allowed else b"")
 
@@ -906,7 +948,7 @@ def verify_session_access(directory: Path, backend: str) -> None:
     ):
         read(session, False)
         one = (
-            session.command(argv)
+            session.command(command)
             .stdin(StdioMode.NULL).stdout(StdioMode.PIPE).stderr(StdioMode.PIPE)
             .request().path(reports, Access.READ).reason(None).build()
         )
@@ -940,8 +982,14 @@ def verify_session_access(directory: Path, backend: str) -> None:
             assert "approval_scope_mismatch" in str(error)
         else:
             raise AssertionError("a session request accepted a launch grant")
+        pending = session.command(command)
         session.apply(host.approve(request, PermissionScope.SESSION))
-        read(session, True)
+        with pytest.raises(CageforgePermissionError) as stale:
+            request.check()
+        assert stale.value.code == "approval_stale_request"
+        with pending.spawn() as process:
+            assert process.wait().exit_code == 0
+            assert process.read_stdout(128).strip() == b"verified"
         read(sibling, False)
         assert session.wait_idle(30_000) and session.is_idle()
         session.close(30_000)

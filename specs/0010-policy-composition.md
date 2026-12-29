@@ -20,6 +20,9 @@ to the backend.
 
 ## Independent ceilings
 
+See [which permissions can change](0025-dynamic-permission-escalation.md#which-permissions-can-change)
+with and without an owner ceiling.
+
 Use `PolicyCeiling::builder` for a small owner policy. A path list also
 allows read access to the standard runtime by default. Only the requested
 system set can become visible. Resolve built-in sets with the host's
@@ -40,6 +43,12 @@ identical names across documents never remove a source.
 available and the areas it limits. The metadata is descriptive. Decisions
 use the bound policies.
 
+Inspect the original declarations through `PolicyCeiling::layers()`. Each
+layer exposes its source, policy, environment, system paths and temp limit.
+A missing limit leaves that area to the other layers. Check the combined
+workspace root limit with `workspace_roots()`. Intersections share immutable
+declarations. Resolving system paths on a copy leaves the original unchanged.
+
 ## Composition contract
 
 `compose(CompositionRequest)` validates all policies and returns an
@@ -53,6 +62,11 @@ rules with another list could grant access by mistake.
   than `Read`, and `Read` is stronger than `Write`.
 - Network decisions are evaluated independently. A domain or Unix socket is
   allowed only when all policies allow it.
+- For [session limits](0013-network-proxy.md#session-limits), take the
+  lowest byte limit and the lowest connection limit across all layers.
+  Omitted values add no limit. Check the route after applying every layer.
+  A finite limit on a Direct route returns
+  `CompositionError::NetworkLimitsRequireProxy` before launch.
 - Resolved domain decisions are evaluated independently with the same complete
   address set on all sides through the typed
   `EffectiveNetworkPolicy::authorize_connection` flow. The composer

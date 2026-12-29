@@ -109,6 +109,37 @@ fn environment_overrides_are_sorted_and_distinguish_set_from_remove() {
 }
 
 #[test]
+fn debug_omits_environment_values_in_requests_overrides_and_snapshots() {
+    let marker = "sensitive-environment-value";
+    let env = EnvironmentSpec::empty()
+        .with_var("SESSION_TOKEN", marker)
+        .unwrap()
+        .without_var("REMOVED")
+        .unwrap();
+    let command = CommandRequest::from_argv(["tool"])
+        .unwrap()
+        .with_environment(env.clone());
+    let snapshot =
+        CoreEnvironment::from_selected([("SESSION_TOKEN".into(), marker.into())]).unwrap();
+    let input = EnvironmentInput::core(snapshot.clone());
+    let assigned = env.override_for(OsStr::new("SESSION_TOKEN")).unwrap();
+    let removed = env.override_for(OsStr::new("REMOVED")).unwrap();
+    for value in [
+        &command as &dyn std::fmt::Debug,
+        &env,
+        assigned,
+        &snapshot,
+        &input,
+    ] {
+        assert!(!format!("{value:?}").contains(marker));
+        assert!(!format!("{value:#?}").contains(marker));
+    }
+    assert_ne!(format!("{assigned:?}"), format!("{removed:?}"));
+    assert_eq!(assigned, &EnvironmentOverride::Set(marker.into()));
+    assert_eq!(input.variables()[OsStr::new("SESSION_TOKEN")], marker);
+}
+
+#[test]
 fn environment_override_names_are_case_insensitive() {
     let environment = EnvironmentSpec::inherit_all()
         .with_var("PATH", "/usr/bin")

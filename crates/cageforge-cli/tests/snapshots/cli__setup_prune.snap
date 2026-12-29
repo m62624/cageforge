@@ -18,6 +18,8 @@ Options:
       --color <COLOR>               Color (auto, always or never) [default: auto]
       --dry-run                     Count the selected records without making changes
       --acl-warning <MODE>          Legacy Windows ACL warning (auto, always or never) [default: auto]
+      --helpers-dir <PATH>          Use verified native helpers from this absolute directory for this invocation
+      --trusted-manifest <PATH>     Use independent SHA-256 pins from an absolute path outside the helper directory
   -h, --help                        Print help
 
 Stop all sandboxes first. Recovery works even after setup removal.

@@ -47,7 +47,12 @@ timeout = { mode = "limit", milliseconds = 1 }
     .resolve("tool")
     .unwrap();
     let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
-    let original = sandbox.plan(Vec::new()).unwrap().terminal();
+    let original = sandbox
+        .template_command()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .terminal();
     assert_eq!(original.command().stdio().stdin(), StdioMode::Null);
     assert_eq!(
         original.command().timeout_policy(),
@@ -69,8 +74,70 @@ timeout = { mode = "limit", milliseconds = 1 }
     assert_eq!(command.working_directory(), Some(root.path()));
     assert_eq!(command.stdio().stdin(), StdioMode::Inherit);
     assert_eq!(command.timeout_policy(), TimeoutPolicy::Disabled);
-    let again = sandbox.one_shot().plan(Vec::new()).unwrap().terminal();
+    let again = sandbox
+        .one_shot()
+        .template_command()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .terminal();
     assert_eq!(again.command(), original.command());
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn commands_with_profile_defaults_keep_the_base_and_canonical_grant_identity() {
+    use cageforge::EnvironmentOverride;
+    use std::ffi::OsStr;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("profile.toml");
+    let work = root.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let source = "[profiles.tool]\napproval.mode = 'preflight'\n[profiles.tool.command]\nworking_directory = 'work'\nenvironment.set.KEY = 'one'\n";
+    let build = |input: &str| {
+        fs::write(&path, input).unwrap();
+        let profile = cageforge::Config::from_file(&path)
+            .unwrap()
+            .resolve("tool")
+            .unwrap();
+        Sandbox::from_profile(&profile, root.path(), None).unwrap()
+    };
+    let first = build(source);
+    assert!(first.template_command().is_err());
+    let grant = |sandbox: &Sandbox| {
+        sandbox
+            .command("tool")
+            .request()
+            .build()
+            .unwrap()
+            .permissions()
+            .grant_id()
+    };
+    for eol in ["\r\n", "\r"] {
+        assert_eq!(grant(&first), grant(&build(&source.replace('\n', eol))));
+    }
+    assert_ne!(grant(&first), grant(&build(&source.replace("one", "two"))));
+    let custom = first
+        .command("tool")
+        .current_dir(root.path())
+        .env("KEY", "two")
+        .plan()
+        .unwrap();
+    let defaults = first.one_shot().command("tool").plan().unwrap();
+    for (plan, dir, value) in [
+        (&custom, root.path(), "two"),
+        (&defaults, work.as_path(), "one"),
+    ] {
+        assert_eq!(plan.command().working_directory(), Some(dir));
+        assert_eq!(
+            plan.command()
+                .environment()
+                .overrides()
+                .get(OsStr::new("KEY")),
+            Some(&EnvironmentOverride::Set(value.into()))
+        );
+    }
 }
 
 #[test]
@@ -133,6 +200,158 @@ fn invocation_options_do_not_move_the_permissions_base_or_change_defaults() {
         sandbox.command("tool").stderr(StdioMode::Pipe).status(),
         Err(RunError::IncompatibleStreams)
     ));
+}
+
+#[test]
+fn nested_file_and_network_limits_intersect_independently() {
+    use cageforge::{DomainMode, compose};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let nested = root.join("nested");
+    let paths = [root.join("neighbor"), nested.join("file")];
+    let modes = [
+        None,
+        Some(Access::Deny),
+        Some(Access::Read),
+        Some(Access::ReadWrite),
+    ];
+    let networks = [
+        (NetworkPolicy::disabled(), [false, false]),
+        (NetworkPolicy::unrestricted(), [true, true]),
+        (
+            NetworkPolicy::enabled()
+                .with_domain_mode(DomainMode::Restricted)
+                .with_domain("*.example.org:443", DomainAccess::Allow)
+                .unwrap()
+                .with_domain("private.example.org", DomainAccess::Deny)
+                .unwrap(),
+            [true, false],
+        ),
+    ];
+    let mut layers = Vec::new();
+    for outer in modes {
+        for inner in modes {
+            let rules = [(root, outer), (nested.as_path(), inner)]
+                .into_iter()
+                .filter_map(|(path, mode)| {
+                    mode.map(|access| {
+                        FilesystemRule::new(PathSelector::absolute(path).unwrap(), access)
+                    })
+                });
+            let parent = outer.unwrap_or(Access::Deny);
+            let child = if outer == Some(Access::Deny) {
+                Access::Deny
+            } else {
+                inner.unwrap_or(parent)
+            };
+            for (network, domains) in &networks {
+                let policy = SandboxPolicy::new(
+                    FilesystemPolicy::restricted(rules.clone()),
+                    network.clone(),
+                );
+                layers.push((policy, [parent, child], *domains));
+            }
+        }
+    }
+    let env = EnvironmentSpec::inherit_core();
+    let context = PathResolutionContext::new();
+    for (owner, limits, hosts) in &layers {
+        let ceiling = PolicyCeiling::new(owner.clone(), env.clone());
+        for (request, rights, destinations) in &layers {
+            let effective = compose(CompositionRequest::new(request, &env, &ceiling)).unwrap();
+            let paths_context = effective.path_context(&context).unwrap();
+            for (index, path) in paths.iter().enumerate() {
+                let access = effective
+                    .filesystem()
+                    .access_for_path(path, &paths_context)
+                    .unwrap();
+                assert_eq!(
+                    access.as_access_mode(),
+                    Some(rights[index].most_restrictive(limits[index])),
+                    "{path:?} request={rights:?}, owner={limits:?}"
+                );
+            }
+            for (index, host) in ["api.example.org:443", "private.example.org:443"]
+                .iter()
+                .enumerate()
+            {
+                let expected = if hosts[index] && destinations[index] {
+                    NetworkDecision::Allow
+                } else {
+                    NetworkDecision::Deny
+                };
+                assert_eq!(
+                    effective.network().decision_for_domain(host).unwrap(),
+                    expected,
+                    "{host} request={destinations:?}, owner={hosts:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn only_effective_port_intersections_can_be_revoked_by_host() {
+    use cageforge::PermissionChange;
+
+    let owner = PolicyCeiling::builder()
+        .net("*.example.org:440-445", DomainAccess::Allow)
+        .net("*.example.org:440-443", DomainAccess::Deny)
+        .net("[::1]:65535", DomainAccess::Allow)
+        .build()
+        .unwrap();
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::OnDemand)
+        .ceiling(&owner)
+        .net("overlap.example.org:442-444", DomainAccess::Allow)
+        .net("masked.example.org:440-443", DomainAccess::Allow)
+        .net("disjoint.example.org:446-450", DomainAccess::Allow)
+        .net("[::1]:65534-65535", DomainAccess::Allow)
+        .build()
+        .unwrap();
+    let deny = |host: &str| {
+        sandbox
+            .command("client")
+            .request()
+            .net(host, DomainAccess::Deny)
+            .build()
+    };
+    for (name, endpoint) in [
+        ("overlap.example.org", "overlap.example.org:444"),
+        ("::1", "[::1]:65535"),
+    ] {
+        let request = deny(name).unwrap();
+        assert!(matches!(
+            request.changes(),
+            [PermissionChange::Domain {
+                before: DomainAccess::Allow,
+                after: DomainAccess::Deny,
+                ..
+            }]
+        ));
+        assert!(request.additional().network().is_empty());
+        assert_eq!(request.revoked().network()[0].endpoint(), name);
+        assert_eq!(
+            request
+                .proposed_policy()
+                .network()
+                .decision_for_domain(endpoint)
+                .unwrap(),
+            NetworkDecision::Deny
+        );
+    }
+    for name in [
+        "masked.example.org",
+        "disjoint.example.org",
+        "overlap.example.org:443",
+        "[::1]:65534",
+    ] {
+        assert!(
+            matches!(deny(name), Err(RunError::AccessConflict)),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -329,7 +548,84 @@ fn route_preview_accounts_for_owner_socket_limits_on_macos() {
             .with_unix_socket(&socket, DomainAccess::Deny)
             .unwrap(),
     ] {
-        assert_eq!(route(limit), expected);
+        assert_eq!(route(limit.clone()), expected);
+        let budget = cageforge::NetworkLimits {
+            bytes: std::num::NonZeroU64::new(1),
+            connections: None,
+        };
+        let owner = PolicyCeiling::from_limits(
+            None,
+            Some(limit.with_network_limits(budget)),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let input = CompositionRequest::new(&requested, &environment, &owner);
+        let result = Sandbox::builder().composition(input, &context).build();
+        if expected == NetworkRoute::Proxy {
+            assert_eq!(result.unwrap().network_limits(), budget);
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}
+
+#[test]
+fn every_plan_checks_the_final_environment_against_the_owner() {
+    let owner = PolicyCeiling::new(
+        SandboxPolicy::full_access(),
+        EnvironmentSpec::inherit_all().without_var("BLOCK").unwrap(),
+    );
+    let sandbox = Sandbox::builder()
+        .env("BLOCK", "private")
+        .ceiling(&owner)
+        .build()
+        .unwrap();
+    let allowed = cageforge::CommandRequest::from_argv(["tool"]).unwrap();
+    let blocked = allowed.clone().with_environment(
+        EnvironmentSpec::empty()
+            .with_var("BLOCK", "private")
+            .unwrap(),
+    );
+    let denied = |plan: Result<cageforge::LaunchPlan, RunError>| {
+        let Err(RunError::Inputs(error)) = plan else {
+            panic!("an explicit assignment must be rejected");
+        };
+        assert_eq!(
+            error.diagnostic_report().code,
+            "composition_environment_override_denied"
+        );
+    };
+    denied(sandbox.command("tool").plan());
+    denied(sandbox.one_shot().plan(&blocked));
+    sandbox.command("tool").env_remove("BLOCK").plan().unwrap();
+    sandbox.plan(&allowed).unwrap();
+
+    #[cfg(feature = "config")]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = cageforge::Config::from_toml(
+            r#"
+[profiles.app.command]
+program = "tool"
+environment.set = { BLOCK = "private" }
+"#,
+        )
+        .unwrap()
+        .resolve("app")
+        .unwrap();
+        let profile =
+            Sandbox::from_profile_with_ceiling(&profile, dir.path(), None, Some(&owner)).unwrap();
+        denied(profile.template_command().unwrap().plan());
+        denied(profile.command("another").plan());
+        profile
+            .template_command()
+            .unwrap()
+            .env_remove("BLOCK")
+            .plan()
+            .unwrap();
+        profile.plan(&allowed).unwrap();
     }
 }
 
@@ -448,7 +744,7 @@ fn relative_profiles_require_a_stable_source_base() {
         .default_profile()
         .unwrap();
     for runtime in [host, memory] {
-        let plan = runtime.plan(Vec::new()).unwrap();
+        let plan = runtime.template_command().unwrap().plan().unwrap();
         assert_eq!(
             plan.command().working_directory(),
             Some(tmp.path().join("app").as_path())
@@ -463,5 +759,170 @@ fn relative_profiles_require_a_stable_source_base() {
             FilesystemDecision::Deny
         );
         assert_eq!(plan.ceiling_sources().next().unwrap().name(), Some("owner"));
+    }
+}
+
+#[test]
+fn complete_command_owns_its_fields_and_obeys_host_limits() {
+    use cageforge::{CommandRequest, EnvironmentFilterAction, StdioSpec};
+    let dir = tempfile::tempdir().unwrap();
+    let owner = PolicyCeiling::from_limits(
+        None,
+        None,
+        Some(
+            EnvironmentSpec::inherit_all()
+                .without_var("SECRET")
+                .unwrap(),
+        ),
+        None,
+        None,
+    )
+    .unwrap();
+    let sandbox = Sandbox::builder()
+        .current_dir(dir.path())
+        .env("DEFAULT", "value")
+        .ceiling(&owner)
+        .build()
+        .unwrap();
+    let environment = EnvironmentSpec::empty()
+        .with_filter("LANG*", EnvironmentFilterAction::Exclude)
+        .unwrap()
+        .with_var("EXPLICIT", "x")
+        .unwrap();
+    let command = CommandRequest::from_argv(["program", "", "λ space"])
+        .unwrap()
+        .with_working_directory("subdir")
+        .unwrap()
+        .with_environment(environment.clone())
+        .with_stdio(StdioSpec::new(
+            StdioMode::Pipe,
+            StdioMode::Inherit,
+            StdioMode::Null,
+        ))
+        .with_timeout(Duration::from_millis(274));
+    let plan = sandbox.plan(&command).unwrap();
+    let second = sandbox.one_shot().plan(&command).unwrap();
+    assert_eq!(plan.command(), second.command());
+    assert_eq!(
+        command.working_directory(),
+        Some(std::path::Path::new("subdir"))
+    );
+    assert_eq!(
+        plan.command().working_directory(),
+        Some(
+            sandbox.context().workspace_roots()[0]
+                .join("subdir")
+                .as_path()
+        )
+    );
+    assert_eq!(plan.command().stdio(), command.stdio());
+    assert_eq!(plan.command().timeout_policy(), command.timeout_policy());
+    assert!(std::ptr::eq(command.command(), plan.command().command()));
+    assert!(
+        sandbox
+            .plan(&command.clone().with_timeout(Duration::ZERO))
+            .is_err()
+    );
+    assert!(
+        sandbox
+            .plan(
+                &command
+                    .clone()
+                    .with_environment(environment.clone().with_var("SECRET", "bad").unwrap())
+            )
+            .is_err()
+    );
+    drop((command, owner, sandbox));
+    assert_eq!(plan.command().environment(), &environment);
+    assert_eq!(plan.command().command().args(), ["", "λ space"]);
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn native_program_and_arguments_round_trip_until_a_unicode_approval_is_required() {
+    use cageforge::{CommandRequest, PreflightError};
+    use std::ffi::OsString;
+    #[cfg(unix)]
+    let native = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(vec![b'a', 0xff])
+    };
+    #[cfg(windows)]
+    let native = {
+        use std::os::windows::ffi::OsStringExt;
+        OsString::from_wide(&[97, 0xd800])
+    };
+    let sandbox = Sandbox::builder()
+        .approval(PermissionMode::PreflightAndOnDemand)
+        .build()
+        .unwrap();
+    let command = CommandRequest::from_argv([native.clone(), native.clone()]).unwrap();
+    let plan = sandbox.plan(&command).unwrap();
+    assert_eq!(plan.command(), &command);
+    let error = plan.request().build().err().unwrap();
+    assert_eq!(
+        error.approval_diagnostic().unwrap().code,
+        "approval_path_encoding"
+    );
+    assert!(matches!(
+        error,
+        RunError::Preflight(PreflightError::PathEncoding)
+    ));
+    let arg = |value: OsString| {
+        sandbox
+            .command("tool")
+            .arg(value)
+            .request()
+            .build()
+            .unwrap()
+    };
+    assert_ne!(
+        arg(native.clone()).permissions().grant_id(),
+        arg(native.to_string_lossy().into_owned().into())
+            .permissions()
+            .grant_id()
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(native);
+    assert!(matches!(
+        sandbox
+            .command("tool")
+            .request()
+            .path(path, Access::Read)
+            .build(),
+        Err(RunError::Preflight(PreflightError::PathEncoding))
+    ));
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn resolved_gateway_settings_reach_command_plans() {
+    let cfg = cageforge::Config::from_toml(include_str!(
+        "../../../cageforge-config/examples/network-gateway.toml"
+    ))
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    for name in ["gateway-base", "restricted-network"] {
+        let profile = cfg.resolve(name).unwrap();
+        let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
+        let plan = sandbox.command("client").plan().unwrap();
+        assert_eq!(profile.network_gateway(), sandbox.gateway());
+        assert_eq!(plan.gateway(), sandbox.gateway());
+        let review: serde_json::Value = serde_json::from_str(&sandbox.explain().unwrap()).unwrap();
+        let settings = &review["gateway"];
+        assert_eq!(settings["max_resolved_addresses"], 8);
+        assert_eq!(settings["http_header_bytes"], 16384);
+        assert_eq!(
+            settings["dns_timeout_ms"],
+            plan.gateway().dns_timeout().as_millis() as u64
+        );
+        if name == "gateway-base" {
+            assert_eq!(settings["relay_byte_limit"], 1048576);
+        } else {
+            assert_eq!(
+                settings.get("relay_byte_limit"),
+                Some(&serde_json::Value::Null)
+            );
+        }
     }
 }

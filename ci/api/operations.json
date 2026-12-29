@@ -34,7 +34,9 @@
       "ProfileFile.config",
       "Sandbox.from_profile",
       "cageforge_config::Config.base_directory",
-      "cageforge_config::ResolvedProfile.requires_base"
+      "cageforge_config::ResolvedProfile.requires_base",
+      "cageforge_config::ResolvedProfile.environment",
+      "cageforge_config::ResolvedProfile.working_directory"
     ],
     "inputs": "document, optional base and profile",
     "default": "default_profile",
@@ -59,7 +61,10 @@
       "NetworkRoute.External",
       "NetworkRoute.Offline",
       "NetworkRoute.Proxy",
-      "NetworkRoute.as_str"
+      "NetworkRoute.as_str",
+      "Sandbox.context",
+      "Sandbox.environment",
+      "Sandbox.policy"
     ],
     "inputs": "resolved profile",
     "default": "selected platform",
@@ -106,13 +111,20 @@
     "rust": [
       "SandboxBuilder.net",
       "SandboxBuilder.offline",
-      "Command.net"
+      "Command.net",
+      "Sandbox.gateway",
+      "Session.gateway",
+      "LaunchPlan.gateway",
+      "cageforge_macos::MacosBackendConfig.network_gateway_config",
+      "cageforge_linux::LinuxBackendConfig.network_gateway_config",
+      "cageforge_windows::WindowsBackendConfig.network_gateway_config",
+      "Session.network_route"
     ],
-    "inputs": "host and access",
+    "inputs": "host, access and optional proxy configuration",
     "default": "offline",
-    "result": "IP and domain rules",
+    "result": "network rules and gateway settings",
     "errors": "invalid endpoint",
-    "test": "network",
+    "test": "embedded_gateway",
     "toml": "network-deny.toml"
   },
   "policy.ceiling": {
@@ -160,7 +172,15 @@
       "cageforge_policy_compose::PolicyCeilingBuilder.system",
       "cageforge_policy_compose::PolicyCeilingBuilder.temp",
       "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_pipes",
-      "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_sockets"
+      "cageforge_policy_compose::PolicyCeilingBuilder.windows_os_sockets",
+      "CeilingLayer",
+      "cageforge_policy_compose::PolicyCeiling.layers",
+      "cageforge_policy_compose::CeilingLayer",
+      "cageforge_policy_compose::CeilingLayer.environment",
+      "cageforge_policy_compose::CeilingLayer.policy",
+      "cageforge_policy_compose::CeilingLayer.source",
+      "cageforge_policy_compose::CeilingLayer.system",
+      "cageforge_policy_compose::CeilingLayer.temp"
     ],
     "inputs": "host or profile limits",
     "default": "no additional owner limit",
@@ -183,6 +203,59 @@
     "errors": "forbidden variable",
     "test": "embedded_runtime",
     "toml": "environment-limits.toml"
+  },
+  "session.network_limits": {
+    "kind": "runtime",
+    "rust": [
+      "LaunchPlan.network_limits",
+      "LaunchRequest.current_network_limits",
+      "LaunchRequest.proposed_network_limits",
+      "NetworkLimits",
+      "NetworkUsage",
+      "PermissionChange.NetworkLimits",
+      "RequestBuilder.network_limits",
+      "Sandbox.network_limits",
+      "SandboxBuilder.network_limits",
+      "Session.network_limits",
+      "Session.network_usage",
+      "SessionRequest.current_network_limits",
+      "SessionRequest.proposed_network_limits",
+      "cageforge_config::NetworkLimits",
+      "cageforge_network_proxy::GatewayError.SessionByteLimitExceeded",
+      "cageforge_network_proxy::GatewayError.SessionConnectionLimitReached",
+      "cageforge_policy::NetworkLimits",
+      "cageforge_policy::NetworkLimits.UNLIMITED",
+      "cageforge_policy::NetworkLimits.intersect",
+      "cageforge_policy::NetworkPolicy.network_limits",
+      "cageforge_policy::NetworkPolicy.with_network_limits",
+      "cageforge_policy_compose::CompositionError.NetworkLimitsRequireProxy",
+      "cageforge_policy_compose::EffectiveNetworkLayer.network_limits",
+      "cageforge_policy_compose::EffectiveNetworkPolicy.meter",
+      "cageforge_policy_compose::EffectiveNetworkPolicy.network_limits",
+      "cageforge_policy_compose::EffectiveNetworkRequirements.requires_proxy",
+      "cageforge_policy_compose::EffectiveSandbox.with_network_meter",
+      "cageforge_policy_compose::NetworkMeter",
+      "cageforge_policy_compose::NetworkMeter.active_connections",
+      "cageforge_policy_compose::NetworkMeter.transferred_bytes",
+      "cageforge_policy_compose::NetworkMeter.try_charge",
+      "cageforge_policy_compose::NetworkMeter.try_connect",
+      "cageforge_policy_compose::NetworkMeter.usage_snapshot",
+      "cageforge_policy_compose::NetworkPermit",
+      "cageforge_policy_compose::NetworkUsage",
+      "cageforge_policy_compose::PolicyCeiling.network_limits",
+      "cageforge_policy_compose::PolicyCeilingBuilder.network_limits",
+      "cageforge_policy_compose::SessionBudget",
+      "cageforge_policy_compose::SessionBudget.meter",
+      "cageforge_policy_compose::SessionBudget.new",
+      "cageforge_policy_compose::SessionBudget.set_limits",
+      "ProfileInputs.network_limits"
+    ],
+    "inputs": "optional payload byte and concurrent ingress limits for one session",
+    "default": "unlimited unless bounded by the host",
+    "result": "reviewed limits and live usage shared across policy revisions",
+    "errors": "invalid limit, owner ceiling, unmetered route, stale grant or exhausted proxy budget",
+    "test": "network_limits",
+    "toml": "network-limits.toml"
   },
   "session.start": {
     "kind": "runtime",
@@ -256,13 +329,16 @@
       "Cageforge.command",
       "Sandbox.plan",
       "Sandbox.template",
-      "Session.plan"
+      "Session.plan",
+      "Sandbox.template_command",
+      "CommandRequest",
+      "cageforge_command::CommandRequest.from_argv"
     ],
-    "inputs": "program and literal argv or template",
-    "default": "template arguments",
-    "result": "prepared invocation",
+    "inputs": "program and literal argv, explicit profile template or reusable CommandRequest",
+    "default": "builder uses profile defaults, a complete command keeps its own invocation fields",
+    "result": "policy-bound plan owning its invocation snapshot",
     "errors": "NUL or missing program",
-    "test": "command-options"
+    "test": "reusable_command"
   },
   "command.current_dir": {
     "kind": "runtime",
@@ -419,11 +495,11 @@
       "SessionRequest.check",
       "LaunchPlan.check"
     ],
-    "inputs": "live request, native backend for launch",
-    "default": "no grant or process",
-    "result": "prepared or rejected",
-    "errors": "unsupported or stale request",
-    "test": "preflight-effective"
+    "inputs": "bound plan, launch request or session update",
+    "default": "use the selected runtime and verified helpers",
+    "result": "native preparation only",
+    "errors": "closed session, stale policy or unsupported preparation",
+    "test": "session_preflight"
   },
   "review.changes": {
     "kind": "runtime",
@@ -462,7 +538,11 @@
       "SessionRequest.proposed_policy",
       "LaunchRequest.command",
       "LaunchRequest.policy",
-      "SessionRequest.policy"
+      "SessionRequest.policy",
+      "cageforge_config::Config.source_digest",
+      "cageforge_permissions::PermissionRequest.architecture",
+      "cageforge_permissions::PermissionRequest.config_digest",
+      "cageforge_permissions::PermissionRequest.manifest_digest"
     ],
     "inputs": "pending request",
     "default": "redact values",
@@ -490,7 +570,10 @@
       "SessionRequest.scopes",
       "GrantAuthority.new",
       "LaunchGrant.scope",
-      "LaunchRequest.can_remember"
+      "LaunchRequest.can_remember",
+      "cageforge_permissions::PermissionGrant.approved",
+      "cageforge_permissions::PermissionGrant.matches",
+      "cageforge_permissions::PermissionGrant.scope"
     ],
     "inputs": "request and scope",
     "default": "explicit host decision",
@@ -503,7 +586,9 @@
     "rust": [
       "LaunchRequest.with_expiry",
       "LaunchGrant.expires_at",
-      "SessionRequest.with_expiry"
+      "SessionRequest.with_expiry",
+      "cageforge_permissions::PermissionGrant.issued_at",
+      "cageforge_permissions::PermissionGrant.is_valid_at"
     ],
     "inputs": "Unix seconds",
     "default": "no deadline",
@@ -539,7 +624,10 @@
   "store.list": {
     "kind": "runtime",
     "rust": [
-      "PermissionStore.list_page"
+      "PermissionStore.list_page",
+      "cageforge_permissions::PermissionRequest.grant_id",
+      "cageforge_permissions::GrantId.from_hex",
+      "cageforge_permissions::GrantId.to_hex"
     ],
     "inputs": "page size and optional cursor",
     "default": "first page",
@@ -578,13 +666,22 @@
       "cageforge_backend_api::SandboxChild.try_wait",
       "cageforge_backend_api::SandboxChild.wait_timeout",
       "cageforge_backend_api::SandboxChild.id",
-      "cageforge_backend_api::SandboxChild.warnings"
+      "cageforge_backend_api::SandboxChild.warnings",
+      "cageforge_backend_api::ChildCompletion.signal",
+      "cageforge_backend_api::ChildCompletion.success",
+      "cageforge_backend_api::SharedChild.wait_timeout",
+      "cageforge_linux::LinuxChild.try_wait",
+      "cageforge_linux::LinuxChild.wait",
+      "cageforge_macos::MacosChild.try_wait",
+      "cageforge_macos::MacosChild.wait",
+      "cageforge_windows::WindowsChild.try_wait",
+      "cageforge_windows::WindowsChild.wait"
     ],
     "inputs": "child, optional duration",
     "default": "wait for completion",
-    "result": "status or still active",
+    "result": "exit code, signal, confirmed termination or still running",
     "errors": "process failure",
-    "test": "permission_session"
+    "test": "session_lifecycle"
   },
   "child.kill": {
     "kind": "runtime",
@@ -647,7 +744,8 @@
       "RunError.MissingBase",
       "RuntimeInputError.Ceiling",
       "cageforge_policy_compose::CompositionError.EnvironmentOverrideDenied",
-      "cageforge_policy_compose::CompositionError.PrivateTempDenied"
+      "cageforge_policy_compose::CompositionError.PrivateTempDenied",
+      "PreflightError.PathEncoding"
     ],
     "inputs": "failure",
     "default": "no sensitive data",
@@ -661,7 +759,12 @@
       "TraceJournal.open",
       "TraceJournal.finish",
       "DiagnosticTraceSupport",
-      "TraceJournal.sink"
+      "TraceJournal.sink",
+      "cageforge_backend_api::TraceOperation.WorkloadTerminated",
+      "cageforge_backend_api::DiagnosticTraceRecorder.record_workload_exit",
+      "AuthorizedLaunch.launch_with_journal",
+      "Command.spawn_with_journal",
+      "LaunchRequest.spawn_with_journal"
     ],
     "inputs": "optional journal",
     "default": "disabled",
@@ -686,7 +789,12 @@
     "rust": [
       "cageforge_backend_api::HelperManager.embedded",
       "cageforge_backend_api::HelperManager.download",
-      "cageforge_backend_api::HelperManager.prepare"
+      "cageforge_backend_api::HelperManager.prepare",
+      "cageforge_backend_api::HelperManager.build_from_source",
+      "cageforge_backend_api::HelperManager.trusted_manifest",
+      "cageforge_backend_api::NativeHelpers.verified_bytes",
+      "verify_owner_file",
+      "ProfileFile.with_helpers"
     ],
     "inputs": "source, explicit replacement",
     "default": "embedded when available",
@@ -702,7 +810,7 @@
       "SandboxBuilder.windows_backend",
       "LaunchPlan.windows_backend"
     ],
-    "inputs": "target and network",
+    "inputs": "target, network and optional verified helper pair",
     "default": "auto, read only",
     "result": "ready, missing or stale",
     "errors": "setup error",
@@ -745,7 +853,7 @@
       "cageforge_windows::WindowsSetupError.MaintenanceInvalid",
       "cageforge_windows::WindowsSetupError.MaintenanceConflict"
     ],
-    "inputs": "ACL installation and optional settings from a previous read",
+    "inputs": "ACL installation, optional verified helper pair and settings from a previous read",
     "default": "read only, use built-in settings if maintenance.toml is absent",
     "result": "path, settings, issue and last cleanup counters",
     "errors": "missing ACL setup, invalid settings, unsafe file or stale edit",
@@ -759,10 +867,11 @@
     "rust": [
       "cageforge_windows::WindowsSetup.install",
       "cageforge_windows::WindowsSetup.install_for",
+      "cageforge_windows::WindowsSetupConfig.with_helpers",
       "cageforge_windows::WindowsSetup.verify"
     ],
-    "inputs": "target",
-    "default": "auto",
+    "inputs": "target and optional verified setup and runner pair",
+    "default": "auto with packaged helpers",
     "result": "prepared components",
     "errors": "unavailable backend or elevation",
     "test": "windows_installation",
@@ -783,7 +892,7 @@
       "cageforge_windows::WindowsSetup.prune",
       "cageforge_windows::WindowsSetup.prune_recovery"
     ],
-    "inputs": "installation, selected projects or saved recovery records with discard and dry-run options",
+    "inputs": "installation with optional verified helper pair, selected projects or saved recovery records with discard and dry-run options",
     "default": "remove all backends on uninstall, retry saved records on recovery",
     "result": "processed and pending cleanup counts or a project cleanup report",
     "errors": "busy, invalid recovery state or incomplete setup removal",

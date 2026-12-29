@@ -92,6 +92,7 @@ class RuntimeContextTest {
         assertEquals(90L, copy.idleSeconds)
         if (!WindowsSetup.isSupported()) {
             assertFailsWith<UnsupportedPlatformException> { WindowsSetup.updateMaintenance(copy) }
+            assertFailsWith<UnsupportedPlatformException> { WindowsSetup.updateMaintenance(copy, helpers = null) }
         }
         fields[1] = "false"
         fields[2] = "Invalid setting"
@@ -121,6 +122,9 @@ class RuntimeContextTest {
         }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.verify() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.maintenance() }
+        assertFailsWith<UnsupportedPlatformException> { WindowsSetup.stats() }
+        assertFailsWith<UnsupportedPlatformException> { WindowsSetup.prune("project") }
+        assertFailsWith<UnsupportedPlatformException> { WindowsSetup.pruneAll() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.uninstall() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.pruneRecovery() }
         assertFailsWith<UnsupportedPlatformException> { WindowsSetup.pruneRecovery(discard = true, dryRun = true) }

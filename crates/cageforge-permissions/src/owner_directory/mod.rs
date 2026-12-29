@@ -18,6 +18,13 @@ use windows as native;
 #[cfg(windows)]
 pub use windows::{create_owner_directory, create_owner_file};
 
+// Only immutable package inspection can accept a system installer as owner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ownership {
+    CurrentUser,
+    InstalledPackage,
+}
+
 /// Access an embedding requires for a host-owned directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnerDirectoryPolicy {
@@ -35,6 +42,25 @@ pub enum OwnerDirectoryPolicy {
 pub fn open_owner_directory(
     path: &Path,
     policy: OwnerDirectoryPolicy,
+) -> Result<File, OwnerDirectoryError> {
+    open_directory(path, policy, Ownership::CurrentUser)
+}
+
+/// Inspect an installed package for read-only, independently authenticated copies.
+/// Unix group write is allowed. Never execute files directly from this directory.
+#[doc(hidden)]
+pub fn open_package_directory(path: &Path) -> Result<File, OwnerDirectoryError> {
+    open_directory(
+        path,
+        OwnerDirectoryPolicy::ExclusiveWrite,
+        Ownership::InstalledPackage,
+    )
+}
+
+fn open_directory(
+    path: &Path,
+    policy: OwnerDirectoryPolicy,
+    ownership: Ownership,
 ) -> Result<File, OwnerDirectoryError> {
     if !path.is_absolute() {
         return Err(OwnerDirectoryError::RelativePath);
@@ -54,7 +80,7 @@ pub fn open_owner_directory(
                 OwnerDirectoryError::Io(err)
             }
         })?;
-        verify_owner_directory(&file, policy)?;
+        verify_directory(&file, policy, ownership)?;
         Ok(file)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -70,27 +96,58 @@ pub fn verify_owner_directory(
     file: &File,
     policy: OwnerDirectoryPolicy,
 ) -> Result<(), OwnerDirectoryError> {
+    verify_directory(file, policy, Ownership::CurrentUser)
+}
+
+fn verify_directory(
+    file: &File,
+    policy: OwnerDirectoryPolicy,
+    ownership: Ownership,
+) -> Result<(), OwnerDirectoryError> {
     let metadata = file.metadata()?;
     if !metadata.is_dir() {
         return Err(OwnerDirectoryError::NotDirectory);
     }
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
-        native::verify(file, &metadata, policy)
+        native::verify(file, &metadata, policy, ownership)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     Err(OwnerDirectoryError::Unsupported)
 }
 
-/// Verify a regular file on a persistent Windows ACL volume by its open handle.
-#[cfg(windows)]
+/// Verify ownership and access on a regular file by its open handle.
 pub fn verify_owner_file(
     file: &File,
     policy: OwnerDirectoryPolicy,
+) -> Result<(), OwnerDirectoryError> {
+    verify_file(file, policy, Ownership::CurrentUser)
+}
+
+/// Inspect a regular package file before authenticating a private copy.
+/// The handle alone does not authorize execution.
+#[doc(hidden)]
+pub fn verify_package_file(file: &File) -> Result<(), OwnerDirectoryError> {
+    verify_file(
+        file,
+        OwnerDirectoryPolicy::ExclusiveWrite,
+        Ownership::InstalledPackage,
+    )
+}
+
+fn verify_file(
+    file: &File,
+    policy: OwnerDirectoryPolicy,
+    ownership: Ownership,
 ) -> Result<(), OwnerDirectoryError> {
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(OwnerDirectoryError::Unsupported);
     }
-    native::verify(file, &metadata, policy)
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    {
+        native::verify(file, &metadata, policy, ownership)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    Err(OwnerDirectoryError::Unsupported)
 }

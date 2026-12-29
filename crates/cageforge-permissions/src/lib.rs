@@ -23,9 +23,13 @@ pub use store::{
 };
 
 pub use diagnostic::{PermissionDiagnosticCategory, PermissionDiagnosticMetadata};
-pub use owner_directory::{OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory};
+pub use owner_directory::{
+    OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory, verify_owner_file,
+};
 #[cfg(windows)]
-pub use owner_directory::{create_owner_directory, create_owner_file, verify_owner_file};
+pub use owner_directory::{create_owner_directory, create_owner_file};
+#[doc(hidden)]
+pub use owner_directory::{open_package_directory, verify_package_file};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -121,11 +125,12 @@ pub enum PlatformId {
 pub enum PermissionMode {
     /// Use only the statically resolved policy.
     Disabled,
-    /// Ask the trusted host before the first launch.
+    /// Require approval for each command unless a matching decision can be reused.
     Preflight,
-    /// Reserve host-mediated requests for a future relaunch operation.
+    /// Run commands within policy. Require approval to change access for a
+    /// command or session. Initial denies and owner limits still apply.
     OnDemand,
-    /// Use preflight and future host-mediated relaunch requests.
+    /// Require both command approval and approval for permission changes.
     PreflightAndOnDemand,
 }
 
@@ -750,6 +755,10 @@ impl GrantAuthority {
     }
 
     /// Approve an exact request or its reviewed subset for the selected lifetime.
+    ///
+    /// The host checks [which permissions it can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change)
+    /// before issuing a grant. This method records the decision without
+    /// changing a running session.
     pub fn approve<'a>(
         &self,
         request: impl Into<PermissionReview<'a>>,

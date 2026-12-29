@@ -3,6 +3,7 @@
 package ai.cageforge
 
 import java.lang.reflect.Modifier
+import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -27,6 +28,52 @@ class CommandApiTest {
     }
 
     @Test
+    fun independentRequestsShareNoMutableStateOrApproval() {
+        val args = mutableListOf("tool", "", "private-argument")
+        val original = CommandRequest.of(args)
+        args.clear()
+        val changed =
+            original.currentDir(Path.of("project")).environmentBase(EnvironmentBase.NONE)
+                .envFilter("KEY*", EnvironmentFilterAction.EXCLUDE)
+                .env("EXAMPLE", "secret-value").envRemove("HOME")
+                .stdin(StdioMode.PIPE).stdout(StdioMode.NULL).stderr(StdioMode.INHERIT)
+                .timeout(Duration.ofMillis(300))
+        assertEquals(listOf("tool", "", "private-argument"), original.argv)
+        assertEquals(EnvironmentBase.CORE, original.base)
+        assertEquals(StdioMode.NULL, original.stdin)
+        assertEquals(StdioMode.PIPE, original.stdout)
+        assertEquals(StdioMode.PIPE, original.stderr)
+        assertTrue(original.filters.isEmpty() && original.overrides.isEmpty())
+        assertEquals(TimeoutMode.BACKEND_DEFAULT, original.timeoutMode)
+        assertEquals(Path.of("project"), changed.workingDirectory)
+        assertEquals(EnvironmentBase.NONE, changed.base)
+        assertEquals("KEY*", changed.declaredFilters().single().pattern)
+        assertEquals("secret-value", changed.declaredOverrides().first().value)
+        assertTrue(changed.declaredOverrides().last().value == null)
+        assertFalse(changed.toString().contains("private-argument"))
+        assertFalse(changed.declaredOverrides().toString().contains("secret-value"))
+        assertEquals(TimeoutMode.LIMIT, changed.timeoutMode)
+        assertEquals(Duration.ofMillis(300), changed.timeout)
+        assertEquals(TimeoutMode.DISABLED, changed.disableTimeout().timeoutMode)
+        assertEquals(TimeoutMode.BACKEND_DEFAULT, changed.backendDefaultTimeout().timeoutMode)
+        assertFailsWith<CageforgeConfigurationException> { changed.timeout(Duration.ofNanos(1)) }
+        assertFailsWith<CageforgeConfigurationException> { CommandRequest.of() }
+        assertFailsWith<CageforgeConfigurationException> { CommandRequest.of("", "tool") }
+        assertFailsWith<CageforgeConfigurationException> { CommandRequest.of("tool", "a\u0000b") }
+    }
+
+    @Test
+    fun rejectAnUnrepresentablePathWithoutReplacingNativeBytes() {
+        if (System.getProperty("os.name") != "Linux") return
+        val malformed = Path.of(URI.create("file:///tmp/private-%ff"))
+        val error = assertFailsWith<CageforgeEncodingException> { PolicyCeiling.builder().path(malformed, Access.READ) }
+        assertFalse(error.message.orEmpty().contains("private-"))
+        assertFailsWith<CageforgeEncodingException> { PermissionStore.open(malformed) }
+        val valid = Path.of("valid-�")
+        assertEquals(valid.toString(), valid.nativePath())
+    }
+
+    @Test
     fun oneShotAdmitsOneConcurrentConsumer() {
         val used = AtomicBoolean()
         val results =
@@ -35,6 +82,36 @@ class CommandApiTest {
             }.map { it.join() }
         assertEquals(1, results.count { it.isSuccess })
         assertTrue(results.filter { it.isFailure }.all { it.exceptionOrNull() is CageforgeLaunchException })
+    }
+
+    @Test
+    fun reviewDistinguishesUnsetVariablesAndEmptyValues() {
+        val changes = listOf("UNSET", "remove", "", "EMPTY", "set", "").environmentOverrides()
+        assertEquals(null, changes.first().value)
+        assertEquals("", changes.last().value)
+        val approved = listOf("program", "tool", "read", "project", "network", "example.org:443").permissionSet()
+        assertEquals(listOf("tool"), approved.programs)
+        assertEquals(FilesystemOperation.READ, approved.filesystem.single().operation)
+        assertEquals(listOf("example.org:443"), approved.network)
+    }
+
+    @Test
+    fun sessionLimitsKeepOmittedAndUnlimitedChangesSeparate() {
+        val small = NetworkLimits(bytes = 100, connections = 4)
+        val unlimited = NetworkLimits()
+        assertTrue(unlimited.wireValue().contentEquals(longArrayOf(0, 0)))
+        assertTrue(small.copy(bytes = null).wireValue().contentEquals(longArrayOf(0, 4)))
+        assertFailsWith<CageforgeConfigurationException> { small.copy(bytes = -1) }
+        assertFailsWith<CageforgeConfigurationException> { small.copy(connections = 0) }
+        val review = listOf("offline", "network-limits", "100", "4", "", "", "domain", "github.com:443", "deny", "allow")
+        assertEquals(
+            listOf(
+                PermissionChange.Offline,
+                PermissionChange.NetworkLimits(small, unlimited),
+                PermissionChange.Domain("github.com:443", DomainAccess.DENY, DomainAccess.ALLOW),
+            ),
+            review.changes(),
+        )
     }
 
     @Test
@@ -97,6 +174,7 @@ class CommandApiTest {
             String::class.java -> "JString"
             Array<String>::class.java -> "JObjectArray"
             ByteArray::class.java -> "JByteArray"
+            LongArray::class.java -> "JLongArray"
             NativeBridge.Options::class.java -> "JObject"
             Output::class.java, ProcessResult::class.java -> "jobject"
             else -> error("Unknown JNI type: $type")

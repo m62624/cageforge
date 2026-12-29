@@ -224,6 +224,16 @@ fn composition_variants_have_named_reports() {
 }
 
 #[test]
+fn network_limit_error_keeps_the_portable_code_and_adds_cli_guidance() {
+    let error = CompositionError::NetworkLimitsRequireProxy;
+    let portable = error.diagnostic_report();
+    let mut report = CliError::Composition(error).diagnostic_report();
+    snapshot("composition_network_limits_require_proxy", &report);
+    assert!(report.hint.take().is_some());
+    assert_eq!(report, portable);
+}
+
+#[test]
 fn permission_model_variants_have_named_reports() {
     use PermissionError as E;
     for (name, error) in [

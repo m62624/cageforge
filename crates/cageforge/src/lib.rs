@@ -99,25 +99,25 @@ pub use cageforge_permissions::{
     PermissionDiagnosticMetadata, PermissionError, PermissionEscalationRequest, PermissionGrant,
     PermissionMode, PermissionRequest, PermissionScope, PermissionSet,
     PermissionStore as HostPermissionStore, PlatformError, PlatformId, ProcessCapability,
-    RevokeResult, StoreError, open_owner_directory, verify_owner_directory,
+    RevokeResult, StoreError, open_owner_directory, verify_owner_directory, verify_owner_file,
 };
 #[cfg(windows)]
-pub use cageforge_permissions::{create_owner_directory, create_owner_file, verify_owner_file};
+pub use cageforge_permissions::{create_owner_directory, create_owner_file};
 pub use cageforge_policy::{
     AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
     DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
-    NetworkDecision, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext, PathSelector,
-    PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp,
-    UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
+    NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext,
+    PathSelector, PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy,
+    SystemPaths, Temp, UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
-    CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata, CompositionError,
-    CompositionRequest, EffectiveEnvironment, EffectiveEnvironmentRequirements,
+    CeilingLayer, CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata,
+    CompositionError, CompositionRequest, EffectiveEnvironment, EffectiveEnvironmentRequirements,
     EffectiveFilesystemLayer, EffectiveFilesystemLowering, EffectiveFilesystemPolicy,
     EffectiveFilesystemRequirements, EffectiveNetworkLayer, EffectiveNetworkLowering,
     EffectiveNetworkPolicy, EffectiveNetworkRequirements, EffectivePathContext, EffectiveSandbox,
-    ExternalOwner, GlobScan, PolicyCeiling, PolicyCeilingBuilder, compose,
+    ExternalOwner, GlobScan, NetworkUsage, PolicyCeiling, PolicyCeilingBuilder, compose,
 };
 #[cfg(target_os = "windows")]
 pub use cageforge_windows::WindowsBackend as NativeBackend;

@@ -31,7 +31,7 @@ use cageforge::{TraceOperation, TraceOutcome};
 #[cfg(target_os = "windows")]
 pub use cli::{AclWarning, MaintenanceArgs, SetupCommand};
 pub use cli::{
-    Cli, ColorMode, Command, DiagnosticFormat, ManualFormat, PermissionsCommand,
+    Cli, ColorMode, Command, DiagnosticFormat, HelperArgs, ManualFormat, PermissionsCommand,
     PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs, ProfileCommand, RunArgs,
     TraceDetail,
 };

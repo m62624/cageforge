@@ -11,9 +11,132 @@ Choose what the host must approve before it starts a process.
 
 Use `on-demand` to run commands within the policy without a prompt.
 To review every command, use `preflight` with launch scope. Select
-`preflight-and-on-demand` if the agent can also request more access.
+`preflight-and-on-demand` to also allow requests for more access.
 Keep the queue in the host. Build the request when the user can review it.
 Discard a denied request. Ask again if the request expires.
+
+## Which permissions can change?
+
+| Control | What it decides |
+| --- | --- |
+| `SandboxPolicy` | Which files and destinations the program can use, subject to the owner's limits. |
+| `PolicyCeiling` | Which limits the host must respect, even when approving more access. |
+| `approve()` | Whether the host agrees to this specific request. It returns a grant. |
+
+For example, an AI agent starts offline with `on-demand` approval. It can read
+`/project`. The initial policy explicitly denies access to `/secrets`.
+The owner sets a ceiling that allows the agent to ask for writes to
+`/project`, reads from `/reports` and connections to `github.com:443`.
+
+| What the agent wants to do | Result |
+| --- | --- |
+| Read `/project` | Already allowed |
+| Write to `/project` | Can ask for approval |
+| Read `/reports` | Can ask for approval |
+| Write to `/reports` | Exceeds the owner's read limit |
+| Read `/secrets` | Explicitly denied from the start |
+| Read `/other` | Outside the owner's list of paths |
+| Connect to `github.com:443` | Can ask for approval |
+| Connect to `google.com:443` | Outside the owner's list of destinations |
+
+For a change to the session, Cageforge checks the request before the host
+can approve it.
+
+```text
+Build the session request
+    ├── Initial deny → build() fails
+    ├── Above the owner's limit → build() fails
+    └── Valid request → host review
+        ├── Decline → discard the request
+        └── approve() → session.apply(grant) → future commands
+```
+
+A ceiling is optional. Omit it to review requests for new paths and
+destinations without listing them in advance. Set one to keep those
+requests within a fixed list. An initial `Deny` always stands. If you
+blocked access later with `apply()`, you can [request it again](#changing-access)
+within the same limits.
+
+### Offline profiles and network access
+
+An offline **profile** starts with no IP access. An offline **ceiling**
+keeps it that way. A ceiling that lists only paths adds no network limit.
+
+Each column shows whether the host can approve that destination for a
+session that starts offline in `on-demand` mode. Assume no other limits or explicit denies.
+
+| Owner ceiling | `github.com:443` | `github.com:80` | `google.com:443` |
+| --- | --- | --- | --- |
+| None | Yes | Yes | Yes |
+| Paths only | Yes | Yes | Yes |
+| Only `github.com:443` | Yes | No | No |
+| `.offline()` | No | No | No |
+
+An unused grant leaves the session offline. Check that the backend can
+enforce the proposed [Proxy route](0013-network-proxy.md) before approval.
+
+In TOML, set `mode = "disabled"` under `[ceilings.owner.network]` to
+keep a profile with `ceiling = "owner"` offline. See the
+[TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)
+for a profile that starts offline and can request one destination.
+[Multiple ceilings](0010-policy-composition.md#independent-ceilings) all apply.
+
+## Session network limits
+
+Set `NetworkLimits` to cap total proxy payload and simultaneous connections
+across commands. A budget grants no access to destinations. In the
+[TOML example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml)
+the session starts with 100 MiB. The host sets a 1 GiB ceiling.
+
+| Requested total | Decision in on-demand mode |
+| --- | --- |
+| 500 MiB | The host can approve it. |
+| 1 GiB | The host can approve it. |
+| 2 GiB | `build()` rejects it before approval. |
+| Remove the byte limit | `build()` rejects it before approval. |
+
+Each owner can cap either field independently. The smallest maximum for
+each field wins. Without a maximum the host can approve any valid total
+or remove that limit. A session request replaces **both** fields. Start
+from `session.network_limits()?` to keep one unchanged. Omitting the
+whole change keeps both. Review `changes()` for the old and new limits.
+`additional()` lists paths and destinations only. Narrowing a request
+drops budget increases and keeps reductions.
+
+Use `session.request().network_limits(limits).build()?`, check the
+request and approve it for the session. Only `session.apply(grant)?`
+changes the totals. A command grant cannot change them. Check
+`session.network_usage()?` for bytes admitted so far and connections
+currently open. If the session used 80 MiB before the increase to 500 MiB,
+420 MiB remain.
+
+- All gateways count against the same session, including commands with
+  one-time grants. Going offline and reopening a destination keeps
+  the counters. A new session or an independent `OneShot` starts fresh.
+- Existing commands keep their launch ceilings. Tightening the session
+  limit affects the next payload chunk or connection. Open connections
+  keep their slots until they close. Already admitted bytes stay charged.
+- Start offline or use Proxy. A session that started with Direct or
+  external networking cannot adopt a budget later. Earlier processes
+  could still send traffic outside the proxy.
+- [Gateway settings](0013-network-proxy.md#session-limits) still apply
+  per gateway, request or tunnel. Changing the budget preserves
+  timeouts, protocol settings and the relay byte limit.
+
+The [Rust example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network_limits.rs)
+keeps a connection open while the host approves a second slot.
+
+## Review deadlines
+
+The approval mode selects which actions need a decision. Persistence limits
+which decisions the host can remember. Scope selects a lifetime for one grant.
+
+| Limit | Clock | Effect |
+| --- | --- | --- |
+| Approval timeout | From completion of the initial identity snapshot through host review and the identity check in `approve` | Deny a late decision. Time spent in `check` and the host queue counts. Narrowing does not reset the clock. |
+| Grant expiry | Absolute Unix seconds | Reject a grant after its deadline, including a delayed launch. |
+| Command timeout | Native execution limit | Stop the workload and report a timeout. |
+| Wait timeout | One caller's wait | Return control to the caller. The process can continue. |
 
 ## Binding contract
 
@@ -99,14 +222,33 @@ existing deadline or set a time limit on a session change.
 
 Use `path(path, access)` to set Read, ReadWrite or Deny. Use
 `net(destination, access)` for Allow or Deny. A destination without a
-port covers every port. A deny for a single port leaves other ports
-unchanged. A direct network cannot filter domains. Show the change to
-Proxy and check the backend before approval. Never change the engine.
+port covers every port. A host-wide deny revokes access if any port is
+allowed across all layers, including grants from wildcards or port ranges.
+Reject a repeated deny when no port remains open. A deny for a single port
+leaves other ports unchanged. A direct network cannot filter domains.
+Show the change to Proxy and check the backend before approval.
+Never change the engine.
 Use `offline()` to close IP access. A later allow opens only its destination.
 Keep local IPC separate.
 
+With on-demand approval, the initial policy determines which requests
+can reach the host. The same rules apply to files and network destinations.
+
+| Why is `api.example.org:443` blocked? | Can the host approve access? |
+| --- | --- |
+| The session started offline or the allowlist omits this port. | Yes, if the owner permits it. Request this endpoint. |
+| An earlier `apply` closed this port. | Yes. Request the same endpoint again and apply a fresh grant. |
+| The initial profile explicitly denies the host or port. | No. The request fails at `build()`. |
+| An owner limit excludes it. | No. The request fails at `build()`. |
+
+Approval alone leaves the port closed. In the [network example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs),
+the proxy still returns 403 after `approve`. New commands reach the
+service after `apply`. Gateway timeouts and limits stay unchanged.
+The selected backend must support the resulting policy. On Windows,
+check [Proxy and Unix socket requirements](0016-windows-backend-implementation.md#windows-backend-compatibility).
+
 Review additions and revocations together. A reduction requires on-demand
-approval too. A session request must change access. A command without
+approval too. A session request must change access or a resource limit. A command without
 changes uses preflight. Narrowing can remove additions. It cannot remove
 restrictions. Reject conflicting settings for one target in one request.
 Keep initial denies, owner limits and nested exclusions. Adding a
@@ -117,10 +259,22 @@ result before issuing a grant. Keep the old version on any failure.
 
 ## Security contract
 
+When showing a profile, distinguish requested paths and domains from
+effective permissions, the route and network limits after owner restrictions.
+For example, an offline ceiling can leave a requested domain visible while
+the effective route is offline and the command has no network permission.
+
 Bind each grant to its request and current policy. Check the process identity,
 arguments, environment, working directory, backend and approved objects
 again before use. Reject foreign, expired and stale decisions. Two concurrent
 users of the same grant cannot both succeed. Diagnostic reports omit secrets.
+
+Hash an absolute program in bounded chunks when building a request, checking
+it, approving it and admitting the launch. A delayed authorization still
+requires a fresh check at launch. Never trust a cached digest across those
+calls. Bind native arguments byte for byte. When a program or permission
+path cannot be represented in the Unicode permission record, report
+`approval_path_encoding` before issuing a grant.
 
 Publish a new session policy only after preparation and a second version
 check. A concurrent update or close cancels publication. On failure keep the

@@ -22,7 +22,7 @@ use cageforge_path::{NativePathKey, paths_equal};
 use model::DomainMatcher;
 pub use model::{
     AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode, DomainRule,
-    LocalIpcRule, LocalNetworkAccess, NetworkDecision, NetworkMode, NetworkPolicy,
+    LocalIpcRule, LocalNetworkAccess, NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy,
     ResolvedNetworkTarget, UnixSocketMode, UnixSocketRule, WindowsNamedPipeMode,
 };
 use std::collections::{HashMap, HashSet};
@@ -271,10 +271,44 @@ impl LocalIpcRule {
     }
 }
 
+impl NetworkLimits {
+    /// No aggregate limit. Individual gateways still enforce their own settings.
+    pub const UNLIMITED: Self = Self {
+        bytes: None,
+        connections: None,
+    };
+
+    /// Keep the tighter maximum for each resource independently.
+    pub fn intersect(self, other: Self) -> Self {
+        fn tighter<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
+            match (a, b) {
+                (Some(x), Some(y)) => Some(x.min(y)),
+                (x, y) => x.or(y),
+            }
+        }
+        Self {
+            bytes: tighter(self.bytes, other.bytes),
+            connections: tighter(self.connections, other.connections),
+        }
+    }
+}
+
 impl NetworkPolicy {
+    /// Set aggregate limits without changing the IP mode or destination rules.
+    pub const fn with_network_limits(mut self, limits: NetworkLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Read this layer's aggregate proxy limits.
+    pub const fn network_limits(&self) -> NetworkLimits {
+        self.limits
+    }
+
     /// Creates a policy with command networking disabled.
     pub const fn disabled() -> Self {
         Self {
+            limits: NetworkLimits::UNLIMITED,
             mode: NetworkMode::Disabled,
             domain_mode: DomainMode::Disabled,
             unix_socket_mode: UnixSocketMode::Disabled,
@@ -293,6 +327,7 @@ impl NetworkPolicy {
     /// sockets should use an allowlist or be unrestricted.
     pub const fn enabled() -> Self {
         Self {
+            limits: NetworkLimits::UNLIMITED,
             mode: NetworkMode::Enabled,
             domain_mode: DomainMode::Enabled,
             unix_socket_mode: UnixSocketMode::Disabled,
@@ -307,6 +342,7 @@ impl NetworkPolicy {
     /// Creates a network policy with no local restrictions.
     pub const fn unrestricted() -> Self {
         Self {
+            limits: NetworkLimits::UNLIMITED,
             mode: NetworkMode::Enabled,
             domain_mode: DomainMode::Enabled,
             unix_socket_mode: UnixSocketMode::Enabled,
@@ -321,6 +357,7 @@ impl NetworkPolicy {
     /// Creates a policy whose network boundary is owned externally.
     pub const fn external() -> Self {
         Self {
+            limits: NetworkLimits::UNLIMITED,
             mode: NetworkMode::External,
             domain_mode: DomainMode::Disabled,
             unix_socket_mode: UnixSocketMode::Disabled,
@@ -482,7 +519,8 @@ impl NetworkPolicy {
     /// Validates that an externally enforced mode has no local rules.
     pub fn validate(&self) -> Result<(), PolicyError> {
         if self.mode == NetworkMode::External
-            && (self.domain_mode != DomainMode::Disabled
+            && (self.limits != NetworkLimits::UNLIMITED
+                || self.domain_mode != DomainMode::Disabled
                 || self.unix_socket_mode != UnixSocketMode::Disabled
                 || self.local_network_access != LocalNetworkAccess::Deny
                 || !self.domains.is_empty()
@@ -543,6 +581,7 @@ impl NetworkPolicy {
         }
 
         Ok(Self {
+            limits: self.limits,
             mode: self.mode,
             domain_mode: self.domain_mode,
             unix_socket_mode: self.unix_socket_mode,

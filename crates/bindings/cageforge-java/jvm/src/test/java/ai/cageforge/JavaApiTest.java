@@ -23,6 +23,19 @@ import org.junit.jupiter.api.io.TempDir;
 
 class JavaApiTest {
     @Test
+    void explicitWindowsPairIsOptionalAndCheckedBeforeJniLoads() {
+        if (WindowsSetup.isSupported()) return;
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.install(WindowsSetupTarget.ACL, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.status(WindowsBackendMode.ACL, false, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.verify(null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.stats(null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.maintenance(null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.prune("project", true, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.pruneAll(true, null));
+        assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.uninstall(null));
+    }
+
+    @Test
     void missingPackagedResourceHasReportBeforeJniLoads(@TempDir Path directory) {
         String key = "cageforge.native.cache";
         String previous = System.getProperty(key);
@@ -77,6 +90,19 @@ class JavaApiTest {
     }
 
     @Test
+    void sessionBudgetSupportsSeparateLimitsAndAnExplicitReset() {
+        var unlimited = new NetworkLimits();
+        var traffic = new NetworkLimits(Long.MAX_VALUE, null);
+        var connections = new NetworkLimits(null, Integer.MAX_VALUE);
+        var change = new PermissionChange.NetworkLimits(traffic, unlimited);
+        assertEquals(Long.MAX_VALUE, change.getBefore().getBytes());
+        assertEquals(unlimited, change.getAfter());
+        assertEquals(Integer.MAX_VALUE, connections.getConnections());
+        assertThrows(CageforgeConfigurationException.class, () -> new NetworkLimits(0L, null));
+        assertThrows(CageforgeConfigurationException.class, () -> new NetworkLimits(null, -1));
+    }
+
+    @Test
     void javaCanConfigureCommandsAndReviewTypedChanges() {
         Function<Session, Command> command = Session::command;
         BiFunction<OneShot, List<String>, Command> standalone = OneShot::command;
@@ -103,6 +129,37 @@ class JavaApiTest {
     }
 
     @Test
+    void reusableCommandsAndInspectionAreAvailableFromJava() {
+        var command = CommandRequest.of("tool", "", "a b")
+                .environmentBase(EnvironmentBase.CORE)
+                .env("LOG", "secret-value").envRemove("HOME")
+                .envFilter("TOKEN*", EnvironmentFilterAction.EXCLUDE)
+                .timeout(Duration.ofSeconds(2));
+        assertEquals(List.of("tool", "", "a b"), command.getArgv());
+        assertEquals(StdioMode.NULL, command.getStdin());
+        assertEquals(StdioMode.PIPE, command.getStdout());
+        assertEquals(StdioMode.PIPE, command.getStderr());
+        assertEquals(Duration.ofSeconds(2), command.getTimeout());
+        assertThrows(UnsupportedOperationException.class, command.getArgv()::clear);
+        // The packaged consumer checks native environment normalization and list immutability.
+        Function<CommandRequest, List<EnvironmentFilter>> filters = CommandRequest::getFilters;
+        Function<CommandRequest, List<EnvironmentOverride>> overrides = CommandRequest::getOverrides;
+        assertNotNull(filters);
+        assertNotNull(overrides);
+        assertFalse(command.toString().contains("secret-value"));
+        BiFunction<Session, CommandRequest, Command> session = Session::command;
+        BiFunction<Cageforge, CommandRequest, Command> commandFromRequest = Cageforge::command;
+        BiFunction<OneShot, CommandRequest, Command> once = OneShot::command;
+        Function<PolicyCeiling, List<CeilingLayer>> layers = PolicyCeiling::getLayers;
+        Function<CeilingLayer, List<CeilingPath>> paths = CeilingLayer::getPaths;
+        Function<Session, GatewayConfig> gateway = Session::getGateway;
+        Consumer<Path> checkFile = Cageforge::checkTomlFile;
+        for (Object item : List.of(session, commandFromRequest, once, layers, paths, gateway, checkFile)) {
+            assertNotNull(item);
+        }
+    }
+
+    @Test
     void javaSeesTheCompleteKotlinFacade() {
         Function<String, List<String>> profileNames = Cageforge::profileNames;
         TriFunction<String, String, RuntimeContext, Cageforge> fromToml = Cageforge::fromToml;
@@ -124,7 +181,7 @@ class JavaApiTest {
         BiFunction<LaunchRequest, LaunchGrant, SandboxProcess> spawn = LaunchRequest::spawn;
         BiFunction<LaunchRequest, LaunchGrant, Output> run = LaunchRequest::run;
         Function<LaunchRequest, Boolean> canRemember = LaunchRequest::canRemember;
-        Function<LaunchGrant, String> launchScope = LaunchGrant::getScope;
+        Function<LaunchGrant, PermissionScope> launchScope = LaunchGrant::getScope;
         Function<PermissionRequest, GrantId> grantId = PermissionRequest::getGrantId;
         Function<PermissionRequest, List<LocalIpcEndpoint>> localIpc = PermissionRequest::getLocalIpc;
         Function<Path, PermissionStore> openStore = PermissionStore::open;
@@ -174,6 +231,11 @@ class JavaApiTest {
         assertNotNull(run);
         assertNotNull(canRemember);
         assertNotNull(launchScope);
+        Function<LaunchRequest, GrantId> launchId = LaunchRequest::getGrantId;
+        Function<PermissionGrant, PermissionScope> profileScope = PermissionGrant::getScope;
+        Function<GrantSummary, PermissionScope> storedScope = GrantSummary::getScope;
+        Function<HelperManager, HelperStatus> helpers = HelperManager::status;
+        for (Object item : List.of(launchId, profileScope, storedScope, helpers)) assertNotNull(item);
         assertNotNull(grantId);
         assertNotNull(localIpc);
         assertNotNull(openStore);

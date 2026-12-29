@@ -15,6 +15,13 @@ use wildmatch::WildMatch;
 #[derive(Clone)]
 pub struct EnvironmentSpec {
     pub(super) base: EnvironmentBase,
+    pub(super) rules: std::sync::Arc<EnvironmentRules>,
+}
+
+// A request snapshot shares the sorted maps, including compiled patterns.
+// A later builder change copies them once, on the first write.
+#[derive(Clone, Default)]
+pub(super) struct EnvironmentRules {
     pub(super) overrides: BTreeMap<OsString, EnvironmentOverride>,
     pub(super) override_names: HashMap<EnvironmentNameKey, OsString>,
     pub(super) filters: BTreeMap<EnvironmentPattern, EnvironmentFilterAction>,
@@ -35,7 +42,7 @@ pub struct EnvironmentNameKey(pub(super) EnvironmentNameIdentity);
 /// The constructors encode the base that the variables represent. This keeps
 /// an [`EnvironmentSpec`] from being applied to an arbitrarily broad map while
 /// claiming that the map is empty or platform-core input.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EnvironmentInput {
     pub(super) base: EnvironmentBase,
     pub(super) variables: BTreeMap<OsString, OsString>,
@@ -65,8 +72,8 @@ pub(super) enum EnvironmentNameIdentity {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct CaseFoldedText(pub(super) Vec<Vec<char>>);
 
-/// An explicit change to one environment variable.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An explicit change to one environment variable. Debug output omits values.
+#[derive(Clone, PartialEq, Eq)]
 pub enum EnvironmentOverride {
     /// Set the variable to the given value.
     Set(OsString),
@@ -98,7 +105,7 @@ pub enum EnvironmentBase {
 }
 
 /// A platform-selected snapshot used to construct a core environment input.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CoreEnvironment {
     pub(super) variables: BTreeMap<OsString, OsString>,
 }

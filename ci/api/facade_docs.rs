@@ -31,6 +31,21 @@ mod helpers {
     }
 }
 
+mod journal {
+    include!("journal.rs");
+
+    pub(super) fn check() -> super::Outcome {
+        let sandbox = super::sandbox(cageforge::PermissionMode::Disabled)?;
+        let session = sandbox.start()?;
+        let project = std::env::current_dir()?;
+        let log = project.parent().unwrap().join("trace.jsonl");
+        let status = trace_version(&session, &super::tool()?, &log)?;
+        assert!(status.success(), "version check: {status:?}");
+        session.shutdown()?;
+        Ok(())
+    }
+}
+
 mod one_shot {
     include!("one_shot.rs");
 
@@ -163,24 +178,39 @@ mod setup {
 
     pub(super) fn check() -> super::Outcome {
         use cageforge::{
-            WindowsBackendMode, WindowsSetup, WindowsSetupConfig, WindowsSetupStatus,
-            WindowsSetupTarget,
+            Access, DomainAccess,
+            NetworkRoute::{Offline, Proxy},
+            Sandbox,
+            WindowsBackendMode::{Acl, Auto, Mxc},
+            WindowsSetup, WindowsSetupConfig, WindowsSetupStatus, WindowsSetupTarget,
         };
 
-        // CI checks installation separately. A missing component must fail
-        // this read-only runner before the installer example can act.
+        // Provisioning runs separately. Never approve an install in a README check.
         let setup = WindowsSetup::new(WindowsSetupConfig::new());
-        for (mode, proxy) in [
-            (WindowsBackendMode::Auto, false),
-            (WindowsBackendMode::Acl, false),
-            (WindowsBackendMode::Mxc, true),
+        if !matches!(setup.status()?, WindowsSetupStatus::Ready(info)
+                     if info.backends() == WindowsSetupTarget::Both)
+        {
+            return Err("the example requires the two installed components".into());
+        }
+        for (mode, route) in [
+            (Auto, Offline),
+            (Acl, Offline),
+            (Mxc, Offline),
+            (Mxc, Proxy),
         ] {
-            if !matches!(setup.status()?, WindowsSetupStatus::Ready(info)
-                         if info.backends() == WindowsSetupTarget::Both)
-            {
-                return Err("the example requires the two installed components".into());
+            let mut builder = Sandbox::builder()
+                .windows_backend(mode)
+                .windows_os_pipes()
+                .path(".", Access::Read);
+            if route == Proxy {
+                builder = builder
+                    .windows_os_sockets()
+                    .net("example.org:443", DomainAccess::Allow);
             }
-            ensure_setup(mode, proxy)?;
+            let plan = builder.build()?.command(super::tool()?).plan()?;
+            assert_eq!(plan.windows_backend(), mode);
+            assert_eq!(plan.network_route(), route);
+            ensure_setup(&plan, |_| false)?;
         }
         Ok(())
     }
@@ -241,6 +271,7 @@ fn probe() -> Outcome {
             env::var("MODE").unwrap_or_else(|_| "default".into()),
             env::var_os("DEBUG").is_some()
         ),
+        Some("--version") => println!("readme-probe 1.0"),
         Some("read") => match std::fs::read(env::args_os().nth(2).ok_or("missing report")?) {
             Ok(data) => io::stdout().write_all(&data)?,
             Err(_) => std::process::exit(7),
@@ -268,6 +299,7 @@ fn main() -> Outcome {
         Some("paths") => paths::check(),
         Some("plan") => plan::check(),
         Some("helpers") => helpers::check(),
+        Some("journal") => journal::check(),
         #[cfg(windows)]
         Some("setup") => setup::check(),
         #[cfg(windows)]

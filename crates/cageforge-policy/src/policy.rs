@@ -29,7 +29,11 @@ impl SandboxPolicy {
         }
     }
 
-    /// Creates a read-only policy for ordinary workspace inspection.
+    /// Allows reading all workspace roots, runtime paths and temporary
+    /// directories supplied by the context. Disables outbound networking.
+    ///
+    /// This also allows reading every [system root](crate::PathResolutionContext::with_root)
+    /// the caller supplies, which can include the entire filesystem.
     pub fn read_only() -> Self {
         Self::new(
             FilesystemPolicy::restricted([
@@ -43,7 +47,11 @@ impl SandboxPolicy {
         )
     }
 
-    /// Creates a workspace-editing policy with no outbound network access.
+    /// Allows reading and writing every workspace root and temporary directory
+    /// supplied by the context. Disables outbound networking.
+    ///
+    /// Like [`Self::read_only`], this also allows reading runtime paths and
+    /// every system root the caller supplies.
     pub fn workspace() -> Self {
         Self::new(
             FilesystemPolicy::restricted([

@@ -164,6 +164,11 @@ impl<'a> EffectiveNetworkLowering<'a> {
 }
 
 impl<'a> EffectiveNetworkLayer<'a> {
+    /// The aggregate limits declared by this network layer.
+    pub const fn network_limits(&self) -> cageforge_policy::NetworkLimits {
+        self.policy.network_limits()
+    }
+
     fn new(policy: &'a NetworkPolicy) -> Self {
         Self { policy }
     }

@@ -34,6 +34,8 @@ Resolve file, profile and inline policies through the same Rust validation.
 | [`cageforge-python/lib.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/lib.rs) | Module and runtime |
 | [`__init__.py`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/python/cageforge/__init__.py) | Public imports and host approval |
 | [`cageforge-python/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/session.rs) | Session and OneShot commands |
+| [`cageforge-python/request.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/request.rs) | Reusable command descriptions and argument selection |
+| [`cageforge-python/review.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/review.rs) | Read-only owner and gateway settings |
 | [`cageforge-python/command.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/command.rs) | Command settings, direct launch and capture |
 | [`cageforge-python/policy.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/policy.rs) | Policy builders and owner limits |
 | [`cageforge-python/options.rs`](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/src/options.rs) | Typed options and exact integer conversion |
@@ -136,10 +138,13 @@ checks the settings and revision together. A stale edit raises
 Read the latest snapshot and review the change before retrying.
 Other platforms raise `UnsupportedPlatformError` for Windows setup operations.
 
-Use `WindowsSetup.stats()` to get the database size, object count, unassigned
-flag and project list. Each project has an ID, root path and profile count.
-Preview ACL cleanup with `WindowsSetup.prune(project=project_id, dry_run=True)`
-or `WindowsSetup.prune(all=True, dry_run=True)`. A preview changes no permissions.
+`WindowsSetup.stats()` returns `WindowsSetupStats`. Read `database_bytes`,
+`objects`, `unassigned` and `projects`. Each `WindowsProject` has an `id`,
+a display path `root` and a count of `profiles`. Use the ID for cleanup.
+Preview with `WindowsSetup.prune(project=project.id, dry_run=True)` or
+`WindowsSetup.prune(all=True, dry_run=True)`. The `WindowsPruneReport`
+counts objects eligible for restoration in `restored` and those still used
+by other policies in `shared`. A preview changes no permissions.
 
 Exit the runtime and session context managers before uninstalling.
 Closed sessions and consumed launch requests release their native resources
@@ -175,7 +180,22 @@ same identity, grant, persistence, and closed-handle semantics as the Rust
 facade. `SandboxProcess` owns the native child boundary and exposes Pythonic
 wait, status, termination, and stream operations; blocking methods release
 the GIL. Async waiting delegates to a worker without polling from the Python
-event loop, and cancellation terminates the native boundary.
+event loop. Cancellation submits `kill()` to an independent worker even if
+all threads in the default executor are blocked in `wait()`. It propagates
+`CancelledError` after the stop attempt.
+
+For a profile review, `Cageforge.permission_request(..., ceiling=owner)`
+applies any independent owner limits before producing the request. Use
+`architecture()`, `manifest_digest()` and `config_digest()` to inspect its
+identity. All TOML loaders normalize CRLF and CR to LF. The default config
+digest uses this normalized text. Explicit digests are preserved.
+Two `GrantId` values with the same bytes compare equal and share a hash.
+
+Use `grant.approved()` for the capabilities the owner selected, which can be a
+subset of the request. `grant.matches(request)` checks identity and that subset.
+Check expiration separately with `grant.is_valid_at(unix_seconds)`.
+`issued_at()` and `expires_at()` use Unix seconds. A profile grant alone
+cannot launch a process.
 
 Both the profile command and an explicit argv keep the resolved stream
 modes. With `stdin = "null"`, the child reads EOF and `has_stdin()` returns
@@ -227,8 +247,28 @@ and the source distribution member set before publication.
 ## Native helper distribution
 
 Stage the verified native set for the wheel target and keep executable
-permissions on Unix. The Python extension uses its packaged resources.
-Use `Cageforge.packaged_helpers()` to verify this selection.
+permissions on Unix. The default backend verifies the complete set against
+the release hashes compiled into the extension. `Cageforge.packaged_helpers()`
+lets the application perform that check before creating the backend. The wheel directory and helpers
+may belong to the current user or the system installer. On Windows this means
+the built-in Administrators group. On Linux and macOS it means root.
+The [package checks](0027-native-helper-distribution.md#installed-packages)
+apply again when the host verifies or reads a selected helper.
+An unsafe path raises `CageforgeInitializationError` with code
+`helper_unsafe_path`. Read `hint` for platform-specific installation advice.
+When available, the first cause in `diagnostic_json` distinguishes
+`owner_directory_owner_mismatch` from `owner_directory_excess_access`.
+When `CAGEFORGE_NATIVE_DIR` is set, `packaged_helpers()` applies the owner
+checks of `Cageforge.helpers().directory(path)` even for the wheel path.
+An explicit `helpers` argument takes precedence over both sources. Failed
+verification stops the operation without selecting a different set.
+
+Pass the same `helpers=pair` to `WindowsSetup.install`, `status`, `verify`,
+`maintenance`, `update_maintenance`, `stats`, `prune` and `uninstall` when
+using a custom Windows build. `prune_recovery` operates on recovery data
+even if setup and its binaries are gone. Only setup operations that change
+the protected installation can request elevation.
+
 `Cageforge.helpers()` manages an independent directory. Inspection,
 resolution and verification do not download binaries or build from source.
 Only explicit `download()` and `build_from_source()` calls perform those
@@ -241,21 +281,77 @@ See the [resource lifecycle](0027-native-helper-distribution.md).
 Start a policy with `Cageforge.builder(context=None)`. Use `path` for one path
 or `paths` for a collection. Supply `Access.READ`, `READ_WRITE` or `DENY`.
 Each `net(domain, access)` needs a `DomainAccess.ALLOW` or `DENY`.
-Use `offline()` to disable IP networking. Windows named pipes and Unix
-sockets require separate decisions. Use `approval(mode)` to enable approval.
+On the sandbox builder, `offline()` clears earlier destinations. A later
+`net` starts a fresh list. Use `current_dir(path)` and `env(name, value)`
+for child defaults without changing the path base or adding permissions.
+The last `system` or `system_paths` selection wins on either builder.
+Windows named pipes and Unix sockets require separate decisions. Use `approval(mode)` to enable approval.
 The default is disabled, with a 10000 ms deadline, denial on timeout and
-session persistence. The deadline and persistence can be set separately.
+session persistence. Use `ApprovalPersistence` to cap how long the host
+can remember decisions. Use `PermissionScope` for a particular grant.
+
+For a command or session change, the approval deadline starts after the
+first target fingerprint. Building the rest of the request, reviewing it
+and rechecking the target before approval all count toward the deadline.
+A grant expiry limits when an approved decision can be used.
 
 Use `PolicyCeiling.builder()` for a simple maximum or load a named maximum
 with `PolicyCeiling.from_toml` or `from_toml_file`. The trusted host supplies
 this immutable object to `builder.ceiling(limits)` or the loaders' `ceiling`
 parameter. Each sandbox preserves all restrictions in its profile and its
 owner's limits. An owner limit alone grants no access.
+An explicit `paths([], Access.READ)` closes the owner's path list.
+Omitting all filesystem settings leaves that area unconstrained.
+A ceiling cannot combine `offline()` and `net()` in either order.
+
+Repeated `builder.ceiling(limit)` calls and `first.intersect(second)` keep
+all declarations. Read `limits.layers` in declaration order and
+`limits.workspace_roots` for the combined roots. A layer's `source` identifies
+its name, base directory and which areas the owner specified. Check those
+flags before interpreting its path, network, IPC, temporary directory or
+environment settings. Layer snapshots omit environment values.
+
+`sandbox.gateway` and `session.gateway` report the effective gateway settings
+from the [network profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
+Timeouts are in milliseconds. A `relay_byte_limit` of `None` leaves each
+HTTP exchange or tunnel unlimited by that setting. To change gateway
+settings, open a new sandbox with the updated profile.
 
 A file uses its absolute parent as its path base. A supplied `RuntimeContext`
 sets a base for just that input. Supply a context for relative rules in a
 TOML string. A builder captures its base once. Command arguments, environment
 variables and working directories do not grant access.
+
+### Shared proxy limits
+
+Pass `NetworkLimits(bytes=104857600, connections=4)` to the sandbox or
+ceiling builder's `network_limits` method. This limits a session to 100 MiB
+of proxy payload and four open connections. It grants no destinations.
+Read the effective limits from `sandbox.network_limits` or
+`session.network_limits`. An owner's `network_limits` combines the lowest
+maximum for each field. Inspect `layer.network_limits` for each declaration.
+
+Use positive integers up to `2**64 - 1` bytes and `2**32 - 1` connections,
+or `None` to leave a field unrestricted. Direct TOML input, owner ceilings
+and session requests support this full range. The sandbox builder
+serializes its initial byte limit as a signed TOML integer, so values
+above `2**63 - 1` raise `CageforgeConfigurationError` on `build()`.
+A session must start offline or with a proxy to support these limits.
+
+Only a session can request a change. Build
+`session.request().network_limits(new_limits).build()`. This replaces
+both fields, so copy any value to keep from `session.network_limits`.
+The owner can block an increase or removal before approval. Compare
+`current_network_limits()` with `proposed_network_limits()` on the request.
+`changes().network_limits` gives the `before` and `after` values or `None`
+if unchanged.
+
+`session.network_usage` snapshots the cumulative payload bytes and current
+connections. Applying a grant preserves this usage. A lower cap affects
+the next payload chunk and new connections. Existing connections can
+finish within the remaining byte allowance. Running commands keep their
+original maximum after a raise. Each session and OneShot starts with
+independent counters. See [how the proxy counts usage](0013-network-proxy.md#session-limits).
 
 ## Session lifecycle
 
@@ -264,8 +360,28 @@ Use `with sandbox.start() as session` for repeated calls. Use
 source accepts the same options. Keep each OneShot single-use across
 references, request builders, failed starts and concurrent calls.
 
-Use `command(argv)` for an explicit argument vector. Omit argv to keep the
-profile command. Set `current_dir`, `env`, `env_remove`, `stdin`, `stdout`,
+An ordinary command builder uses the session policy in effect at launch
+or when preparing a review. A request already built before `apply()`
+and any grant for that request stay bound to the old policy. Rebuild
+the request and review it again.
+
+Use `command()` for the profile command. Use `command(argv)` to replace
+its executable and arguments while keeping its other settings. An explicit
+empty list is invalid. To supply every setting independently, bind
+`command(CommandRequest(argv))` to a sandbox, session or OneShot. The same
+three choices apply to `launch`.
+
+Each `CommandRequest` setter returns a new description. Its defaults are
+`EnvironmentBase.CORE`, no overrides, null stdin, piped output and the
+backend timeout. Use `environment_base=` at construction and `env_filter`
+for inherited variables. A description carries no approvals. Reuse it across
+sessions under each session's active policy and owner limits. Native strings
+round-trip through Python's filesystem encoding. An executable or permission
+path that approval cannot represent raises `approval_path_encoding`.
+A path that cannot be encoded in TOML raises `config_path_encoding` on
+the corresponding filesystem field.
+
+Set `current_dir`, `env`, `env_remove`, `stdin`, `stdout`,
 `stderr` and `timeout_ms` for one command. Use `StdioMode.NULL`, `PIPE` or
 `INHERIT` independently. Set a positive integer time limit in milliseconds,
 or explicitly select `timeout_disabled()` or `timeout_backend_default()`.
@@ -273,10 +389,15 @@ A Boolean, float or out-of-range integer is invalid.
 
 Use `check()` to validate the command without running it. Use `spawn()`
 to control a process, `status()` to wait without capture or `output()` to
-close stdin and collect both outputs concurrently. Capture retains at most
+close stdin and collect both outputs concurrently. Explicit pipes conflict
+with `status()`. Capture requires null input and two piped outputs. Both
+checks apply to the reusable request and the bound command. Capture retains at most
 1 MiB per stream and reports each truncation separately. A direct launch
 still requires any mandatory preflight. Supply `diagnostic_log` for a live
 journal. Results preserve the native exit status and preparation warnings.
+A normal exit supplies `exit_code`, including nonzero codes. A native Unix
+signal supplies `signal`. Only a confirmed stop without a native status sets
+`terminated`. Repeated waits on an open child keep that same result.
 
 Use `session.request().path(path, Access.READ).build()` for a session change.
 Use `command(argv).request()` for a command change or preflight. Set final
@@ -285,7 +406,19 @@ stream modes before review. Check the request, compare `current()` with
 Use `changes()` for each resource's before and after modes. Compare
 `current_route()` with `proposed_route()` before approval. A transition
 to `NetworkRoute.PROXY` needs a proxy-aware client.
-Get the command arguments separately with `argv()`. The optional `reason`
+Read the effective route directly from `sandbox.network_route` or
+`session.network_route`. On each `PolicyReview`, use `route`, `permissions`
+and `network_limits` for the result after composition.
+`requested_network_mode`, `requested_domain_mode`, `requested_domains`
+and `requested_local_network_access` show the requested policy. For
+example, a requested domain can remain listed when the owner forces
+the effective route to `OFFLINE`.
+
+Review the launch arguments with `argv()` and the environment with
+`environment_base()`, `environment_filters()` and `environment_overrides()`.
+Only the final edit for each variable appears. A value of `None` removes
+the variable. Keep arguments and values out of logs.
+The optional `reason`
 can contain at most 160 Unicode characters. An expiry is an absolute Unix
 timestamp in seconds. Review a narrowed or time-limited request again.
 

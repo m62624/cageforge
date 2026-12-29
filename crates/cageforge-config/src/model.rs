@@ -13,6 +13,7 @@ use cageforge_permissions::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use std::num::{NonZeroU32, NonZeroU64};
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -43,6 +44,7 @@ pub(crate) struct RawProfile {
     pub(crate) inherits: Vec<String>,
     pub(crate) filesystem: Option<RawFilesystem>,
     pub(crate) network: Option<RawNetwork>,
+    pub(crate) network_limits: Option<RawNetworkLimits>,
     pub(crate) local_ipc: Option<RawLocalIpc>,
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
@@ -62,6 +64,7 @@ pub(crate) struct RawPlatformProfile {
     pub(crate) description: Option<String>,
     pub(crate) filesystem: Option<RawFilesystem>,
     pub(crate) network: Option<RawNetwork>,
+    pub(crate) network_limits: Option<RawNetworkLimits>,
     pub(crate) local_ipc: Option<RawLocalIpc>,
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
@@ -74,6 +77,7 @@ pub(crate) struct RawPlatformProfile {
 pub(crate) struct RawCeiling {
     pub(crate) filesystem: Option<CeilingFilesystem>,
     pub(crate) network: Option<CeilingNetwork>,
+    pub(crate) network_limits: Option<RawNetworkLimits>,
     pub(crate) local_ipc: Option<CeilingIpc>,
     pub(crate) environment: Option<CeilingEnvironment>,
     #[serde(default)]
@@ -86,6 +90,7 @@ pub(crate) struct RawCeiling {
 pub(crate) struct CeilingSection {
     pub(crate) filesystem: Option<CeilingFilesystem>,
     pub(crate) network: Option<CeilingNetwork>,
+    pub(crate) network_limits: Option<RawNetworkLimits>,
     pub(crate) local_ipc: Option<CeilingIpc>,
     pub(crate) environment: Option<CeilingEnvironment>,
 }
@@ -149,6 +154,19 @@ pub(crate) struct RawNetwork {
     pub(crate) domains: Vec<RawDomainRule>,
     #[serde(default)]
     pub(crate) unix_sockets: Vec<RawUnixSocketRule>,
+}
+
+/// Session limits on proxy traffic. These limits never grant network access.
+#[derive(Debug, Clone, Copy, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("minProperties" = 1))]
+pub(crate) struct RawNetworkLimits {
+    /// Total payload bytes in both directions across the session.
+    #[schemars(range(max = u64::MAX))]
+    pub(crate) bytes: Option<NonZeroU64>,
+    /// Maximum number of simultaneous client connections across the session.
+    #[schemars(range(max = u32::MAX))]
+    pub(crate) connections: Option<NonZeroU32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -469,6 +487,15 @@ impl From<RawTemp> for cageforge_policy::Temp {
         match value {
             RawTemp::Private => Self::Private,
             RawTemp::Disabled => Self::Disabled,
+        }
+    }
+}
+
+impl From<RawNetworkLimits> for cageforge_policy::NetworkLimits {
+    fn from(value: RawNetworkLimits) -> Self {
+        Self {
+            bytes: value.bytes,
+            connections: value.connections,
         }
     }
 }

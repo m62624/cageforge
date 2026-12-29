@@ -30,6 +30,9 @@ impl Sandbox {
                 PermissionChange::Domain { domain, after, .. } => {
                     net = replace_destination(state, &net, Some((domain, *after)))?;
                 }
+                PermissionChange::NetworkLimits { after, .. } => {
+                    net = net.with_network_limits(*after);
+                }
                 PermissionChange::Offline => {
                     net = replace_destination(state, &net, None)?;
                 }
@@ -91,9 +94,11 @@ impl Sandbox {
             ceiling: current.ceiling.clone(),
             implicit_ceiling: current.implicit_ceiling,
             template: current.template.clone(),
+            default_directory: current.default_directory.clone(),
             system: current.system.clone(),
             temp: current.temp,
             closed_input: current.closed_input,
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             gateway: current.gateway.clone(),
             approval: current.approval,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -130,8 +135,12 @@ impl Sandbox {
                 let program = cageforge_windows::windows_runtime_roots()[0].join("cmd.exe");
                 #[cfg(not(windows))]
                 let program = std::path::PathBuf::from("/usr/bin/true");
-                CommandRequest::from_argv([program.into_os_string()])?
-                    .with_environment(self.0.environment.clone())
+                let probe = CommandRequest::from_argv([program.into_os_string()])?
+                    .with_environment(self.0.environment.clone());
+                match &self.0.default_directory {
+                    Some(path) => probe.with_working_directory(path)?,
+                    None => probe,
+                }
             }
         };
         let request = crate::BackendRequest::new(&command, &self.0.effective);
@@ -305,11 +314,19 @@ fn replace_destination(
             next = next.with_unix_socket(rule.path(), rule.access())?;
         }
     }
-    Ok(next.with_unix_socket_mode(current.unix_socket_mode()))
+    Ok(next
+        .with_unix_socket_mode(current.unix_socket_mode())
+        .with_network_limits(current.network_limits()))
 }
+
+fn describe_limits(limits: crate::NetworkLimits) -> serde_json::Value {
+    serde_json::json!({"bytes":limits.bytes, "connections":limits.connections})
+}
+
 fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
     let state = &sandbox.0;
     let network = state.effective.network();
+    let gateway = sandbox.gateway();
     let lowering = network.lowering();
     let mut denied = std::collections::BTreeSet::new();
     let mut domains = DomainMode::Enabled;
@@ -345,13 +362,25 @@ fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
         .collect();
     Ok(serde_json::json!({
         "permissions": sandbox.resolved_permissions()?,
+        "network_limits": describe_limits(sandbox.network_limits()),
         "network_mode": format!("{:?}", network.requirements().mode()),
         "network_route": sandbox.network_route().as_str(),
         "domain_mode": format!("{domains:?}"),
         "denied_domains": denied,
         "unix_sockets": format!("{sockets:?}"),
         "windows_named_pipes": format!("{:?}", network.windows_named_pipe_mode()),
-        "gateway": { "dns_timeout_ms": state.gateway.dns_timeout().as_millis() },
+        "gateway": {
+            "handshake_timeout_ms": gateway.handshake_timeout().as_millis(),
+            "dns_timeout_ms": gateway.dns_timeout().as_millis(),
+            "connect_timeout_ms": gateway.connect_timeout().as_millis(),
+            "response_header_timeout_ms": gateway.response_header_timeout().as_millis(),
+            "relay_idle_timeout_ms": gateway.relay_idle_timeout().as_millis(),
+            "max_concurrent_connections": gateway.max_concurrent_connections(),
+            "max_requests_per_connection": gateway.max_requests_per_connection(),
+            "max_resolved_addresses": gateway.max_resolved_addresses(),
+            "http_header_bytes": gateway.http_header_bytes(),
+            "relay_byte_limit": gateway.relay_byte_limit(),
+        },
         "ceilings": limits,
         "temp": format!("{:?}", state.temp)
     }))
@@ -367,6 +396,7 @@ impl Review {
             "changes": self.changes.items.iter().map(|item| match item {
                 PermissionChange::Path {path,before,after}=>serde_json::json!({"path":path,"before":format!("{before:?}"),"after":format!("{after:?}")}),
                 PermissionChange::Domain {domain,before,after}=>serde_json::json!({"domain":domain,"before":format!("{before:?}"),"after":format!("{after:?}")}),
+                PermissionChange::NetworkLimits {before,after}=>serde_json::json!({"network_limits":{"before":describe_limits(*before),"after":describe_limits(*after)}}),
                 PermissionChange::Offline=>serde_json::json!({"offline":true}),
             }).collect::<Vec<_>>(),
             "proposed": describe_policy(&self.next)?,

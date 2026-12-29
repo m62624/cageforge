@@ -22,6 +22,7 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::ChildCompletion;
 use crate::error::MacosBackendError;
 use crate::network::GatewayRuntime;
 use identity::ProcessIdentity;
@@ -45,6 +46,7 @@ pub(crate) struct ParentDeathChannel {
 pub struct MacosChild {
     collector: Option<crate::denial_log::Collector>,
     session: Option<launchd::Session>,
+    completion: Option<Completion>,
     child: Option<Child>,
     child_reaped: bool,
     process_group_id: u32,
@@ -53,6 +55,12 @@ pub struct MacosChild {
     deadline: Option<Instant>,
     timeout_watchdog: Option<TimeoutWatchdog>,
     recovery_attempted: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Completion {
+    Complete(ChildCompletion),
+    TimedOut,
 }
 
 struct MacosBoundaryRecovery {
@@ -107,6 +115,7 @@ impl MacosChild {
         Self {
             collector,
             session: Some(session),
+            completion: None,
             child: None,
             child_reaped: false,
             process_group_id: 0,
@@ -175,7 +184,24 @@ impl MacosChild {
     }
 
     /// Checks whether the boundary has exited, enforcing its timeout.
-    pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, MacosBackendError> {
+    pub fn try_wait(&mut self) -> Result<Option<ChildCompletion>, MacosBackendError> {
+        let completion = match self.completion {
+            Some(completion) => completion,
+            None => match self.poll() {
+                Ok(Some(status)) => Completion::Complete(ChildCompletion::Exited(status)),
+                Err(MacosBackendError::ProcessTimedOut) => Completion::TimedOut,
+                Err(error) => return Err(error),
+                Ok(None) => return Ok(None),
+            },
+        };
+        self.completion = Some(completion);
+        match completion {
+            Completion::Complete(status) => Ok(Some(status)),
+            Completion::TimedOut => Err(MacosBackendError::ProcessTimedOut),
+        }
+    }
+
+    fn poll(&mut self) -> Result<Option<ExitStatus>, MacosBackendError> {
         if let Some(session) = self.session.as_mut() {
             let result = session.try_wait();
             if !matches!(result, Ok(None))
@@ -223,7 +249,7 @@ impl MacosChild {
     }
 
     /// Waits for the boundary while enforcing the prepared command timeout.
-    pub fn wait(&mut self) -> Result<ExitStatus, MacosBackendError> {
+    pub fn wait(&mut self) -> Result<ChildCompletion, MacosBackendError> {
         loop {
             if let Some(status) = self.try_wait()? {
                 return Ok(status);
@@ -232,13 +258,23 @@ impl MacosChild {
         }
     }
 
-    /// Terminates the complete process group and confirms its disappearance.
+    /// Confirms cleanup of the entire tree. Later waits return
+    /// [`ChildCompletion::Terminated`] unless a result was already confirmed.
     pub fn kill(&mut self) -> Result<(), MacosBackendError> {
-        if let Some(session) = self.session.as_mut() {
-            return session.kill().map_err(Into::into);
+        if self.completion.is_some() {
+            return Ok(());
         }
-        self.terminate_boundary()?;
-        self.cleanup_boundaries()
+        if let Some(session) = self.session.as_mut() {
+            session.kill()?;
+            if let Some(collector) = &mut self.collector {
+                collector.finish();
+            }
+        } else {
+            self.terminate_boundary()?;
+            self.cleanup_boundaries()?;
+        }
+        self.completion = Some(Completion::Complete(ChildCompletion::Terminated));
+        Ok(())
     }
 
     fn check_gateway_health(&mut self) -> Result<(), MacosBackendError> {
@@ -370,11 +406,11 @@ impl cageforge_backend_api::SandboxChild for MacosChild {
             .map(|stream| Box::new(stream) as Box<dyn std::io::Read + Send>)
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
         MacosChild::try_wait(self)
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
         MacosChild::wait(self)
     }
 
@@ -761,6 +797,7 @@ mod tests {
     fn recovery_owned_boundary_is_reported_as_a_typed_state() {
         let mut child = MacosChild {
             session: None,
+            completion: None,
             collector: None,
             child: None,
             child_reaped: false,
@@ -875,6 +912,7 @@ mod tests {
 
         let mut child = super::MacosChild {
             session: None,
+            completion: None,
             collector: None,
             child: Some(process),
             child_reaped: true,

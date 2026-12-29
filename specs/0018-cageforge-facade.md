@@ -81,9 +81,14 @@ With `config`, use `CONFIG_TEMPLATES` for sample documents. Select a trusted fil
 terminal streams and respects explicitly closed input. `spawn` returns the
 native child handle. A nonzero exit status is a workload result. Every call
 uses the selected native backend and creates a new boundary.
+For a [live trace](0026-structured-configuration-diagnostics.md#recording-a-live-trace),
+pass a journal to `command.spawn_with_journal(journal)?` or
+`request.spawn_with_journal(grant, journal)?`. Session supervision still applies.
 
-Use `Session::plan` or `OneShot::plan` for an argv override. The plan keeps
-the original policy and ceiling. Use `plan.request().build()?` for a fresh
+Use `sandbox.plan(&command)`, `session.plan(&command)` or `one_shot.plan(&command)`
+to bind a complete [CommandRequest](0008-command-model.md#commandrequest).
+The plan owns an immutable snapshot. It keeps the chosen policy and ceiling.
+Use `plan.request().build()?` for a fresh
 [approval](0025-dynamic-permission-escalation.md). A saved plan does not
 acquire rights from a later session change. Only the trusted host can
 approve a command. Review the final executable and arguments.
@@ -94,6 +99,12 @@ Use the same command builder in a session and in a one-shot launch.
 Use `command(program)` for an explicit executable. Use `template_command()`
 to keep the profile program and arguments. The Python and JVM equivalents
 are `command(argv)` and `command()`.
+A command builder picks up changes made through `apply` until you call
+`plan`, build a launch request or start the command. This includes changes
+between `command.request()` and `build()`. A request made from a saved plan
+keeps that plan's policy. If the session changes before admission, rebuild
+the plan and request approval again.
+
 A command inherits its template. Override only the fields you need with
 `current_dir`, `env`, `env_remove`, `stdin`, `stdout`, `stderr` and `timeout`.
 The last command override for a variable wins. A new command starts from
@@ -101,10 +112,41 @@ the template again. The owner can prohibit a variable. A file grant cannot
 change the environment. Set a positive limit in whole milliseconds, or use
 `timeout_policy` for the backend default or an explicit disabled timeout.
 
+For a complete request, take the program, arguments, working directory,
+environment, streams and timeout from the request. Never merge template
+arguments or environment values into it. Resolve a relative working directory
+against the same single workspace root as a builder override. Keep owner
+limits in force. Python and JVM accept a `CommandRequest` in place of argv.
+
 Use `spawn` to manage individual pipes. For `output` use null input and
 two output pipes. For `status` use inherited or null streams. Reject
 incompatible explicit streams before starting the child. Review the final
 streams before approving a command. An approved `run` requires capture.
+
+## Check a plan
+
+Use `plan.check()?` for the current policy or `request.check()?` for a proposed
+change. Neither starts the workload or consumes a grant. A standalone check
+uses the launch configuration, including the gateway and verified helpers.
+A session check borrows its live backend. Prepare an isolated command change
+separately. Recheck admission after preparation so a closed session or a
+superseded policy cannot report a successful check.
+
+For an embedded policy, pass `NativeSandboxConfig` to `build_with`. For a
+profile, use the [gateway settings](0013-network-proxy.md) from the resolved
+document. `sandbox.gateway()`, `session.gateway()?` and `plan.gateway()`
+expose the same settings. Applying a grant preserves the gateway's timeouts
+and per-connection limits. To change them, build a new sandbox.
+An unlimited relay byte limit appears as `null` in the review.
+
+Use `session.network_route()?` to check the effective route for the next
+command. The original `sandbox.network_route()` stays fixed. Closing the
+session makes the session getter return `SessionClosed`.
+
+Set [session network limits](0025-dynamic-permission-escalation.md#session-network-limits)
+with `SandboxBuilder::network_limits`. Use `session.network_usage()?` to
+track charged payload bytes and open connections across all policy versions.
+A host can change these limits with a session grant.
 
 ## Session lifetime
 
@@ -132,6 +174,12 @@ compares a waiting reader with a new command after a change.
 | `close(timeout)` | Wait for completion. On timeout, report `CloseTimeout` and let active commands continue. | No, even after a timeout |
 | `shutdown()` | Terminate the remaining process trees and confirm cleanup. | No |
 
+Check the session and its policy together when admitting a launch. A command
+prepared before `close` or `shutdown` returns `session_closed` if closing started
+before admission. On an open session, a command prepared under a superseded
+policy returns `approval_stale_request`. Both decisions precede native process
+creation and leave other sessions unaffected.
+
 After a close timeout, retry `close` or call `shutdown`. An idle result is a
 snapshot. Never close a session because of a pause, an empty PID list or a
 missing trace event. Keep resources until pending launches, policy updates
@@ -143,6 +191,12 @@ For one command, use `child.wait()` to wait or `child.kill()` to stop its tree.
 stops the tree even if the caller does not poll. After confirmed cleanup, the
 session can become idle while the caller still holds the child. The child
 keeps the timeout error for later waits.
+
+`command.status()`, `output.status` and child waits preserve the same
+[`ChildCompletion`](0011-backend-api-contract.md#process-ownership).
+After `shutdown`, a child stopped without a command status reports
+`Terminated`. A command that already exited keeps its status.
+See the [session lifecycle example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/session_lifecycle.rs).
 
 With private temp enabled, ordinary commands share a directory while the
 session policy stays the same. After `apply` succeeds, new commands use a
@@ -156,7 +210,8 @@ have separate cleanup procedures.
 ## Native configuration
 
 `SandboxBuilder::build_with` accepts native helper settings from a trusted
-host. The runtime retains its gateway settings. On Windows, `Auto` selects
+host. For TOML, use [`ProfileFile::with_helpers`](0027-native-helper-distribution.md#supplying-helpers-from-rust)
+before selecting a profile. The runtime retains its gateway settings. On Windows, `Auto` selects
 MXC when available. MXC rejects filesystem globs before launch. Only ACL
 supports them. Use `windows_os_pipes` to accept Windows pipe permissions.
 For IP access or writable MXC paths, use `windows_os_sockets` to accept

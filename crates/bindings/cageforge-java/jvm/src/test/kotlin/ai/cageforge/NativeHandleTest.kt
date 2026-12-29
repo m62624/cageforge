@@ -11,6 +11,31 @@ import kotlin.test.assertTrue
 
 class NativeHandleTest {
     @Test
+    fun groupedClaimsReleaseOnFailureAndReuse() {
+        val closed = CountDownLatch(2)
+
+        fun handle(id: Long) = NativeHandle(id, { closed.countDown() }, { CageforgeException("closed") })
+
+        val first = handle(1)
+        val second = handle(2)
+        assertFailsWith<IllegalStateException> {
+            NativeHandle.useAll(listOf(first, second, first)) { ids ->
+                assertTrue(ids.contentEquals(longArrayOf(1, 2, 1)))
+                error("Failed conversion")
+            }
+        }
+        val closer = Thread { second.close() }
+        closer.start()
+        closer.join(2_000)
+        assertFalse(closer.isAlive)
+        assertFailsWith<CageforgeException> {
+            NativeHandle.useAll(listOf(first, second)) { error("Closed handle admitted") }
+        }
+        Thread { first.close() }.start()
+        assertTrue(closed.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
     fun closeWaitsForNativeWorkAndRejectsLaterUse() {
         val operationStarted = CountDownLatch(1)
         val releaseOperation = CountDownLatch(1)

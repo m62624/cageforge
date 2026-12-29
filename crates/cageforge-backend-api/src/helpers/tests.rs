@@ -291,6 +291,88 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
 }
 
 #[test]
+fn package_checks_never_use_cache_records_or_caller_pins() {
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let mut m = manager(&root);
+    let installed = m.embedded().unwrap();
+    let path = installed.directory();
+    let pins = installed.manifest().unwrap();
+    fs::remove_file(path.join(RECORD)).unwrap();
+    assert!(matches!(
+        m.clone().resolve_packaged(path),
+        Err(HelperError::Untrusted)
+    ));
+    m.directory = None;
+    let package = m.clone().resolve_packaged(path).unwrap();
+    let component = package.files()[0].name();
+    m.validate(&package).unwrap();
+    let explicit = m.clone().directory(path).trusted_manifest(&pins);
+    assert_eq!(explicit.resolve().unwrap().layout, Layout::Managed);
+    assert!(matches!(
+        m.clone().trusted_manifest(&pins).resolve_packaged(path),
+        Err(HelperError::Untrusted)
+    ));
+
+    for record in [RECORD, NEXT] {
+        fs::write(path.join(record), &pins).unwrap();
+        assert!(matches!(
+            m.clone().resolve_packaged(path),
+            Err(HelperError::Conflict(_))
+        ));
+        assert!(matches!(package.verify(), Err(HelperError::Conflict(_))));
+        assert!(matches!(
+            package.verified_bytes(component),
+            Err(HelperError::Conflict(_))
+        ));
+        fs::remove_file(path.join(record)).unwrap();
+    }
+    package.verify().unwrap();
+    m.official = None;
+    assert!(matches!(
+        m.resolve_packaged(path),
+        Err(HelperError::Unavailable(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn only_release_inputs_accept_group_write_and_still_require_the_original_bytes() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let mut m = manager(&root);
+    let installed = m.embedded().unwrap();
+    let path = installed.directory();
+    let name = installed.files()[0].name();
+    let file = path.join(name);
+    let bytes = installed.verified_bytes(name).unwrap();
+    let explicit = m.clone().trusted_manifest(&installed.manifest().unwrap());
+    fs::remove_file(path.join(RECORD)).unwrap();
+    m.directory = None;
+    for item in [file.as_path(), path] {
+        fs::set_permissions(item, fs::Permissions::from_mode(0o775)).unwrap();
+        let package = m.clone().resolve_packaged(path).unwrap();
+        assert_eq!(package.verified_bytes(name).unwrap(), bytes);
+        assert!(explicit.resolve().is_err());
+        assert!(installed.verify().is_err());
+        fs::write(&file, b"changed").unwrap();
+        assert!(matches!(
+            package.verified_bytes(name),
+            Err(HelperError::Checksum(_))
+        ));
+        fs::write(&file, &bytes).unwrap();
+        fs::set_permissions(item, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(matches!(
+            package.verify(),
+            Err(HelperError::Permissions(_, _))
+        ));
+        fs::set_permissions(item, fs::Permissions::from_mode(0o700)).unwrap();
+        explicit.resolve().unwrap();
+    }
+}
+
+#[test]
 fn replacement_rejects_linked_files_and_both_records_before_commit() {
     let temp = private_directory();
     let root = temp.path().canonicalize().unwrap();

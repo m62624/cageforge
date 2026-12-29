@@ -3,10 +3,8 @@
 //! Streaming HTTP body bounds shared by requests and responses.
 
 use std::error::Error;
-use std::num::NonZeroU64;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -17,6 +15,7 @@ use hyper::body::{Body, Frame, SizeHint};
 use tokio::time::{Instant, Sleep};
 
 use crate::GatewayError;
+use crate::relay::TransferBudget;
 
 pub(crate) type ProxyBody = UnsyncBoxBody<Bytes, BoxError>;
 
@@ -28,11 +27,6 @@ struct GuardedBody<B> {
 }
 
 pub(crate) type BoxError = Box<dyn Error + Send + Sync>;
-
-pub(crate) struct TransferBudget {
-    transferred: AtomicU64,
-    limit: Option<NonZeroU64>,
-}
 
 impl<B> GuardedBody<B> {
     fn new(inner: B, idle_timeout: Duration, budget: Arc<TransferBudget>) -> Self {
@@ -87,39 +81,6 @@ where
     }
 }
 
-impl TransferBudget {
-    pub(crate) fn new(limit: Option<NonZeroU64>) -> Arc<Self> {
-        Arc::new(Self {
-            transferred: AtomicU64::new(0),
-            limit,
-        })
-    }
-
-    fn add(&self, amount: u64) -> Result<(), GatewayError> {
-        let Some(limit) = self.limit else {
-            return Ok(());
-        };
-        let mut current = self.transferred.load(Ordering::Relaxed);
-        loop {
-            let Some(updated) = current.checked_add(amount) else {
-                return Err(GatewayError::RelayByteLimitExceeded { limit: limit.get() });
-            };
-            if updated > limit.get() {
-                return Err(GatewayError::RelayByteLimitExceeded { limit: limit.get() });
-            }
-            match self.transferred.compare_exchange_weak(
-                current,
-                updated,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => return Ok(()),
-                Err(actual) => current = actual,
-            }
-        }
-    }
-}
-
 pub(crate) fn guarded<B>(body: B, idle_timeout: Duration, budget: Arc<TransferBudget>) -> ProxyBody
 where
     B: Body<Data = Bytes> + Send + 'static,
@@ -151,7 +112,8 @@ mod tests {
     use http_body_util::{BodyExt, Full};
     use pretty_assertions::assert_eq;
 
-    use super::{TransferBudget, guarded};
+    use super::guarded;
+    use crate::relay::TransferBudget;
 
     #[derive(Debug)]
     struct PendingBody;
@@ -174,7 +136,7 @@ mod tests {
             let mut body = guarded(
                 Full::<Bytes>::from("data"),
                 Duration::from_secs(1),
-                TransferBudget::new(limit),
+                TransferBudget::new(limit, None),
             );
             let frame = body.frame().await.unwrap().unwrap();
             assert_eq!(frame.into_data().unwrap(), Bytes::from_static(b"data"));
@@ -184,7 +146,7 @@ mod tests {
 
     #[tokio::test]
     async fn guarded_body_shares_one_bidirectional_byte_budget() {
-        let budget = TransferBudget::new(NonZeroU64::new(5));
+        let budget = TransferBudget::new(NonZeroU64::new(5), None);
         let mut first = guarded(
             Full::<Bytes>::from("abc"),
             Duration::from_secs(1),
@@ -201,7 +163,7 @@ mod tests {
         let mut body = guarded(
             PendingBody,
             Duration::from_secs(1),
-            TransferBudget::new(None),
+            TransferBudget::new(None, None),
         );
         let frame = tokio::spawn(async move { body.frame().await });
         tokio::time::advance(Duration::from_secs(1)).await;

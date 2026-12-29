@@ -321,7 +321,13 @@ fn mixed_terminal_streams_are_rejected_before_launch() {
     .resolve_for_platform("read", PlatformId::Windows)
     .unwrap();
     let sandbox = Sandbox::from_profile(&profile, &project.root, None).unwrap();
-    let plan = sandbox.one_shot().plan(Vec::new()).unwrap().terminal();
+    let plan = sandbox
+        .one_shot()
+        .template_command()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .terminal();
     assert_mxc_refusal(
         plan,
         "MXC requires all three standard streams to inherit together.",
@@ -530,7 +536,7 @@ fn deadline_stops_an_unpolled_tree_and_preserves_an_earlier_exit() {
     let project = Project::new();
     let session = project.on_demand();
     let deadline = Duration::from_secs(2);
-    let mut quick = session
+    let quick = session
         .command(system_tool("cmd.exe"))
         .args(["/d", "/c", "exit", "/b", "37"])
         .timeout(deadline)
@@ -556,7 +562,15 @@ fn deadline_stops_an_unpolled_tree_and_preserves_an_earlier_exit() {
     assert_eq!(report.stage, cageforge::DiagnosticStage::Wait);
     assert_eq!(report.code, "windows_process_timed_out");
     drop(input);
-    drop(held);
+    // Binding handles may wrap session children after wait_idle observed them.
+    let held = cageforge::SharedChild::new(held);
+    held.kill().unwrap();
+    assert_eq!(
+        cageforge::native_diagnostic_report(&held.wait().unwrap_err()).code,
+        report.code
+    );
+    let quick = cageforge::SharedChild::new(quick);
+    quick.kill().unwrap();
     assert_eq!(quick.wait().unwrap().code(), Some(37));
     assert!(session.is_idle().unwrap());
     assert_read(read_file(&session, &project.root.join("job.log")), "first");
@@ -590,7 +604,7 @@ fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
     );
     assert!(held.try_wait().unwrap().is_none());
     limited.shutdown().unwrap();
-    assert!(held.wait().is_err());
+    assert_eq!(held.wait().unwrap(), cageforge::ChildCompletion::Terminated);
     assert_eof();
     drop(input);
     assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));

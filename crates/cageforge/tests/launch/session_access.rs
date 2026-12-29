@@ -24,6 +24,8 @@ test "$signal" = go
 
 pub(super) fn check() {
     review_pending_commands();
+    reuse_complete_command();
+    super::file_access::check(Sandbox::builder());
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
     let project = base.join("project");
@@ -72,6 +74,7 @@ pub(super) fn check() {
     let host = GrantAuthority::new();
     let mut waiting = parent(&session);
     let pending = read().plan().unwrap();
+    let superseded = pending.clone().into_authorized().unwrap();
     let once = read()
         .stdin(cageforge::StdioMode::Null)
         .request()
@@ -90,6 +93,7 @@ pub(super) fn check() {
     session
         .apply(host.approve(&request, PermissionScope::Session).unwrap())
         .unwrap();
+    assert!(matches!(superseded.launch(), Err(RunError::StaleRequest)));
     assert!(pending.request().path(&file, Access::Read).build().is_err());
     assert_eq!(read().output().unwrap().stdout, b"approved");
     #[cfg(target_os = "macos")]
@@ -97,8 +101,9 @@ pub(super) fn check() {
         // Reading a report does not make its directory an executable root.
         let plan = session.command(&file).plan().unwrap();
         assert!(plan.context().executable_roots().is_empty());
-        let backend = cageforge::MacosBackend::new(cageforge::NativeSandboxConfig::new()).unwrap();
-        let error = plan.check(&backend).unwrap_err();
+        let cageforge::RunError::Execution(error) = plan.check().unwrap_err() else {
+            panic!("expected a native executable-root diagnostic");
+        };
         assert_eq!(
             cageforge::native_diagnostic_report(&error).code,
             "macos_program_requires_executable_root"
@@ -107,10 +112,21 @@ pub(super) fn check() {
     let independent = || sibling.command("/bin/cat").arg(&file).output().unwrap();
     assert!(!independent().status.success());
 
+    // Queue both launches before closing only the session with the waiting parent.
+    let queued = read().plan().unwrap().into_authorized().unwrap();
+    let unaffected = sibling
+        .command("/bin/cat")
+        .arg(&control)
+        .arg(&file)
+        .plan()
+        .unwrap()
+        .into_authorized()
+        .unwrap();
     assert!(matches!(
         session.close(Duration::ZERO),
         Err(RunError::CloseTimeout)
     ));
+    assert!(matches!(queued.launch(), Err(RunError::SessionClosed)));
     assert!(matches!(read().spawn(), Err(RunError::SessionClosed)));
     waiting.stdin().unwrap().write_all(b"go\n").unwrap();
     // No call to wait before close. The session must observe native completion.
@@ -126,10 +142,17 @@ pub(super) fn check() {
     session.close(Duration::ZERO).unwrap();
 
     assert!(sibling.wait_idle(Duration::from_secs(30)).unwrap());
-    assert!(!independent().status.success());
+    let mut reader = unaffected.launch().unwrap();
+    let mut data = Vec::new();
+    reader.stdout().unwrap().read_to_end(&mut data).unwrap();
+    assert!(!reader.wait().unwrap().success());
+    assert_eq!(data, b"control");
     let mut interrupted = parent(&sibling);
     sibling.shutdown().unwrap();
-    assert!(interrupted.wait().is_err());
+    assert_eq!(
+        interrupted.wait().unwrap(),
+        cageforge::ChildCompletion::Terminated
+    );
     assert!(sibling.is_idle().unwrap());
 
     // A detached descendant must lose its last pipe writer when the native
@@ -145,7 +168,14 @@ pub(super) fn check() {
     orphan.stdout().unwrap().read_to_string(&mut text).unwrap();
     assert!(orphan.wait().unwrap().success());
     assert_eq!(text, "done");
+    let idle = last
+        .command("/bin/echo")
+        .plan()
+        .unwrap()
+        .into_authorized()
+        .unwrap();
     last.shutdown().unwrap();
+    assert!(matches!(idle.launch(), Err(RunError::SessionClosed)));
 }
 
 fn review_pending_commands() {
@@ -171,4 +201,107 @@ fn review_pending_commands() {
         ));
     }
     session.close(Duration::from_secs(30)).unwrap();
+}
+
+fn reuse_complete_command() {
+    use cageforge::{
+        ChildCompletion, CommandRequest, GatewayConfig, NativeSandboxConfig, PolicyCeiling,
+        StdioSpec,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().canonicalize().unwrap();
+    let file = project.join("shared λ.txt");
+    fs::write(&file, b"allowed").unwrap();
+    let gateway = GatewayConfig::new()
+        .with_handshake_timeout(Duration::from_secs(4))
+        .unwrap()
+        .with_dns_timeout(Duration::from_secs(7))
+        .unwrap()
+        .with_connect_timeout(Duration::from_secs(3))
+        .unwrap()
+        .with_response_header_timeout(Duration::from_secs(11))
+        .unwrap()
+        .with_relay_idle_timeout(Duration::from_secs(18))
+        .unwrap()
+        .with_max_concurrent_connections(8.try_into().unwrap())
+        .unwrap()
+        .with_max_requests_per_connection(9.try_into().unwrap())
+        .with_max_resolved_addresses(10.try_into().unwrap())
+        .with_http_header_bytes(16384.try_into().unwrap())
+        .unwrap()
+        .without_relay_byte_limit();
+    let (session, sibling) = {
+        let limit = PolicyCeiling::builder()
+            .path(&project, Access::Read)
+            .build()
+            .unwrap();
+        let open = || {
+            Sandbox::builder()
+                .ceiling(&limit)
+                .approval(PermissionMode::OnDemand)
+                .build_with(NativeSandboxConfig::new().with_network_gateway(gateway.clone()))
+                .unwrap()
+                .start()
+                .unwrap()
+        };
+        let sessions = (open(), open());
+        assert_eq!(limit.layers().len(), 1);
+        sessions
+    };
+    let command = CommandRequest::from_argv([std::ffi::OsStr::new("/bin/cat"), file.as_os_str()])
+        .unwrap()
+        .with_stdio(StdioSpec::captured())
+        .with_timeout(Duration::from_secs(30));
+    let host = GrantAuthority::new();
+    let request = |s: &cageforge::Session| {
+        let plan = s.plan(&command).unwrap();
+        assert_eq!(s.gateway().unwrap(), &gateway);
+        assert_eq!(plan.gateway(), &gateway);
+        plan.check().unwrap();
+        assert!(matches!(
+            plan.clone()
+                .request()
+                .path(&file, Access::ReadWrite)
+                .build(),
+            Err(RunError::CeilingExceeded { .. })
+        ));
+        let review = plan.request().path(&file, Access::Read).build().unwrap();
+        review.check().unwrap();
+        review
+    };
+    let once = request(&session);
+    let other = request(&sibling);
+    let foreign = host.approve(&once, PermissionScope::Launch).unwrap();
+    assert!(matches!(other.spawn(foreign), Err(RunError::ForeignGrant)));
+    let output = once
+        .run(host.approve(&once, PermissionScope::Launch).unwrap())
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"allowed", "{output:?}");
+    let run = |s: &cageforge::Session| {
+        let plan = s.plan(&command).unwrap();
+        assert_eq!(s.gateway().unwrap(), &gateway);
+        assert_eq!(plan.gateway(), &gateway);
+        let mut child = plan.into_authorized().unwrap().launch().unwrap();
+        let mut data = Vec::new();
+        child.stdout().unwrap().read_to_end(&mut data).unwrap();
+        let result: ChildCompletion = child.wait().unwrap();
+        (result.success(), data)
+    };
+    assert_eq!(run(&session), (false, vec![]));
+    let change = session.request().path(&file, Access::Read).build().unwrap();
+    change.check().unwrap();
+    session
+        .apply(host.approve(&change, PermissionScope::Session).unwrap())
+        .unwrap();
+    assert!(matches!(once.check(), Err(RunError::StaleRequest)));
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| run(&session));
+        assert_eq!(run(&sibling), (false, vec![]));
+        assert_eq!(first.join().unwrap(), (true, b"allowed".to_vec()));
+    });
+    session.shutdown().unwrap();
+    assert!(matches!(session.gateway(), Err(RunError::SessionClosed)));
+    assert_eq!(run(&sibling), (false, vec![]));
+    sibling.shutdown().unwrap();
 }

@@ -337,6 +337,7 @@ public final class Main {
         boolean cleanupWindowsSetup = false;
         Path approvedInput = null;
         Path processFixture = currentDirectory.resolve("binding-process.exe");
+        var helpers = HelperContract.open(context);
         try {
             if (windows) {
                 WindowsSetupStatus initial = WindowsSetup.status(WindowsBackendMode.ACL);
@@ -347,15 +348,24 @@ public final class Main {
                 }
                 if (initialSetup == WindowsSetupState.MISSING) {
                     verifyMissingWindowsSetupReport();
+                    try {
+                        WindowsSetup.verify(helpers);
+                        throw new AssertionError("explicit helpers created the missing setup");
+                    } catch (CageforgeWindowsSetupException expected) {
+                        String retry = "WindowsSetup.install(WindowsSetupTarget.AUTO, helpers)";
+                        if (!expected.getMessage().contains(retry) || !expected.getDiagnosticJson().contains(retry)) {
+                            throw new AssertionError("setup guidance changed the helper pair", expected);
+                        }
+                    }
                 }
                 if (initialSetup == WindowsSetupState.STALE) {
                     throw new AssertionError(initial.getHint());
                 }
                 cleanupWindowsSetup = initialSetup == WindowsSetupState.MISSING;
                 if (initial.getInstallTarget() != null) {
-                    WindowsSetup.install(initial.getInstallTarget());
+                    WindowsSetup.install(initial.getInstallTarget(), helpers);
                 }
-                var ready = WindowsSetup.status(WindowsBackendMode.ACL, true);
+                var ready = WindowsSetup.status(WindowsBackendMode.ACL, true, helpers);
                 if (ready.getState() != WindowsSetupState.READY || ready.getHint() != null
                         || !ready.getInstalledBackends().contains(WindowsBackendMode.ACL)
                         || ready.getSelectedBackend() != WindowsBackendMode.ACL
@@ -369,8 +379,8 @@ public final class Main {
                         throw new AssertionError("incorrect MXC Proxy setup plan");
                     }
                 }
-                WindowsSetup.verify();
-                if (cleanupWindowsSetup) RuntimeContract.checkMaintenance();
+                WindowsSetup.verify(helpers);
+                if (cleanupWindowsSetup) RuntimeContract.checkMaintenance(helpers);
             }
             String nativeTarget = Cageforge.nativeTarget();
             if (nativeTarget.startsWith("linux-")) {
@@ -461,16 +471,17 @@ public final class Main {
                 }
             }
             if (windows) {
-                var stats = WindowsSetup.stats();
-                var preview = WindowsSetup.pruneAll(true);
+                var stats = WindowsSetup.stats(helpers);
+                var preview = WindowsSetup.pruneAll(true, helpers);
                 var archived = WindowsSetup.pruneRecovery(false, true);
                 if (stats.getProjects().isEmpty() || preview.getRestored() != stats.getObjects()
+                        || WindowsSetup.prune(stats.getProjects().get(0).getId(), true, helpers).getRestored() < 0
                         || archived.getRestored() != 0
                         || !stats.equals(WindowsSetup.stats())) {
                     throw new AssertionError("inconsistent Windows cleanup preview");
                 }
             }
-            try (Cageforge runtime = openRuntime(toml, context, argv.get(0));
+            try (Cageforge runtime = Cageforge.fromToml(withProgram(toml, argv.get(0)), null, context, null, helpers);
                  SandboxProcess process = runtime.launch(argv)) {
                 if (!process.getWarnings().isEmpty()) {
                     throw new AssertionError("unexpected launch warnings for the offline profile");
@@ -787,7 +798,7 @@ public final class Main {
         } finally {
             try {
                 if (windows && cleanupWindowsSetup) {
-                    var report = WindowsSetup.uninstall();
+                    var report = WindowsSetup.uninstall(helpers);
                     if (WindowsSetup.status().getState() != WindowsSetupState.MISSING) {
                         throw new CageforgeException("Windows setup was not removed");
                     }
@@ -800,6 +811,7 @@ public final class Main {
                     }
                 }
             } finally {
+                HelperContract.close(helpers);
                 // Keep managed paths available during Windows cleanup.
                 Files.deleteIfExists(currentDirectory.resolve("run.jsonl"));
                 Files.deleteIfExists(processFixture);

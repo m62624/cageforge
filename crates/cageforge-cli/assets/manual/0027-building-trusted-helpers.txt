@@ -11,6 +11,11 @@ location at build time. In a later process use
 helpers verify --directory PATH --trusted-manifest FILE. Copying a manifest
 from an untrusted directory after the fact cannot establish trust.
 
+For a launch, pass --helpers-dir PATH --trusted-manifest FILE to run. Repeat
+the options for check and doctor or when managing Windows setup. They apply
+to that invocation only. Omit --trusted-manifest for the official release
+files.
+
 A repeat build can reuse verified files when the recorded inputs, target and
 compiler match. Across CLI invocations pass the saved manifest again. After
 changing the toolchain or checkout, choose a fresh directory or explicitly

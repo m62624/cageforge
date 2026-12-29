@@ -6,6 +6,16 @@
 mod approval_contract;
 #[path = "launch/approvals.rs"]
 mod approvals;
+#[cfg(all(
+    feature = "config",
+    any(
+        target_os = "windows",
+        target_os = "macos",
+        all(feature = "embedded-helpers", target_os = "linux")
+    )
+))]
+#[path = "launch/file_access.rs"]
+mod file_access;
 #[path = "launch/runtime.rs"]
 mod runtime;
 #[cfg(all(
@@ -290,7 +300,14 @@ fn file_launch_rechecks_the_selected_program_and_never_skips_preflight() {
     let grant = authority
         .approve(&request, cageforge::PermissionScope::Launch)
         .unwrap();
-    let other = runtime.plan(vec![]).unwrap().request().build().unwrap();
+    let other = runtime
+        .template_command()
+        .unwrap()
+        .plan()
+        .unwrap()
+        .request()
+        .build()
+        .unwrap();
     assert!(matches!(
         other.authorize(grant),
         Err(RunError::ForeignGrant)
@@ -679,7 +696,7 @@ fn linux_session_lifetime() {
     let mut survivor = allowed.command("/bin/sleep").arg("60").spawn().unwrap();
     restricted.shutdown().unwrap();
     restricted.shutdown().unwrap();
-    assert!(held.wait().is_err());
+    assert_eq!(held.wait().unwrap(), cageforge::ChildCompletion::Terminated);
     assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
     assert!(survivor.try_wait().unwrap().is_none());
     assert_eq!(allowed_read().stdout, b"second");
@@ -694,7 +711,10 @@ fn linux_session_lifetime() {
         b"second"
     );
     allowed.shutdown().unwrap();
-    assert!(survivor.wait().is_err());
+    assert_eq!(
+        survivor.wait().unwrap(),
+        cageforge::ChildCompletion::Terminated
+    );
     assert_eq!(snapshots(), before + 2);
     drop(allowed);
     drop(reader);
@@ -852,7 +872,7 @@ fn macos_session_lifetime() {
     let deferred = read();
     base.shutdown().unwrap();
     base.shutdown().unwrap();
-    assert!(held.wait().is_err());
+    assert_eq!(held.wait().unwrap(), cageforge::ChildCompletion::Terminated);
     assert!(matches!(deferred.spawn(), Err(RunError::SessionClosed)));
     assert!(free.try_wait().unwrap().is_none());
     assert!(
@@ -876,7 +896,7 @@ fn macos_session_lifetime() {
         b"new"
     );
     sibling.shutdown().unwrap();
-    assert!(free.wait().is_err());
+    assert_eq!(free.wait().unwrap(), cageforge::ChildCompletion::Terminated);
     reader.shutdown().unwrap();
 }
 
@@ -891,18 +911,32 @@ fn macos_session_lifetime() {
     )
 ))]
 fn check_minimal_session(project: &Path) {
-    use cageforge::{Config, PlatformId, Sandbox};
     let source = r#"default_profile = "minimal"
         [profiles.minimal.filesystem]
         system = "minimal"
         [profiles.minimal.platforms.windows.local_ipc]
         windows_named_pipe_mode = "os_policy"
     "#;
-    let profile = Config::from_toml(source)
+    let document = Cageforge::from_toml(source)
         .unwrap()
-        .resolve_default_for_platform(PlatformId::current().unwrap())
+        .with_base(project)
         .unwrap();
-    let sandbox = Sandbox::from_profile(&profile, project, None).unwrap();
+    #[cfg(feature = "embedded-helpers")]
+    let (_storage, manager, document) = {
+        let mut storage = tempfile::Builder::new();
+        storage.prefix("helpers-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            storage.permissions(std::fs::Permissions::from_mode(0o700));
+        }
+        let storage = storage.tempdir().unwrap();
+        let dir = storage.path().canonicalize().unwrap().join("selected");
+        let manager = Cageforge::helpers().directory(dir);
+        let set = manager.embedded().unwrap();
+        (storage, manager, document.with_helpers(&set))
+    };
+    let sandbox = document.default_profile().unwrap();
     let input = project.join("minimal-private.txt");
     std::fs::write(&input, "private\n").unwrap();
     let session = sandbox.start().unwrap();
@@ -926,6 +960,21 @@ fn check_minimal_session(project: &Path) {
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     session.shutdown().unwrap();
+    #[cfg(feature = "embedded-helpers")]
+    {
+        drop(session);
+        drop(sandbox);
+        manager.remove().unwrap();
+        // Neither selection path may fall back to the embedded or global set.
+        assert!(matches!(
+            document.profile("minimal"),
+            Err(RunError::Helpers(_))
+        ));
+        assert!(matches!(
+            document.default_profile(),
+            Err(RunError::Helpers(_))
+        ));
+    }
 }
 
 #[test]
@@ -1046,7 +1095,7 @@ fn runtime_only_profile_uses_runtime_for_a_command_without_a_directory() {
         .resolve_default_for_platform(PlatformId::current().unwrap())
         .unwrap();
     let runtime = Sandbox::from_profile(&profile, dir.path(), None).unwrap();
-    let plan = runtime.plan(Vec::new()).unwrap();
+    let plan = runtime.template_command().unwrap().plan().unwrap();
     let cwd = plan.context().current_directory().unwrap();
     assert_ne!(cwd, dir.path());
     assert_eq!(access(&plan, cwd), FilesystemDecision::Read);
@@ -1067,7 +1116,7 @@ fn runtime_only_profile_preserves_explicit_command_directories() {
         .resolve_default_for_platform(PlatformId::current().unwrap())
         .unwrap();
     let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
-    let plan = sandbox.plan(Vec::new()).unwrap();
+    let plan = sandbox.template_command().unwrap().plan().unwrap();
     assert_eq!(plan.context().current_directory(), Some(root.path()));
     assert_eq!(plan.command().working_directory(), Some(root.path()));
     assert_eq!(access(&plan, root.path()), FilesystemDecision::Deny);

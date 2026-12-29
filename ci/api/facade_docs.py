@@ -34,7 +34,10 @@ README = {
     "Launch plan on Linux and macOS": ("plan", "unix"),
     "Launch plan on Windows": ("plan", "windows"),
 }
-RUSTDOC = {"src/launch.rs": ("helpers", "all")}
+RUSTDOC = {
+    "src/journal.rs": ("journal", "all"),
+    "src/launch.rs": ("helpers", "all"),
+}
 
 
 def code_blocks(text):
@@ -167,9 +170,19 @@ def check_output(name, output, system):
         if (lines and lines[0] == expected and lines[1:-1] == JOB.splitlines()
                 and re.fullmatch(r"Result exit (status|code): 0(x0+)?", lines[-1])):
             return
-    elif output == {"session": SEARCH, "one_shot": ONE_SHOT}.get(name, ""):
+    elif output == {"session": SEARCH, "one_shot": ONE_SHOT, "journal": "readme-probe 1.0\n"}.get(name, ""):
         return
     raise ValueError(f"{name} Rust {system}: unexpected documentation example output {output!r}")
+
+
+def check_journal(path):
+    exits = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        event = json.loads(line).get("event", {})
+        if event.get("operation") == "workload_exit":
+            exits.append(event.get("exit_code"))
+    if exits != [0]:
+        raise ValueError(f"Expected one successful workload exit in the trace journal, got {exits!r}")
 
 
 def expected(system, executable):
@@ -202,6 +215,8 @@ def run(executable, base, system):
         else:
             output = subprocess.check_output(cmd, cwd=project, timeout=90, text=True)
         check_output(name, output, system)
+        if name == "journal":
+            check_journal(base / "trace.jsonl")
         print(f"Verified {row['origin']}", flush=True)
         results.append(row)
     return results

@@ -1388,6 +1388,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn client_disconnect_during_gateway_reply_releases_both_permits() {
+        use std::num::{NonZeroU32, NonZeroUsize};
+
+        use cageforge_network_proxy::GatewayError;
+        use cageforge_policy::NetworkLimits;
+        use cageforge_policy_compose::{NetworkUsage, SessionBudget};
+        use tokio::io::{duplex, join};
+
+        let budget = SessionBudget::new(NetworkLimits {
+            bytes: None,
+            connections: Some(NonZeroU32::MIN),
+        });
+        let sandbox =
+            effective_sandbox(NetworkPolicy::unrestricted()).with_network_meter(budget.meter());
+        let config = GatewayConfig::new()
+            .with_max_concurrent_connections(NonZeroUsize::MIN)
+            .unwrap();
+        let route = route_for(&sandbox, config);
+
+        timeout(Duration::from_secs(5), async {
+            // Keep the request side open. The one-byte reply buffer stalls
+            // the two-byte greeting until the client drops its reader.
+            let (mut sender, input) = duplex(8);
+            let (output, mut receiver) = duplex(1);
+            let first = tokio::spawn(super::serve_authenticated_route(
+                join(input, output),
+                Arc::clone(&route),
+            ));
+            sender.write_all(&[5, 1, 0]).await.unwrap();
+            assert_eq!(receiver.read_u8().await.unwrap(), 5);
+            assert_eq!(budget.meter().active_connections(), 1);
+            drop(receiver);
+            let result = first.await.expect("the gateway must not panic");
+            assert!(
+                matches!(
+                    result,
+                    Err(WindowsNetworkIngressError::Gateway {
+                        source: GatewayError::Io { ref source },
+                    }) if source.kind() == std::io::ErrorKind::BrokenPipe
+                ),
+                "{result:?}"
+            );
+            assert_eq!(budget.meter().active_connections(), 0);
+
+            // The same route must admit another connection and send a full reply.
+            let (mut client, server) = duplex(8);
+            let next = tokio::spawn(super::serve_authenticated_route(server, route));
+            client.write_all(&[5, 1, 0xff]).await.unwrap();
+            let mut reply = [0; 2];
+            client.read_exact(&mut reply).await.unwrap();
+            assert_eq!(reply, [5, 0xff]);
+            assert!(matches!(
+                next.await.unwrap(),
+                Err(WindowsNetworkIngressError::Gateway {
+                    source: GatewayError::InvalidSocksRequest { .. },
+                })
+            ));
+            assert_eq!(budget.meter().usage_snapshot(), NetworkUsage::default());
+        })
+        .await
+        .expect("both handlers must finish without waiting for the request side to close");
+    }
+
+    #[tokio::test]
     async fn http_client_disconnect_preserves_next_socks_policy_reply() {
         let policy = NetworkPolicy::enabled()
             .with_domain_mode(cageforge_policy::DomainMode::Restricted)
@@ -1442,9 +1506,15 @@ mod tests {
     }
 
     fn route_services(policy: NetworkPolicy) -> Arc<RouteServices> {
-        let policy = effective_network(policy);
-        let gateway =
-            NetworkGateway::with_system_resolver(policy, GatewayConfig::new()).expect("gateway");
+        route_for(&effective_sandbox(policy), GatewayConfig::new())
+    }
+
+    fn route_for(
+        sandbox: &cageforge_policy_compose::EffectiveSandbox,
+        config: GatewayConfig,
+    ) -> Arc<RouteServices> {
+        let gateway = NetworkGateway::with_system_resolver(sandbox.network().clone(), config)
+            .expect("gateway");
         Arc::new(RouteServices {
             package: std::sync::OnceLock::new(),
             ingress_key: gateway.ingress_key(),
@@ -1453,9 +1523,7 @@ mod tests {
         })
     }
 
-    fn effective_network(
-        policy: NetworkPolicy,
-    ) -> cageforge_policy_compose::EffectiveNetworkPolicy {
+    fn effective_sandbox(policy: NetworkPolicy) -> cageforge_policy_compose::EffectiveSandbox {
         let requested = cageforge_policy::SandboxPolicy::new(
             cageforge_policy::FilesystemPolicy::unrestricted(),
             policy.clone(),
@@ -1470,7 +1538,5 @@ mod tests {
         );
         compose(CompositionRequest::new(&requested, &environment, &ceiling))
             .expect("effective sandbox")
-            .network()
-            .clone()
     }
 }

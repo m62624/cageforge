@@ -29,8 +29,12 @@ __all__ = [
     "CageforgeStoreWriteError",
     "CageforgeStreamError",
     "CageforgeWindowsSetupError",
+    "CeilingLayer",
+    "CeilingSource",
     "Command",
+    "CommandRequest",
     "DomainChange",
+    "GatewayConfig",
     "GrantId",
     "GrantPage",
     "GrantPageCursor",
@@ -43,6 +47,9 @@ __all__ = [
     "LaunchWarning",
     "LocalIpcEndpoint",
     "NativeHelpers",
+    "NetworkLimits",
+    "NetworkLimitsChange",
+    "NetworkUsage",
     "OneShot",
     "Output",
     "OwnerDirectoryPolicy",
@@ -67,7 +74,10 @@ __all__ = [
     "UnsupportedPlatformError",
     "WindowsMaintenanceSettings",
     "WindowsMaintenanceStatus",
+    "WindowsProject",
+    "WindowsPruneReport",
     "WindowsSetup",
+    "WindowsSetupStats",
     "WindowsSetupStatus",
     "WindowsUninstallReport",
     "native_target",
@@ -79,6 +89,21 @@ class Cageforge:
     r"""
     A reusable resolved Cageforge runtime.
     """
+    @property
+    def network_route(self) -> cageforge.NetworkRoute:
+        r"""
+        Effective IP route after applying all owner limits. This does not connect.
+        """
+    @property
+    def network_limits(self) -> NetworkLimits:
+        r"""
+        Aggregate proxy limits for each new session or standalone command.
+        """
+    @property
+    def gateway(self) -> GatewayConfig:
+        r"""
+        The resolved gateway limits, including inherited values.
+        """
     @staticmethod
     def helpers() -> HelperManager:
         r"""
@@ -167,16 +192,16 @@ class Cageforge:
         r"""
         Returns the native resource target selected by this interpreter.
         """
-    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+    def launch(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
-        Launches the profile command, or an explicit argv when supplied.
-        Both forms keep the profile's stream modes. With `stdin = "null"` in
+        Launch the template, an argv override, or an independent CommandRequest.
+        A plain argv keeps the template's streams. With `stdin = "null"` in
         `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
         Use `stdin = "pipe"` only when the host needs to write to the child.
         """
-    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> Command:
+    def command(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None) -> Command:
         r"""
-        Configure one independent command. Omit argv to use the profile command.
+        Bind a CommandRequest or override the template's argv. Omit argv to use the template.
         """
     def close(self) -> None:
         r"""
@@ -328,9 +353,71 @@ class CageforgeWindowsSetupError(CageforgeError):
     ...
 
 @typing.final
+class CeilingLayer:
+    r"""
+    A mandatory declaration. Check source before interpreting an area's normalized defaults.
+    Paths contain the selector kind, its optional path or pattern and the access mode.
+    Explicit custom system paths appear among the read-only rules.
+    """
+    @property
+    def source(self) -> CeilingSource: ...
+    @property
+    def filesystem_mode(self) -> cageforge.FilesystemMode: ...
+    @property
+    def paths(self) -> builtins.list[tuple[builtins.str, typing.Optional[pathlib.Path], cageforge.Access]]: ...
+    @property
+    def protected_relative_paths(self) -> builtins.list[pathlib.Path]: ...
+    @property
+    def glob_scan_max_depth(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def system(self) -> typing.Optional[cageforge.SystemPaths]: ...
+    @property
+    def temp(self) -> typing.Optional[cageforge.Temp]: ...
+    @property
+    def network_mode(self) -> cageforge.NetworkMode: ...
+    @property
+    def network_limits(self) -> NetworkLimits: ...
+    @property
+    def domain_mode(self) -> cageforge.DomainMode: ...
+    @property
+    def domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]: ...
+    @property
+    def local_network_access(self) -> cageforge.LocalNetworkAccess: ...
+    @property
+    def unix_socket_mode(self) -> cageforge.UnixSocketMode: ...
+    @property
+    def unix_sockets(self) -> builtins.list[tuple[pathlib.Path, cageforge.DomainAccess]]: ...
+    @property
+    def windows_named_pipe_mode(self) -> cageforge.WindowsNamedPipeMode: ...
+    @property
+    def environment_base(self) -> cageforge.EnvironmentBase: ...
+    @property
+    def environment_filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]: ...
+    @property
+    def removed_variables(self) -> builtins.list[builtins.str]: ...
+
+@typing.final
+class CeilingSource:
+    r"""
+    Name, base directory and areas explicitly controlled by one owner.
+    """
+    @property
+    def name(self) -> typing.Optional[builtins.str]: ...
+    @property
+    def base_directory(self) -> typing.Optional[pathlib.Path]: ...
+    @property
+    def filesystem(self) -> builtins.bool: ...
+    @property
+    def network(self) -> builtins.bool: ...
+    @property
+    def local_ipc(self) -> builtins.bool: ...
+    @property
+    def environment(self) -> builtins.bool: ...
+
+@typing.final
 class Command:
     r"""
-    Options for one explicit argv or the profile command.
+    Options for one command bound to its sandbox or session.
     """
     def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> Command:
         r"""
@@ -373,12 +460,63 @@ class Command:
         """
     def status(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> ProcessResult:
         r"""
-        Wait without capturing output. A nonzero exit code is a workload result.
+        Wait without capturing output. Explicit pipes require spawn() instead.
+        A nonzero exit code is a workload result.
         """
     def output(self, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> Output:
         r"""
         Close stdin and drain stdout and stderr concurrently. Each retains at most 1 MiB.
         """
+
+@typing.final
+class CommandRequest:
+    r"""
+    A reusable executable, arguments and options. Each setter returns a new request.
+
+    Defaults are the core environment, null stdin, piped output and the backend
+    timeout. Binding this command does not copy the profile's command options.
+    The sandbox still applies its policy and mandatory owner limits.
+    """
+    @property
+    def argv(self) -> builtins.list[builtins.str]:
+        r"""
+        The executable followed by its arguments, including empty arguments.
+        """
+    @property
+    def working_directory(self) -> typing.Optional[pathlib.Path]: ...
+    @property
+    def base(self) -> cageforge.EnvironmentBase: ...
+    @property
+    def filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]: ...
+    @property
+    def overrides(self) -> builtins.list[tuple[builtins.str, typing.Optional[builtins.str]]]:
+        r"""
+        Explicit values and removals. Values can contain secrets.
+        """
+    @property
+    def stdio(self) -> tuple[cageforge.StdioMode, cageforge.StdioMode, cageforge.StdioMode]:
+        r"""
+        Standard input, output and error, in that order.
+        """
+    @property
+    def timeout(self) -> tuple[cageforge.TimeoutMode, typing.Optional[builtins.int]]:
+        r"""
+        The timeout mode and optional duration in milliseconds.
+        """
+    def __new__(cls, argv: typing.Sequence[builtins.str], *, environment_base: typing.Optional[cageforge.EnvironmentBase] = None) -> CommandRequest: ...
+    def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> CommandRequest: ...
+    def env(self, name: builtins.str, value: builtins.str) -> CommandRequest: ...
+    def env_remove(self, name: builtins.str) -> CommandRequest: ...
+    def env_filter(self, pattern: builtins.str, action: cageforge.EnvironmentFilterAction) -> CommandRequest: ...
+    def stdin(self, mode: cageforge.StdioMode) -> CommandRequest: ...
+    def stdout(self, mode: cageforge.StdioMode) -> CommandRequest: ...
+    def stderr(self, mode: cageforge.StdioMode) -> CommandRequest: ...
+    def timeout_ms(self, value: builtins.int) -> CommandRequest:
+        r"""
+        Set a positive process time limit, independent of approval and wait deadlines.
+        """
+    def timeout_backend_default(self) -> CommandRequest: ...
+    def timeout_disabled(self) -> CommandRequest: ...
 
 @typing.final
 class DomainChange:
@@ -393,10 +531,39 @@ class DomainChange:
     def after(self) -> cageforge.DomainAccess: ...
 
 @typing.final
+class GatewayConfig:
+    r"""
+    Effective gateway settings. Durations are milliseconds.
+    An unlimited relay has relay_byte_limit set to None.
+    """
+    @property
+    def handshake_timeout_ms(self) -> builtins.int: ...
+    @property
+    def dns_timeout_ms(self) -> builtins.int: ...
+    @property
+    def connect_timeout_ms(self) -> builtins.int: ...
+    @property
+    def response_header_timeout_ms(self) -> builtins.int: ...
+    @property
+    def relay_idle_timeout_ms(self) -> builtins.int: ...
+    @property
+    def max_concurrent_connections(self) -> builtins.int: ...
+    @property
+    def max_requests_per_connection(self) -> builtins.int: ...
+    @property
+    def max_resolved_addresses(self) -> builtins.int: ...
+    @property
+    def http_header_bytes(self) -> builtins.int: ...
+    @property
+    def relay_byte_limit(self) -> typing.Optional[builtins.int]: ...
+
+@typing.final
 class GrantId:
     r"""
     Stable identity of one exact permission request.
     """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __hash__(self) -> builtins.int: ...
     @staticmethod
     def from_hex(value: builtins.str) -> GrantId:
         r"""
@@ -592,7 +759,8 @@ class LaunchBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> LaunchBuilder:
         r"""
-        Propose a concrete destination. Allow and Deny both require approval.
+        Request access to a host or a single port, such as `github.com:443`.
+        Omit the port to cover all ports. Both ALLOW and DENY require approval.
         """
     def offline(self) -> LaunchBuilder:
         r"""
@@ -605,6 +773,8 @@ class LaunchBuilder:
     def build(self) -> LaunchRequest:
         r"""
         Freeze the target and calculate the permission changes.
+        This fails before approval if the initial policy explicitly denies
+        the requested access or the owner's limits exclude it.
         """
 
 @typing.final
@@ -626,6 +796,14 @@ class LaunchRequest:
         """
     def target(self) -> cageforge.RequestTarget: ...
     def scopes(self) -> builtins.list[cageforge.PermissionScope]: ...
+    def current_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits before this request.
+        """
+    def proposed_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits after the proposed change.
+        """
     def current_route(self) -> cageforge.NetworkRoute:
         r"""
         Effective IP network route for the original command or session.
@@ -672,6 +850,19 @@ class LaunchRequest:
         Exact arguments. Escape these before showing them to the user.
         """
     def current_dir(self) -> typing.Optional[pathlib.Path]: ...
+    def environment_base(self) -> cageforge.EnvironmentBase:
+        r"""
+        Environment inheritance selected for the reviewed command.
+        """
+    def environment_filters(self) -> builtins.list[tuple[builtins.str, cageforge.EnvironmentFilterAction]]:
+        r"""
+        Ordered filters applied to the inherited environment.
+        """
+    def environment_overrides(self) -> builtins.list[tuple[builtins.str, typing.Optional[builtins.str]]]:
+        r"""
+        Final assignments and removals for this command. Values may contain secrets.
+        Do not log them. None means remove the variable.
+        """
     def stdio(self) -> tuple[cageforge.StdioMode, cageforge.StdioMode, cageforge.StdioMode]:
         r"""
         Return stdin, stdout and stderr in that order.
@@ -757,14 +948,52 @@ class NativeHelpers:
         """
 
 @typing.final
+class NetworkLimits:
+    r"""
+    Total proxy payload bytes and concurrent connections. Use positive
+    integers up to 2**64 - 1 bytes and 2**32 - 1 connections. None leaves
+    that resource unlimited by this layer.
+    A session request replaces both fields. Keep the existing value for
+    any field that should stay unchanged.
+    """
+    @property
+    def bytes(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def connections(self) -> typing.Optional[builtins.int]: ...
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+    def __new__(cls, bytes: typing.Optional[builtins.int] = None, connections: typing.Optional[builtins.int] = None) -> NetworkLimits: ...
+
+@typing.final
+class NetworkLimitsChange:
+    r"""
+    Total proxy limits before and after this session change.
+    """
+    @property
+    def before(self) -> NetworkLimits: ...
+    @property
+    def after(self) -> NetworkLimits: ...
+
+@typing.final
+class NetworkUsage:
+    r"""
+    A snapshot of proxy payload admitted in both directions and currently
+    open ingress connections. Limits can change without resetting usage.
+    """
+    @property
+    def bytes(self) -> builtins.int: ...
+    @property
+    def connections(self) -> builtins.int: ...
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+
+@typing.final
 class OneShot:
-    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+    def launch(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Start one process tree and consume this launch.
         """
-    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> Command:
+    def command(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None) -> Command:
         r"""
-        Select the only command for this independent run.
+        Bind a CommandRequest or override the template's argv. Omit argv to use the template.
         """
 
 @typing.final
@@ -776,6 +1005,11 @@ class Output:
     def exit_code(self) -> typing.Optional[builtins.int]: ...
     @property
     def signal(self) -> typing.Optional[builtins.int]: ...
+    @property
+    def terminated(self) -> builtins.bool:
+        r"""
+        True only if termination was confirmed without a native exit status.
+        """
     @property
     def warnings(self) -> builtins.list[LaunchWarning]: ...
     @property
@@ -805,6 +1039,11 @@ class PermissionChanges:
     Changes to review together. Offline affects IP networking as a whole.
     """
     @property
+    def network_limits(self) -> typing.Optional[NetworkLimitsChange]:
+        r"""
+        A change to the session limits, or None when both stay the same.
+        """
+    @property
     def paths(self) -> builtins.list[PathChange]: ...
     @property
     def domains(self) -> builtins.list[DomainChange]: ...
@@ -827,6 +1066,22 @@ class PermissionGrant:
     def expires_at(self) -> typing.Optional[builtins.int]:
         r"""
         Returns the optional Unix expiration timestamp.
+        """
+    def issued_at(self) -> builtins.int:
+        r"""
+        Unix timestamp in seconds when the host issued this grant.
+        """
+    def approved(self) -> PermissionSet:
+        r"""
+        The approved capabilities, which may be a subset of the request.
+        """
+    def matches(self, request: PermissionRequest) -> builtins.bool:
+        r"""
+        Check the request identity and subset. Expiration is checked separately.
+        """
+    def is_valid_at(self, unix_seconds: builtins.int) -> builtins.bool:
+        r"""
+        Check expiration at a Unix timestamp in seconds.
         """
     def close(self) -> None:
         r"""
@@ -856,6 +1111,18 @@ class PermissionRequest:
     def platform(self) -> builtins.str:
         r"""
         Returns the selected platform.
+        """
+    def architecture(self) -> builtins.str:
+        r"""
+        Architecture of the target used for this request.
+        """
+    def manifest_digest(self) -> builtins.str:
+        r"""
+        Manifest identity supplied by the host or the binding.
+        """
+    def config_digest(self) -> builtins.str:
+        r"""
+        Configuration identity supplied by the host or computed from normalized TOML.
         """
     def digest(self) -> builtins.str:
         r"""
@@ -949,6 +1216,25 @@ class PolicyCeiling:
     r"""
     Immutable owner limits, reusable with multiple independent profiles.
     """
+    @property
+    def network_limits(self) -> NetworkLimits:
+        r"""
+        The tightest limit for each resource across all owner declarations.
+        """
+    @property
+    def layers(self) -> builtins.list[CeilingLayer]:
+        r"""
+        Inspect declarations in order. Returned collections are separate snapshots.
+        """
+    @property
+    def workspace_roots(self) -> typing.Optional[builtins.list[pathlib.Path]]:
+        r"""
+        None means no workspace limit. An empty list means no allowed roots.
+        """
+    def intersect(self, other: PolicyCeiling) -> PolicyCeiling:
+        r"""
+        Combine mandatory restrictions in declaration order. The inputs stay unchanged.
+        """
     @staticmethod
     def builder(context: typing.Optional[RuntimeContext] = None) -> PolicyCeilingBuilder:
         r"""
@@ -973,18 +1259,29 @@ class PolicyCeilingBuilder:
     def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> PolicyCeilingBuilder:
         r"""
         Declare access to one path. A relative path uses the builder's base.
+        A DENY here also blocks future requests for its descendants.
         """
     def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> PolicyCeilingBuilder:
         r"""
-        Declare the same access for a collection of paths.
+        Declare the same access for a collection of paths. On an owner
+        ceiling an empty list closes access to paths outside the system set.
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> PolicyCeilingBuilder:
         r"""
         Declare a destination with an optional port and explicit access.
+        A DENY here cannot be lifted by a later session grant.
+        """
+    def network_limits(self, limits: NetworkLimits) -> PolicyCeilingBuilder:
+        r"""
+        Limit total proxy payload and simultaneous connections. This
+        grants no destinations and preserves the per-request gateway settings.
+        The sandbox builder writes a TOML profile, so its initial byte
+        limit cannot exceed 2**63 - 1.
         """
     def offline(self) -> PolicyCeilingBuilder:
         r"""
-        Disable IP networking. Local IPC permissions stay independent.
+        Disable IP networking. This clears earlier destinations on a sandbox
+        builder. A ceiling rejects a mix of offline and destination rules.
         """
     def system(self, system: cageforge.SystemPaths) -> PolicyCeilingBuilder:
         r"""
@@ -1011,16 +1308,23 @@ class PolicyCeilingBuilder:
 @typing.final
 class PolicyReview:
     r"""
-    Immutable permissions and routing information for the review UI.
+    The effective permissions, route and proxy limits include the owner's restrictions.
+    The requested_* fields describe the input policy before applying those restrictions.
     """
     @property
     def permissions(self) -> PermissionSet: ...
     @property
-    def network_mode(self) -> cageforge.NetworkMode: ...
+    def route(self) -> cageforge.NetworkRoute: ...
     @property
-    def domain_mode(self) -> cageforge.DomainMode: ...
+    def network_limits(self) -> NetworkLimits: ...
     @property
-    def domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]: ...
+    def requested_network_mode(self) -> cageforge.NetworkMode: ...
+    @property
+    def requested_domain_mode(self) -> cageforge.DomainMode: ...
+    @property
+    def requested_local_network_access(self) -> cageforge.LocalNetworkAccess: ...
+    @property
+    def requested_domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]: ...
 
 @typing.final
 class ProcessResult:
@@ -1084,18 +1388,29 @@ class SandboxBuilder:
     def path(self, path: builtins.str | os.PathLike[str] | pathlib.Path, access: cageforge.Access) -> SandboxBuilder:
         r"""
         Declare access to one path. A relative path uses the builder's base.
+        A DENY here also blocks future requests for its descendants.
         """
     def paths(self, paths: typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path], access: cageforge.Access) -> SandboxBuilder:
         r"""
-        Declare the same access for a collection of paths.
+        Declare the same access for a collection of paths. On an owner
+        ceiling an empty list closes access to paths outside the system set.
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SandboxBuilder:
         r"""
         Declare a destination with an optional port and explicit access.
+        A DENY here cannot be lifted by a later session grant.
+        """
+    def network_limits(self, limits: NetworkLimits) -> SandboxBuilder:
+        r"""
+        Limit total proxy payload and simultaneous connections. This
+        grants no destinations and preserves the per-request gateway settings.
+        The sandbox builder writes a TOML profile, so its initial byte
+        limit cannot exceed 2**63 - 1.
         """
     def offline(self) -> SandboxBuilder:
         r"""
-        Disable IP networking. Local IPC permissions stay independent.
+        Disable IP networking. This clears earlier destinations on a sandbox
+        builder. A ceiling rejects a mix of offline and destination rules.
         """
     def system(self, system: cageforge.SystemPaths) -> SandboxBuilder:
         r"""
@@ -1114,17 +1429,30 @@ class SandboxBuilder:
         r"""
         Accept the OS Unix socket policy on Windows.
         """
+    def current_dir(self, path: builtins.str | os.PathLike[str] | pathlib.Path) -> SandboxBuilder:
+        r"""
+        Set the default child directory without granting access or changing the policy base.
+        """
+    def env(self, name: builtins.str, value: builtins.str) -> SandboxBuilder:
+        r"""
+        Set a default environment variable. A command can override or remove it.
+        """
     def windows_backend(self, backend: cageforge.WindowsBackend) -> SandboxBuilder:
         r"""
         Select Auto, ACL or MXC on Windows.
         """
-    def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int] = None, persistence: typing.Optional[cageforge.PermissionScope] = None) -> SandboxBuilder:
+    def approval(self, mode: cageforge.PermissionMode, *, timeout_ms: typing.Optional[builtins.int] = None, persistence: typing.Optional[cageforge.ApprovalPersistence] = None) -> SandboxBuilder:
         r"""
-        Set host approval. The timeout is in milliseconds, independent of process time.
+        ON_DEMAND lets the host approve changes within the owner's limits.
+        Leave a destination off the allowlist to let the session request it later.
+        Use ApprovalPersistence to limit how long the host can remember a decision.
+        The approval timeout counts milliseconds from the first target fingerprint,
+        including the review and the target recheck before approval.
+        It is independent of command and wait timeouts.
         """
     def ceiling(self, limits: PolicyCeiling) -> SandboxBuilder:
         r"""
-        Bind mandatory limits supplied by the trusted host.
+        Intersect these owner limits with every previously supplied layer.
         """
     def helpers(self, helpers: NativeHelpers) -> SandboxBuilder:
         r"""
@@ -1189,10 +1517,6 @@ class SandboxProcess:
         r"""
         Wait until the process exits or its configured timeout fires.
         """
-    def wait_for(self) -> ProcessResult:
-        r"""
-        Wait until the child finishes.
-        """
     def kill(self) -> None:
         r"""
         Terminates and confirms the complete sandbox boundary.
@@ -1210,6 +1534,26 @@ class Session:
     r"""
     Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
     """
+    @property
+    def network_route(self) -> cageforge.NetworkRoute:
+        r"""
+        Effective IP route for new commands, including changes from apply().
+        """
+    @property
+    def network_limits(self) -> NetworkLimits:
+        r"""
+        Current shared proxy limits, including any stricter owner limits.
+        """
+    @property
+    def network_usage(self) -> NetworkUsage:
+        r"""
+        Read the session's proxy payload and open connections at one instant.
+        """
+    @property
+    def gateway(self) -> GatewayConfig:
+        r"""
+        Read the current gateway settings without starting a command.
+        """
     def explain(self) -> builtins.str:
         r"""
         Describe the effective session policy without launching a process.
@@ -1217,14 +1561,26 @@ class Session:
     def request(self) -> SessionBuilder:
         r"""
         Review a policy change for future commands in this session.
+
+        With on-demand approval, you can request an unlisted destination
+        even when the session starts offline. The owner's limits still apply.
         """
-    def command(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None) -> Command:
+    def command(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None) -> Command:
         r"""
-        Configure a command. An omitted argv selects the profile command.
+        Bind a CommandRequest or override the template's argv. Omit argv to use the template.
         """
     def apply(self, grant: SessionGrant) -> None:
         r"""
         Apply one approved change to future commands in this session.
+
+        Approval alone leaves the session unchanged. To reopen a port you
+        closed with `apply()`, request `DomainAccess.ALLOW` for the same
+        host and port, get a fresh approval and apply the new grant.
+        An initial deny or owner limit blocks the request at `build()`.
+
+        A new proxy budget preserves usage. Lowering it limits the next
+        payload chunk and new connections. Running commands cannot use a
+        raise beyond their original maximum.
 
         This call keeps the session open. It does not wait for commands to exit.
         A script waiting for a signal and any children it starts later keep
@@ -1250,7 +1606,7 @@ class Session:
         On timeout, running commands continue. Retry `close(timeout_ms)` or
         call `shutdown()` to stop them. The session still rejects new commands.
         """
-    def launch(self, argv: typing.Optional[typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
+    def launch(self, argv: typing.Optional[CommandRequest  |  typing.Sequence[builtins.str]] = None, *, diagnostic_log: typing.Optional[builtins.str | os.PathLike[str] | pathlib.Path] = None) -> SandboxProcess:
         r"""
         Launch one command in this session.
         """
@@ -1278,7 +1634,13 @@ class SessionBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SessionBuilder:
         r"""
-        Propose a concrete destination. Allow and Deny both require approval.
+        Request access to a host or a single port, such as `github.com:443`.
+        Omit the port to cover all ports. Both ALLOW and DENY require approval.
+        """
+    def network_limits(self, limits: NetworkLimits) -> SessionBuilder:
+        r"""
+        Propose a replacement for both session limits. None removes a cap
+        if allowed by the owner. Approval and apply preserve the counters.
         """
     def offline(self) -> SessionBuilder:
         r"""
@@ -1291,6 +1653,8 @@ class SessionBuilder:
     def build(self) -> SessionRequest:
         r"""
         Freeze the target and calculate the permission changes.
+        This fails before approval if the initial policy explicitly denies
+        the requested access or the owner's limits exclude it.
         """
 
 @typing.final
@@ -1305,6 +1669,14 @@ class SessionRequest:
         """
     def target(self) -> cageforge.RequestTarget: ...
     def scopes(self) -> builtins.list[cageforge.PermissionScope]: ...
+    def current_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits before this request.
+        """
+    def proposed_network_limits(self) -> NetworkLimits:
+        r"""
+        Effective proxy limits after the proposed change.
+        """
     def current_route(self) -> cageforge.NetworkRoute:
         r"""
         Effective IP network route for the original command or session.
@@ -1444,6 +1816,45 @@ class WindowsMaintenanceStatus:
         """
 
 @typing.final
+class WindowsProject:
+    r"""
+    One working directory tracked by Windows ACL setup.
+    """
+    @property
+    def id(self) -> builtins.str:
+        r"""
+        Stable project ID to pass to WindowsSetup.prune.
+        """
+    @property
+    def root(self) -> pathlib.Path:
+        r"""
+        Display path. The project ID identifies the directory.
+        """
+    @property
+    def profiles(self) -> builtins.int:
+        r"""
+        Number of associated policies.
+        """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+
+@typing.final
+class WindowsPruneReport:
+    r"""
+    ACL object counts for one prune or preview.
+    """
+    @property
+    def restored(self) -> builtins.int:
+        r"""
+        Objects restored, or eligible for restoration in a preview.
+        """
+    @property
+    def shared(self) -> builtins.int:
+        r"""
+        Objects retained because other policies use them.
+        """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
+
+@typing.final
 class WindowsSetup:
     r"""
     Explicit Windows setup operations, matching the JVM binding.
@@ -1454,43 +1865,46 @@ class WindowsSetup:
         Returns whether this interpreter runs on Windows.
         """
     @staticmethod
-    def install(*, backend: builtins.str = ...) -> None:
+    def install(*, backend: builtins.str = ..., helpers: typing.Optional[NativeHelpers] = None) -> None:
         r"""
         Install Windows components. Auto prefers MXC.
+        Pass helpers to install a verified pair instead of the wheel's binaries.
+        Reuse it for setup checks, sandbox creation and removal. A mismatch stops
+        installation before elevation. Only one installation exists per user.
         ACL can start large projects more slowly than MXC. ACL and both create two accounts.
         See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection
         """
     @staticmethod
-    def status(*, backend: builtins.str = ..., uses_proxy: builtins.bool = ...) -> WindowsSetupStatus:
+    def status(*, backend: builtins.str = ..., uses_proxy: builtins.bool = ..., helpers: typing.Optional[NativeHelpers] = None) -> WindowsSetupStatus:
         r"""
         Check setup without installing or repairing it. Select auto, acl or mxc.
         Set uses_proxy=True for Proxy. Offline and Direct use the default.
         """
     @staticmethod
-    def verify() -> None:
+    def verify(*, helpers: typing.Optional[NativeHelpers] = None) -> None:
         r"""
         Requires a ready setup and allows recovery of interrupted state updates.
         """
     @staticmethod
-    def maintenance() -> WindowsMaintenanceStatus:
+    def maintenance(*, helpers: typing.Optional[NativeHelpers] = None) -> WindowsMaintenanceStatus:
         r"""
         Read automatic ACL cleanup settings without changing the installation.
         Check issue before editing. See https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance
         """
     @staticmethod
-    def update_maintenance(settings: WindowsMaintenanceSettings) -> WindowsMaintenanceStatus:
+    def update_maintenance(settings: WindowsMaintenanceSettings, *, helpers: typing.Optional[NativeHelpers] = None) -> WindowsMaintenanceStatus:
         r"""
         Atomically update ACL cleanup for every project in this installation.
         Pass a copy of maintenance().settings. If another application has edited
         the file, read it again and review the changes before retrying.
         """
     @staticmethod
-    def stats() -> tuple[builtins.int, builtins.int, builtins.bool, builtins.list[tuple[builtins.str, pathlib.Path, builtins.int]]]:
+    def stats(*, helpers: typing.Optional[NativeHelpers] = None) -> WindowsSetupStats:
         r"""
         Return the database size, object count, legacy flag and project IDs with paths.
         """
     @staticmethod
-    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ...) -> tuple[builtins.int, builtins.int]:
+    def prune(*, project: typing.Optional[builtins.str] = None, all: builtins.bool = ..., dry_run: builtins.bool = ..., helpers: typing.Optional[NativeHelpers] = None) -> WindowsPruneReport:
         r"""
         Select one project ID or all projects. Return restored and shared object counts.
         """
@@ -1501,11 +1915,38 @@ class WindowsSetup:
         Use dry_run=True to count records. discard=True permanently forgets them without restoring permissions.
         """
     @staticmethod
-    def uninstall() -> WindowsUninstallReport:
+    def uninstall(*, helpers: typing.Optional[NativeHelpers] = None) -> WindowsUninstallReport:
         r"""
         Remove Windows setup, including any ACL accounts. Stop all sandboxes first.
         A repeat call retries saved permissions, even after setup is gone.
         """
+
+@typing.final
+class WindowsSetupStats:
+    r"""
+    A snapshot of the Windows ACL permission journal.
+    """
+    @property
+    def database_bytes(self) -> builtins.int:
+        r"""
+        Size of the primary SQLite file in bytes.
+        """
+    @property
+    def objects(self) -> builtins.int:
+        r"""
+        Distinct filesystem objects with saved permissions.
+        """
+    @property
+    def unassigned(self) -> builtins.bool:
+        r"""
+        True if an imported journal needs a full cleanup before selective pruning.
+        """
+    @property
+    def projects(self) -> builtins.list[WindowsProject]:
+        r"""
+        Project associations ordered by ID.
+        """
+    def __eq__(self, other: builtins.object, /) -> builtins.bool: ...
 
 @typing.final
 class WindowsSetupStatus:

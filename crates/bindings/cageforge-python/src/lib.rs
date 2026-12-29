@@ -19,6 +19,8 @@ mod helpers;
 mod options;
 mod policy;
 mod process;
+mod request;
+mod review;
 mod session;
 mod setup;
 
@@ -32,8 +34,8 @@ use policy::{PolicyCeiling, SandboxBuilder};
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::{
-    Bound, Py, PyAny, PyAnyMethods, PyErr, PyModuleMethods, PyRef, PyResult, PyStringMethods,
-    Python, pyclass, pyfunction, pymethods, pymodule, wrap_pyfunction,
+    Bound, Py, PyAny, PyAnyMethods, PyErr, PyModuleMethods, PyRef, PyResult, Python, pyclass,
+    pyfunction, pymethods, pymodule, wrap_pyfunction,
 };
 use pyo3::types::PyModule;
 use pyo3_stub_gen::create_exception;
@@ -44,10 +46,11 @@ use error::{
     initialization_diagnostic_error, initialization_error, permission_error,
     preflight_permission_error, process_error, runtime_input_error,
 };
+use request::{CommandInput, CommandRequest};
 use session::{OneShot, Session};
 use setup::{
-    WindowsMaintenanceSettings, WindowsMaintenanceStatus, WindowsSetupStatus,
-    WindowsUninstallReport,
+    WindowsMaintenanceSettings, WindowsMaintenanceStatus, WindowsProject, WindowsPruneReport,
+    WindowsSetupStats, WindowsSetupStatus, WindowsUninstallReport,
 };
 
 create_exception!(
@@ -287,8 +290,8 @@ enum ProcessPhase {
 
 /// Stable identity of one exact permission request.
 #[gen_stub_pyclass]
-#[pyclass(frozen, from_py_object, module = "cageforge._cageforge")]
-#[derive(Clone)]
+#[pyclass(frozen, eq, hash, from_py_object, module = "cageforge._cageforge")]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct GrantId {
     inner: cageforge::GrantId,
 }
@@ -446,9 +449,16 @@ impl Cageforge {
         helpers: Option<&NativeHelpers>,
     ) -> PyResult<Self> {
         let (profile, context) = bind_profile(py, &config, name, context)?;
-        let directory = match helpers {
-            Some(helpers) => helpers.inner.directory().to_owned(),
-            None => module_native_directory(py)?,
+        // An override is a caller-controlled directory, even if it points
+        // to the wheel. An explicit selection always takes precedence.
+        let selected;
+        let (directory, helpers) = if let Some(set) = helpers {
+            (set.inner.directory().to_owned(), Some(set))
+        } else if let Some(directory) = native_override(py)? {
+            selected = Self::helpers().directory(directory.clone()).resolve(py)?;
+            (directory, Some(&selected))
+        } else {
+            (wheel_directory(py)?, None)
         };
         let state = py
             .detach(|| {
@@ -461,7 +471,12 @@ impl Cageforge {
                     helpers.map(|set| &set.inner),
                 )
             })
-            .map_err(access::runtime_error)?;
+            .map_err(|error| match error {
+                cageforge::RunError::Helpers(error) if helpers.is_none() => {
+                    helpers::packaged_helper_error(error)
+                }
+                error => access::runtime_error(error),
+            })?;
         Ok(Self {
             state: Arc::new(Mutex::new(Some(Arc::new(state)))),
         })
@@ -482,8 +497,7 @@ impl Cageforge {
     /// Verify packaged binaries against this build's trusted release pins.
     #[staticmethod]
     fn packaged_helpers(py: Python<'_>) -> PyResult<NativeHelpers> {
-        let directory = module_native_directory(py)?;
-        Self::helpers().directory(directory).resolve(py)
+        resolve_default_helpers(py, helpers::initialization_error)
     }
 
     /// Build a simple sandbox. Capture the host path base once.
@@ -491,6 +505,33 @@ impl Cageforge {
     #[pyo3(signature = (context=None))]
     fn builder(context: Option<&RuntimeContext>) -> PyResult<SandboxBuilder> {
         SandboxBuilder::new(context)
+    }
+
+    /// Effective IP route after applying all owner limits. This does not connect.
+    #[getter]
+    fn network_route(&self, py: Python<'_>) -> PyResult<options::NetworkRoute> {
+        let runtime = session::snapshot(self)?;
+        py.detach(|| runtime.network_route())
+            .map(options::NetworkRoute)
+            .map_err(access::runtime_error)
+    }
+
+    /// Aggregate proxy limits for each new session or standalone command.
+    #[getter]
+    fn network_limits(&self, py: Python<'_>) -> PyResult<review::NetworkLimits> {
+        let runtime = session::snapshot(self)?;
+        py.detach(|| runtime.network_limits())
+            .map(review::NetworkLimits::from)
+            .map_err(access::runtime_error)
+    }
+
+    /// The resolved gateway limits, including inherited values.
+    #[getter]
+    fn gateway(&self, py: Python<'_>) -> PyResult<review::GatewayConfig> {
+        let runtime = session::snapshot(self)?;
+        py.detach(|| runtime.gateway())
+            .map(review::GatewayConfig::from)
+            .map_err(access::runtime_error)
     }
 
     /// Describe the base policy and owner restrictions without running a command.
@@ -512,12 +553,15 @@ impl Cageforge {
 
     /// Returns validated profile names in deterministic lexical order.
     #[staticmethod]
-    fn profile_names(toml: String) -> PyResult<Vec<String>> {
+    fn profile_names(py: Python<'_>, toml: String) -> PyResult<Vec<String>> {
         if toml.is_empty() {
             return Err(configuration_error("TOML must not be empty"));
         }
-        let config = config_from_toml(&toml).map_err(configuration_diagnostic_error)?;
-        Ok(config.profile_names().map(str::to_owned).collect())
+        py.detach(|| {
+            config_from_toml(&toml)
+                .map(|config| config.profile_names().map(str::to_owned).collect())
+        })
+        .map_err(configuration_diagnostic_error)
     }
 
     /// Inspect a profile without supplying authority for an executable launch.
@@ -535,7 +579,6 @@ impl Cageforge {
         config_digest: Option<String>,
         ceiling: Option<&PolicyCeiling>,
     ) -> PyResult<PermissionRequest> {
-        let toml = normalize_toml_source(toml);
         let config = py
             .detach(|| config_from_toml(&toml))
             .map_err(configuration_diagnostic_error)?;
@@ -544,7 +587,7 @@ impl Cageforge {
             tool_id.to_owned(),
             tool_version.to_owned(),
             manifest_digest.unwrap_or_else(|| cageforge::sha256_digest(b"cageforge-python")),
-            config_digest.unwrap_or_else(|| cageforge::sha256_digest(toml.as_bytes())),
+            config_digest.unwrap_or_else(|| py.detach(|| cageforge::Config::source_digest(&toml))),
             cageforge::PlatformId::current().map_err(configuration_error)?,
             std::env::consts::ARCH,
         );
@@ -593,11 +636,17 @@ impl Cageforge {
     /// Get the selected description. Omit the name to use default_profile.
     #[staticmethod]
     #[pyo3(signature=(toml, profile_name=None))]
-    fn profile_description(toml: &str, profile_name: Option<&str>) -> PyResult<Option<String>> {
-        let config = config_from_toml(toml).map_err(configuration_diagnostic_error)?;
-        let profile =
-            resolve_profile(&config, profile_name).map_err(configuration_diagnostic_error)?;
-        Ok(profile.description().map(str::to_owned))
+    fn profile_description(
+        py: Python<'_>,
+        toml: &str,
+        profile_name: Option<&str>,
+    ) -> PyResult<Option<String>> {
+        py.detach(|| {
+            let config = config_from_toml(toml)?;
+            resolve_profile(&config, profile_name)
+                .map(|profile| profile.description().map(str::to_owned))
+        })
+        .map_err(configuration_diagnostic_error)
     }
 
     /// Return one published TOML template without opening a sandbox.
@@ -620,6 +669,7 @@ impl Cageforge {
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature=(*, paths=None, system=None, system_paths=None, temp="disabled", description=None, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false))]
     fn config_toml(
+        py: Python<'_>,
         paths: Option<Vec<(PathBuf, String)>>,
         system: Option<String>,
         system_paths: Option<Vec<PathBuf>>,
@@ -629,20 +679,22 @@ impl Cageforge {
         windows_os_pipes: bool,
         windows_os_sockets: bool,
     ) -> PyResult<String> {
-        let text = |p: PathBuf| {
-            p.into_os_string()
-                .into_string()
-                .map_err(|_| configuration_error("TOML paths must be Unicode"))
-        };
-        cageforge::BindingProfile {
+        let profile = cageforge::BindingProfile {
+            current_dir: None,
+            env: Vec::new(),
             paths: paths
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(path, access)| Ok((text(path)?, access)))
+                .map(|(path, access)| Ok((policy::text(&path, "filesystem.paths")?, access)))
                 .collect::<PyResult<_>>()?,
             system,
             system_paths: system_paths
-                .map(|paths| paths.into_iter().map(text).collect::<PyResult<_>>())
+                .map(|paths| {
+                    paths
+                        .iter()
+                        .map(|path| policy::text(path, "filesystem.system"))
+                        .collect::<PyResult<_>>()
+                })
                 .transpose()?,
             temp: temp.into(),
             description,
@@ -650,11 +702,12 @@ impl Cageforge {
             windows_os_pipes,
             windows_os_sockets,
             domains: Vec::new(),
+            network_limits: None,
             approval: Default::default(),
             offline: true,
-        }
-        .into_toml()
-        .map_err(configuration_diagnostic_error)
+        };
+        py.detach(|| profile.into_toml())
+            .map_err(configuration_diagnostic_error)
     }
 
     /// Resolve an in-memory profile. Supply context for relative path rules.
@@ -668,9 +721,8 @@ impl Cageforge {
         ceiling: Option<&PolicyCeiling>,
         helpers: Option<&NativeHelpers>,
     ) -> PyResult<Self> {
-        let source = normalize_toml_source(toml);
         let config = py
-            .detach(|| config_from_toml(&source))
+            .detach(|| config_from_toml(&toml))
             .map_err(configuration_diagnostic_error)?;
         Self::from_config(
             py,
@@ -718,23 +770,23 @@ impl Cageforge {
         native_target_value()
     }
 
-    /// Launches the profile command, or an explicit argv when supplied.
-    /// Both forms keep the profile's stream modes. With `stdin = "null"` in
+    /// Launch the template, an argv override, or an independent CommandRequest.
+    /// A plain argv keeps the template's streams. With `stdin = "null"` in
     /// `command.stdio`, the child reads EOF and `process.has_stdin()` is false.
     /// Use `stdin = "pipe"` only when the host needs to write to the child.
     #[pyo3(signature = (argv=None, *, diagnostic_log=None))]
     fn launch(
         &self,
         py: Python<'_>,
-        argv: Option<Vec<String>>,
+        argv: Option<CommandInput>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
         self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Configure one independent command. Omit argv to use the profile command.
+    /// Bind a CommandRequest or override the template's argv. Omit argv to use the template.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+    fn command(&self, argv: Option<CommandInput>) -> PyResult<Command> {
         Command::new(self, argv, command::Admission::Single(Arc::default()))
     }
 
@@ -809,7 +861,7 @@ fn open_journal(py: Python<'_>, path: Option<&Path>) -> PyResult<Option<cageforg
 fn permission_set_from_parts(
     filesystem: Vec<(String, PathBuf)>,
     network: Vec<String>,
-) -> Result<cageforge::PermissionSet, cageforge::PermissionError> {
+) -> PyResult<cageforge::PermissionSet> {
     let mut permissions = cageforge::PermissionSet::new();
     for (operation, path) in filesystem {
         let operation = match operation.as_str() {
@@ -818,21 +870,25 @@ fn permission_set_from_parts(
             "deny" => cageforge::FilesystemOperation::Deny,
             "map-executable" => cageforge::FilesystemOperation::MapExecutable,
             _ => {
-                return Err(cageforge::PermissionError::InvalidCapability {
-                    value: "unknown filesystem operation".to_owned(),
-                });
+                return Err(error::escalation_model_error(
+                    cageforge::PermissionError::InvalidCapability {
+                        value: "unknown filesystem operation".to_owned(),
+                    },
+                ));
             }
         };
-        let path = path.into_os_string().into_string().map_err(|_| {
-            cageforge::PermissionError::InvalidCapability {
-                value: "filesystem path cannot be represented as text".into(),
-            }
-        })?;
-        permissions =
-            permissions.with_filesystem(cageforge::FilesystemCapability::new(operation, path)?);
+        let path = path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| preflight_permission_error(cageforge::PreflightError::PathEncoding))?;
+        let capability = cageforge::FilesystemCapability::new(operation, path)
+            .map_err(error::escalation_model_error)?;
+        permissions = permissions.with_filesystem(capability);
     }
     for endpoint in network {
-        permissions = permissions.with_network(cageforge::NetworkCapability::new(endpoint)?);
+        let capability =
+            cageforge::NetworkCapability::new(endpoint).map_err(error::escalation_model_error)?;
+        permissions = permissions.with_network(capability);
     }
     Ok(permissions)
 }
@@ -881,28 +937,49 @@ fn native_target_value() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-fn native_directory(module: &Bound<'_, PyModule>) -> PyResult<PathBuf> {
-    if let Some(override_path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") {
-        let directory = absolute_path(PathBuf::from(override_path), "CAGEFORGE_NATIVE_DIR")?;
-        module
-            .py()
-            .detach(|| validate_native_resources(&directory))
-            .map_err(initialization_diagnostic_error)?;
-        return Ok(directory);
-    }
+fn resolve_default_helpers(
+    py: Python<'_>,
+    exception: fn(cageforge::DiagnosticReport) -> PyErr,
+) -> PyResult<NativeHelpers> {
+    let inner = if let Some(directory) = native_override(py)? {
+        py.detach(|| {
+            cageforge::Cageforge::helpers()
+                .directory(directory)
+                .resolve()
+        })
+        .map_err(|error| exception(cageforge::binding::helper_report(&error)))?
+    } else {
+        let directory = wheel_directory(py)?;
+        py.detach(|| cageforge::Cageforge::helpers().resolve_packaged(&directory))
+            .map_err(|error| exception(helpers::packaged_helper_report(&error)))?
+    };
+    Ok(NativeHelpers { inner })
+}
+
+fn native_override(py: Python<'_>) -> PyResult<Option<PathBuf>> {
+    let Some(path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") else {
+        return Ok(None);
+    };
+    let directory = absolute_path(PathBuf::from(path), "CAGEFORGE_NATIVE_DIR")?;
+    py.detach(|| validate_native_resources(&directory))
+        .map_err(initialization_diagnostic_error)?;
+    Ok(Some(directory))
+}
+
+fn wheel_directory(py: Python<'_>) -> PyResult<PathBuf> {
+    let module = py
+        .import("cageforge._cageforge")
+        .map_err(initialization_error)?;
     let filename = module
         .filename()
         .map_err(initialization_error)?
-        .to_str()
-        .map_err(|_| initialization_error("extension filename is not valid UTF-8"))?
-        .to_owned();
-    let package_directory = Path::new(&filename)
+        .extract::<PathBuf>()
+        .map_err(initialization_error)?;
+    let package_directory = filename
         .parent()
         .ok_or_else(|| initialization_error("extension has no package directory"))?;
     let directory = package_directory.join("native").join(native_target_value());
-    module
-        .py()
-        .detach(|| validate_native_resources(&directory))
+    py.detach(|| validate_native_resources(&directory))
         .map_err(initialization_diagnostic_error)?;
     Ok(directory)
 }
@@ -933,16 +1010,6 @@ fn validate_native_resources(directory: &Path) -> Result<(), cageforge::NativeSa
     Ok(())
 }
 
-fn module_native_directory(py: Python<'_>) -> PyResult<PathBuf> {
-    let imported = py
-        .import("cageforge._cageforge")
-        .map_err(initialization_error)?;
-    let module = imported
-        .cast_into::<PyModule>()
-        .map_err(|error| initialization_error(error.to_string()))?;
-    native_directory(&module)
-}
-
 fn config_from_file(py: Python<'_>, file: PathBuf) -> PyResult<cageforge::Config> {
     let file = std::path::absolute(file).map_err(configuration_error)?;
     py.detach(|| cageforge::Config::from_file_reported(&file))
@@ -951,10 +1018,6 @@ fn config_from_file(py: Python<'_>, file: PathBuf) -> PyResult<cageforge::Config
 
 fn config_from_toml(toml: &str) -> Result<cageforge::Config, cageforge::ReportedConfigError> {
     cageforge::Config::from_toml_reported(toml)
-}
-
-fn normalize_toml_source(toml: String) -> String {
-    toml.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 fn bind_profile(
@@ -1053,6 +1116,9 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<WindowsMaintenanceSettings>()?;
     module.add_class::<WindowsMaintenanceStatus>()?;
     module.add_class::<WindowsSetup>()?;
+    module.add_class::<WindowsProject>()?;
+    module.add_class::<WindowsPruneReport>()?;
+    module.add_class::<WindowsSetupStats>()?;
     module.add_class::<WindowsSetupStatus>()?;
     module.add_class::<WindowsUninstallReport>()?;
     module.add_class::<PermissionRequest>()?;
@@ -1064,9 +1130,11 @@ fn _cageforge(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<RevokeResult>()?;
     module.add_class::<PermissionGrant>()?;
     module.add_class::<Command>()?;
+    module.add_class::<CommandRequest>()?;
     module.add_class::<command::Output>()?;
     access::register(module)?;
     policy::register(module)?;
+    review::register(module)?;
     helpers::register(module)?;
     module.add_class::<PermissionStore>()?;
     module.add_class::<OwnerDirectoryPolicy>()?;

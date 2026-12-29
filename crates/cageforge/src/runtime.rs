@@ -31,7 +31,8 @@ pub(crate) fn bind_policy(
         ceiling = ceiling.with_workspace_roots(roots.to_vec())?;
     }
     if let Some(owner) = owner {
-        ceiling = ceiling.intersect(&resolve_limit(owner, context)?);
+        ceiling = PolicyCeiling::intersection([ceiling, resolve_limit(owner, context)?])
+            .expect("two limits");
     }
     let effective = compose_bound(policy, environment, &ceiling, Some(roots), None)?;
     effective.path_context(context)?;

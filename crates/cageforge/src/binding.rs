@@ -5,7 +5,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use crate::{
@@ -37,7 +37,7 @@ pub struct Request {
 #[derive(Clone)]
 enum RequestBackend {
     OneShot(Arc<Mutex<Option<Arc<Package>>>>),
-    Session(Weak<crate::BackendSession>),
+    Session,
 }
 
 // Defer selection for a preflight profile until the first authorized launch
@@ -67,12 +67,17 @@ pub struct Rules {
     pub paths: Vec<(PathBuf, Access)>,
     pub domains: Vec<(String, crate::DomainAccess)>,
     pub offline: bool,
+    pub network_limits: Option<crate::NetworkLimits>,
     pub reason: Option<String>,
 }
 
 #[derive(Clone, Default)]
 pub struct CommandOptions {
     pub argv: Vec<String>,
+    pub native_argv: Option<Vec<std::ffi::OsString>>,
+    pub command: Option<crate::CommandRequest>,
+    pub base: Option<crate::EnvironmentBase>,
+    pub filters: Vec<(String, crate::EnvironmentFilterAction)>,
     pub cwd: Option<PathBuf>,
     pub env: Vec<(String, Option<String>)>,
     pub stdin: Option<crate::StdioMode>,
@@ -81,21 +86,91 @@ pub struct CommandOptions {
     pub timeout: Option<crate::TimeoutPolicy>,
 }
 
+/// Classify an explicitly selected helper directory consistently in both bindings.
+pub fn helper_report(error: &crate::HelperError) -> crate::DiagnosticReport {
+    use crate::{
+        DiagnosticCategory, DiagnosticReport, DiagnosticStage, HelperError, OwnerDirectoryError,
+    };
+
+    let report = DiagnosticReport::new(
+        DiagnosticCategory::Setup,
+        error.code(),
+        DiagnosticStage::Prepare,
+        error.to_string(),
+    );
+    let HelperError::Permissions(_, source) = error else {
+        return report;
+    };
+    let mut report = report.with_cause(&crate::owner_directory_diagnostic_report(source));
+    let hint = match source {
+        OwnerDirectoryError::OwnerMismatch if cfg!(windows) => {
+            "Use a directory owned by the current user. Create it from a non-elevated terminal."
+        }
+        OwnerDirectoryError::OwnerMismatch => "Use a directory owned by the current user.",
+        OwnerDirectoryError::ExcessAccess => {
+            "Use a private directory where other users cannot change the helpers."
+        }
+        _ => return report,
+    };
+    report.hint = Some(hint.into());
+    report
+}
+
+// Keep selector spelling consistent across bindings, including globs that
+// cannot be represented by a native JVM Path on Windows.
+pub fn ceiling_paths(layer: &crate::CeilingLayer) -> Vec<(&'static str, Option<&Path>, Access)> {
+    use crate::FilesystemTarget;
+    fn scope(selector: &crate::PathSelector) -> (&'static str, Option<&Path>) {
+        let kind = if selector.is_absolute_scope() {
+            "absolute"
+        } else if selector.is_workspace_scope() {
+            "workspace"
+        } else if selector.is_runtime_scope() {
+            "runtime"
+        } else if selector.is_tmpdir_scope() {
+            "tmpdir"
+        } else if selector.is_slash_tmp_scope() {
+            "slash_tmp"
+        } else {
+            "root"
+        };
+        (kind, selector.path())
+    }
+    let mut paths = Vec::new();
+    for rule in layer.policy().filesystem().entries() {
+        let (kind, path) = match rule.target() {
+            FilesystemTarget::Glob(glob) => (
+                if glob.is_absolute() {
+                    "absolute_glob"
+                } else {
+                    "workspace_glob"
+                },
+                Some(Path::new(glob.as_str())),
+            ),
+            FilesystemTarget::Scope(selector) => scope(selector),
+        };
+        paths.push((kind, path, rule.access()));
+        for subpath in rule.read_only_subpaths() {
+            let (kind, path) = scope(subpath);
+            paths.push((kind, path, Access::Read));
+        }
+    }
+    paths
+}
+
 impl Package {
     fn get(&self) -> Result<&Arc<dyn Backend>, RunError> {
         if let Some(backend) = self.loaded.get() {
             return Ok(backend);
         }
         #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        if let Some(helpers) = &self.helpers {
-            let config = crate::NativeSandboxConfig::new()
-                .with_network_gateway(self.gateway.clone())
-                .with_helpers(helpers)?;
-            #[cfg(target_os = "windows")]
-            let config = config.with_backend(self.windows);
-            let backend = crate::native_sandbox_with(config)?;
-            return Ok(self.loaded.get_or_init(|| backend.into()));
-        }
+        let backend = crate::native_sandbox_with(crate::native::binding_config(
+            &self.directory,
+            self.helpers.as_ref(),
+            self.gateway.clone(),
+            self.windows,
+        )?)?;
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
         let backend = crate::packaged_sandbox_with_backend(
             &self.directory,
             self.gateway.clone(),
@@ -133,7 +208,24 @@ impl Runtime {
         ceiling: Option<&crate::PolicyCeiling>,
         helpers: Option<&crate::NativeHelpers>,
     ) -> Result<Self, RunError> {
+        Self::new_checked(profile, cwd, minimal, directory, ceiling, helpers, |_| {
+            Ok(())
+        })
+    }
+
+    /// Validate the composed values against the binding's numeric types before
+    /// extracting helpers or opening a backend. Compose the policy just once.
+    pub fn new_checked<E: From<RunError>>(
+        profile: &ResolvedProfile,
+        cwd: &Path,
+        minimal: Option<&Path>,
+        directory: &Path,
+        ceiling: Option<&crate::PolicyCeiling>,
+        helpers: Option<&crate::NativeHelpers>,
+        check: impl FnOnce(&Sandbox) -> Result<(), E>,
+    ) -> Result<Self, E> {
         let sandbox = Sandbox::from_profile_with_ceiling(profile, cwd, minimal, ceiling)?;
+        check(&sandbox)?;
         let backend = Arc::new(Package {
             directory: directory.into(),
             helpers: helpers.cloned(),
@@ -172,12 +264,10 @@ impl Runtime {
     }
 
     pub fn plan(&self, options: CommandOptions) -> Result<LaunchPlan, RunError> {
-        let argv = options.argv.into_iter().map(Into::into).collect();
-        let plan = match &self.owner {
-            Owner::Session(s) => s.plan(argv)?,
-            Owner::Sandbox(s, _) => s.plan(argv)?.once(),
-        };
-        plan.configure(crate::launch::Options {
+        let argv = options
+            .native_argv
+            .unwrap_or_else(|| options.argv.into_iter().map(Into::into).collect());
+        let settings = crate::launch::Options {
             cwd: options.cwd,
             env: options
                 .env
@@ -190,7 +280,60 @@ impl Runtime {
                 stderr: options.stderr,
             },
             timeout: options.timeout,
-        })
+        };
+        let command = if let Some(command) = options.command {
+            command
+        } else if let Some(base) = options.base {
+            let mut env = match base {
+                crate::EnvironmentBase::All => crate::EnvironmentSpec::inherit_all(),
+                crate::EnvironmentBase::Core => crate::EnvironmentSpec::inherit_core(),
+                crate::EnvironmentBase::None => crate::EnvironmentSpec::empty(),
+            };
+            for (pattern, action) in options.filters {
+                env = env.with_filter(pattern, action)?;
+            }
+            crate::CommandRequest::from_argv(argv)?.with_environment(env)
+        } else {
+            let mut argv = argv.into_iter();
+            let builder = match (&self.owner, argv.next()) {
+                (Owner::Session(s), Some(program)) => s.command(program),
+                (Owner::Session(s), None) => s.template_command()?,
+                (Owner::Sandbox(s, _), Some(program)) => s.one_shot().command(program),
+                (Owner::Sandbox(s, _), None) => s.one_shot().template_command()?,
+            };
+            let mut builder = builder.args(argv);
+            builder.options = settings;
+            return builder.plan();
+        };
+        match &self.owner {
+            Owner::Session(s) => s.plan_with(command, settings),
+            Owner::Sandbox(s, _) => s.command_plan(command, settings).map(LaunchPlan::once),
+        }
+    }
+
+    pub fn network_route(&self) -> Result<crate::NetworkRoute, RunError> {
+        match &self.owner {
+            Owner::Sandbox(s, _) => Ok(s.network_route()),
+            Owner::Session(s) => s.network_route(),
+        }
+    }
+
+    pub fn network_limits(&self) -> Result<crate::NetworkLimits, RunError> {
+        match &self.owner {
+            Owner::Sandbox(s, _) => Ok(s.network_limits()),
+            Owner::Session(s) => s.network_limits(),
+        }
+    }
+
+    pub fn network_usage(&self) -> Result<crate::NetworkUsage, RunError> {
+        self.session()?.network_usage()
+    }
+
+    pub fn gateway(&self) -> Result<crate::GatewayConfig, RunError> {
+        match &self.owner {
+            Owner::Sandbox(s, _) => Ok(s.gateway().clone()),
+            Owner::Session(s) => s.gateway().cloned(),
+        }
     }
 
     pub fn explain(&self) -> Result<String, RunError> {
@@ -203,7 +346,7 @@ impl Runtime {
     pub fn check(&self, plan: &LaunchPlan) -> Result<(), RunError> {
         match &self.owner {
             Owner::Sandbox(_, package) => plan.check_on(package.get()?.as_ref()),
-            Owner::Session(s) => s.scope.with_backend(|backend| plan.check_on(backend)),
+            Owner::Session(_) => plan.check(),
         }
     }
 
@@ -219,7 +362,7 @@ impl Runtime {
         &self,
         plan: LaunchPlan,
         journal: Option<TraceJournal>,
-    ) -> Result<(std::process::ExitStatus, Vec<crate::LaunchWarning>), RunError> {
+    ) -> Result<(crate::ChildCompletion, Vec<crate::LaunchWarning>), RunError> {
         let mut child = self.launch(plan.for_status()?, journal)?;
         let warnings = child.warnings().to_vec();
         Ok((child.wait()?, warnings))
@@ -249,7 +392,15 @@ impl Runtime {
     // None means future commands. An empty argv selects the profile command.
     pub fn request(&self, argv: Option<CommandOptions>, rules: Rules) -> Result<Request, RunError> {
         let target = match argv {
-            None => Target::Session(rules.apply(self.session()?.request()).build()?),
+            None => {
+                let limits = rules.network_limits;
+                let mut change = rules.apply(self.session()?.request());
+                if let Some(limits) = limits {
+                    change = change.network_limits(limits);
+                }
+                Target::Session(change.build()?)
+            }
+            Some(_) if rules.network_limits.is_some() => return Err(RunError::ScopeMismatch),
             Some(argv) => {
                 Target::Launch(Box::new(rules.apply(self.plan(argv)?.request()).build()?))
             }
@@ -261,7 +412,7 @@ impl Runtime {
                 Owner::Sandbox(_, package) => {
                     RequestBackend::OneShot(Arc::new(Mutex::new(Some(package.clone()))))
                 }
-                Owner::Session(s) => RequestBackend::Session(Arc::downgrade(&s.scope)),
+                Owner::Session(_) => RequestBackend::Session,
             },
         })
     }
@@ -294,6 +445,20 @@ impl Rules {
 }
 
 impl Request {
+    pub fn current_network_limits(&self) -> crate::NetworkLimits {
+        match &self.target {
+            Target::Launch(r) => r.current_network_limits(),
+            Target::Session(r) => r.current_network_limits(),
+        }
+    }
+
+    pub fn proposed_network_limits(&self) -> crate::NetworkLimits {
+        match &self.target {
+            Target::Launch(r) => r.proposed_network_limits(),
+            Target::Session(r) => r.proposed_network_limits(),
+        }
+    }
+
     pub fn current_route(&self) -> crate::NetworkRoute {
         match &self.target {
             Target::Launch(r) => r.current_route(),
@@ -311,17 +476,14 @@ impl Request {
     pub fn check(&self) -> Result<(), RunError> {
         match &self.target {
             Target::Launch(r) => match &self.backend {
-                RequestBackend::Session(session) => session
-                    .upgrade()
-                    .ok_or(RunError::SessionClosed)?
-                    .with_backend(|backend| r.check_on(backend)),
+                RequestBackend::Session => r.check(),
                 RequestBackend::OneShot(slot) => {
                     let package = slot
                         .lock()
                         .map_err(|_| RunError::GrantUsed)?
                         .clone()
                         .ok_or(RunError::GrantUsed)?;
-                    r.check_on(package.get()?.as_ref())
+                    r.check_on(Some(package.get()?.as_ref()))
                 }
             },
             Target::Session(r) => r.check(),
@@ -468,7 +630,7 @@ impl Request {
             return Err(RunError::ForeignGrant);
         }
         let package = match &self.backend {
-            RequestBackend::Session(_) => None,
+            RequestBackend::Session => None,
             RequestBackend::OneShot(slot) => Some(
                 slot.lock()
                     .map_err(|_| RunError::GrantUsed)?
@@ -486,7 +648,7 @@ impl Request {
 
     pub fn spawn(&self, grant: &Grant, journal: Option<TraceJournal>) -> Result<Child, RunError> {
         let (decision, package) = self.take_launch(grant)?;
-        let launch = self.command()?.authorize(decision)?;
+        let launch = self.command()?.prepare_grant(decision)?;
         let backend = package.as_ref().map(|p| p.get()).transpose()?;
         launch.launch_on(backend.map(Arc::as_ref), journal)
     }

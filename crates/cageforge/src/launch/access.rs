@@ -32,10 +32,11 @@ pub struct RequestBuilder<T> {
     paths: Vec<(PathBuf, Access)>,
     domains: Vec<(String, crate::DomainAccess)>,
     offline: bool,
+    network_limits: Option<crate::NetworkLimits>,
     reason: Option<String>,
 }
 
-/// Additional access for future commands of one open session.
+/// A proposed grant or restriction for future commands of one open session.
 ///
 /// Apply a [SessionGrant] with [Session::apply]. Restart an existing
 /// service from the updated session if it needs the new access.
@@ -45,7 +46,7 @@ pub struct SessionRequest(Arc<Review>);
 pub struct LaunchRequest {
     plan: LaunchPlan,
     review: Arc<Review>,
-    request: PermissionRequest,
+    request: Arc<PermissionRequest>,
 }
 
 /// A single publication, bound to one session and its current policy.
@@ -93,7 +94,12 @@ impl GrantAuthority {
         Self
     }
 
-    /// Record the host decision for the selected lifetime. This does not launch a process.
+    /// Issue a grant after the host confirms the request.
+    ///
+    /// Approval alone starts no process and changes no permissions. Pass a
+    /// session grant to [Session::apply] or a launch grant to [LaunchRequest::run]
+    /// or [LaunchRequest::spawn]. The owner's limits determine
+    /// [what the host can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
     pub fn approve<R: ApprovalRequest>(
         &self,
         request: &R,
@@ -110,17 +116,23 @@ impl<T> RequestBuilder<T> {
             paths: Vec::new(),
             domains: Vec::new(),
             offline: false,
+            network_limits: None,
             reason: None,
         }
     }
 
     /// Request Read, ReadWrite or Deny for one file or directory.
+    /// A new approval can reverse a denial made through [Session::apply].
+    /// An initial deny on this path or a parent still blocks access.
+    ///
+    /// Relative paths require exactly one workspace root. If the sandbox
+    /// has none or several, use an absolute path to avoid [`RunError::MissingBase`].
     pub fn path(mut self, path: impl AsRef<Path>, access: Access) -> Self {
         self.paths.push((path.as_ref().to_owned(), access));
         self
     }
 
-    /// Request the same access to each listed path.
+    /// Request the same access for each path using the rules of [`Self::path`].
     pub fn paths(
         mut self,
         paths: impl IntoIterator<Item = impl AsRef<Path>>,
@@ -131,13 +143,20 @@ impl<T> RequestBuilder<T> {
         self
     }
 
-    /// Set a concrete domain rule. Omit the port to select every port.
+    /// Set access to a concrete host, such as `api.example.org:443`.
+    /// Omit the port to select every port.
+    ///
+    /// With on-demand approval, an offline session can request one destination.
+    /// An explicit deny in the initial policy blocks the request before approval.
+    /// To reopen a port closed by [Session::apply], request `DomainAccess::Allow`
+    /// for the same endpoint and apply a new grant.
     pub fn net(mut self, domain: impl Into<String>, access: crate::DomainAccess) -> Self {
         self.domains.push((domain.into(), access));
         self
     }
 
-    /// Request removal of IP access. Keep local IPC settings unchanged.
+    /// Close IP access and discard previous IP grants. Keep local IPC unchanged.
+    /// A later [Self::net] request opens only the approved destination.
     pub fn offline(mut self) -> Self {
         self.offline = true;
         self
@@ -151,15 +170,32 @@ impl<T> RequestBuilder<T> {
 }
 
 impl Session {
-    /// Ask for access for all future commands in this session.
+    /// Request a change for future commands in this session.
+    ///
+    /// Both granting and revoking access require on-demand approval.
+    /// `build()` rejects changes that conflict with an initial deny or exceed
+    /// the owner's ceiling. See [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
+    ///
+    /// Review the request, call [GrantAuthority::approve] with session scope,
+    /// then pass the grant to [Session::apply].
     pub fn request(&self) -> RequestBuilder<&Self> {
         RequestBuilder::new(self)
     }
 
     /// Apply an approved change to future commands in this session.
     ///
+    /// [GrantAuthority::approve] alone leaves the session unchanged.
+    /// A fresh grant can [reopen a port](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access)
+    /// closed by a previous `apply`. Initial denies and owner limits still
+    /// determine [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
+    ///
+    /// [Session::network_usage] includes all running commands. A lower budget
+    /// applies to their next payload chunk or new connection. A higher budget
+    /// leaves their launch ceilings intact. See [session network limits](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
+    ///
     /// The session stays open. This call does not wait for commands to exit.
-    /// Create a new [Session::command] after this call succeeds.
+    /// An unplanned [Session::command] uses the updated policy even if you
+    /// created the builder earlier. Prepare saved plans and requests again.
     /// A script waiting for a signal stays active. It and any children it
     /// starts later keep the original rights. If the script has already
     /// exited, run it again only if it is safe to repeat the work.
@@ -195,24 +231,47 @@ impl Session {
 }
 
 impl Command {
-    /// Bind the program and its arguments to an approval request.
-    pub fn request(self) -> RequestBuilder<Result<LaunchPlan, RunError>> {
-        RequestBuilder::new(self.plan())
+    /// Start an approval request. Calling `build` snapshots the session policy.
+    pub fn request(self) -> RequestBuilder<Self> {
+        RequestBuilder::new(self)
     }
 }
 
 impl LaunchPlan {
     /// Request access for the exact command selected by this plan.
-    pub fn request(self) -> RequestBuilder<Result<Self, RunError>> {
-        RequestBuilder::new(Ok(self))
+    pub fn request(self) -> RequestBuilder<Self> {
+        RequestBuilder::new(self)
     }
 }
 
 impl RequestBuilder<&Session> {
-    /// Resolve paths against the session base. Do not grant access.
+    /// Replace both session totals. An absent field requests removal of that
+    /// limit. Start from [Session::network_limits] to change just one field.
+    /// Only [Session::apply] publishes the change. Usage never resets.
+    pub fn network_limits(mut self, limits: crate::NetworkLimits) -> Self {
+        self.network_limits = Some(limits);
+        self
+    }
+
+    /// Validate the requested changes against the session's initial denies
+    /// and owner limits before approval. Resolve paths against the session
+    /// base. This does not grant access.
     pub fn build(self) -> Result<SessionRequest, RunError> {
         let session = self.target;
-        let base = session.policy();
+        let base = session.policy()?;
+        if self.network_limits.is_some()
+            && matches!(
+                session.initial_route(),
+                crate::NetworkRoute::Direct | crate::NetworkRoute::External
+            )
+        {
+            // An earlier Direct command can still be running. No meter can
+            // account for its traffic, even after the session went offline.
+            return Err(crate::RuntimeInputError::Composition(
+                cageforge_policy_compose::CompositionError::NetworkLimitsRequireProxy,
+            )
+            .into());
+        }
         let changes = self.changes(&base)?;
         let owner = Some(Arc::downgrade(&session.scope));
         Ok(SessionRequest(Arc::new(Review::new(
@@ -225,19 +284,26 @@ impl RequestBuilder<&Session> {
     }
 }
 
-impl RequestBuilder<Result<LaunchPlan, RunError>> {
-    /// Validate a preflight request or an explicit set of additional permissions.
+impl RequestBuilder<Command> {
+    /// Plan the command under the current policy and validate the requested permissions.
     pub fn build(self) -> Result<LaunchRequest, RunError> {
-        let plan = self.target?;
-        let fields = RequestBuilder {
-            target: (),
+        RequestBuilder {
+            target: self.target.plan()?,
             paths: self.paths,
             domains: self.domains,
             offline: self.offline,
-            reason: None,
-        };
-        let changes = fields.changes(&plan.runtime)?;
-        LaunchRequest::new(plan, changes, self.reason.as_deref())
+            network_limits: None,
+            reason: self.reason,
+        }
+        .build()
+    }
+}
+
+impl RequestBuilder<LaunchPlan> {
+    /// Validate a preflight request or additional permissions for the saved plan.
+    pub fn build(self) -> Result<LaunchRequest, RunError> {
+        let changes = self.changes(&self.target.runtime)?;
+        LaunchRequest::new(self.target, changes, self.reason.as_deref())
     }
 }
 
@@ -291,7 +357,7 @@ impl Review {
         })
     }
 
-    fn check(&self, command: Option<&CommandRequest>) -> Result<(), RunError> {
+    fn check_current(&self) -> Result<(), RunError> {
         if let Some(owner) = &self.owner {
             owner
                 .upgrade()
@@ -301,9 +367,14 @@ impl Review {
         if self.expiry.is_some_and(|time| time <= now()) {
             return Err(PreflightError::GrantExpired.into());
         }
+        Ok(())
+    }
+
+    fn check(&self, command: Option<&CommandRequest>) -> Result<(), RunError> {
+        self.check_current()?;
         // A missing program at this point was present at the initial review.
         match Fingerprint::read(&self.next, &self.changes, command) {
-            Ok(current) if current == self.objects => Ok(()),
+            Ok(current) if current == self.objects => self.check_current(),
             Ok(_) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
             Err(error) => Err(error),
         }
@@ -351,6 +422,16 @@ impl Review {
 }
 
 impl SessionRequest {
+    /// Current aggregate proxy limits after applying every owner ceiling.
+    pub fn current_network_limits(&self) -> crate::NetworkLimits {
+        self.0.base.network_limits()
+    }
+
+    /// Aggregate limits after this change. Launches cannot reset the session budget.
+    pub fn proposed_network_limits(&self) -> crate::NetworkLimits {
+        self.0.next.network_limits()
+    }
+
     /// Required network transport before this request.
     pub fn current_route(&self) -> crate::NetworkRoute {
         self.0.base.network_route()
@@ -400,7 +481,8 @@ impl SessionRequest {
     pub fn proposed_policy(&self) -> &SandboxPolicy {
         &self.0.next.0.policy
     }
-    /// Permissions added by the request. Check revocations separately.
+    /// Added paths and destinations. Inspect [Self::changes] for resource
+    /// limits and reductions before approving the request.
     pub fn additional(&self) -> &PermissionSet {
         &self.0.changes.additional
     }
@@ -419,23 +501,27 @@ impl SessionRequest {
             .ok_or(RunError::SessionClosed)?;
         scope.check_update(&self.0.base, &self.0.next)
     }
-    /// Session expansions last until shutdown. Timed session expansion is unsupported.
+    /// Session changes last until another approved change or shutdown.
+    /// A session grant cannot have a timed expiry.
     pub fn with_expiry(self, _expires_at: u64) -> Result<Self, RunError> {
         Err(RunError::ScopeMismatch)
     }
-    /// Review fewer additions as a fresh request.
+    /// Review fewer additions as a fresh request. A permission set cannot
+    /// express resource increases, so narrowing retains only reductions.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
         self.0.check(None)?;
         if !subset.is_subset_of(self.additional()) {
             return Err(RunError::AccessConflict);
         }
-        Ok(Self(Arc::new(Review::new(
+        let mut review = Review::new(
             self.0.owner.clone(),
             self.0.base.clone(),
             self.0.narrow_changes(&subset)?,
             self.reason(),
             None,
-        )?)))
+        )?;
+        review.created = self.0.created;
+        Ok(Self(Arc::new(review)))
     }
 }
 
@@ -471,6 +557,16 @@ fn now() -> u64 {
 }
 
 impl LaunchRequest {
+    /// Current aggregate proxy limits after applying every owner ceiling.
+    pub fn current_network_limits(&self) -> crate::NetworkLimits {
+        self.review.base.network_limits()
+    }
+
+    /// Aggregate limits after this change. Launches cannot reset the session budget.
+    pub fn proposed_network_limits(&self) -> crate::NetworkLimits {
+        self.review.next.network_limits()
+    }
+
     /// Required network transport before this request.
     pub fn current_route(&self) -> crate::NetworkRoute {
         self.review.base.network_route()
@@ -529,7 +625,7 @@ impl LaunchRequest {
             .command()
             .program()
             .to_str()
-            .ok_or(PreflightAccessError::CommandMismatch)?;
+            .ok_or(crate::PreflightError::PathEncoding)?;
         let capabilities = review.next.resolved_permissions()?.with_child_process(
             crate::ProcessCapability::new(program).map_err(PreflightError::from)?,
         );
@@ -546,7 +642,7 @@ impl LaunchRequest {
         Ok(Self {
             plan,
             review: Arc::new(review),
-            request,
+            request: Arc::new(request),
         })
     }
 
@@ -575,20 +671,15 @@ impl LaunchRequest {
     pub fn reason(&self) -> Option<&str> {
         self.review.reason.as_deref()
     }
-    pub(crate) fn check_on(&self, backend: &dyn crate::Backend) -> Result<(), RunError> {
+    pub(crate) fn check_on(&self, packaged: Option<&dyn crate::Backend>) -> Result<(), RunError> {
         self.review.check(Some(self.command()))?;
-        let mut view = self.plan.clone();
-        view.runtime = self.review.next.clone();
-        // The original version belongs to the session. The proposed
-        // version has not been published yet.
-        view.session = None;
-        view.check_on(backend)
+        self.plan.check_policy(&self.review.next, packaged)?;
+        self.review.check_current()
     }
 
     /// Check the proposed policy without granting access or starting the command.
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    pub fn check(&self, backend: &crate::NativeBackend) -> Result<(), RunError> {
-        self.check_on(backend)
+    pub fn check(&self) -> Result<(), RunError> {
+        self.check_on(None)
     }
 
     /// The exact, stable approval target.
@@ -606,13 +697,18 @@ impl LaunchRequest {
             return Err(RunError::ScopeMismatch);
         }
         review.expiry = Some(expires_at);
-        Self::from_review(self.plan.clone(), review)
+        review.check_current()?;
+        Ok(Self {
+            plan: self.plan.clone(),
+            review: Arc::new(review),
+            request: self.request.clone(),
+        })
     }
     /// Remove additions, or limit the original capabilities of a preflight.
     /// The host must review the resulting request again.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
         self.review.check(Some(self.command()))?;
-        let narrowed = if self.changes().is_empty() {
+        let mut narrowed = if self.changes().is_empty() {
             let original = self.request.capabilities();
             if !subset.is_subset_of(original)
                 || subset.child_processes() != original.child_processes()
@@ -626,13 +722,7 @@ impl LaunchRequest {
                     return Err(RunError::AccessConflict);
                 }
             }
-            let mut review = Review::new(
-                self.plan.session.clone(),
-                self.plan.runtime.clone(),
-                Changes::default(),
-                self.reason(),
-                Some(self.command()),
-            )?;
+            let mut review = (*self.review).clone();
             let current = &self.review.next.0;
             let policy =
                 crate::preflight::narrow_policy(&current.policy, &current.context, &subset)?;
@@ -664,10 +754,13 @@ impl LaunchRequest {
                 self.reason(),
             )?
         };
-        match self.review.expiry {
-            Some(time) => narrowed.with_expiry(time),
-            None => Ok(narrowed),
-        }
+        // Reducing a request cannot restart its approval window. The new
+        // review already captured the identity of the narrower proposal.
+        let review = Arc::make_mut(&mut narrowed.review);
+        review.expiry = self.review.expiry;
+        review.created = self.review.created;
+        review.check_current()?;
+        Ok(narrowed)
     }
 
     pub(crate) fn owns_grant(&self, grant: &LaunchGrant) -> bool {
@@ -679,19 +772,23 @@ impl LaunchRequest {
     /// Consume this grant and retain the exact plan for a native adapter.
     #[doc(hidden)]
     pub fn authorize(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
+        let launch = self.prepare_grant(grant)?;
+        self.review.check(Some(self.command()))?;
+        Ok(launch)
+    }
+
+    // Immediate callers go straight to launch_on, which revalidates the
+    // executable and decision. Adapters may hold an authorization for later.
+    pub(crate) fn prepare_grant(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
         if !self.owns_grant(&grant) {
             return Err(RunError::ForeignGrant);
         }
         if !grant.decision.is_valid_at(now()) {
             return Err(PreflightError::GrantExpired.into());
         }
-        self.review.check(Some(self.command()))?;
-        let state = &self.review.next.0;
         let launch = AuthorizedLaunch {
             approval: Some(grant),
-            effective: state.for_environment(self.plan.command.environment())?,
-            expanded_context: (!self.review.base.same_version(&self.review.next))
-                .then(|| state.context.clone()),
+            effective: self.plan.effective_for(&self.review.next)?,
             plan: self.plan.clone(),
         };
         Ok(launch)
@@ -699,7 +796,17 @@ impl LaunchRequest {
 
     /// Start this command exactly once and return its process handle.
     pub fn spawn(&self, grant: LaunchGrant) -> Result<Child, RunError> {
-        self.authorize(grant)?.launch()
+        self.prepare_grant(grant)?.launch()
+    }
+
+    /// Consume the grant and record diagnostics for this command only.
+    /// A successful wait drains the journal. Keep it outside writable roots.
+    pub fn spawn_with_journal(
+        &self,
+        grant: LaunchGrant,
+        journal: crate::TraceJournal,
+    ) -> Result<Child, RunError> {
+        self.prepare_grant(grant)?.launch_with_journal(journal)
     }
 
     /// Run the approved command once and collect its bounded output.
@@ -720,6 +827,10 @@ impl LaunchRequest {
 }
 
 impl LaunchGrant {
+    pub(super) fn expanded_context(&self) -> Option<&crate::PathResolutionContext> {
+        (!self.review.base.same_version(&self.review.next)).then(|| self.review.next.context())
+    }
+
     /// Return the earliest deadline of the request and its decision, in Unix seconds.
     /// A shorter request does not change the expiry in the persistent store.
     pub fn expires_at(&self) -> Option<u64> {
@@ -739,18 +850,22 @@ impl LaunchGrant {
         if !self.decision.is_valid_at(now()) {
             return Err(PreflightError::GrantExpired.into());
         }
-        self.review.check(Some(command))
+        self.review.check(Some(command))?;
+        if !self.decision.is_valid_at(now()) {
+            return Err(PreflightError::GrantExpired.into());
+        }
+        Ok(())
     }
 }
 
 impl LaunchPlan {
     pub(super) fn remembered_preflight(&self) -> Result<bool, RunError> {
-        let Some(owner) = self.session.as_ref().and_then(Weak::upgrade) else {
+        let Some(owner) = &self.session else {
             return Ok(false);
         };
-        owner.check_version(&self.runtime)?;
+        let owner = owner.upgrade().ok_or(RunError::SessionClosed)?;
         let review = LaunchRequest::new(self.clone(), Changes::default(), None)?;
-        Ok(owner.remembered(review.request.grant_id(), now()))
+        owner.remembered(&self.runtime, review.request.grant_id(), now())
     }
 }
 
@@ -767,7 +882,7 @@ impl ApprovalRequest for LaunchRequest {
                 .with_expiry(time)
                 .map_err(PreflightError::from)?
         } else {
-            (&self.request).into()
+            self.request.as_ref().into()
         };
         let decision = Issuer::new()
             .approve(selection, scope)

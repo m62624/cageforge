@@ -34,6 +34,10 @@
     "RawUnixSocketRule.access", "RawUnixSocketRule.path"
   ],
   "local_network_access_is_inherited_and_overridden": ["RawNetwork.local_network_access"],
+  "session_network_limits_keep_requested_and_owner_values_separate": [
+    "RawProfile.network_limits", "RawCeiling.network_limits", "RawPlatformProfile.network_limits",
+    "CeilingSection.network_limits", "RawNetworkLimits.bytes", "RawNetworkLimits.connections"
+  ],
   "inherited_system_sets_replace_defaults_and_omitted_access_denies": ["RawFilesystem.system"],
   "protected_metadata_defaults_and_explicit_opt_out_are_visible": [
     "RawFilesystem.additional_protected_paths", "RawFilesystem.security",

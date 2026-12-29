@@ -2,6 +2,7 @@
 
 package ai.cageforge
 
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
@@ -14,32 +15,40 @@ enum class StdioMode {
 }
 
 /**
- * Configure one invocation. Empty argv selects the profile command.
+ * Configure one invocation. Use command() to select the profile command.
  * The builder copies argv and snapshots its settings at request time.
  * Configure it on one thread before handing the request to another thread.
  */
 class Command private constructor(
     private val runtime: Cageforge,
-    argv: List<String>,
+    argv: List<String>?,
+    private val description: CommandRequest?,
     private val oneShot: AtomicBoolean? = null,
 ) {
     internal companion object {
         @JvmSynthetic
         operator fun invoke(
             runtime: Cageforge,
-            argv: List<String>,
+            argv: List<String>? = null,
             oneShot: AtomicBoolean? = null,
-        ): Command = Command(runtime, argv, oneShot)
+        ): Command = Command(runtime, argv?.let(::snapshotArguments), null, oneShot)
+
+        @JvmSynthetic
+        operator fun invoke(
+            runtime: Cageforge,
+            request: CommandRequest,
+            oneShot: AtomicBoolean? = null,
+        ): Command = Command(runtime, request.argv, request, oneShot).also(request::applyStreams)
     }
 
-    private val arguments = argv.toTypedArray()
-    private val environment = mutableListOf<Pair<String, String?>>()
-    private var directory: Path? = null
+    private val arguments = argv.orEmpty()
+    private val environment = description?.declaredOverrides().orEmpty().toMutableList()
+    private var directory: Path? = description?.workingDirectory
     private var input: StdioMode? = null
     private var output: StdioMode? = null
     private var error: StdioMode? = null
-    private var timeoutMode: String? = null
-    private var milliseconds = 0L
+    private var timeoutMode: String? = description?.timeoutMode?.wireName()
+    private var milliseconds = description?.timeout?.exactMillis() ?: 0L
 
     /** Set the working directory without adding filesystem access. */
     fun currentDir(path: Path) = apply { directory = path }
@@ -48,9 +57,9 @@ class Command private constructor(
     fun env(
         name: String,
         value: String,
-    ) = apply { environment.add(name to value) }
+    ) = apply { environment.add(EnvironmentOverride(name, value)) }
 
-    fun envRemove(name: String) = apply { environment.add(name to null) }
+    fun envRemove(name: String) = apply { environment.add(EnvironmentOverride(name, null)) }
 
     fun stdin(mode: StdioMode) = apply { input = mode }
 
@@ -79,15 +88,17 @@ class Command private constructor(
 
     private fun snapshot() =
         NativeBridge.Options(
-            arguments,
+            arguments.toTypedArray(),
             directory?.nativePath(),
-            environment.map { it.first }.toTypedArray(),
-            environment.map { it.second }.toTypedArray(),
+            environment.map { it.name }.toTypedArray(),
+            environment.map { it.value }.toTypedArray(),
             input?.name,
             output?.name,
             error?.name,
             timeoutMode,
             milliseconds,
+            description?.base?.name,
+            description?.declaredFilters().orEmpty().flatMap { listOf(it.pattern, it.action.name) }.toTypedArray(),
         )
 
     /** Prepare without launching or consuming approval. */
@@ -140,6 +151,10 @@ internal fun Duration.exactMillis(allowZero: Boolean = false): Long {
 @JvmSynthetic
 internal fun Path.nativePath(): String {
     val text = toString()
-    if (Path.of(text) != this) throw CageforgeConfigurationException("Cannot represent native path as a JVM string")
-    return text
+    try {
+        if (Path.of(text) == this) return text
+    } catch (_: InvalidPathException) {
+        // Some filesystem providers reject non-Unicode input during conversion.
+    }
+    throw CageforgeEncodingException("Cannot represent native path as a JVM string")
 }

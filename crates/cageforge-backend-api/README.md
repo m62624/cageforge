@@ -28,7 +28,8 @@ assert!(!features.supports(BackendCapability::TimeoutLimit));
 
 Combine a [command](https://crates.io/crates/cageforge-command) with a
 [policy](https://crates.io/crates/cageforge-policy) and a [host limit](https://crates.io/crates/cageforge-policy-compose).
-Check which capabilities the result requires.
+The command must finish within five seconds and run offline. A backend
+that advertises only `CommandExecution` cannot enforce those limits.
 
 ```rust
 use cageforge_backend_api::{BackendCapability, BackendRequest};
@@ -59,6 +60,9 @@ Use the same backend instance for `prepare` and `spawn`.
 
 Keep the [child handle](https://github.com/m62624/cageforge/blob/main/specs/0011-backend-api-contract.md#process-ownership) until the process tree stops.
 Use `SharedChild` if one thread must interrupt another thread's wait.
+Return `ChildCompletion::Exited(status)` for a native result, including a Unix signal.
+Use `ChildCompletion::Terminated` after a confirmed stop without a command status.
+A wait timeout returns `None`. A command timeout returns an error.
 
 For [tracing](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#trace-contract), pass a `DiagnosticTraceRecorder` to `launch_with_trace`.
 See the [Rust launch example](https://docs.rs/cageforge/latest/cageforge/#unified-execution-api).

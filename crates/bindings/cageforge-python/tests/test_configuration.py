@@ -214,3 +214,127 @@ def test_shared_profiles_as_files_and_strings(
     with pytest.raises(CageforgeConfigurationError) as unknown:
         Cageforge.check_toml_file(profile, "missing")
     assert unknown.value.config_path == str(profile)
+
+
+def test_owner_layers_and_independent_restrictions(tmp_path: Path) -> None:
+    from cageforge import (
+        CommandRequest,
+        DomainAccess,
+        EnvironmentBase,
+        EnvironmentFilterAction,
+        FilesystemMode,
+        LocalNetworkAccess,
+        NetworkMode,
+        PermissionMode,
+        PolicyCeiling,
+        UnixSocketMode,
+        WindowsNamedPipeMode,
+    )
+
+    project = tmp_path / "project"
+    project.mkdir()
+    context = RuntimeContext(tmp_path)
+    owner = """
+    [ceilings.files.filesystem]
+    system = "minimal"
+    temp = "disabled"
+    paths = [{path = "project", access = "read"}]
+    [ceilings.files.environment]
+    inherit = "core"
+    filters = { "SECRET*" = "exclude" }
+    remove = ["DEMO_PRIVATE"]
+    [ceilings.network.network]
+    mode = "enabled"
+    domain_mode = "restricted"
+    domains = [{pattern = "example.org:443", access = "allow"}]
+    """
+    file = tmp_path / "limits.toml"
+    file.write_text(owner, encoding="utf-8")
+    files = PolicyCeiling.from_toml_file(file, "files")
+    network = PolicyCeiling.from_toml(owner, "network", context)
+    combined = files.intersect(network)
+    assert combined.workspace_roots is None
+    first, second = combined.layers
+    assert first.source.name == "files" and first.source.base_directory == tmp_path
+    assert first.source.filesystem and first.source.environment
+    assert not first.source.network and not first.source.local_ipc
+    assert first.system is SystemPaths.MINIMAL and first.temp is Temp.DISABLED
+    assert first.filesystem_mode is FilesystemMode.RESTRICTED
+    assert ("absolute", project, Access.READ) in first.paths
+    assert first.glob_scan_max_depth is None
+    assert first.environment_base is EnvironmentBase.CORE
+    assert first.environment_filters == [("SECRET*", EnvironmentFilterAction.EXCLUDE)]
+    assert first.removed_variables == ["DEMO_PRIVATE"]
+    assert "DEMO_PRIVATE" not in repr(first)
+    assert second.source.name == "network"
+    assert second.source.network and not second.source.filesystem
+    assert second.network_mode is NetworkMode.ENABLED
+    assert second.domains == [("example.org:443", DomainAccess.ALLOW)]
+    assert second.local_network_access is LocalNetworkAccess.DENY
+    assert not second.unix_sockets
+    assert isinstance(second.unix_socket_mode, UnixSocketMode)
+    assert isinstance(second.windows_named_pipe_mode, WindowsNamedPipeMode)
+    combined.layers.clear()
+    first.paths.clear()
+    assert combined.layers[0].paths and len(files.layers) == len(network.layers) == 1
+    with pytest.raises(AttributeError):
+        setattr(first, "source", second.source)  # noqa: B010
+
+    builder = (
+        Cageforge.builder(context)
+        .approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+        .path(project, Access.READ)
+        .system(SystemPaths.MINIMAL)
+        .ceiling(files)
+        .ceiling(network)
+    )
+    with builder.build() as sandbox, builder.build() as sibling:
+        del builder, files, network
+        for runtime in (sandbox, sibling):
+            assert [c["name"] for c in json.loads(runtime.explain())["ceilings"]] == [
+                "files", "network"
+            ]
+            command = CommandRequest(["reader"])
+            with pytest.raises(CageforgePermissionError, match="approval_ceiling_exceeded"):
+                runtime.command(command).request().path(project, Access.READ_WRITE).build()
+            with pytest.raises(CageforgePermissionError, match="approval_ceiling_exceeded"):
+                runtime.command(command).request().net("other.org:443", DomainAccess.ALLOW).build()
+            approved = runtime.command(command).request().net("example.org:443", DomainAccess.ALLOW)
+            assert approved.build().additional().network
+    assert combined.layers[1].source.name == "network"
+
+
+def test_ceiling_declarations_preserve_custom_paths_and_ipc(tmp_path: Path) -> None:
+    from cageforge import PolicyCeiling, UnixSocketMode, WindowsNamedPipeMode
+
+    layer, = PolicyCeiling.builder().system_paths([tmp_path]).build().layers
+    assert layer.system is None
+    assert layer.paths == [("absolute", tmp_path, Access.READ)]
+
+    pipes, = PolicyCeiling.builder().offline().windows_os_pipes().build().layers
+    sockets, = PolicyCeiling.builder().offline().windows_os_sockets().build().layers
+    assert pipes.source.local_ipc and sockets.source.local_ipc
+    assert pipes.windows_named_pipe_mode is WindowsNamedPipeMode.OS_POLICY
+    assert pipes.unix_socket_mode is UnixSocketMode.DISABLED
+    assert sockets.windows_named_pipe_mode is WindowsNamedPipeMode.STRICT
+    assert sockets.unix_socket_mode is UnixSocketMode.ENABLED
+
+
+def test_ceiling_overlay_stays_separate() -> None:
+    import sys
+
+    from cageforge import EnvironmentFilterAction, PolicyCeiling
+
+    examples = Path(__file__).resolve().parents[4] / "crates/cageforge-config/examples"
+    layers = PolicyCeiling.from_toml_file(examples / "ceiling-platforms.toml", "audit").layers
+    assert layers[0].source.name == "audit"
+    assert layers[0].source.local_ipc
+    if sys.platform == "linux":
+        assert len(layers) == 2
+        overlay = layers[1]
+        assert overlay.source.name == "audit.platforms.linux"
+        assert overlay.glob_scan_max_depth == 3
+        assert Path(".cache") in overlay.protected_relative_paths
+        assert overlay.environment_filters == [("DEMO_SECRET*", EnvironmentFilterAction.EXCLUDE)]
+    else:
+        assert len(layers) == 1

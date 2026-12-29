@@ -119,10 +119,10 @@ pub enum StorageError {
         /// Original operating-system failure.
         source: io::Error,
     },
-    /// The registration directory was not a private directory owned by this user.
-    #[error("macOS helper storage is not a private owner directory: {path:?}")]
+    /// The temporary storage owner or access permissions failed verification.
+    #[error("macOS helper storage has unsafe ownership or permissions: {path:?}")]
     NotPrivate {
-        /// Rejected registration directory.
+        /// Rejected directory or executable.
         path: PathBuf,
     },
     /// An entry was replaced after its ownership had been acquired.

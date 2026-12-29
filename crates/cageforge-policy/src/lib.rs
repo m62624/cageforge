@@ -46,6 +46,7 @@ pub use network::DomainMode;
 pub use network::DomainRule;
 pub use network::LocalIpcRule;
 pub use network::LocalNetworkAccess;
+pub use network::NetworkLimits;
 pub use network::NetworkMode;
 pub use network::NetworkPolicy;
 pub use network::ResolvedNetworkTarget;

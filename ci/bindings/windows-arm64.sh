@@ -36,6 +36,7 @@ run_jvm() {
     python ci/bindings/check-jvm-api.py "${jars[0]}" --evidence-dir "$evidence"
 
     local log="$temp/arm64-jvm.log"
+    pwsh -NoProfile -NonInteractive -File ci/bindings/windows-private-dir.ps1 "$temp/arm64-native"
     gradle "${args[@]}" -p "$jvm/smoke" run installDist -PnativeCache="$temp/arm64-native" 2>&1 | tee "$log"
     bash ci/vm/suites/java/verify-output.sh "$log"
     python ci/bindings/jvm-examples.py --verify "$log" --jar "${jars[0]}" \
@@ -56,6 +57,7 @@ run_python() {
     local base="$temp/arm64-$variant"
     local py="$base/venv/Scripts/python.exe"
     python -I -c 'import sysconfig; assert sysconfig.get_platform() == "win-arm64", sysconfig.get_platform()'
+    pwsh -NoProfile -NonInteractive -File ci/bindings/windows-private-dir.ps1 "$base"
     python -m venv "$base/venv"
     "$py" -m pip install --upgrade pip
     "$py" -m pip install 'maturin>=1.14,<2'

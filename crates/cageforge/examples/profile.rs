@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some(name) => document.profile(&name)?,
         None => document.default_profile()?,
     };
-    let plan = sandbox.one_shot().plan(Vec::new())?;
+    let plan = sandbox.one_shot().template_command()?.plan()?;
     let program = plan.command().command();
     println!("Search program {:?}", program.program());
     println!("Network {:?}", plan.network_route());

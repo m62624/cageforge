@@ -10,7 +10,9 @@ use cageforge_permissions::PlatformId;
 use cageforge_policy::{FilesystemTarget, NetworkPolicy, PathSelector, Temp};
 use cageforge_policy_compose::PolicyCeiling;
 
-use super::validation::{path_dialect, validate_environment, validate_policy_duplicates};
+use super::validation::{
+    path_dialect, validate_environment, validate_network_limits, validate_policy_duplicates,
+};
 use super::{Config, ResolvedProfile};
 use crate::build;
 use crate::error::{ConfigError, ConfigErrorContext, invalid_value};
@@ -135,9 +137,7 @@ impl ResolvedProfile {
 
     /// Does this profile or any selected owner need a base to interpret a relative path?
     pub fn requires_base(&self) -> bool {
-        self.command()
-            .and_then(|command| command.working_directory())
-            .is_some_and(Path::is_relative)
+        self.working_directory().is_some_and(Path::is_relative)
             || self.policy().filesystem().entries().iter().any(|rule| {
                 (match rule.target() {
                     FilesystemTarget::Scope(selector) => selector.is_workspace_scope(),
@@ -259,6 +259,7 @@ impl RawCeiling {
         CeilingSection {
             filesystem: self.filesystem.clone(),
             network: self.network.clone(),
+            network_limits: self.network_limits,
             local_ipc: self.local_ipc.clone(),
             environment: self.environment.clone(),
         }
@@ -296,6 +297,7 @@ impl CeilingSection {
     fn is_empty(&self) -> bool {
         self.filesystem.is_none()
             && self.network.is_none()
+            && self.network_limits.is_none()
             && self.local_ipc.is_none()
             && self.environment.is_none()
     }
@@ -305,6 +307,7 @@ impl CeilingSection {
         if self.is_empty() {
             return Err(invalid_value(&source, "", "empty ceiling section"));
         }
+        validate_network_limits(&source, self.network_limits)?;
         let fs = self
             .filesystem
             .as_ref()
@@ -346,7 +349,10 @@ impl CeilingSection {
             .as_ref()
             .map(|raw| build::build_environment(&raw.declaration(&source)?, &source))
             .transpose()?;
-        let network = if self.network.is_none() && self.local_ipc.is_none() {
+        let network = if self.network.is_none()
+            && self.local_ipc.is_none()
+            && self.network_limits.is_none()
+        {
             None
         } else {
             let mut network = self
@@ -388,16 +394,18 @@ impl CeilingSection {
             if ipc.windows_named_pipe_mode.is_none() {
                 ipc.windows_named_pipe_mode = Some(RawWindowsNamedPipeMode::OsPolicy);
             }
-            Some(build::build_network(Some(&network), Some(&ipc), &source)?)
+            let policy = build::build_network(Some(&network), Some(&ipc), &source)?;
+            Some(policy.with_network_limits(self.network_limits.unwrap_or_default().into()))
         };
         Ok(Limits {
             source,
             filesystem,
             network,
-            network_declared: self
-                .network
-                .as_ref()
-                .is_some_and(CeilingNetwork::has_ip_limit),
+            network_declared: self.network_limits.is_some()
+                || self
+                    .network
+                    .as_ref()
+                    .is_some_and(CeilingNetwork::has_ip_limit),
             ipc_declared: self.local_ipc.is_some()
                 || self.network.as_ref().is_some_and(|network| {
                     network.unix_socket_mode.is_some() || network.unix_sockets.is_some()

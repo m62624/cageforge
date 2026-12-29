@@ -386,6 +386,7 @@ class Origin(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         self.send_response(200)
+        self.send_header("Content-Length", str(len(b"verified")))
         self.end_headers()
         self.wfile.write(b"verified")
 
@@ -565,6 +566,31 @@ def check_network_denials(cli, work):
     record(RESULTS, "network-deny.toml", None, review)
 
 
+def check_network_limits(cli, work, origin):
+    config = stage(work, "network-limits.toml")
+    source = config.read_text(encoding="utf-8").replace("127.0.0.1:8080", f"127.0.0.1:{origin.server_port}")
+    if WINDOWS:
+        source = source.replace(r"C:\Windows\System32\curl.exe", str(Path(os.environ["SystemRoot"]) / "System32/curl.exe"))
+    config.write_text(source, encoding="utf-8")
+    review = preview(cli, work, config)
+    base = [cli, "run", "--config", config]
+    before = origin.requests
+    result = subprocess.run(base, cwd=work, check=True, capture_output=True, timeout=90)
+    assert result.stdout == b"verified" and origin.requests == before + 1, result
+
+    # A single curl process fetches the same 8-byte body twice. Each request
+    # fits on its own, but the second must not get a fresh allowance.
+    assert 'bytes = 104857600' in source
+    url = f"http://127.0.0.1:{origin.server_port}/probe"
+    curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe" if WINDOWS else Path("/usr/bin/curl")
+    config.write_text(source.replace("bytes = 104857600", "bytes = 8"), encoding="utf-8")
+    result = subprocess.run([*base, "--", curl, "-q", "-fsS", "--max-time", "10", url, url],
+                            cwd=work, capture_output=True, timeout=90, stdin=subprocess.DEVNULL)
+    assert result.returncode != 0 and result.stdout == b"verified", result
+    assert origin.requests == before + 3, (origin.requests, result)
+    record(RESULTS, "network-limits.toml", None, review)
+
+
 def network(cli, root, work):
     documentation = []
     if WINDOWS:
@@ -573,6 +599,7 @@ def network(cli, root, work):
         mxc = "Selected backend: Mxc" in doctor.stdout.splitlines()
     check_network_denials(cli, work)
     with local_origin() as origin:
+        check_network_limits(cli, work, origin)
         url = f"http://127.0.0.1:{origin.server_port}/probe"
         if WINDOWS:
             curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe"

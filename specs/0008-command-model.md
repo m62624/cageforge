@@ -54,6 +54,10 @@ backend-defined conservative environment set because safe variables are
 platform-specific. Environment variable matching is case-insensitive so the
 same request has safe behavior on Windows and POSIX systems. The portable
 application order is `inherit → exclude → set/remove → include`.
+Debug output omits environment values, including those in owner limits and
+input snapshots. Approval identity still includes the native bytes of each
+command and owner assignment.
+
 The `*`/`?` matcher is provided by the `wildmatch` crate, which is also the
 matcher used by the corresponding Codex environment model; Cageforge keeps
 validation and policy precedence in its own API.
@@ -114,6 +118,10 @@ Windows execution inputs.
 
 ### `CommandRequest`
 
+Cloning a request shares immutable arguments and environment rules.
+A [plan](0018-cageforge-facade.md#check-a-plan) can outlive the borrowed input.
+Editing a copy never changes an existing plan or supplies permissions.
+
 The request combines a command, optional native working directory, environment,
 stdio routing and a `TimeoutPolicy`. Reject empty working directories, NUL
 characters and parent traversal. A portable request may retain a relative
@@ -123,7 +131,9 @@ to [backend preparation](0011-backend-api-contract.md#preflight-behavior)
 must supply an absolute runtime directory. Both paths require an effective
 filesystem check. Choosing a directory grants no access.
 
-Each command starts with its own copy of the template settings. Apply
+A command builder starts with the template settings. Passing a complete
+request to `plan` supplies its own arguments, directory, environment, streams
+and timeout. Both forms keep the sandbox policy and owner limits. Apply
 `env` and `env_remove` in call order for the same logical name, then
 check the final explicit assignments against every owner. An environment
 change applies only to this command. An approval for a file or destination

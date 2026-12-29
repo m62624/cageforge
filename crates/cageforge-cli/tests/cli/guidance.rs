@@ -188,7 +188,7 @@ fn documented_tool_profiles_are_file_only_and_preserve_permissions() {
             .unwrap();
         let runtime = Sandbox::from_profile(&profile, root, None).unwrap();
         assert_eq!(runtime.template(), profile.command());
-        let default = runtime.plan(Vec::new()).unwrap();
+        let default = runtime.template_command().unwrap().plan().unwrap();
         assert_eq!(default.command().command().program(), program);
         let plan = runtime.command("tool").plan().unwrap();
         assert_eq!(plan.policy(), profile.policy());

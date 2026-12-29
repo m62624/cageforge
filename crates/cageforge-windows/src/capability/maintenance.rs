@@ -405,12 +405,14 @@ mod tests {
         let mut data = Maintenance::default();
         data.used.insert("a".into(), 1);
         assert!(touch(&mut data, "a", DAY));
-        for tick in 0..32 {
+        for tick in 0..RETRY {
             assert!(!touch(&mut data, "a", DAY + tick));
         }
         assert!(!touch(&mut data, "a", DAY - 1));
         assert_eq!(data.used["a"], DAY);
         assert!(touch(&mut data, "a", DAY + RETRY));
+        assert_eq!(data.last_activity, DAY + RETRY);
+        assert_eq!(data.used["a"], DAY + RETRY);
         assert_eq!(data.used.len(), 1);
     }
 

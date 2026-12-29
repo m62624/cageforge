@@ -53,6 +53,7 @@ pub struct EffectiveSandbox {
 /// constraints rather than selecting one side.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveNetworkPolicy {
+    pub(crate) meter: Option<crate::NetworkMeter>,
     pub(crate) layers: std::sync::Arc<[NetworkPolicy]>,
 }
 
@@ -110,7 +111,8 @@ impl<'a> CompositionRequest<'a> {
         self.external_owner.as_ref()
     }
 
-    /// Limits the request to the supplied, runtime-resolved workspace roots.
+    /// Sets the absolute bases for workspace selectors. This grants no access.
+    /// [`crate::compose`] rejects a requested root outside the owner's limit.
     pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
     where
         I: IntoIterator<Item = P>,
@@ -128,6 +130,17 @@ impl<'a> CompositionRequest<'a> {
 }
 
 impl EffectiveSandbox {
+    /// Bind a shared counter for all gateways of a session. A command keeps
+    /// its original limits even if the controller later raises the total.
+    /// An already bound policy always retains its original accounting.
+    #[must_use]
+    pub fn with_network_meter(mut self, meter: crate::NetworkMeter) -> Self {
+        if self.network.meter.is_none() {
+            self.network.meter = Some(meter.capped(self.network.network_limits()));
+        }
+        self
+    }
+
     pub(crate) fn new(
         filesystem: EffectiveFilesystemPolicy,
         network: EffectiveNetworkPolicy,
@@ -171,12 +184,10 @@ impl EffectiveSandbox {
         &self.environment
     }
 
-    /// Returns the effective workspace-root restriction.
+    /// Returns the workspace roots explicitly selected by the request.
     ///
-    /// `None` means that composition did not add a workspace-root limit and a
-    /// supplied runtime context may retain its existing roots. `Some(&[])`
-    /// means that the effective request deliberately contains no workspace
-    /// roots.
+    /// With `None`, [`Self::path_context`] uses the runtime roots within the
+    /// owner's limit. With `Some(&[])`, it uses no workspace roots.
     pub fn workspace_roots(&self) -> Option<&[PathBuf]> {
         self.workspace_roots.as_deref()
     }
@@ -191,9 +202,9 @@ impl EffectiveSandbox {
 
     /// Creates a runtime path context constrained by the effective roots.
     ///
-    /// Non-workspace runtime paths are copied from `base`. When the effective
-    /// result contains a root restriction, the base workspace roots are
-    /// replaced by that restriction; otherwise they are retained unchanged.
+    /// Explicit workspace roots replace those in `base`. Otherwise, only
+    /// roots from `base` within [`Self::workspace_root_limit`] are retained.
+    /// Other runtime paths are copied from `base`.
     pub fn path_context(
         &self,
         base: &PathResolutionContext,
@@ -251,6 +262,24 @@ impl EffectiveSandbox {
 }
 
 impl EffectiveNetworkPolicy {
+    /// Aggregate maxima after intersecting the request with every owner.
+    pub fn network_limits(&self) -> cageforge_policy::NetworkLimits {
+        self.layers.iter().fold(
+            cageforge_policy::NetworkLimits::UNLIMITED,
+            |limits, policy| limits.intersect(policy.network_limits()),
+        )
+    }
+
+    /// Acquire accounting once when constructing a gateway. Independent
+    /// launches receive a fresh meter only if an aggregate limit is set.
+    pub fn meter(&self) -> Option<crate::NetworkMeter> {
+        self.meter.clone().or_else(|| {
+            let limits = self.network_limits();
+            (limits != cageforge_policy::NetworkLimits::UNLIMITED)
+                .then(|| crate::SessionBudget::new(limits).meter())
+        })
+    }
+
     /// OS-managed Windows pipes require consent in the request and its ceiling.
     pub fn windows_named_pipe_mode(&self) -> cageforge_policy::WindowsNamedPipeMode {
         use cageforge_policy::WindowsNamedPipeMode;
@@ -341,6 +370,18 @@ impl EffectiveNetworkRequirements {
     /// Returns whether exact resolved-target authorization is required.
     pub const fn resolved_targets(self) -> bool {
         self.resolved_targets
+    }
+
+    /// Whether enabled IP traffic must pass through the gateway on this
+    /// target. Seatbelt also routes IP through the gateway when a policy
+    /// restricts Unix sockets. Other backends enforce IPC independently.
+    pub const fn requires_proxy(self) -> bool {
+        matches!(self.mode, NetworkMode::Enabled)
+            && (self.resolved_targets
+                || (cfg!(target_os = "macos")
+                    && (self.local_ipc_isolation
+                        || self.local_ipc_rules
+                        || self.local_ipc_deny_rules)))
     }
 
     /// Returns whether pathname local-IPC endpoints must be fully

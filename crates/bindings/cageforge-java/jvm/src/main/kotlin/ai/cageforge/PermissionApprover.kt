@@ -21,7 +21,10 @@ class PermissionApprover {
         scope: PermissionScope,
     ): LaunchGrant = request.useNative { LaunchGrant.fromHandle(NativeBridge.nativeApproveAccess(it, scope.name.lowercase())) }
 
-    /** Approve access for future commands in one open session. */
+    /**
+     * Issue a grant for the reviewed session change. The policy stays unchanged
+     * until [Session.apply] consumes the grant for future commands.
+     */
     fun approve(
         request: SessionRequest,
         scope: PermissionScope,

@@ -24,7 +24,7 @@ use cageforge::{Config, ConfigDiagnostic};
 use cageforge::{GrantAuthority, PermissionRequest, PermissionScope, PermissionSet, PlatformId};
 use cageforge_cli::{Cli, Command, RunArgs};
 #[cfg(target_os = "windows")]
-use cageforge_cli::{MaintenanceArgs, SetupCommand};
+use cageforge_cli::{HelperArgs, MaintenanceArgs, SetupCommand};
 use clap::Parser;
 // This is a native Bubblewrap smoke test. Keep it out of common portable
 // component checks; the Linux bundled/native lane owns execution tests.
@@ -250,12 +250,20 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
             .count(),
         1
     );
-    assert_eq!(
-        text.lines()
-            .filter(|line| line.starts_with("  --helpers-dir "))
-            .count(),
-        if cfg!(windows) { 2 } else { 0 }
-    );
+    // Run, check and doctor accept both flags. Windows also has six setup
+    // operations. The helpers subcommand has its own directory flag.
+    let selections = if cfg!(windows) { 9 } else { 3 };
+    for (option, count) in [
+        ("--helpers-dir", selections),
+        ("--trusted-manifest", selections + 1),
+    ] {
+        assert_eq!(
+            text.lines()
+                .filter(|line| line.starts_with(&format!("  {option} ")))
+                .count(),
+            count
+        );
+    }
     let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
     assert!(text.contains(hint));
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -336,9 +344,15 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
         .split(".SS ")
         .next()
         .unwrap();
-    for option in [r"\-\-directory", r"\-\-trusted\-manifest"] {
-        assert!(helpers.contains(option), "{helpers}");
-        assert_eq!(page.matches(&format!("\n.B \\&{option}")).count(), 1);
+    assert!(helpers.contains(r"\-\-directory"));
+    assert!(helpers.contains(r"\-\-trusted\-manifest"));
+    let selections = if cfg!(windows) { 9 } else { 3 };
+    for (option, count) in [
+        (r"\-\-directory", 1),
+        (r"\-\-helpers\-dir", selections),
+        (r"\-\-trusted\-manifest", selections + 1),
+    ] {
+        assert_eq!(page.matches(&format!("\n.B \\&{option}")).count(), count);
     }
     assert!(page.contains(r"\-\-permission\-store"));
     assert!(!page.contains('\x1b'));
@@ -843,8 +857,18 @@ fn parses_windows_setup_commands() {
                     recovery: choice[0] == "--recovery",
                     discard_recovery: choice[0] == "--discard-recovery",
                     dry_run,
+                    helpers: HelperArgs::default(),
                 },
             );
+            for option in ["--helpers-dir", "--trusted-manifest"] {
+                let mut selected = args.clone();
+                selected.extend([option, "some path"]);
+                assert_eq!(
+                    Cli::try_parse_from(&selected).is_ok(),
+                    matches!(choice[0], "--project" | "--all"),
+                    "{selected:?}"
+                );
+            }
             for other in choices {
                 let mut conflict = args.clone();
                 conflict.extend_from_slice(other);
@@ -856,21 +880,29 @@ fn parses_windows_setup_commands() {
         (
             ["cageforge-cli", "setup", "install"],
             SetupCommand::Install {
-                helpers_dir: None,
+                helpers: HelperArgs::default(),
                 windows_backend: None,
             },
         ),
         (
             ["cageforge-cli", "setup", "stats"],
-            SetupCommand::Stats { state_dir: None },
+            SetupCommand::Stats {
+                state_dir: None,
+                helpers: HelperArgs::default(),
+            },
         ),
         (
             ["cageforge-cli", "setup", "status"],
-            SetupCommand::Status { state_dir: None },
+            SetupCommand::Status {
+                state_dir: None,
+                helpers: HelperArgs::default(),
+            },
         ),
         (
             ["cageforge-cli", "setup", "uninstall"],
-            SetupCommand::Uninstall { helpers_dir: None },
+            SetupCommand::Uninstall {
+                helpers: HelperArgs::default(),
+            },
         ),
     ] {
         let cli = Cli::try_parse_from(arguments).expect("valid Windows setup command");
@@ -890,8 +922,8 @@ fn parses_windows_setup_commands() {
         ])
         .unwrap();
         assert!(matches!(cli.command, Command::Setup(SetupCommand::Install {
-            windows_backend: Some(name), helpers_dir: None
-        }) if name == backend));
+            windows_backend: Some(name), helpers
+        }) if name == backend && helpers == HelperArgs::default()));
     }
     for mode in ["auto", "unknown"] {
         assert!(
@@ -917,18 +949,25 @@ fn parses_windows_setup_commands() {
     );
 
     let directory = r"C:\Program Files\Cageforge\bin";
+    let pins = r"C:\Program Files\Cageforge\trusted.json";
     for (operation, expected) in [
         (
             "install",
             SetupCommand::Install {
                 windows_backend: None,
-                helpers_dir: Some(directory.into()),
+                helpers: HelperArgs {
+                    helpers_dir: Some(directory.into()),
+                    trusted_manifest: Some(pins.into()),
+                },
             },
         ),
         (
             "uninstall",
             SetupCommand::Uninstall {
-                helpers_dir: Some(directory.into()),
+                helpers: HelperArgs {
+                    helpers_dir: Some(directory.into()),
+                    trusted_manifest: Some(pins.into()),
+                },
             },
         ),
     ] {
@@ -938,6 +977,8 @@ fn parses_windows_setup_commands() {
             operation,
             "--helpers-dir",
             directory,
+            "--trusted-manifest",
+            pins,
         ])
         .expect("valid Windows helper directory");
         assert!(matches!(cli.command, Command::Setup(actual) if actual == expected));

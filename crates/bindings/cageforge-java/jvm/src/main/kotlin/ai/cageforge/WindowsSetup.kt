@@ -18,7 +18,13 @@ enum class WindowsSetupTarget {
     BOTH,
 }
 
-/** Explicit Windows provisioning operations. Installation may display UAC. */
+/**
+ * Install and manage the current user's Windows setup. Installation may display UAC.
+ *
+ * By default Cageforge uses the helper pair shipped with the JAR. Pass the same
+ * verified [NativeHelpers] to install, inspect, use and remove a custom pair.
+ * Each call borrows the set until it returns. A failed check never falls back.
+ */
 object WindowsSetup {
     /** Returns whether the current JVM belongs to the Windows OS family. */
     @JvmStatic
@@ -30,9 +36,15 @@ object WindowsSetup {
     /** Add components without removing an installed backend. Auto prefers MXC. */
     @JvmStatic
     @JvmOverloads
-    fun install(backend: WindowsSetupTarget = WindowsSetupTarget.AUTO) {
-        requireWindows()
-        NativeBridge.nativeWindowsInstall(NativeLoader.load().toString(), backend.name)
+    fun install(backend: WindowsSetupTarget = WindowsSetupTarget.AUTO) = install(backend, null)
+
+    /** Install the selected pair. Keep using its pins for subsequent setup and launch calls. */
+    @JvmStatic
+    fun install(
+        backend: WindowsSetupTarget = WindowsSetupTarget.AUTO,
+        helpers: NativeHelpers?,
+    ) = withSetup(helpers) { directory, set ->
+        NativeBridge.nativeWindowsInstall(directory, set, backend.name)
     }
 
     /**
@@ -44,9 +56,19 @@ object WindowsSetup {
     fun status(
         backend: WindowsBackendMode = WindowsBackendMode.AUTO,
         usesProxy: Boolean = false,
+    ): WindowsSetupStatus = status(backend, usesProxy, null)
+
+    /** Inspect the same installation with the selected pair's hashes. */
+    @JvmStatic
+    fun status(
+        backend: WindowsBackendMode = WindowsBackendMode.AUTO,
+        usesProxy: Boolean = false,
+        helpers: NativeHelpers?,
     ): WindowsSetupStatus {
-        requireWindows()
-        val raw = NativeBridge.nativeWindowsSetupStatus(NativeLoader.load().toString(), backend.name.lowercase(), usesProxy)
+        val raw =
+            withSetup(helpers) { directory, set ->
+                NativeBridge.nativeWindowsSetupStatus(directory, set, backend.name.lowercase(), usesProxy)
+            }
         if (raw.size !in 6..8) throw CageforgeWindowsSetupException("Invalid Windows setup status")
         return try {
             WindowsSetupStatus(
@@ -68,20 +90,17 @@ object WindowsSetup {
      * Throws a typed native error on failure.
      */
     @JvmStatic
-    fun verify() {
-        requireWindows()
-        NativeBridge.nativeWindowsVerify(NativeLoader.load().toString())
-    }
+    @JvmOverloads
+    fun verify(helpers: NativeHelpers? = null) = withSetup(helpers, NativeBridge::nativeWindowsVerify)
 
     /**
      * Read this installation's [automatic ACL cleanup settings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#automatic-acl-maintenance).
      * Check [WindowsMaintenanceStatus.issue] before editing.
      */
     @JvmStatic
-    fun maintenance(): WindowsMaintenanceStatus {
-        requireWindows()
-        return WindowsMaintenanceSettings.decode(NativeBridge.nativeWindowsMaintenance(NativeLoader.load().toString()))
-    }
+    @JvmOverloads
+    fun maintenance(helpers: NativeHelpers? = null): WindowsMaintenanceStatus =
+        WindowsMaintenanceSettings.decode(withSetup(helpers, NativeBridge::nativeWindowsMaintenance))
 
     /**
      * Atomically update ACL cleanup for all projects in this installation.
@@ -89,16 +108,17 @@ object WindowsSetup {
      * changed the file, read the new settings and review them before retrying.
      */
     @JvmStatic
-    fun updateMaintenance(settings: WindowsMaintenanceSettings): WindowsMaintenanceStatus {
-        requireWindows()
-        return settings.update(NativeLoader.load().toString())
-    }
+    @JvmOverloads
+    fun updateMaintenance(
+        settings: WindowsMaintenanceSettings,
+        helpers: NativeHelpers? = null,
+    ): WindowsMaintenanceStatus = withSetup(helpers, settings::update)
 
     /** Read the persistent project list without changing permissions. */
     @JvmStatic
-    fun stats(): WindowsSetupStats {
-        requireWindows()
-        val raw = NativeBridge.nativeWindowsStats(NativeLoader.load().toString())
+    @JvmOverloads
+    fun stats(helpers: NativeHelpers? = null): WindowsSetupStats {
+        val raw = withSetup(helpers, NativeBridge::nativeWindowsStats)
         val projects = raw.drop(3).chunked(3).map { WindowsProject(it[0], it[1], it[2].toLong()) }
         return WindowsSetupStats(raw[0].toLong(), raw[1].toLong(), raw[2].toBooleanStrict(), projects)
     }
@@ -109,19 +129,37 @@ object WindowsSetup {
     fun prune(
         project: String,
         dryRun: Boolean = false,
-    ): WindowsPruneReport = cleanup(project, dryRun)
+    ): WindowsPruneReport = prune(project, dryRun, null)
+
+    /** Restore one project's permissions using the selected helper pair. */
+    @JvmStatic
+    fun prune(
+        project: String,
+        dryRun: Boolean = false,
+        helpers: NativeHelpers?,
+    ): WindowsPruneReport = cleanup(project, dryRun, helpers)
 
     /** Restore all projects and keep the installation. */
     @JvmStatic
     @JvmOverloads
-    fun pruneAll(dryRun: Boolean = false): WindowsPruneReport = cleanup(null, dryRun)
+    fun pruneAll(dryRun: Boolean = false): WindowsPruneReport = pruneAll(dryRun, null)
+
+    /** Restore all projects' permissions using the selected helper pair. */
+    @JvmStatic
+    fun pruneAll(
+        dryRun: Boolean = false,
+        helpers: NativeHelpers?,
+    ): WindowsPruneReport = cleanup(null, dryRun, helpers)
 
     private fun cleanup(
         project: String?,
         dryRun: Boolean,
+        helpers: NativeHelpers?,
     ): WindowsPruneReport {
-        requireWindows()
-        val raw = NativeBridge.nativeWindowsPrune(NativeLoader.load().toString(), project, project == null, dryRun)
+        val raw =
+            withSetup(helpers) { directory, set ->
+                NativeBridge.nativeWindowsPrune(directory, set, project, project == null, dryRun)
+            }
         return WindowsPruneReport(raw[0].toLong(), raw[1].toLong())
     }
 
@@ -130,10 +168,9 @@ object WindowsSetup {
      * A repeat call retries saved permissions, even after setup is gone.
      */
     @JvmStatic
-    fun uninstall(): WindowsUninstallReport {
-        requireWindows()
-        return recoveryReport(NativeBridge.nativeWindowsUninstall(NativeLoader.load().toString()))
-    }
+    @JvmOverloads
+    fun uninstall(helpers: NativeHelpers? = null): WindowsUninstallReport =
+        recoveryReport(withSetup(helpers, NativeBridge::nativeWindowsUninstall))
 
     /** Retry saved permissions from past installations without removing the current setup. */
     @JvmStatic
@@ -149,7 +186,8 @@ object WindowsSetup {
         dryRun: Boolean,
     ): WindowsUninstallReport {
         requireWindows()
-        return recoveryReport(NativeBridge.nativeWindowsPruneRecovery(NativeLoader.load().toString(), discard, dryRun))
+        NativeLoader.load()
+        return recoveryReport(NativeBridge.nativeWindowsPruneRecovery(discard, dryRun))
     }
 
     private fun recoveryReport(raw: Array<String>): WindowsUninstallReport {
@@ -159,6 +197,15 @@ object WindowsSetup {
             throw CageforgeWindowsSetupException("Invalid Windows uninstall report")
         }
         return WindowsUninstallReport(restored, unresolved)
+    }
+
+    private fun <T> withSetup(
+        helpers: NativeHelpers?,
+        operation: (String?, Long) -> T,
+    ): T {
+        requireWindows()
+        if (helpers == null) return operation(NativeLoader.load().nativePath(), 0L)
+        return helpers.useNative { set -> operation(null, set) }
     }
 
     private fun requireWindows() {

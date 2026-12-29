@@ -15,6 +15,7 @@ use crate::{
     command::{Admission, Command},
     error::launch_error,
     options::Integer,
+    request::CommandInput,
 };
 
 /// Run multiple commands under one policy. Leaving a `with` block calls `shutdown()`.
@@ -43,23 +44,62 @@ impl Session {
 #[gen_stub_pymethods]
 #[pymethods]
 impl Session {
+    /// Effective IP route for new commands, including changes from apply().
+    #[getter]
+    fn network_route(&self, py: Python<'_>) -> PyResult<crate::options::NetworkRoute> {
+        self.runtime.network_route(py)
+    }
+
+    /// Current shared proxy limits, including any stricter owner limits.
+    #[getter]
+    fn network_limits(&self, py: Python<'_>) -> PyResult<crate::review::NetworkLimits> {
+        self.runtime.network_limits(py)
+    }
+
+    /// Read the session's proxy payload and open connections at one instant.
+    #[getter]
+    fn network_usage(&self, py: Python<'_>) -> PyResult<crate::review::NetworkUsage> {
+        let state = snapshot(&self.runtime)?;
+        py.detach(|| state.network_usage())
+            .map(crate::review::NetworkUsage::from)
+            .map_err(runtime_error)
+    }
+
+    /// Read the current gateway settings without starting a command.
+    #[getter]
+    fn gateway(&self, py: Python<'_>) -> PyResult<crate::review::GatewayConfig> {
+        self.runtime.gateway(py)
+    }
+
     /// Describe the effective session policy without launching a process.
     fn explain(&self, py: Python<'_>) -> PyResult<String> {
         self.runtime.explain(py)
     }
 
     /// Review a policy change for future commands in this session.
+    ///
+    /// With on-demand approval, you can request an unlisted destination
+    /// even when the session starts offline. The owner's limits still apply.
     fn request(&self) -> PyResult<SessionBuilder> {
         SessionBuilder::new(&self.runtime)
     }
 
-    /// Configure a command. An omitted argv selects the profile command.
+    /// Bind a CommandRequest or override the template's argv. Omit argv to use the template.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+    fn command(&self, argv: Option<CommandInput>) -> PyResult<Command> {
         Command::new(&self.runtime, argv, Admission::Session)
     }
 
     /// Apply one approved change to future commands in this session.
+    ///
+    /// Approval alone leaves the session unchanged. To reopen a port you
+    /// closed with `apply()`, request `DomainAccess.ALLOW` for the same
+    /// host and port, get a fresh approval and apply the new grant.
+    /// An initial deny or owner limit blocks the request at `build()`.
+    ///
+    /// A new proxy budget preserves usage. Lowering it limits the next
+    /// payload chunk and new connections. Running commands cannot use a
+    /// raise beyond their original maximum.
     ///
     /// This call keeps the session open. It does not wait for commands to exit.
     /// A script waiting for a signal and any children it starts later keep
@@ -108,7 +148,7 @@ impl Session {
     fn launch(
         &self,
         py: Python<'_>,
-        argv: Option<Vec<String>>,
+        argv: Option<CommandInput>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
         self.command(argv)?.spawn(py, diagnostic_log)
@@ -163,15 +203,15 @@ impl OneShot {
     fn launch(
         &self,
         py: Python<'_>,
-        argv: Option<Vec<String>>,
+        argv: Option<CommandInput>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
         self.command(argv)?.spawn(py, diagnostic_log)
     }
 
-    /// Select the only command for this independent run.
+    /// Bind a CommandRequest or override the template's argv. Omit argv to use the template.
     #[pyo3(signature=(argv=None))]
-    fn command(&self, argv: Option<Vec<String>>) -> PyResult<Command> {
+    fn command(&self, argv: Option<CommandInput>) -> PyResult<Command> {
         Command::new(&self.consume()?, argv, Admission::OneShot)
     }
 }

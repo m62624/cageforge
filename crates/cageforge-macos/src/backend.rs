@@ -143,7 +143,7 @@ impl MacosBackend {
         let mut gateway = if network.requires_gateway() {
             Some(GatewayRuntime::start(
                 sandbox.network().clone(),
-                self.config.network_gateway().clone(),
+                self.config.network_gateway_config().clone(),
             )?)
         } else {
             None
@@ -181,29 +181,16 @@ impl MacosBackend {
         command.env_clear();
         command.envs(environment);
         let stdio = prepared.stdio(self)?;
-        let helper = self
-            .config
-            .helper_executable()
-            .map_err(|source| MacosBackendError::ProcessStart { source })?;
-        // launchd accepts a path. Keep a private copy of the checked bytes
-        // through XPC authentication so cache replacement cannot redirect it.
-        let snapshot = if let Some(set) = &self.config.helpers {
-            use std::os::unix::fs::PermissionsExt;
-            let bytes = set.verified_bytes("cageforge-macos-helper")?;
-            let mut temp =
-                tempfile::NamedTempFile::new_in(set.directory()).map_err(crate::HelperError::Io)?;
-            std::io::Write::write_all(&mut temp, &bytes).map_err(crate::HelperError::Io)?;
-            temp.as_file()
-                .set_permissions(std::fs::Permissions::from_mode(0o500))
-                .map_err(crate::HelperError::Io)?;
-            Some(temp.into_temp_path())
+        let helper = if let Some(set) = &self.config.helpers {
+            launchd::Helper::Managed(set.verified_bytes(launchd::HELPER_NAME)?)
         } else {
-            None
+            let path = self
+                .config
+                .helper_executable()
+                .map_err(|source| MacosBackendError::ProcessStart { source })?;
+            launchd::Helper::Standalone(path)
         };
-        let path = snapshot
-            .as_ref()
-            .map_or(helper.as_path(), |file| file.as_ref());
-        let session = launchd::Session::launch(path, &command, timeout, &stdio, gateway.take())?;
+        let session = launchd::Session::launch(helper, &command, timeout, &stdio, gateway.take())?;
         Ok(MacosChild::from_session(session, collector))
     }
 

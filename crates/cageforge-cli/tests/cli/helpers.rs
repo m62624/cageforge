@@ -211,6 +211,73 @@ fn inspection_and_missing_verification_are_read_only() {
     assert!(Cageforge::helpers().directory("relative").status().is_err());
 }
 
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+#[test]
+fn explicit_helpers_must_exist_for_launch_and_diagnostics() {
+    let temp = private_directory().tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let missing = root.join("missing helpers");
+    for action in ["run", "check", "doctor"] {
+        let mut command = isolated_cli(&root);
+        command.args([action, "--helpers-dir"]).arg(&missing);
+        if action != "doctor" {
+            command.args(["--", "unused"]);
+        }
+        let result = command.output().unwrap();
+        let report = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(report.contains("helper_not_found"), "{report}");
+        assert!(report.contains("Select a directory"), "{report}");
+        assert!(!report.contains("helpers embedded"), "{report}");
+    }
+    for flag in ["--helpers-dir", "--trusted-manifest"] {
+        let result = isolated_cli(&root)
+            .args(["explain", flag])
+            .arg(&missing)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("cli_invalid_options"));
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn setup_rejects_a_manifest_inside_the_selected_pair_before_elevation() {
+    let temp = private_directory().tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let pair = root.join("pair");
+    for operation in [
+        "install",
+        "uninstall",
+        "stats",
+        "status",
+        "maintenance",
+        "prune",
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cageforge-cli"));
+        command
+            .args(["setup", operation, "--helpers-dir"])
+            .arg(&pair)
+            .arg("--trusted-manifest")
+            .arg(pair.join("manifest.json"));
+        if operation == "prune" {
+            command.args(["--all", "--dry-run"]);
+        }
+        let result = command.output().unwrap();
+        let report = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{result:?}");
+        assert!(report.contains("helper_unsafe_path"), "{report}");
+        assert!(!report.contains("--replace"), "{report}");
+        assert!(result.stdout.is_empty());
+    }
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
 #[test]
 #[ignore = "requires prepared native release inputs"]
 fn concurrent_extraction_reuse_and_scoped_removal() {
@@ -321,28 +388,27 @@ fn cache_metadata_cannot_authorize_corruption_or_incomplete_updates() {
     set.verify().unwrap();
 }
 
+pub(super) fn unpacked_helpers(root: &Path) -> (cageforge::NativeHelpers, std::path::PathBuf) {
+    // Only use this build's embedded payload. Move its trusted record outside
+    // the fixture, preserving the per-user owner under elevated Windows tokens.
+    let trusted = root.join("trusted");
+    let selected = Cageforge::helpers()
+        .directory(trusted.join("selected"))
+        .embedded()
+        .unwrap();
+    let pins = trusted.join("pins.json");
+    fs::rename(selected.directory().join("manifest.json"), &pins).unwrap();
+    fs::remove_file(selected.directory().join(".cageforge.lock")).unwrap();
+    (selected, pins)
+}
+
 #[test]
 #[ignore = "requires prepared native release inputs"]
 fn custom_files_are_verified_without_creating_managed_state() {
     let home = private_directory().tempdir().unwrap();
     let root = home.path().canonicalize().unwrap();
-    let original = Cageforge::helpers()
-        .directory(root.join("managed"))
-        .embedded()
-        .unwrap();
-    let directory = private_directory().tempdir_in(&root).unwrap();
-    let dir = directory.path();
-    for file in original.files() {
-        fs::copy(
-            original.directory().join(file.name()),
-            dir.join(file.name()),
-        )
-        .unwrap();
-    }
-    let pins = tempfile::NamedTempFile::new_in(&root)
-        .unwrap()
-        .into_temp_path();
-    fs::write(&pins, original.manifest().unwrap()).unwrap();
+    let (original, pins) = unpacked_helpers(&root);
+    let dir = original.directory();
     let manager = Cageforge::helpers().directory(dir);
     let set = manager.resolve().unwrap();
     assert_eq!(set.source(), HelperSource::Custom);

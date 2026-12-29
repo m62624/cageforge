@@ -3,6 +3,7 @@
 //! Owner declarations. Keep each layer intact until a decision is made.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cageforge_command::{
     EnvironmentInput, EnvironmentNameKey, EnvironmentOverride, EnvironmentSpec,
@@ -10,21 +11,28 @@ use cageforge_command::{
 use cageforge_path::{NativePathKey, NativeRootIndex, is_within};
 use cageforge_policy::{
     Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
-    FilesystemTarget, NetworkPolicy, PathSelector, PolicyError, SandboxPolicy, SystemPaths, Temp,
-    UnixSocketMode, WindowsNamedPipeMode,
+    FilesystemTarget, NetworkLimits, NetworkPolicy, PathSelector, PolicyError, SandboxPolicy,
+    SystemPaths, Temp, UnixSocketMode, WindowsNamedPipeMode,
 };
 
 use crate::model::{normalize_roots, validate_root};
 use crate::{CompositionError, ExternalOwner};
 
-/// A reusable maximum policy chosen by the owner of the sandbox.
+/// The maximum access the sandbox owner allows.
+///
+/// A ceiling grants no access by itself. It limits both the initial policy
+/// and [what the host can approve later](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyCeiling {
-    pub(crate) layers: Vec<CeilingLayer>,
+    pub(crate) layers: Vec<Arc<CeilingLayer>>,
     workspace_roots: Option<Vec<PathBuf>>,
 }
 
-/// A compact owner policy. Omitted areas add no restriction.
+/// Build a [`PolicyCeiling`] for the areas the owner wants to restrict.
+///
+/// A ceiling that lists only paths leaves network access unchanged.
+/// Use [`Self::offline`] to rule out IP access even after approval.
+/// See [which permissions can change](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
 #[derive(Debug, Default)]
 #[must_use]
 pub struct PolicyCeilingBuilder {
@@ -32,13 +40,16 @@ pub struct PolicyCeilingBuilder {
     domains: Vec<(String, DomainAccess)>,
     system: Option<SystemPaths>,
     temp: Option<Temp>,
+    limits: NetworkLimits,
     offline: bool,
     windows_os_pipes: bool,
     windows_os_sockets: bool,
 }
 
+/// One immutable owner declaration. Inspect [Self::source] before interpreting
+/// the normalized defaults for areas the owner did not specify.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct CeilingLayer {
+pub struct CeilingLayer {
     source: CeilingSource,
     pub(crate) policy: SandboxPolicy,
     pub(crate) environment: EnvironmentSpec,
@@ -60,10 +71,20 @@ pub struct CeilingSource {
 }
 
 impl PolicyCeiling {
+    /// The strictest aggregate limits across all owners. Missing dimensions
+    /// impose no additional maximum.
+    pub fn network_limits(&self) -> NetworkLimits {
+        self.layers
+            .iter()
+            .fold(NetworkLimits::UNLIMITED, |limits, layer| {
+                limits.intersect(layer.policy.network().network_limits())
+            })
+    }
+
     /// Creates a complete policy ceiling with no workspace-root limit.
     pub fn new(policy: SandboxPolicy, environment: EnvironmentSpec) -> Self {
         Self {
-            layers: vec![CeilingLayer {
+            layers: vec![Arc::new(CeilingLayer {
                 source: CeilingSource {
                     name: None,
                     base_directory: None,
@@ -77,7 +98,7 @@ impl PolicyCeiling {
                 external_owner: None,
                 system: None,
                 temp: None,
-            }],
+            })],
             workspace_roots: None,
         }
     }
@@ -148,14 +169,14 @@ impl PolicyCeiling {
             .normalized()
             .map_err(invalid_ceiling)?;
         Ok(Self {
-            layers: vec![CeilingLayer {
+            layers: vec![Arc::new(CeilingLayer {
                 policy,
                 source,
                 environment: environment.unwrap_or_else(EnvironmentSpec::inherit_all),
                 external_owner: None,
                 system,
                 temp,
-            }],
+            })],
             workspace_roots: None,
         })
     }
@@ -181,11 +202,18 @@ impl PolicyCeiling {
         if let Some(base) = base {
             validate_root(base)?;
         }
+        let layer = Arc::make_mut(layer);
         layer.source.name = Some(name.to_owned());
         layer.source.base_directory = base.map(Path::to_path_buf);
         layer.source.network = network;
         layer.source.local_ipc = local_ipc;
         Ok(self)
+    }
+
+    /// Borrow each mandatory declaration in composition order.
+    /// Intersections keep each owner's limits separate.
+    pub fn layers(&self) -> impl ExactSizeIterator<Item = &CeilingLayer> {
+        self.layers.iter().map(Arc::as_ref)
     }
 
     /// Lists mandatory sources without exposing mutable policy inputs.
@@ -225,8 +253,10 @@ impl PolicyCeiling {
         mut resolve: impl FnMut(&SystemPaths) -> Result<Vec<PathBuf>, PolicyError>,
     ) -> Result<Self, CompositionError> {
         for layer in &mut self.layers {
-            if let Some(system) = layer.system.take() {
-                let paths = resolve(&system).map_err(invalid_ceiling)?;
+            if let Some(system) = layer.system.as_ref() {
+                let paths = resolve(system).map_err(invalid_ceiling)?;
+                let layer = Arc::make_mut(layer);
+                layer.system = None;
                 let filesystem = add_system_paths(layer.policy.filesystem().clone(), paths)?;
                 layer.policy = SandboxPolicy::new(filesystem, layer.policy.network().clone());
             }
@@ -250,6 +280,14 @@ impl PolicyCeiling {
     /// Check explicit command assignments against every owner. The check uses
     /// an empty inherited base and never reads the host environment.
     pub fn check_environment(&self, changes: &EnvironmentSpec) -> Result<(), CompositionError> {
+        if changes.overrides().is_empty()
+            || self.layers().all(|layer| {
+                let limit = layer.environment();
+                limit.filters().is_empty() && limit.overrides().is_empty()
+            })
+        {
+            return Ok(());
+        }
         let requested = changes
             .apply_to(EnvironmentInput::empty())
             .map_err(|source| CompositionError::EnvironmentApplication { source })?;
@@ -274,7 +312,8 @@ impl PolicyCeiling {
         Ok(())
     }
 
-    /// Limit the caller's workspace selectors to absolute scopes.
+    /// Limit workspace roots to these absolute directories and their descendants.
+    /// This sets no filesystem permissions and does not constrain absolute selectors.
     pub fn with_workspace_roots<I, P>(mut self, roots: I) -> Result<Self, CompositionError>
     where
         I: IntoIterator<Item = P>,
@@ -293,7 +332,7 @@ impl PolicyCeiling {
     /// Associates an external-enforcement identity with the supplied limits.
     pub fn with_external_owner(mut self, owner: ExternalOwner) -> Self {
         for layer in &mut self.layers {
-            layer.external_owner = Some(owner.clone());
+            Arc::make_mut(layer).external_owner = Some(owner.clone());
         }
         self
     }
@@ -346,6 +385,13 @@ impl PolicyCeilingBuilder {
         self
     }
 
+    /// Cap the total proxy traffic and simultaneous connections without
+    /// granting access to any destination.
+    pub fn network_limits(mut self, limits: NetworkLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
     /// Disable IP access. Combining this with domain rules is invalid.
     pub fn offline(mut self) -> Self {
         self.offline = true;
@@ -370,7 +416,8 @@ impl PolicyCeilingBuilder {
             return Err(invalid_rule("offline conflicts with domain rules"));
         }
         let has_filesystem = self.paths.is_some() || self.system.is_some() || self.temp.is_some();
-        let has_network = self.offline || !self.domains.is_empty();
+        let has_network =
+            self.offline || !self.domains.is_empty() || self.limits != NetworkLimits::UNLIMITED;
         let paths = self.paths.unwrap_or_default();
         let base = paths
             .iter()
@@ -422,6 +469,15 @@ impl PolicyCeilingBuilder {
             }
             network = Some(policy);
         }
+        if self.limits != NetworkLimits::UNLIMITED {
+            let policy = match network {
+                Some(policy) => policy,
+                None => NetworkPolicy::unrestricted()
+                    .with_windows_named_pipe_mode(WindowsNamedPipeMode::OsPolicy)
+                    .map_err(invalid_ceiling)?,
+            };
+            network = Some(policy.with_network_limits(self.limits));
+        }
         if !has_filesystem && network.is_none() {
             return Err(invalid_rule("an owner ceiling needs at least one limit"));
         }
@@ -433,11 +489,40 @@ impl PolicyCeilingBuilder {
             has_filesystem.then(|| self.temp.unwrap_or_default()),
         )?;
         for layer in &mut limits.layers {
+            let layer = Arc::make_mut(layer);
             layer.source.base_directory.clone_from(&base);
             layer.source.network = has_network;
             layer.source.local_ipc = self.windows_os_pipes || self.windows_os_sockets;
         }
         Ok(limits)
+    }
+}
+
+impl CeilingLayer {
+    /// Which areas were supplied and where they came from.
+    pub fn source(&self) -> &CeilingSource {
+        &self.source
+    }
+
+    /// Normalized rules. An omitted area adds no restriction to the request.
+    pub fn policy(&self) -> &SandboxPolicy {
+        &self.policy
+    }
+
+    /// An omitted environment inherits all, leaving the request unchanged.
+    pub fn environment(&self) -> &EnvironmentSpec {
+        &self.environment
+    }
+
+    /// Built-in system set before resolution. Custom and resolved paths
+    /// appear as read rules in [Self::policy].
+    pub fn system(&self) -> Option<&SystemPaths> {
+        self.system.as_ref()
+    }
+
+    /// The owner's private temp limit, if specified.
+    pub fn temp(&self) -> Option<Temp> {
+        self.temp
     }
 }
 

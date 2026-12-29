@@ -28,5 +28,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     for file in files.files() {
         println!("{}  {}", file.sha256(), file.name());
     }
+    // The host can use the same verified set with a TOML policy.
+    #[cfg(feature = "config")]
+    {
+        let sandbox = Cageforge::from_toml("[profiles.local.network]\nmode = 'disabled'")?
+            .with_helpers(&files)
+            .profile("local")?;
+        assert_eq!(sandbox.network_route(), cageforge::NetworkRoute::Offline);
+    }
     Ok(())
 }

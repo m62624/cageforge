@@ -1,0 +1,20 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[composition_network_limits_require_proxy] Network limits require Offline or Proxy throughout the session.
+  stage: compose policy
+  operation: compose
+  hint: Set network.mode = "disabled" or restrict destinations to use the proxy.
+
+JSON:
+{
+  "category": "composition",
+  "code": "composition_network_limits_require_proxy",
+  "hint": "Set network.mode = \"disabled\" or restrict destinations to use the proxy.",
+  "message": "Network limits require Offline or Proxy throughout the session.",
+  "operation": "compose",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}

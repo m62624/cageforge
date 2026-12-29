@@ -48,7 +48,9 @@
     "types": [],
     "exports": [
       "Cageforge.Companion.checkToml",
+      "Cageforge.Companion.checkTomlFile",
       "Cageforge.checkToml",
+      "Cageforge.checkTomlFile",
       "Command.check"
     ]
   },
@@ -83,30 +85,109 @@
   },
   "policy.network": {
     "types": [
-      "DomainAccess"
+      "DomainAccess",
+      "GatewayConfig",
+      "GatewayConfig.Companion"
     ],
     "exports": [
+      "Cageforge.getGateway",
+      "Cageforge.getNetworkRoute",
       "DomainAccess.ALLOW",
       "DomainAccess.DENY",
       "DomainAccess.getEntries",
       "DomainAccess.valueOf",
       "DomainAccess.values",
+      "GatewayConfig.Companion",
+      "GatewayConfig.GatewayConfig",
+      "GatewayConfig.component1",
+      "GatewayConfig.component10",
+      "GatewayConfig.component2",
+      "GatewayConfig.component3",
+      "GatewayConfig.component4",
+      "GatewayConfig.component5",
+      "GatewayConfig.component6",
+      "GatewayConfig.component7",
+      "GatewayConfig.component8",
+      "GatewayConfig.component9",
+      "GatewayConfig.copy",
+      "GatewayConfig.equals",
+      "GatewayConfig.getConnectTimeout",
+      "GatewayConfig.getDnsTimeout",
+      "GatewayConfig.getHandshakeTimeout",
+      "GatewayConfig.getHttpHeaderBytes",
+      "GatewayConfig.getMaxConcurrentConnections",
+      "GatewayConfig.getMaxRequestsPerConnection",
+      "GatewayConfig.getMaxResolvedAddresses",
+      "GatewayConfig.getRelayByteLimit",
+      "GatewayConfig.getRelayIdleTimeout",
+      "GatewayConfig.getResponseHeaderTimeout",
+      "GatewayConfig.hashCode",
+      "GatewayConfig.toString",
       "SandboxBuilder.net",
-      "SandboxBuilder.offline"
+      "SandboxBuilder.offline",
+      "Session.getGateway",
+      "Session.getNetworkRoute"
     ]
   },
   "policy.ceiling": {
     "types": [
+      "CeilingLayer",
+      "CeilingLayer.Companion",
+      "CeilingLayerKt",
+      "CeilingPath",
+      "CeilingSource",
+      "FilesystemMode",
       "PolicyCeiling",
-      "PolicyCeilingBuilder"
+      "PolicyCeilingBuilder",
+      "UnixSocketMode",
+      "UnixSocketRule",
+      "WindowsNamedPipeMode"
     ],
     "exports": [
+      "CeilingLayer.Companion",
+      "CeilingLayer.getDomainMode",
+      "CeilingLayer.getDomains",
+      "CeilingLayer.getEnvironmentBase",
+      "CeilingLayer.getEnvironmentFilters",
+      "CeilingLayer.getFilesystemMode",
+      "CeilingLayer.getGlobScanMaxDepth",
+      "CeilingLayer.getLocalNetworkAccess",
+      "CeilingLayer.getNetworkMode",
+      "CeilingLayer.getPaths",
+      "CeilingLayer.getProtectedRelativePaths",
+      "CeilingLayer.getRemovedVariables",
+      "CeilingLayer.getSource",
+      "CeilingLayer.getSystem",
+      "CeilingLayer.getTemp",
+      "CeilingLayer.getUnixSocketMode",
+      "CeilingLayer.getUnixSockets",
+      "CeilingLayer.getWindowsNamedPipeMode",
+      "CeilingPath.CeilingPath",
+      "CeilingPath.getAccess",
+      "CeilingPath.getKind",
+      "CeilingPath.getPath",
+      "CeilingSource.CeilingSource",
+      "CeilingSource.getBaseDirectory",
+      "CeilingSource.getEnvironment",
+      "CeilingSource.getFilesystem",
+      "CeilingSource.getLocalIpc",
+      "CeilingSource.getName",
+      "CeilingSource.getNetwork",
+      "FilesystemMode.EXTERNAL",
+      "FilesystemMode.RESTRICTED",
+      "FilesystemMode.UNRESTRICTED",
+      "FilesystemMode.getEntries",
+      "FilesystemMode.valueOf",
+      "FilesystemMode.values",
       "PolicyCeiling.Companion.builder",
       "PolicyCeiling.Companion.fromToml",
       "PolicyCeiling.Companion.fromTomlFile",
       "PolicyCeiling.builder",
       "PolicyCeiling.fromToml",
       "PolicyCeiling.fromTomlFile",
+      "PolicyCeiling.getLayers",
+      "PolicyCeiling.getWorkspaceRoots",
+      "PolicyCeiling.intersect",
       "PolicyCeilingBuilder.PolicyCeilingBuilder",
       "PolicyCeilingBuilder.build",
       "PolicyCeilingBuilder.net",
@@ -117,7 +198,21 @@
       "PolicyCeilingBuilder.temp",
       "PolicyCeilingBuilder.windowsOsPipes",
       "PolicyCeilingBuilder.windowsOsSockets",
-      "SandboxBuilder.ceiling"
+      "SandboxBuilder.ceiling",
+      "UnixSocketMode.DISABLED",
+      "UnixSocketMode.ENABLED",
+      "UnixSocketMode.RESTRICTED",
+      "UnixSocketMode.getEntries",
+      "UnixSocketMode.valueOf",
+      "UnixSocketMode.values",
+      "UnixSocketRule.UnixSocketRule",
+      "UnixSocketRule.getAccess",
+      "UnixSocketRule.getPath",
+      "WindowsNamedPipeMode.OS_POLICY",
+      "WindowsNamedPipeMode.STRICT",
+      "WindowsNamedPipeMode.getEntries",
+      "WindowsNamedPipeMode.valueOf",
+      "WindowsNamedPipeMode.values"
     ]
   },
   "policy.environment": {
@@ -156,6 +251,53 @@
       "Session.apply"
     ]
   },
+  "session.network_limits": {
+    "types": [
+      "NetworkLimits",
+      "NetworkLimitsKt",
+      "NetworkUsage",
+      "PermissionChange.NetworkLimits"
+    ],
+    "exports": [
+      "Cageforge.getNetworkLimits",
+      "CeilingLayer.getNetworkLimits",
+      "NetworkLimits.NetworkLimits",
+      "NetworkLimits.component1",
+      "NetworkLimits.component2",
+      "NetworkLimits.copy",
+      "NetworkLimits.equals",
+      "NetworkLimits.getBytes",
+      "NetworkLimits.getConnections",
+      "NetworkLimits.hashCode",
+      "NetworkLimits.toString",
+      "NetworkUsage.NetworkUsage",
+      "NetworkUsage.component1",
+      "NetworkUsage.component2",
+      "NetworkUsage.copy",
+      "NetworkUsage.equals",
+      "NetworkUsage.getBytes",
+      "NetworkUsage.getConnections",
+      "NetworkUsage.hashCode",
+      "NetworkUsage.toString",
+      "PermissionChange.NetworkLimits.PermissionChange.NetworkLimits",
+      "PermissionChange.NetworkLimits.component1",
+      "PermissionChange.NetworkLimits.component2",
+      "PermissionChange.NetworkLimits.copy",
+      "PermissionChange.NetworkLimits.equals",
+      "PermissionChange.NetworkLimits.getAfter",
+      "PermissionChange.NetworkLimits.getBefore",
+      "PermissionChange.NetworkLimits.hashCode",
+      "PermissionChange.NetworkLimits.toString",
+      "PolicyCeiling.getNetworkLimits",
+      "PolicyCeilingBuilder.networkLimits",
+      "PolicyReview.component7",
+      "PolicyReview.getNetworkLimits",
+      "RequestBuilder.networkLimits",
+      "SandboxBuilder.networkLimits",
+      "Session.getNetworkLimits",
+      "Session.getNetworkUsage"
+    ]
+  },
   "oneshot.start": {
     "types": [
       "OneShot"
@@ -166,10 +308,37 @@
   },
   "command.arguments": {
     "types": [
-      "Command"
+      "Command",
+      "CommandRequest",
+      "CommandRequest.Companion",
+      "CommandRequestKt"
     ],
     "exports": [
       "Cageforge.command",
+      "CommandRequest.Companion",
+      "CommandRequest.Companion.of",
+      "CommandRequest.backendDefaultTimeout",
+      "CommandRequest.currentDir",
+      "CommandRequest.disableTimeout",
+      "CommandRequest.env",
+      "CommandRequest.envFilter",
+      "CommandRequest.envRemove",
+      "CommandRequest.environmentBase",
+      "CommandRequest.getArgv",
+      "CommandRequest.getBase",
+      "CommandRequest.getFilters",
+      "CommandRequest.getOverrides",
+      "CommandRequest.getStderr",
+      "CommandRequest.getStdin",
+      "CommandRequest.getStdout",
+      "CommandRequest.getTimeout",
+      "CommandRequest.getTimeoutMode",
+      "CommandRequest.getWorkingDirectory",
+      "CommandRequest.of",
+      "CommandRequest.stderr",
+      "CommandRequest.stdin",
+      "CommandRequest.stdout",
+      "CommandRequest.timeout",
       "LaunchRequest.getArgv",
       "OneShot.command",
       "Session.command"
@@ -179,14 +348,47 @@
     "types": [],
     "exports": [
       "Command.currentDir",
-      "LaunchRequest.getCurrentDir"
+      "LaunchRequest.getCurrentDir",
+      "SandboxBuilder.currentDir"
     ]
   },
   "command.env": {
-    "types": [],
+    "types": [
+      "EnvironmentBase",
+      "EnvironmentFilter",
+      "EnvironmentFilterAction",
+      "EnvironmentOverride"
+    ],
     "exports": [
       "Command.env",
-      "Command.envRemove"
+      "Command.envRemove",
+      "EnvironmentBase.ALL",
+      "EnvironmentBase.CORE",
+      "EnvironmentBase.NONE",
+      "EnvironmentBase.getEntries",
+      "EnvironmentBase.valueOf",
+      "EnvironmentBase.values",
+      "EnvironmentFilter.EnvironmentFilter",
+      "EnvironmentFilter.component1",
+      "EnvironmentFilter.component2",
+      "EnvironmentFilter.copy",
+      "EnvironmentFilter.equals",
+      "EnvironmentFilter.getAction",
+      "EnvironmentFilter.getPattern",
+      "EnvironmentFilter.hashCode",
+      "EnvironmentFilter.toString",
+      "EnvironmentFilterAction.EXCLUDE",
+      "EnvironmentFilterAction.INCLUDE",
+      "EnvironmentFilterAction.getEntries",
+      "EnvironmentFilterAction.valueOf",
+      "EnvironmentFilterAction.values",
+      "EnvironmentOverride.EnvironmentOverride",
+      "EnvironmentOverride.getName",
+      "EnvironmentOverride.getValue",
+      "LaunchRequest.getEnvironmentBase",
+      "LaunchRequest.getEnvironmentFilters",
+      "LaunchRequest.getEnvironmentOverrides",
+      "SandboxBuilder.env"
     ]
   },
   "command.stdio": {
@@ -249,10 +451,13 @@
       "Command.output",
       "Output.Output",
       "Output.getExitCode",
+      "Output.getSignal",
+      "Output.getStatus",
       "Output.getStderr",
       "Output.getStderrTruncated",
       "Output.getStdout",
-      "Output.getStdoutTruncated"
+      "Output.getStdoutTruncated",
+      "Output.getTerminated"
     ]
   },
   "command.status": {
@@ -264,9 +469,13 @@
       "ProcessResult.ProcessResult",
       "ProcessResult.component1",
       "ProcessResult.component2",
+      "ProcessResult.component3",
+      "ProcessResult.component4",
       "ProcessResult.copy",
       "ProcessResult.equals",
       "ProcessResult.getExitCode",
+      "ProcessResult.getSignal",
+      "ProcessResult.getTerminated",
       "ProcessResult.hashCode",
       "ProcessResult.toString"
     ]
@@ -451,9 +660,12 @@
       "NetworkRoute.getEntries",
       "NetworkRoute.valueOf",
       "NetworkRoute.values",
+      "PermissionRequest.getArchitecture",
+      "PermissionRequest.getConfigDigest",
       "PermissionRequest.getFilesystem",
       "PermissionRequest.getJson",
       "PermissionRequest.getLocalIpc",
+      "PermissionRequest.getManifestDigest",
       "PermissionRequest.getNetwork",
       "PermissionScope.LAUNCH",
       "PermissionScope.PERSISTENT",
@@ -464,10 +676,12 @@
       "PermissionSet.PermissionSet",
       "PermissionSet.component1",
       "PermissionSet.component2",
+      "PermissionSet.component3",
       "PermissionSet.copy",
       "PermissionSet.equals",
       "PermissionSet.getFilesystem",
       "PermissionSet.getNetwork",
+      "PermissionSet.getPrograms",
       "PermissionSet.hashCode",
       "PermissionSet.toString",
       "PolicyReview.PolicyReview",
@@ -479,11 +693,11 @@
       "PolicyReview.component6",
       "PolicyReview.copy",
       "PolicyReview.equals",
-      "PolicyReview.getDomainMode",
-      "PolicyReview.getDomains",
-      "PolicyReview.getLocalNetworkAccess",
-      "PolicyReview.getNetworkMode",
       "PolicyReview.getPermissions",
+      "PolicyReview.getRequestedDomainMode",
+      "PolicyReview.getRequestedDomains",
+      "PolicyReview.getRequestedLocalNetworkAccess",
+      "PolicyReview.getRequestedNetworkMode",
       "PolicyReview.getRoute",
       "PolicyReview.hashCode",
       "PolicyReview.toString",
@@ -510,8 +724,10 @@
       "LaunchGrant.getScope",
       "PermissionApprover.PermissionApprover",
       "PermissionApprover.approve",
+      "PermissionGrant.getApproved",
       "PermissionGrant.getRequestDigest",
-      "PermissionGrant.getScope"
+      "PermissionGrant.getScope",
+      "PermissionGrant.matches"
     ]
   },
   "grant.expiry": {
@@ -520,6 +736,7 @@
       "AccessRequest.withExpiry",
       "LaunchGrant.getExpiresAt",
       "PermissionGrant.getExpiresAt",
+      "PermissionGrant.getIssuedAt",
       "PermissionGrant.isValidAt"
     ]
   },
@@ -590,6 +807,7 @@
       "GrantSummary.getToolVersion",
       "GrantSummary.hashCode",
       "GrantSummary.toString",
+      "LaunchRequest.getGrantId",
       "PermissionStore.listPage"
     ]
   },
@@ -676,6 +894,7 @@
   "diagnostics.errors": {
     "types": [
       "CageforgeConfigurationException",
+      "CageforgeEncodingException",
       "CageforgeEscalationException",
       "CageforgeException",
       "CageforgeGrantNotFoundException",
@@ -714,6 +933,7 @@
       "CageforgeConfigurationException.getLine",
       "CageforgeConfigurationException.getPlatform",
       "CageforgeConfigurationException.getProfile",
+      "CageforgeEncodingException.CageforgeEncodingException",
       "CageforgeEscalationException.CageforgeEscalationException",
       "CageforgeException.CageforgeException",
       "CageforgeException.getCategory",
@@ -805,6 +1025,7 @@
     "types": [
       "HelperFile",
       "HelperSource",
+      "HelperStatus",
       "NativeHelpers"
     ],
     "exports": [
@@ -835,6 +1056,9 @@
       "HelperSource.getEntries",
       "HelperSource.valueOf",
       "HelperSource.values",
+      "HelperStatus.HelperStatus",
+      "HelperStatus.getDirectory",
+      "HelperStatus.getVerified",
       "NativeHelpers.checkDigest",
       "NativeHelpers.getDirectory",
       "NativeHelpers.getFiles",
@@ -1084,6 +1308,7 @@
       "Command.Companion",
       "GrantId.Companion",
       "GrantPageCursor.Companion",
+      "HelperStatus.close",
       "LaunchGrant.Companion",
       "LaunchRequest.Companion",
       "NativeHandle.Companion",

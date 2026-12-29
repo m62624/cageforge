@@ -136,3 +136,6 @@ class CageforgeStreamException(message: String) : CageforgeException(message)
 
 /** Raised when Windows setup or its verification fails. */
 class CageforgeWindowsSetupException(message: String) : CageforgeException(message)
+
+/** A path or string cannot cross the JVM boundary without losing information. */
+class CageforgeEncodingException(message: String) : CageforgeException(message)

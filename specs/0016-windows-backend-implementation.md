@@ -615,16 +615,18 @@ polling. Preserve an earlier exit status. Confirm process tree cleanup before
 reporting a timeout. A cleanup failure remains an error. Drain discarded output
 while the command runs.
 
-An explicit `WindowsChild::kill` cancels the parent timeout watchdog before it
-terminates the Job Object and runner. A subsequent `wait` reports the dedicated
-termination exit status even though forced runner shutdown necessarily closes
-the lifecycle pipe without a final frame. If the watchdog already committed a
-timeout, timeout remains authoritative and must not be relabelled as an
-explicit kill. After confirmed termination, repeated cleanup succeeds without
-sending another stop request. This lets the session retire a timed-out command.
+Both ACL and MXC report [`ChildCompletion::Terminated`](0011-backend-api-contract.md#process-ownership)
+after a confirmed stop without a command status. On ACL, `WindowsChild::kill`
+cancels the parent watchdog before terminating the Job Object and runner.
+The job termination code belongs to cleanup. Only a command result from the
+runner supplies a workload exit code.
 
-Both engines preserve the confirmed status or timeout on repeated waits.
-A session idle check cannot consume the command result.
+The frozen `windows-sandbox-rs/src/bin/command_runner/win.rs` encodes a
+timeout as a numeric result. Cageforge keeps a typed timeout for both
+engines, following the separate MXC outcome in `mxc-sandbox/src/native.rs`.
+Both engines preserve an earlier exit, confirmed stop or timeout across
+idle checks, waits and repeated cleanup. A command timeout remains an error
+even if the session has already released the process tree.
 
 Every successful terminal `wait` or `try_wait` result, including timeout and
 explicit termination, releases the route, pinned filesystem objects, and
@@ -657,7 +659,17 @@ Use the existing system DACL for the verified default `System32` read root.
 If a ceiling names the same root, merge both declarations without requesting
 DACL write access. An explicit directory or volume root alone remains an
 ordinary target. A file grant covers only that file. Keep exact file ACEs
-separate from inheritable directory ACEs.
+separate from inheritable directory ACEs. A file has no protected child
+directories to create.
+
+As in the frozen `deny_read_resolver.rs`, distinguish explicit denies from
+the absence of a grant. A directory allowed by only one layer requires
+no inheritable deny when no grant covers it. Validate it and merge native
+aliases before omitting it. Retain explicit denies, glob matches, protected
+paths and restrictions inside granted trees. A narrower approved file must
+remain usable without granting its siblings or modifying the parent DACL.
+Keep read-only exceptions from either layer inside each effective writable
+directory, even when the layer declaring them names a broader root.
 
 Neither a file grant nor the `USERPROFILE` environment variable authorizes
 listing the parent directory. An explicit directory read permits
@@ -799,7 +811,9 @@ the receiver's package SID before it resumes. The receiver binds the setup
 port exclusively and holds each accepted socket while the owner attributes it.
 For an admitted socket, two private pipes carry bytes between that receiver
 and the owner-side gateway. A denied socket gets no gateway stream.
-Each command retains its own independent route identity. The frozen implementation's
+Both ACL and MXC pass the [session meter](0013-network-proxy.md#session-limits)
+to the gateway. Native connection checks run before the gateway reserves
+a session slot. Each command retains its own independent route identity. The frozen implementation's
 owner-PID attribution is IPv4-only, so Cageforge does not expose an IPv6
 listener whose clients it cannot attribute; the offline boundary continues to
 block direct IPv6 loopback. Before resuming the suspended command, its owner
@@ -991,6 +1005,12 @@ a verified set or independent host digests. A mismatch stops before UAC.
 The elevated process rechecks both files. Verify protected installed digests
 against the expected pair before accepting a ready installation. A different
 pair requires an explicit `setup install` after stopping active sandboxes.
+Use the same verified pair for setup and launches in every consumer.
+Rust accepts `WindowsSetupConfig::with_helpers`. Python accepts
+`WindowsSetup.install(backend="acl", helpers=pair)`. Java and Kotlin accept
+`WindowsSetup.install(WindowsSetupTarget.ACL, pair)`. In the CLI, repeat
+`--helpers-dir PATH --trusted-manifest FILE` for a custom build.
+Keep both files and the independent manifest for verification and removal.
 Cache removal and MSI uninstall do not remove protected setup state.
 See the [resource lifecycle](0027-native-helper-distribution.md).
 
@@ -1229,7 +1249,10 @@ ID. Require the full SHA-256 digest of the descriptor bytes and bind each
 path to its volume and file identity, descriptor ID and complete digest.
 An ID alone cannot establish a match. Keep only live references at checkpoint.
 Keep command history and file contents out of the database. Coalesce
-activity updates across repeated commands. Keep unchanged ACL rows intact.
+activity updates across repeated commands. An activity refresh can change
+the SQLite file without changing the installation, ACL or descriptor rows.
+When neither the managed state nor the maintenance record changes, a repeat
+launch leaves the database file untouched.
 Keep identity and descriptor evidence until the corresponding rights have been
 restored or their removal has been proven. Time and cache pressure cannot
 retire recovery records. The owner can explicitly [discard saved records](#saved-recovery-records)

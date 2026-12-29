@@ -143,6 +143,9 @@ pub enum RuntimeInputError {
 /// Errors returned while preparing or authorizing a preflight launch.
 #[derive(Debug, Error)]
 pub enum PreflightError {
+    /// The permission store represents programs and permission paths as Unicode.
+    #[error("Approval requires Unicode program and permission paths.")]
+    PathEncoding,
     /// The requested capability model could not be constructed.
     #[error("invalid permission request: {0}")]
     Permission(#[from] PermissionError),
@@ -349,6 +352,12 @@ impl PreflightError {
                 Category::Unsupported,
                 "authorize",
                 "Partial permission grants are not supported for this launch.",
+            ),
+            Self::PathEncoding => (
+                "approval_path_encoding",
+                Category::Permission,
+                "authorize",
+                "Approval requires Unicode program and permission paths.",
             ),
             Self::Narrowing(_) => (
                 "preflight_narrowing_failed",

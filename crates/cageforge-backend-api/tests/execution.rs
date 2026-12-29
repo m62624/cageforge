@@ -16,7 +16,7 @@ use std::{
 
 use cageforge_backend_api::{
     Backend, BackendCapabilities, BackendContractError, BackendIdentity, BackendRequest,
-    ChildStreams, DiagnosticTraceRecorder, LaunchWarning, PreparedBackendRequest,
+    ChildCompletion, ChildStreams, DiagnosticTraceRecorder, LaunchWarning, PreparedBackendRequest,
     PreparedExecution, ProcessAccessError, SandboxBackend, SandboxChild, SandboxExecutionError,
     TraceOperation, TraceOutcome,
 };
@@ -36,7 +36,7 @@ struct Child {
     input: Cursor<Vec<u8>>,
     output: Cursor<Vec<u8>>,
     error: Cursor<Vec<u8>>,
-    finished: bool,
+    finished: Option<ChildCompletion>,
 }
 
 #[derive(Default)]
@@ -49,6 +49,7 @@ struct State {
     pause_poll: Option<mpsc::Sender<mpsc::Sender<()>>>,
     fail_spawn: AtomicBool,
     fail_lifecycle: AtomicBool,
+    publishing: AtomicBool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -105,7 +106,7 @@ impl PreparedExecution for FixtureBackend {
             input: Cursor::new(Vec::new()),
             output: Cursor::new(command.program().to_string_lossy().as_bytes().to_vec()),
             error: Cursor::new(b"fixture stderr".to_vec()),
-            finished: false,
+            finished: None,
         })
     }
 }
@@ -150,7 +151,13 @@ impl SandboxChild for Child {
         )))
     }
 
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, Self::Error> {
+    fn try_wait(&mut self) -> Result<Option<ChildCompletion>, Self::Error> {
+        if self.state.publishing.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        if self.finished.is_some() {
+            return Ok(self.finished);
+        }
         if let Some(entered) = &self.state.pause_poll {
             let (resume, paused) = mpsc::channel();
             entered.send(resume).unwrap();
@@ -159,12 +166,16 @@ impl SandboxChild for Child {
         if self.state.fail_lifecycle.load(Ordering::SeqCst) {
             return Err(FixtureError::Lifecycle);
         }
-        Ok(self.finished.then(ExitStatus::default))
+        Ok(None)
     }
 
-    fn wait(&mut self) -> Result<ExitStatus, Self::Error> {
-        self.kill()?;
-        Ok(ExitStatus::default())
+    fn wait(&mut self) -> Result<ChildCompletion, Self::Error> {
+        if self.state.fail_lifecycle.load(Ordering::SeqCst) {
+            return Err(FixtureError::Lifecycle);
+        }
+        Ok(*self
+            .finished
+            .get_or_insert(ChildCompletion::Exited(ExitStatus::default())))
     }
 
     fn kill(&mut self) -> Result<(), Self::Error> {
@@ -172,7 +183,7 @@ impl SandboxChild for Child {
         if self.state.fail_lifecycle.load(Ordering::SeqCst) {
             return Err(FixtureError::Lifecycle);
         }
-        self.finished = true;
+        self.finished.get_or_insert(ChildCompletion::Terminated);
         Ok(())
     }
 }
@@ -424,7 +435,7 @@ fn dynamic_child_preserves_detachable_streams_status_and_native_drop() {
 
 #[test]
 fn shared_child_polls_do_not_queue_behind_a_busy_poll_and_kill_is_confirmed_once() {
-    use cageforge_backend_api::{ChildCompletion, SharedChild};
+    use cageforge_backend_api::SharedChild;
     let (command, effective, context) = inputs("shared");
     let request = BackendRequest::new(&command, &effective);
     let mut backend = backend(request);
@@ -452,7 +463,7 @@ fn shared_child_polls_do_not_queue_behind_a_busy_poll_and_kill_is_confirmed_once
 
 #[test]
 fn shared_child_retries_failures_and_keeps_the_first_terminal_result() {
-    use cageforge_backend_api::{ChildCompletion, SharedChild};
+    use cageforge_backend_api::SharedChild;
     let (command, effective, context) = inputs("shared");
     let request = BackendRequest::new(&command, &effective);
     let backend = backend(request);
@@ -485,11 +496,52 @@ fn shared_child_retries_failures_and_keeps_the_first_terminal_result() {
     backend.state.fail_lifecycle.store(false, Ordering::SeqCst);
     let mut finished = backend.launch(request, &context).unwrap();
     finished.wait().unwrap();
+    // The native handle can have been observed by the session first.
+    // A kill through another wrapper must not overwrite that completion.
     let completed = SharedChild::new(finished);
+    backend.state.publishing.store(true, Ordering::SeqCst);
+    completed.kill().unwrap();
+    assert_eq!(completed.try_wait().unwrap(), None);
+    backend.state.publishing.store(false, Ordering::SeqCst);
     assert_eq!(completed.wait().unwrap().code(), Some(0));
     backend.state.fail_lifecycle.store(true, Ordering::SeqCst);
     completed.kill().unwrap();
     assert_eq!(completed.try_wait().unwrap().unwrap().code(), Some(0));
+}
+
+#[test]
+fn bounded_wait_keeps_running_child_and_termination_distinct() {
+    use cageforge_backend_api::SharedChild;
+
+    let (command, effective, context) = inputs("bounded");
+    let request = BackendRequest::new(&command, &effective);
+    let backend = backend(request);
+    let mut child = backend.launch(request, &context).unwrap();
+    assert_eq!(child.wait_timeout(Duration::ZERO).unwrap(), None);
+    let child = SharedChild::new(child);
+    assert_eq!(child.wait_timeout(Duration::from_millis(1)).unwrap(), None);
+    child.kill().unwrap();
+    let stopped = ChildCompletion::Terminated;
+    assert_eq!(child.wait_timeout(Duration::ZERO).unwrap(), Some(stopped));
+    assert_eq!(child.wait().unwrap(), stopped);
+    assert_eq!(child.try_wait().unwrap(), Some(stopped));
+    assert_eq!(stopped.code(), None);
+    assert_eq!(stopped.signal(), None);
+    assert!(!stopped.success());
+    assert_eq!(stopped.to_string(), "terminated");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_native_signal_is_an_exit_even_without_a_numeric_code() {
+    use std::os::unix::process::ExitStatusExt;
+    let status = ExitStatus::from_raw(libc::SIGTERM);
+    let completion = ChildCompletion::Exited(status);
+    assert_eq!(completion.signal(), Some(libc::SIGTERM));
+    assert_eq!(completion.code(), None);
+    assert!(!completion.success());
+    assert_eq!(completion.to_string(), status.to_string());
+    assert_ne!(completion, ChildCompletion::Terminated);
 }
 
 #[test]

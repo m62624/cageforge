@@ -3,30 +3,81 @@
 //! Private gateway startup and shutdown paths require direct access to the bridge token.
 
 use std::io::{Read, Write};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use cageforge_command::EnvironmentSpec;
-use cageforge_network_proxy::GatewayConfig;
-use cageforge_policy::{FilesystemPolicy, NetworkPolicy, SandboxPolicy};
-use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
+use cageforge_network_proxy::{GatewayConfig, NetworkGateway};
+use cageforge_policy::{FilesystemPolicy, NetworkLimits, NetworkPolicy, SandboxPolicy};
+use cageforge_policy_compose::{
+    CompositionRequest, EffectiveSandbox, PolicyCeiling, SessionBudget, compose,
+};
 use tempfile::TempDir;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 
 use super::{BridgeIngressToken, GatewayRuntime};
 use crate::error::{LinuxBackendError, NetworkGatewayRuntimeError, NetworkGatewaySetupError};
 
-fn effective_network() -> cageforge_policy_compose::EffectiveNetworkPolicy {
+fn effective_sandbox() -> EffectiveSandbox {
     let environment = EnvironmentSpec::inherit_all();
     let requested = SandboxPolicy::new(FilesystemPolicy::unrestricted(), NetworkPolicy::enabled());
     let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), environment.clone());
-    compose(CompositionRequest::new(&requested, &environment, &ceiling))
-        .expect("effective sandbox")
-        .network()
-        .clone()
+    compose(CompositionRequest::new(&requested, &environment, &ceiling)).expect("effective sandbox")
+}
+
+fn effective_network() -> cageforge_policy_compose::EffectiveNetworkPolicy {
+    effective_sandbox().network().clone()
+}
+
+#[tokio::test]
+async fn client_disconnect_during_gateway_reply_releases_both_permits() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex, join};
+
+    let budget = SessionBudget::new(NetworkLimits {
+        connections: Some(NonZeroU32::MIN),
+        ..NetworkLimits::UNLIMITED
+    });
+    let sandbox = effective_sandbox().with_network_meter(budget.meter());
+    let config = GatewayConfig::new()
+        .with_max_concurrent_connections(NonZeroUsize::MIN)
+        .unwrap();
+    let gateway = NetworkGateway::with_system_resolver(sandbox.network().clone(), config).unwrap();
+    let admission = Arc::new(Semaphore::new(1));
+    let token = BridgeIngressToken::generate().unwrap();
+
+    // The second handshake needs the same gateway and session slots as the first.
+    for _ in 0..2 {
+        let (mut sender, input) = duplex(64);
+        let (output, mut receiver) = duplex(1);
+        let handler = tokio::spawn(super::serve_private_stream(
+            gateway.clone(),
+            gateway.ingress_key(),
+            token.clone(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            admission.clone().try_acquire_owned().unwrap(),
+            join(input, output),
+        ));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            sender.write_all(token.0.as_slice()).await.unwrap();
+            sender.write_all(&[5, 1, 0]).await.unwrap();
+            // Only the first byte of the SOCKS reply fits. Drop the reader
+            // while the writer remains open and the gateway awaits a request.
+            assert_eq!(receiver.read_u8().await.unwrap(), 5);
+            assert_eq!(admission.available_permits(), 1);
+            assert_eq!(budget.meter().active_connections(), 1);
+            drop(receiver);
+            handler
+                .await
+                .expect("the relay must complete without a second poll");
+        })
+        .await
+        .expect("the bridge must stop before the SOCKS request timeout");
+        assert_eq!(budget.meter().active_connections(), 0);
+    }
 }
 
 #[test]

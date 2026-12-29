@@ -61,6 +61,7 @@ pub(super) fn describe(out: &mut impl Write, plan: &LaunchPlan) -> Result<(), Cl
                 for rule in net.domains() {
                     writeln!(out, "    {:?} {:?}", rule.access(), rule.pattern())?;
                 }
+                super::describe_limits(out, net.network_limits())?;
             }
             if owner.local_ipc() {
                 writeln!(out, "  Unix sockets  {:?}", net.unix_socket_mode())?;
@@ -143,6 +144,7 @@ pub(super) fn describe(out: &mut impl Write, plan: &LaunchPlan) -> Result<(), Cl
             network.decision_for_domain(&domain)?
         )?;
     }
+    super::describe_limits(out, plan.network_limits())?;
     #[cfg(target_os = "windows")]
     writeln!(out, "  Named pipes {:?}", network.windows_named_pipe_mode())?;
     let environment = effective.environment().requirements();
