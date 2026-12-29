@@ -90,6 +90,10 @@ Each flag takes one path. Relative paths start at the launch directory.
 Choose `--system minimal` for fewer system files. The default is `standard`.
 Repeat `--system-path PATH` to replace that set with absolute read-only paths.
 
+On Linux and Windows, `--read` can also let a command
+[run binaries from that directory](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution).
+On macOS, add `--executable-root` for binaries outside the system runtime.
+
 Use `--temp private` for a fresh directory per command. Cageforge sets `TEMP`, `TMP` and `TMPDIR`.
 For tools that ignore these variables, `--read-write /tmp` or PowerShell's `--read-write "$env:TEMP"`
 grants access to the entire shared directory. This exposes other files there.

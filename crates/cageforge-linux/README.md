@@ -68,6 +68,9 @@ fn main() -> Result<(), RunError> {
 Expect `2:ready` and `3:done` with exit code 0. The numbers identify the matching lines.
 The 30-second limit applies to each search.
 
+With `Access::Read`, a command can also [run binaries from the directory](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+if Linux allows execution there.
+
 ### Change access during a session
 
 With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes),

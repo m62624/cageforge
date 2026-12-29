@@ -27,6 +27,27 @@ Check network destinations and ports separately from local IPC. Turning
 off IP networking alone does not determine which local services a command
 can reach.
 
+### Read access and execution
+
+`Access::Read` (`--read` in the CLI) permits reads without granting writes.
+Whether a command can also run a native binary from that directory depends
+on the backend. Existing OS restrictions still apply.
+
+| Backend | Read files with `--read` | Run native binaries with `--read` alone |
+| --- | --- | --- |
+| Linux | Yes | Yes, if the file has execute permission and the mount allows execution. A read-only mount does not imply `noexec`. |
+| Windows ACL | Yes | Yes. The ACL grants both read and execute permissions. |
+| Windows MXC | Yes | Yes, if the current user can execute the file. MXC preserves existing NTFS permissions. |
+| macOS | Yes | Only within the system runtime. Other binaries also need an [executable root](0024-macos-executable-runtime-roots.md#loading-programs). |
+
+For example, on macOS, `--read /opt/sdk --executable-root /opt/sdk` lets a
+command read the SDK and load native code from it. If the command already
+has read access, only the second flag is needed.
+
+An allowed interpreter can still run a script it can read. For example,
+`python3 script.py` reads the script as data. The interpreter and its
+children remain subject to the sandbox policy.
+
 ## Public model
 
 The public policy types include:

@@ -13,7 +13,9 @@ Use this crate to prepare and start a [command directly](https://docs.rs/cagefor
 For [sessions](https://docs.rs/cageforge-macos/latest/cageforge_macos/#run-a-session), use the Rust facade.
 Run as the signed-in user with [launchd](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements).
 The default system paths include tools, frameworks and libraries.
-Reading a custom executable does not grant permission to run it. Set `runtime.executable_roots` separately.
+macOS checks [read access and execution](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+separately. For a binary outside the system runtime, grant read access
+and list its directory in `runtime.executable_roots` in your TOML profile.
 
 ## Prepare a backend
 
