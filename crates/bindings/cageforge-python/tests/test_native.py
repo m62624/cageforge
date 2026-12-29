@@ -111,7 +111,7 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
     with Cageforge.from_toml(smoke_toml(), context=runtime_context(project)) as runtime:
         session = runtime.start()
         failed = runtime.command().request().build()
-        retry = host.approve(failed, PermissionScope.LAUNCH)
+        retry_grant = host.approve(failed, PermissionScope.LAUNCH)
         with pytest.raises(CageforgeStreamError):
             failed.spawn(host.approve(failed, PermissionScope.LAUNCH), diagnostic_log=project)
         review = session.command().request().build()
@@ -126,7 +126,7 @@ def remove_test_installation(tmp_path_factory: pytest.TempPathFactory) -> Iterat
         review.check()
     with timed.spawn(grant) as child:
         assert child.wait().exit_code == 0
-    for spent, decision in ((failed, retry), (original, alias)):
+    for spent, decision in ((failed, retry_grant), (original, alias)):
         with pytest.raises(CageforgePermissionError, match="approval_grant_used"):
             spent.spawn(decision)
     _, objects, _, _ = WindowsSetup.stats()
