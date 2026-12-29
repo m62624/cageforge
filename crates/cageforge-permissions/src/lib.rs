@@ -26,6 +26,8 @@ pub use diagnostic::{PermissionDiagnosticCategory, PermissionDiagnosticMetadata}
 pub use owner_directory::{OwnerDirectoryPolicy, open_owner_directory, verify_owner_directory};
 #[cfg(windows)]
 pub use owner_directory::{create_owner_directory, create_owner_file, verify_owner_file};
+#[doc(hidden)]
+pub use owner_directory::{open_package_directory, verify_package_file};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

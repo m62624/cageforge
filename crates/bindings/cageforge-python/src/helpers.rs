@@ -234,22 +234,28 @@ impl NativeHelpers {
 }
 
 fn packaged_helper_report(error: &cageforge::HelperError) -> cageforge::DiagnosticReport {
+    use cageforge::{HelperError, OwnerDirectoryError};
+
     let mut report = cageforge::binding::helper_report(error);
-    if cfg!(windows)
-        && matches!(
-            error,
-            cageforge::HelperError::Permissions(_, cageforge::OwnerDirectoryError::OwnerMismatch)
-        )
-    {
-        report.hint = Some(
-            concat!(
-                "Use a directory owned by the user running Python. ",
-                "For a wheel, create a new virtual environment and install Cageforge ",
-                "from a non-elevated terminal."
-            )
-            .into(),
-        );
-    }
+    let hint = match error {
+        HelperError::Permissions(_, OwnerDirectoryError::OwnerMismatch) if cfg!(windows) => {
+            "Install the wheel in a virtual environment owned by your account or the built-in Administrators group."
+        }
+        HelperError::Permissions(_, OwnerDirectoryError::OwnerMismatch) => {
+            "Install the wheel in a virtual environment owned by your account or root."
+        }
+        HelperError::Permissions(_, OwnerDirectoryError::ExcessAccess) if cfg!(windows) => {
+            "Other Windows users can change the helpers. Install the wheel in a private virtual environment."
+        }
+        HelperError::Permissions(_, OwnerDirectoryError::ExcessAccess) => {
+            "Use umask 022 or 077, then create a new virtual environment under a directory only you or root can change."
+        }
+        HelperError::Unsafe(_) | HelperError::Permissions(_, OwnerDirectoryError::ReparsePoint) => {
+            "Reinstall the wheel in a private directory. Avoid links in the helper path."
+        }
+        _ => return report,
+    };
+    report.hint = Some(hint.into());
     report
 }
 
@@ -287,10 +293,18 @@ mod tests {
         assert_eq!(report.code, "helper_unsafe_path");
         assert_eq!(report.causes[0].code, "owner_directory_owner_mismatch");
         let hint = report.hint.unwrap();
-        assert_eq!(hint.contains("user running Python"), cfg!(windows));
+        assert_eq!(hint.contains("Administrators"), cfg!(windows));
+        assert_eq!(hint.contains("root"), cfg!(unix));
         let managed = helper_report(&error);
         assert!(managed.hint.unwrap().contains("current user"));
-        assert_eq!(hint.contains("non-elevated terminal"), cfg!(windows));
+        let unsafe_wheel = packaged_helper_report(&HelperError::Unsafe("native".into()));
+        assert!(unsafe_wheel.hint.unwrap().contains("links"));
+        let writable = packaged_helper_report(&HelperError::Permissions(
+            "native".into(),
+            OwnerDirectoryError::ExcessAccess,
+        ));
+        assert_eq!(writable.causes[0].code, "owner_directory_excess_access");
+        assert_eq!(writable.hint.unwrap().contains("umask"), cfg!(unix));
         let denied = helper_report(&HelperError::Permissions(
             "native".into(),
             OwnerDirectoryError::ExcessAccess,

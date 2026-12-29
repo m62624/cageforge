@@ -3,7 +3,7 @@
 //! Cache transactions commit the validated file list last. An interrupted
 //! transaction leaves a pending record which prevents mixed generations.
 
-use super::{HelperError, MAX_RECORD, Manifest, NEXT, NativeHelpers, RECORD};
+use super::{HelperError, Layout, MAX_RECORD, Manifest, NEXT, NativeHelpers, RECORD};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
@@ -11,6 +11,12 @@ use std::{
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Access {
+    Read(Layout),
+    Write,
+}
 
 pub(super) fn root() -> Result<PathBuf, HelperError> {
     let env = |k| {
@@ -75,7 +81,13 @@ pub(super) fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-fn check(path: &Path, m: &fs::Metadata, dir: bool, leaf: bool) -> Result<(), HelperError> {
+fn check(
+    path: &Path,
+    m: &fs::Metadata,
+    dir: bool,
+    leaf: bool,
+    access: Access,
+) -> Result<(), HelperError> {
     if (dir && !m.is_dir()) || (!dir && !m.is_file()) {
         return Err(HelperError::Unsafe(path.into()));
     }
@@ -84,22 +96,42 @@ fn check(path: &Path, m: &fs::Metadata, dir: bool, leaf: bool) -> Result<(), Hel
         // User namespaces may map the filesystem root owner to an overflow UID.
         let system = dir && !leaf && m.uid() == fs::metadata("/")?.uid();
         let sticky = system && m.mode() & 0o1000 != 0;
-        if (m.uid() != uid() && m.uid() != 0 && !system)
-            || (!dir && m.nlink() != 1)
-            || (!sticky && m.mode() & 0o022 != 0)
-        {
+        if !dir && m.nlink() != 1 {
             return Err(HelperError::Unsafe(path.into()));
         }
+        let reason = if m.uid() != uid() && m.uid() != 0 && !system {
+            cageforge_permissions::OwnerDirectoryError::OwnerMismatch
+        } else if !sticky && m.mode() & 0o022 != 0 {
+            cageforge_permissions::OwnerDirectoryError::ExcessAccess
+        } else {
+            return Ok(());
+        };
+        if access == Access::Read(Layout::Package) {
+            return Err(HelperError::Permissions(path.into(), reason));
+        }
+        Err(HelperError::Unsafe(path.into()))
     }
     #[cfg(windows)]
     {
-        let _ = leaf;
-        super::windows::check(path, m)?;
+        let _ = (leaf, access);
+        super::windows::check(path, m)
     }
-    Ok(())
+    #[cfg(not(any(windows, unix)))]
+    Err(HelperError::Unsafe(path.into()))
 }
 
 pub(super) fn directory(path: &Path, create: bool) -> Result<bool, HelperError> {
+    inspect(
+        path,
+        if create {
+            Access::Write
+        } else {
+            Access::Read(Layout::Managed)
+        },
+    )
+}
+
+pub(super) fn inspect(path: &Path, access: Access) -> Result<bool, HelperError> {
     absolute(path)?;
     for part in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
         if !part.has_root() {
@@ -107,7 +139,7 @@ pub(super) fn directory(path: &Path, create: bool) -> Result<bool, HelperError> 
         }
         let m = match metadata(part)? {
             Some(m) => m,
-            None if !create => return Ok(false),
+            None if access != Access::Write => return Ok(false),
             None => {
                 #[cfg(windows)]
                 let created = cageforge_permissions::create_owner_directory(part);
@@ -128,19 +160,25 @@ pub(super) fn directory(path: &Path, create: bool) -> Result<bool, HelperError> 
                 fs::symlink_metadata(part)?
             }
         };
-        check(part, &m, true, part == path)?;
+        check(part, &m, true, part == path, access)?;
     }
-    cageforge_permissions::open_owner_directory(
-        path,
-        cageforge_permissions::OwnerDirectoryPolicy::ExclusiveWrite,
-    )
+    match access {
+        Access::Read(Layout::Package) => cageforge_permissions::open_package_directory(path),
+        Access::Read(Layout::Managed) | Access::Write => {
+            cageforge_permissions::open_owner_directory(
+                path,
+                cageforge_permissions::OwnerDirectoryPolicy::ExclusiveWrite,
+            )
+        }
+    }
     .map_err(|source| HelperError::Permissions(path.into(), source))?;
     Ok(true)
 }
 
-fn open(path: &Path, write: bool) -> Result<File, HelperError> {
+fn open(path: &Path, access: Access) -> Result<File, HelperError> {
+    let write = access == Access::Write;
     if let Some(m) = metadata(path)? {
-        check(path, &m, false, true)?
+        check(path, &m, false, true, access)?
     }
     let mut opts = OpenOptions::new();
     opts.read(true).write(write);
@@ -166,21 +204,42 @@ fn open(path: &Path, write: bool) -> Result<File, HelperError> {
     };
     #[cfg(not(windows))]
     let file = opts.open(path)?;
-    check(path, &file.metadata()?, false, true)?;
+    check(path, &file.metadata()?, false, true, access)?;
     #[cfg(windows)]
-    super::windows::verify_file(path, &file)?;
+    super::windows::check_links(path, &file)?;
+    match access {
+        Access::Read(Layout::Package) => cageforge_permissions::verify_package_file(&file),
+        #[cfg(windows)]
+        Access::Read(Layout::Managed) | Access::Write => cageforge_permissions::verify_owner_file(
+            &file,
+            cageforge_permissions::OwnerDirectoryPolicy::ExclusiveWrite,
+        ),
+        #[cfg(not(windows))]
+        Access::Read(Layout::Managed) | Access::Write => Ok(()),
+    }
+    .map_err(|source| HelperError::Permissions(path.into(), source))?;
     Ok(file)
 }
 
 pub(super) fn lock(dir: &Path) -> Result<File, HelperError> {
-    let file = open(&dir.join(".cageforge.lock"), true)?;
+    let file = open(&dir.join(".cageforge.lock"), Access::Write)?;
     fs2::FileExt::lock_exclusive(&file)?;
     Ok(file)
 }
 
 pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>, HelperError> {
+    read_component(path, limit, Layout::Managed)
+}
+
+pub(super) fn read_component(
+    path: &Path,
+    limit: u64,
+    layout: Layout,
+) -> Result<Vec<u8>, HelperError> {
     let mut bytes = Vec::new();
-    open(path, false)?.take(limit + 1).read_to_end(&mut bytes)?;
+    open(path, Access::Read(layout))?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(HelperError::Unsafe(path.into()));
     }
@@ -231,6 +290,7 @@ pub(super) fn publish(
     let set = NativeHelpers {
         directory: dir.clone(),
         manifest,
+        layout: Layout::Managed,
     };
     let record = set.manifest()?;
     let pending = dir.join(NEXT);
@@ -262,7 +322,7 @@ pub(super) fn publish(
         let occupied = exists(&path)?;
         if occupied {
             // Windows exposes the link count and ownership checks through the open handle.
-            open(&path, false)?;
+            open(&path, Access::Read(Layout::Managed))?;
             if !existing {
                 return Err(HelperError::Conflict(dir));
             }

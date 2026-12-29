@@ -329,10 +329,10 @@ pass `project=project.id` instead of `all=True`.
 ## Verify native helpers
 
 Use `Cageforge.packaged_helpers().verify()` to verify the wheel's native
-helpers. If you get `CageforgeInitializationError` with code `helper_unsafe_path`,
-check `error.hint`. On Windows an elevated install can leave the helper
-directory owned by the Administrators group. In that case, create a new
-virtual environment and install the wheel from a regular terminal.
+helpers. A system installation works too. The helpers can belong to
+Administrators on Windows or root on Linux and macOS. If another user
+can change the files, verification fails with `helper_unsafe_path`.
+Check `error.hint` or install the wheel in a private virtual environment.
 
 Hosts managing a separate cache can select an absolute directory
 with `Cageforge.helpers().directory(path)`. Inspect `status()` before

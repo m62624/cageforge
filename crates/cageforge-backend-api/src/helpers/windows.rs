@@ -25,7 +25,7 @@ pub(super) fn check(path: &Path, m: &Metadata) -> Result<(), HelperError> {
     Ok(())
 }
 
-pub(super) fn verify_file(path: &Path, file: &File) -> Result<(), HelperError> {
+pub(super) fn check_links(path: &Path, file: &File) -> Result<(), HelperError> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the open file outlives the call and info has the required layout.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
@@ -34,11 +34,7 @@ pub(super) fn verify_file(path: &Path, file: &File) -> Result<(), HelperError> {
     if info.nNumberOfLinks != 1 {
         return Err(HelperError::Unsafe(path.into()));
     }
-    cageforge_permissions::verify_owner_file(
-        file,
-        cageforge_permissions::OwnerDirectoryPolicy::ExclusiveWrite,
-    )
-    .map_err(|source| HelperError::Permissions(path.into(), source))
+    Ok(())
 }
 
 pub(super) fn elevated() -> io::Result<bool> {

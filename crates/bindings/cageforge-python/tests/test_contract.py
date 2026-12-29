@@ -695,7 +695,62 @@ def test_helper_directory_ownership_is_distinct_from_traversal(tmp_path: Path) -
         assert [item["code"] for item in causes] == ["owner_directory_owner_mismatch"]
 
 
-def test_host_checks_release_and_independent_pins(tmp_path: Path) -> None:
+def _icacls(path: Path, *args: str) -> None:
+    subprocess.run(
+        ["icacls.exe", str(path), *args], check=True, timeout=30, stdout=subprocess.DEVNULL
+    )
+
+
+@pytest.fixture(scope="module")
+def windows_identity() -> tuple[str, bool] | None:
+    if sys.platform != "win32":
+        return None
+    sid, admin = subprocess.check_output(
+        [
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            (
+                "$id = [Security.Principal.WindowsIdentity]::GetCurrent(); "
+                "$id.User.Value; [Security.Principal.WindowsPrincipal]::new($id).IsInRole("
+                "[Security.Principal.WindowsBuiltInRole]::Administrator)"
+            ),
+        ],
+        text=True, timeout=30,
+    ).split()
+    return f"*{sid}", admin == "True"
+
+
+@pytest.fixture
+def helper_copy(tmp_path: Path, windows_identity: tuple[str, bool] | None) -> tuple[Path, Path, bool]:
+    """Copy the shipped payload and independent pins into a disposable private tree."""
+    root = tmp_path / "fixture"
+    root.mkdir(mode=0o700)
+    if windows_identity:
+        # Python 3.10 can ignore mode=0o700 on Windows.
+        _icacls(
+            root, "/inheritance:r", "/grant:r", f"{windows_identity[0]}:(OI)(CI)F",
+            "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F",
+        )
+    helpers = cageforge.Cageforge.packaged_helpers()
+    directory = root / "native" / cageforge.native_target()
+    directory.parent.mkdir(mode=0o700)
+    directory.mkdir(mode=0o700)
+    for name, _ in helpers.files:
+        shutil.copy(helpers.directory / name, directory / name)
+    if sys.platform == "linux":
+        shutil.copy(helpers.directory / "bubblewrap-COPYING", directory)
+    pins = root / "trusted" / "pins.json"
+    pins.parent.mkdir(mode=0o700)
+    pins.write_bytes(helpers.manifest())
+    if windows_identity is None:
+        pins.chmod(0o600)
+    elif windows_identity[1]:
+        # Elevated Windows tokens may default to group ownership, including for pins.
+        _icacls(root, "/setowner", windows_identity[0], "/T")
+    return directory, pins, windows_identity is not None and windows_identity[1]
+
+
+def test_host_checks_release_and_independent_pins(helper_copy: tuple[Path, Path, bool]) -> None:
+    directory, pins, _ = helper_copy
     manager = cageforge.Cageforge.helpers()
     helpers = cageforge.Cageforge.packaged_helpers()
     assert isinstance(helpers.source, cageforge.HelperSource)
@@ -703,24 +758,100 @@ def test_host_checks_release_and_independent_pins(tmp_path: Path) -> None:
     assert helpers.target in manager.release_url()
     assert manager.release_manifest()
     manager.validate(helpers)
-    name, digest = helpers.files[0]
-    helpers.check_digest(name, digest)
-    manager.verify_release_file(name, digest)
-    assert helpers.verified_bytes(name) == (helpers.directory / name).read_bytes()
-    pin_dir = tmp_path / "trusted"
-    pin_dir.mkdir(mode=0o700)
-    pins = pin_dir / "pins.json"
-    pins.write_bytes(helpers.manifest())
-    independent = manager.directory(helpers.directory).trusted_manifest_file(pins)
+    helpers.verify()
+    for name, digest in helpers.files:
+        helpers.check_digest(name, digest)
+        manager.verify_release_file(name, digest)
+        assert helpers.verified_bytes(name) == (directory / name).read_bytes()
+    independent = manager.directory(directory).trusted_manifest_file(pins)
     assert independent.resolve().files == helpers.files
     assert independent.trusted_manifest(pins.read_bytes()).resolve().files == helpers.files
     with pytest.raises(cageforge.CageforgeInitializationError) as rejected:
-        manager.directory(pin_dir).trusted_manifest_file(pins)
+        manager.directory(pins.parent).trusted_manifest_file(pins)
     assert rejected.value.code == "helper_unsafe_path"
     for verify in (helpers.check_digest, manager.verify_release_file):
         with pytest.raises(cageforge.CageforgeInitializationError) as mismatch:
-            verify(name, "0" * 64)
+            verify(helpers.files[0][0], "0" * 64)
         assert mismatch.value.code == "helper_checksum_mismatch"
+
+
+def test_packaged_helpers_recheck_the_selected_files(
+    helper_copy: tuple[Path, Path, bool], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory, _, elevated = helper_copy
+    module = importlib.import_module("cageforge._cageforge")
+    # Redirect resource lookup for this test only. Never patch the installed wheel.
+    assert module.__file__
+    monkeypatch.setattr(module, "__file__", str(directory.parent.parent / Path(module.__file__).name))
+    monkeypatch.delenv("CAGEFORGE_NATIVE_DIR", raising=False)
+    manager = cageforge.Cageforge.helpers()
+    if elevated:
+        _icacls(directory, "/setowner", "*S-1-5-32-544", "/T")
+        # Only the packaged selection accepts Administrators ownership.
+        with pytest.raises(cageforge.CageforgeInitializationError) as rejected:
+            manager.directory(directory).resolve()
+        assert rejected.value.code == "helper_unsafe_path"
+        with monkeypatch.context() as override:
+            override.setenv("CAGEFORGE_NATIVE_DIR", str(directory))
+            with pytest.raises(cageforge.CageforgeInitializationError) as rejected:
+                cageforge.Cageforge.packaged_helpers()
+            assert rejected.value.code == "helper_unsafe_path"
+
+    helpers = cageforge.Cageforge.packaged_helpers()
+    assert helpers.directory == directory
+    helpers.verify()
+    manager.validate(helpers)
+
+    def check_rejected(name: str, code: str, *, writable: bool = False) -> None:
+        for verify in (
+            cageforge.Cageforge.packaged_helpers,
+            helpers.verify,
+            lambda: helpers.verified_bytes(name),
+            lambda: manager.validate(helpers),
+        ):
+            with pytest.raises(cageforge.CageforgeInitializationError) as caught:
+                verify()
+            assert caught.value.code == code
+            if writable:
+                assert caught.value.diagnostic_json and caught.value.hint
+                cause = json.loads(caught.value.diagnostic_json)["causes"][0]
+                assert cause["code"] == "owner_directory_excess_access"
+                if verify == cageforge.Cageforge.packaged_helpers:
+                    assert ("umask" in caught.value.hint) == (sys.platform != "win32")
+
+    for name, digest in helpers.files:
+        original = helpers.verified_bytes(name)
+        assert hashlib.sha256(original).hexdigest() == digest
+        target = directory / name
+        target.write_bytes(original + b"!")
+        check_rejected(name, "helper_checksum_mismatch")
+        target.write_bytes(original)
+
+    name = helpers.files[0][0]
+    target = directory / name
+    link = directory.parent / "duplicate"
+    link.hardlink_to(target)
+    check_rejected(name, "helper_unsafe_path")
+    link.unlink()
+    helpers.verify()
+    if sys.platform != "win32":
+        target.rename(link)
+        target.symlink_to(link)
+        check_rejected(name, "helper_unsafe_path")
+        target.unlink()
+        link.rename(target)
+        helpers.verify()
+    for path in (target, directory):
+        if sys.platform == "win32":
+            # Grant Users only write-attributes on a disposable copy, never execute it.
+            _icacls(path, "/grant", "*S-1-5-32-545:(WA)")
+            check_rejected(name, "helper_unsafe_path", writable=True)
+            _icacls(path, "/remove:g", "*S-1-5-32-545")
+        else:
+            path.chmod(0o720)
+            check_rejected(name, "helper_unsafe_path", writable=True)
+            path.chmod(0o700)
+        helpers.verify()
 
 
 def test_scoped_launch_expiry_store_and_failed_consumption(tmp_path: Path) -> None:

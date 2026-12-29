@@ -3,7 +3,7 @@
 //! Create and verify owner-controlled files and directories using the effective token.
 #![allow(unsafe_code)]
 
-use super::{OwnerDirectoryError, OwnerDirectoryPolicy};
+use super::{OwnerDirectoryError, OwnerDirectoryPolicy, Ownership};
 use std::{
     ffi::{CStr, c_void},
     fs::{File, Metadata},
@@ -184,6 +184,7 @@ pub(super) fn verify(
     file: &File,
     metadata: &Metadata,
     policy: OwnerDirectoryPolicy,
+    ownership: Ownership,
 ) -> Result<(), OwnerDirectoryError> {
     if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
         return Err(OwnerDirectoryError::ReparsePoint);
@@ -232,23 +233,28 @@ pub(super) fn verify(
     if owner.is_null() || unsafe { IsValidSid(owner) } == 0 {
         return Err(OwnerDirectoryError::Unsupported);
     }
-    // SAFETY: owner and the effective user SID remain valid throughout the callback.
-    if !with_effective_user(|sid| unsafe { EqualSid(owner, sid) != 0 })? {
-        return Err(OwnerDirectoryError::OwnerMismatch);
-    }
-    if acl.is_null() {
-        return Err(OwnerDirectoryError::ExcessAccess);
-    }
-    if unsafe { IsValidAcl(acl) } == 0 {
-        return Err(OwnerDirectoryError::Unsupported);
-    }
-    // SAFETY: acl and owner are valid views inside the live GetSecurityInfo result.
-    unsafe { check_entries(acl, owner, policy) }
+    // SAFETY: the descriptor owns the validated owner and ACL. The effective
+    // user SID is valid only during this callback, including the ACE checks.
+    with_effective_user(|user| unsafe {
+        if EqualSid(owner, user) == 0
+            && !(ownership == Ownership::InstalledPackage
+                && IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0)
+        {
+            return Err(OwnerDirectoryError::OwnerMismatch);
+        }
+        if acl.is_null() {
+            return Err(OwnerDirectoryError::ExcessAccess);
+        }
+        if IsValidAcl(acl) == 0 {
+            return Err(OwnerDirectoryError::Unsupported);
+        }
+        check_entries(acl, user, policy)
+    })?
 }
 
 unsafe fn check_entries(
     acl: *mut ACL,
-    owner: PSID,
+    user: PSID,
     policy: OwnerDirectoryPolicy,
 ) -> Result<(), OwnerDirectoryError> {
     // SAFETY: caller validated the ACL. GetAce bounds each index against this ACL.
@@ -286,9 +292,9 @@ unsafe fn check_entries(
         if mask == 0 || (policy == OwnerDirectoryPolicy::ExclusiveWrite && mask & !READ_ONLY == 0) {
             continue;
         }
-        // SAFETY: the trustee and verified owner SIDs remain in the retained descriptor.
+        // SAFETY: the descriptor and effective token buffer are both live.
         let trusted = unsafe {
-            EqualSid(sid.cast(), owner) != 0
+            EqualSid(sid.cast(), user) != 0
                 || IsWellKnownSid(sid.cast(), WinCreatorOwnerRightsSid) != 0
                 || IsWellKnownSid(sid.cast(), WinLocalSystemSid) != 0
                 || IsWellKnownSid(sid.cast(), WinBuiltinAdministratorsSid) != 0

@@ -248,13 +248,18 @@ and the source distribution member set before publication.
 
 Stage the verified native set for the wheel target and keep executable
 permissions on Unix. The Python extension uses its packaged resources.
-Use `Cageforge.packaged_helpers()` to verify this selection. On Windows,
-an elevated wheel installation can make Administrators the directory owner.
-Verification then raises `CageforgeInitializationError` with code
-`helper_unsafe_path`. Its `hint` explains how to install in a new virtual
-environment from a non-elevated terminal. The first cause in `diagnostic_json`
-distinguishes `owner_directory_owner_mismatch` from
-`owner_directory_excess_access` when another user can change the files.
+Use `Cageforge.packaged_helpers()` to verify the complete set against the
+release hashes compiled into the extension. The wheel directory and helpers
+may belong to the current user or the system installer. On Windows this means
+the built-in Administrators group. On Linux and macOS it means root.
+The [package checks](0027-native-helper-distribution.md#installed-packages)
+apply again when the host verifies or reads a selected helper.
+An unsafe path raises `CageforgeInitializationError` with code
+`helper_unsafe_path`. Read `hint` for platform-specific installation advice.
+When available, the first cause in `diagnostic_json` distinguishes
+`owner_directory_owner_mismatch` from `owner_directory_excess_access`.
+When `CAGEFORGE_NATIVE_DIR` is set, `packaged_helpers()` applies the owner
+checks of `Cageforge.helpers().directory(path)` even for the wheel path.
 Installing the Windows backend is a separate operation and can require elevation.
 `Cageforge.helpers()` manages an independent directory. Inspection,
 resolution and verification do not download binaries or build from source.

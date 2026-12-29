@@ -36,6 +36,14 @@ pub enum HelperStatus {
 pub struct NativeHelpers {
     directory: PathBuf,
     manifest: Manifest,
+    layout: Layout,
+}
+
+// Never infer ownership rules from an exported manifest or a cache record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layout {
+    Managed,
+    Package,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -122,17 +130,9 @@ impl NativeHelpers {
 
     /// Recheck the selected directory and every component.
     pub fn verify(&self) -> Result<(), HelperError> {
-        if !storage::directory(&self.directory, false)? {
-            return Err(HelperError::Unsafe(self.directory.clone()));
-        }
+        self.verify_directory()?;
         for file in self.files() {
-            let path = self.directory.join(&file.name);
-            let bytes = storage::read(&path, MAX_FILE)?;
-            file.check(&bytes)?;
-            #[cfg(unix)]
-            if file.name != "bwrap.sha256" {
-                storage::executable(&path)?;
-            }
+            self.read_component(file)?;
         }
         Ok(())
     }
@@ -144,14 +144,29 @@ impl NativeHelpers {
             .iter()
             .find(|f| f.name == name)
             .ok_or(HelperError::InvalidManifest)?;
-        if !storage::directory(&self.directory, false)? {
+        self.verify_directory()?;
+        self.read_component(file)
+    }
+
+    fn verify_directory(&self) -> Result<(), HelperError> {
+        if !storage::inspect(&self.directory, storage::Access::Read(self.layout))? {
             return Err(HelperError::Unsafe(self.directory.clone()));
         }
-        let path = self.directory.join(name);
-        let data = storage::read(&path, MAX_FILE)?;
+        if self.layout == Layout::Package
+            && (storage::exists(&self.directory.join(NEXT))?
+                || storage::exists(&self.directory.join(RECORD))?)
+        {
+            return Err(HelperError::Conflict(self.directory.clone()));
+        }
+        Ok(())
+    }
+
+    fn read_component(&self, file: &HelperFile) -> Result<Vec<u8>, HelperError> {
+        let path = self.directory.join(&file.name);
+        let data = storage::read_component(&path, MAX_FILE, self.layout)?;
         file.check(&data)?;
         #[cfg(unix)]
-        if name != "bwrap.sha256" {
+        if file.name != "bwrap.sha256" {
             storage::executable(&path)?;
         }
         Ok(data)
@@ -297,6 +312,28 @@ impl HelperManager {
     pub fn validate(&self, helpers: &NativeHelpers) -> Result<(), HelperError> {
         self.parse(&helpers.manifest()?)?;
         helpers.verify()
+    }
+
+    /// Inspect the resources shipped beside a binding without opening a managed cache.
+    /// Only the compiled release hashes can authorize this read-only selection.
+    #[doc(hidden)]
+    pub fn resolve_packaged(self, directory: &Path) -> Result<NativeHelpers, HelperError> {
+        if self.directory.is_some()
+            || self.source.is_some()
+            || self.trusted.is_some()
+            || self.replace
+        {
+            return Err(HelperError::Untrusted);
+        }
+        let mut manifest = self.release()?;
+        manifest.source = HelperSource::Custom;
+        let set = NativeHelpers {
+            directory: self.directory(directory).location()?,
+            manifest,
+            layout: Layout::Package,
+        };
+        set.verify()?;
+        Ok(set)
     }
 
     /// Check a pinned package file without extracting a cache.
@@ -524,6 +561,7 @@ impl HelperManager {
         let mut set = NativeHelpers {
             directory: dir.into(),
             manifest: expected,
+            layout: Layout::Managed,
         };
         if storage::exists(&dir.join(RECORD))? {
             let recorded = self.parse(&storage::read(&dir.join(RECORD), MAX_RECORD)?)?;

@@ -485,9 +485,11 @@ impl Cageforge {
     /// Verify packaged binaries against this build's trusted release pins.
     #[staticmethod]
     fn packaged_helpers(py: Python<'_>) -> PyResult<NativeHelpers> {
-        let directory = module_native_directory(py)?;
-        let manager = Self::helpers().directory(directory);
-        py.detach(|| manager.inner.resolve())
+        if let Some(directory) = native_override(py)? {
+            return Self::helpers().directory(directory).resolve(py);
+        }
+        let directory = wheel_directory(py)?;
+        py.detach(|| cageforge::Cageforge::helpers().resolve_packaged(&directory))
             .map(|inner| NativeHelpers { inner })
             .map_err(helpers::packaged_helper_error)
     }
@@ -929,15 +931,20 @@ fn native_target_value() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-fn native_directory(module: &Bound<'_, PyModule>) -> PyResult<PathBuf> {
-    if let Some(override_path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") {
-        let directory = absolute_path(PathBuf::from(override_path), "CAGEFORGE_NATIVE_DIR")?;
-        module
-            .py()
-            .detach(|| validate_native_resources(&directory))
-            .map_err(initialization_diagnostic_error)?;
-        return Ok(directory);
-    }
+fn native_override(py: Python<'_>) -> PyResult<Option<PathBuf>> {
+    let Some(path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") else {
+        return Ok(None);
+    };
+    let directory = absolute_path(PathBuf::from(path), "CAGEFORGE_NATIVE_DIR")?;
+    py.detach(|| validate_native_resources(&directory))
+        .map_err(initialization_diagnostic_error)?;
+    Ok(Some(directory))
+}
+
+fn wheel_directory(py: Python<'_>) -> PyResult<PathBuf> {
+    let module = py
+        .import("cageforge._cageforge")
+        .map_err(initialization_error)?;
     let filename = module
         .filename()
         .map_err(initialization_error)?
@@ -947,9 +954,7 @@ fn native_directory(module: &Bound<'_, PyModule>) -> PyResult<PathBuf> {
         .parent()
         .ok_or_else(|| initialization_error("extension has no package directory"))?;
     let directory = package_directory.join("native").join(native_target_value());
-    module
-        .py()
-        .detach(|| validate_native_resources(&directory))
+    py.detach(|| validate_native_resources(&directory))
         .map_err(initialization_diagnostic_error)?;
     Ok(directory)
 }
@@ -981,13 +986,10 @@ fn validate_native_resources(directory: &Path) -> Result<(), cageforge::NativeSa
 }
 
 fn module_native_directory(py: Python<'_>) -> PyResult<PathBuf> {
-    let imported = py
-        .import("cageforge._cageforge")
-        .map_err(initialization_error)?;
-    let module = imported
-        .cast_into::<PyModule>()
-        .map_err(|error| initialization_error(error.to_string()))?;
-    native_directory(&module)
+    match native_override(py)? {
+        Some(directory) => Ok(directory),
+        None => wheel_directory(py),
+    }
 }
 
 fn config_from_file(py: Python<'_>, file: PathBuf) -> PyResult<cageforge::Config> {

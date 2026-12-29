@@ -186,6 +186,19 @@ two executables. Protected copies go under `%ProgramData%\Cageforge`.
 You can also select a verified pair for `setup uninstall`. Neither operation
 registers PATH as a new default. Ordinary runs use the protected installation.
 
+## Installed packages
+
+A binding can verify the helpers shipped with its package in place. Use only
+the compiled release manifest. Reject cache records, pending transactions,
+links and unsafe write access. Check the directory and each open file.
+Accept the current user as owner on every platform. Also accept root on
+Linux and macOS or the built-in Administrators group on Windows. Keep the
+usual restrictions on who can change the files.
+
+This selection is read-only. Cloning the selection preserves its checks.
+Exporting the manifest transfers only the pins. Explicit directories, cache
+writes and removal still require the current user's directory.
+
 ## Trust and recovery
 
 Release manifests bind schema 1, version, target, ordered component names,
