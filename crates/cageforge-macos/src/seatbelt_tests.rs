@@ -45,6 +45,53 @@ fn fixed_runtime_baseline_covers_system_commands() {
 }
 
 #[test]
+fn system_command_reads_exclude_exact_paths_globs_and_denied_parents() {
+    let network = MacosNetworkPlan::Disabled {
+        unix: Default::default(),
+    };
+    for root in SYSTEM_COMMAND_DIRS {
+        let path = Path::new(root).join("blocked");
+        let pattern = format!("{root}/blocke?");
+        let plan = MacosFilesystemPlan {
+            denied_paths: vec![path.clone()],
+            denied_globs: vec![pattern.clone()],
+            ..Default::default()
+        };
+        let profile = SeatbeltProfile::build(&plan, &network).unwrap();
+        let policy = profile.policy();
+        let rule = policy
+            .lines()
+            .find(|line| line.contains(&format!("(subpath \"{root}\")")))
+            .expect("system command directory");
+        assert!(
+            rule.contains(r#"(require-not (literal (param "DENIED_PATH_0")))"#),
+            "{rule}"
+        );
+        assert!(
+            rule.contains(r#"(require-not (subpath (param "DENIED_PATH_0")))"#),
+            "{rule}"
+        );
+        let regex = glob_to_seatbelt_regex(&pattern);
+        assert!(
+            rule.contains(&format!(r##"(require-not (regex #"{regex}"))"##)),
+            "{rule}"
+        );
+        assert!(policy.contains(r#"(deny process-exec (literal (param "DENIED_PATH_0"))"#));
+        assert!(policy.contains(&format!(r##"(deny process-exec (regex #"{regex}"))"##)));
+    }
+
+    let plan = MacosFilesystemPlan {
+        denied_paths: vec!["/usr".into()],
+        ..Default::default()
+    };
+    let profile = SeatbeltProfile::build(&plan, &network).unwrap();
+    for root in SYSTEM_COMMAND_DIRS {
+        let covered = profile.policy().contains(&format!("(subpath \"{root}\")"));
+        assert_eq!(covered, !Path::new(root).starts_with("/usr"), "{root}");
+    }
+}
+
+#[test]
 fn fixed_runtime_classifier_does_not_cover_library_roots() {
     assert!(!is_fixed_executable(Path::new(
         "/System/Library/PrivateTool"

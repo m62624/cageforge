@@ -84,7 +84,6 @@ impl SeatbeltProfile {
         builder.deny("default");
         builder.deny("file-map-executable");
         builder.push_raw(SEATBELT_BASE_POLICY);
-        builder.add_system_commands();
         builder.add_filesystem(filesystem)?;
         if filesystem.unrestricted() {
             builder.push_raw(SEATBELT_PREFERENCES_POLICY);
@@ -130,12 +129,19 @@ impl ProfileBuilder {
         self.policy.push('\n');
     }
 
-    fn add_system_commands(&mut self) {
-        for root in SYSTEM_COMMAND_DIRS {
-            self.policy
-                .push_str(&format!("(allow file-read-data (subpath \"{root}\"))\n"));
+    fn add_system_commands(&mut self, denied: &Exclusions<'_>, globs: &GlobExpressions<'_>) {
+        // These concrete read operations have their own grants. Exclude
+        // forbidden commands here too, even without a runtime read root.
+        for &root in SYSTEM_COMMAND_DIRS {
+            let path = Path::new(root);
+            if denied.paths.iter().any(|parent| is_within(path, parent)) {
+                continue;
+            }
+            let mut filters = vec![format!("(subpath \"{root}\")")];
+            self.add_exclusions(&mut filters, path, denied, globs);
             self.policy.push_str(&format!(
-                "(allow file-read-metadata (subpath \"{root}\"))\n"
+                "(allow file-read-data file-read-metadata (require-all {}))\n",
+                filters.join(" ")
             ));
         }
     }
@@ -154,6 +160,7 @@ impl ProfileBuilder {
         for (index, path) in write_exclusions.iter().enumerate() {
             self.add_definition(format!("WRITE_DENIED_PATH_{index}"), path.clone())?;
         }
+        self.add_system_commands(&denied, &expressions);
         if plan.unrestricted() {
             self.add_full_root(READ_OPERATIONS, plan.denied_paths(), &[])?;
             self.add_full_root(
@@ -185,6 +192,9 @@ impl ProfileBuilder {
         self.add_protected_ancestor_denies(plan, &write_exclusions)?;
         for (index, _path) in plan.denied_paths().iter().enumerate() {
             let name = format!("DENIED_PATH_{index}");
+            self.deny(&format!(
+                "process-exec (literal (param \"{name}\")) (subpath (param \"{name}\"))"
+            ));
             self.deny(&format!("{READ_OPERATIONS} (subpath (param \"{name}\"))"));
             self.deny(&format!("file-write* (subpath (param \"{name}\"))"));
             self.deny(&format!("file-write-unlink (subpath (param \"{name}\"))"));
@@ -225,6 +235,7 @@ impl ProfileBuilder {
     fn add_denied_glob_rules(&mut self, expressions: &GlobExpressions<'_>) {
         let mut ancestors = BTreeSet::new();
         for (pattern, regex) in &expressions.patterns {
+            self.deny(&format!("process-exec (regex #\"{regex}\")"));
             self.deny(&format!("{READ_OPERATIONS} (regex #\"{regex}\")"));
             self.deny(&format!("file-write* (regex #\"{regex}\")"));
             self.deny(&format!("file-write-create (regex #\"{regex}\")"));
@@ -301,12 +312,7 @@ impl ProfileBuilder {
                 SeatbeltPathMatch::Subpath => format!("(subpath (param \"{name}\"))"),
             };
             let mut requirements = vec![root_filter];
-            for index in denied_paths.under(path) {
-                self.push_path_exclusion(&mut requirements, "DENIED_PATH", index);
-            }
-            if !expressions.exclusions.is_empty() {
-                requirements.push(expressions.exclusions.clone());
-            }
+            self.add_exclusions(&mut requirements, path, denied_paths, expressions);
             if action == "file-write*" {
                 for index in write_denied_paths.under(path) {
                     self.push_path_exclusion(&mut requirements, "WRITE_DENIED_PATH", index);
@@ -317,6 +323,21 @@ impl ProfileBuilder {
         }
         self.policy.push_str(")\n");
         Ok(())
+    }
+
+    fn add_exclusions(
+        &self,
+        filters: &mut Vec<String>,
+        root: &Path,
+        denied: &Exclusions<'_>,
+        globs: &GlobExpressions<'_>,
+    ) {
+        for index in denied.under(root) {
+            self.push_path_exclusion(filters, "DENIED_PATH", index);
+        }
+        if !globs.exclusions.is_empty() {
+            filters.push(globs.exclusions.clone());
+        }
     }
 
     fn add_full_root(

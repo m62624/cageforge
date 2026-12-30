@@ -133,9 +133,13 @@ releasing the command. A sibling change alone must not invalidate the launch.
 
 Expand deny globs within the configured scan depth. Include canonical targets
 of matching symlinks. Reject unsafe or excessive expansions. Keep host runtime
-aliases when the parent mount already supplies the same access. Omit missing
-platform defaults only. Explicit paths follow their declared missing-path
-policy. A skipped path never implies write access.
+aliases when the parent mount already supplies the same access. If two
+read mounts expose the same directory, mask each denied path in both
+views. For example, on a merged `/usr` system, denying `/usr/bin/echo`
+also blocks `/bin/echo`. Use the pinned mount source to identify aliases.
+Keep independent directories separate. Omit missing platform defaults
+only. Explicit paths follow their declared missing-path policy. A skipped
+path never implies write access.
 
 For a missing descendant, create missing ancestors inside the namespace.
 A synthetic target on the host has a generation-bound lease. Give each

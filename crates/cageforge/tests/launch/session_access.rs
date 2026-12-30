@@ -25,6 +25,7 @@ test "$signal" = go
 pub(super) fn check() {
     review_pending_commands();
     reuse_complete_command();
+    system_command_access();
     super::file_access::check(Sandbox::builder());
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
@@ -196,6 +197,116 @@ pub(super) fn check() {
         .unwrap();
     last.shutdown().unwrap();
     assert!(matches!(idle.launch(), Err(RunError::SessionClosed)));
+}
+
+fn system_command_access() {
+    let root = tempfile::tempdir().unwrap();
+    let work = root.path().canonicalize().unwrap();
+    let builder = || {
+        Sandbox::builder()
+            .current_dir(&work)
+            .path(&work, Access::Read)
+            .system(cageforge::SystemPaths::Standard)
+            .approval(PermissionMode::OnDemand)
+    };
+    // On merged-/usr Linux both names refer to the same command. macOS
+    // has distinct directories, so do not infer a grant or denial there.
+    let paths: &[&str] = if cfg!(target_os = "linux")
+        && fs::canonicalize("/bin").unwrap() == std::path::Path::new("/usr/bin")
+    {
+        &["/bin/echo", "/usr/bin/echo"]
+    } else {
+        &["/bin/echo"]
+    };
+    let verify = |session: &cageforge::Session, allowed: bool| {
+        let script = r#"
+            /bin/cat /bin/cat >/dev/null || exit 70
+            for path do
+                if /bin/cat "$path" >/dev/null; then printf 'read\n'; fi
+                if "$path" executed; then printf 'ok\n'; fi
+            done
+        "#;
+        let result = session
+            .command("/bin/sh")
+            .args(["-c", script, "probe"])
+            .args(paths)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let expected = if allowed { "read\nexecuted\nok\n" } else { "" };
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout),
+            expected.repeat(paths.len()),
+            "{result:?}"
+        );
+    };
+    let host = GrantAuthority::new();
+    let sandbox = builder().build().unwrap();
+    let sibling = sandbox.start().unwrap();
+    for &command in paths {
+        let session = sandbox.start().unwrap();
+        verify(&session, true);
+        for access in [Access::Deny, Access::Read] {
+            let request = session.request().path(command, access).build().unwrap();
+            session
+                .apply(host.approve(&request, PermissionScope::Session).unwrap())
+                .unwrap();
+            verify(&session, access == Access::Read);
+            if access == Access::Deny {
+                verify(&sibling, true);
+            }
+        }
+        session.shutdown().unwrap();
+
+        let owner = cageforge::PolicyCeiling::builder()
+            .path(&work, Access::Read)
+            .path(command, Access::Deny)
+            .build()
+            .unwrap();
+        let pattern = command.replace("echo", "ech?");
+        let profile = Config::from_toml(&format!(
+            r#"
+            default_profile = "app"
+            [profiles.app.approval]
+            mode = "on-demand"
+            [profiles.app.filesystem]
+            system = "standard"
+            paths = [{{path = ".", access = "read"}}, {{glob = "{pattern}", access = "deny"}}]
+        "#
+        ))
+        .unwrap()
+        .resolve_default()
+        .unwrap();
+        for (case, restricted) in [
+            (
+                "initial",
+                builder().path(command, Access::Deny).build().unwrap(),
+            ),
+            (
+                "glob",
+                Sandbox::from_profile(&profile, &work, None).unwrap(),
+            ),
+            ("owner", builder().ceiling(&owner).build().unwrap()),
+        ] {
+            let session = restricted.start().unwrap();
+            verify(&session, false);
+            let request = session.request().path(command, Access::Read).build();
+            match case {
+                "owner" => assert!(matches!(
+                    request,
+                    Err(RunError::CeilingExceeded {
+                        field: "filesystem.paths"
+                    })
+                )),
+                _ => assert!(
+                    matches!(request, Err(RunError::AccessConflict)),
+                    "{case} {command}"
+                ),
+            }
+            session.shutdown().unwrap();
+        }
+    }
+    sibling.shutdown().unwrap();
 }
 
 fn review_pending_commands() {

@@ -290,7 +290,7 @@ pub(crate) fn lower<'a>(
     }
     reject_unsafe_bind_symlinks(&mounts)?;
     let mut protected_create_paths = BTreeSet::new();
-    let mut writable_files = apply_protected_paths(
+    let mut pinned_sources = apply_protected_paths(
         backend,
         prepared,
         &protected_paths,
@@ -305,6 +305,7 @@ pub(crate) fn lower<'a>(
     {
         insert_mount(&mut mounts, shared_state_root, Mount::Deny);
     }
+    pins::mirror_read_denials(&mut mounts, &mut pinned_sources)?;
 
     let writable_roots = mounts
         .iter()
@@ -361,7 +362,7 @@ pub(crate) fn lower<'a>(
                 &mut args,
                 path,
                 mount.access(),
-                writable_files.remove(path),
+                pinned_sources.remove(path),
                 &mut preserved_files,
             )?;
         } else {
@@ -798,6 +799,11 @@ fn add_bind(
     pinned: Option<File>,
     preserved_files: &mut Vec<File>,
 ) -> Result<(), LinuxBackendError> {
+    if access == Access::Read
+        && let Some(file) = pinned
+    {
+        return add_bind_fd(args, file, path, access, preserved_files);
+    }
     if access == Access::Deny {
         return Err(LinuxBackendError::FilesystemLoweringFailed {
             path: path.to_owned(),

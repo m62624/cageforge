@@ -32,7 +32,8 @@ As in the baseline `sandboxing/src/seatbelt_base_policy.sbpl`, a shell and
 its children inherit the same profile. This includes children the shell
 starts after it waits for input. A [session grant](0025-dynamic-permission-escalation.md)
 changes the profile for future host commands only. A launch grant applies
-to one command tree.
+to one command tree. A new approval can restore access withdrawn by
+`apply()`. Initial and owner denials remain in force.
 
 Keep each launchd service until its tree has finished. A waiting shell
 keeps the session busy. Close stops admission and waits for cleanup.
@@ -47,9 +48,14 @@ frameworks and the two conventional library locations. Skip optional
 symlinked roots. Minimal uses `/usr/bin`. It does not grant all of `/usr`.
 Standard also checks `/usr/local/lib` and `/opt/homebrew/lib`.
 Custom replaces the portable system paths. The fixed Seatbelt rules
-for system commands and the loader still apply. Keep `/bin` and `/usr/bin`
-distinct, as well as `/sbin` and `/usr/sbin`. A rule on one directory
-does not apply to the other.
+for system commands and the loader still apply.
+
+The system command directories are `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`
+and `/usr/libexec`. On macOS, `/bin` and `/usr/bin` are distinct, as are
+`/sbin` and `/usr/sbin`. A rule on one directory does not apply to the other.
+Exclude denied files, directories and glob matches from the fixed read
+rules as well as from user grants. Block execution of those commands
+even when a shell starts them.
 
 The platform defaults above grant directory reads under `/etc`. Limit
 the fixed policy to named files. Permit LibreSSL to read its system

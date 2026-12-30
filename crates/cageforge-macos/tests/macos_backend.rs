@@ -1144,7 +1144,6 @@ fn sandboxed_commands_cannot_delegate_execution_to_launchd() {
 
 #[test]
 fn denials_under_bin_reach_the_named_system_command() {
-    File::open("/bin/echo").expect("host can read the denied command");
     let workspace = TempDir::new().unwrap();
     let cwd = workspace.path().canonicalize().unwrap();
     let context = PathResolutionContext::new()
@@ -1153,26 +1152,76 @@ fn denials_under_bin_reach_the_named_system_command() {
         .with_minimal_path("/bin")
         .unwrap();
     let backend = backend();
-    for deny in [
-        FilesystemRule::new(PathSelector::absolute("/bin/echo").unwrap(), Access::Deny),
-        FilesystemRule::absolute_glob("/bin/ech?", Access::Deny).unwrap(),
+    // /bin is also an explicit runtime read. /usr/bin has only the fixed grant.
+    for (target, pattern) in [
+        ("/bin/echo", "/bin/ech?"),
+        ("/usr/bin/true", "/usr/bin/tru?"),
     ] {
-        let policy = SandboxPolicy::new(
-            FilesystemPolicy::restricted([
+        File::open(target).expect("host can read the system command");
+        let mut rules = vec![
+            ("control", None),
+            (
+                "path",
+                Some(FilesystemRule::new(
+                    PathSelector::absolute(target).unwrap(),
+                    Access::Deny,
+                )),
+            ),
+            (
+                "glob",
+                Some(FilesystemRule::absolute_glob(pattern, Access::Deny).unwrap()),
+            ),
+        ];
+        // Keep the shell and the positive control available under /bin.
+        if target.starts_with("/usr/bin/") {
+            rules.push((
+                "parent",
+                Some(FilesystemRule::new(
+                    PathSelector::absolute("/usr/bin").unwrap(),
+                    Access::Deny,
+                )),
+            ));
+        }
+        for (case, deny) in rules {
+            let allowed = deny.is_none();
+            let mut paths = vec![
                 FilesystemRule::new(PathSelector::absolute(&cwd).unwrap(), Access::Read),
                 FilesystemRule::new(PathSelector::runtime(), Access::Read),
-                deny,
-            ]),
-            NetworkPolicy::disabled(),
-        );
-        let script = "/bin/cat /bin/cat >/dev/null || exit 70
-                      /bin/cat /bin/echo >/dev/null";
-        let (command, effective, _) = request_for(&cwd, &policy, shell_command(script));
-        let prepared = backend
-            .prepare(BackendRequest::new(&command, &effective), &context)
-            .expect("keep the denial under /bin");
-        let mut child = backend.spawn(prepared).unwrap();
-        assert_eq!(child.wait().unwrap().code(), Some(1));
+            ];
+            paths.extend(deny);
+            let policy = SandboxPolicy::new(
+                FilesystemPolicy::restricted(paths),
+                NetworkPolicy::disabled(),
+            );
+            let script = r#"
+                /bin/cat /bin/cat >/dev/null || exit 70
+                /bin/cat "$1" >/dev/null
+                read_status=$?
+                if "$1" >/dev/null; then printf executed; fi
+                exit "$read_status"
+            "#;
+            let shell = shell_command(script).with_args(["probe", target]).unwrap();
+            let (command, effective, _) = request_for(&cwd, &policy, shell);
+            let prepared = backend
+                .prepare(BackendRequest::new(&command, &effective), &context)
+                .expect("prepare system command checks");
+            let mut child = backend.spawn(prepared).unwrap();
+            let status = child.wait().unwrap();
+            let mut stdout = String::new();
+            let mut stderr = String::new();
+            child.stdout().unwrap().read_to_string(&mut stdout).unwrap();
+            child.stderr().unwrap().read_to_string(&mut stderr).unwrap();
+            assert_eq!(
+                status.code(),
+                Some(if allowed { 0 } else { 1 }),
+                "read {target} ({case}): {stderr}"
+            );
+            assert_eq!(
+                stdout,
+                if allowed { "executed" } else { "" },
+                "exec {target} ({case}): {stderr}"
+            );
+        }
     }
 }
 

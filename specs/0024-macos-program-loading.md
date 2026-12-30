@@ -20,10 +20,11 @@ This covers read-only and writable paths, including private temporary
 storage. An exact file grant does not cover siblings. Metadata access to
 an ancestor never grants permission to load code from it.
 
-Keep the fixed system commands and loader paths available. Apply effective
-denials to both reads and executable mappings, including denied paths,
-glob matches and owner limits. Never add a path because a command,
-an argument or an error mentions it. A program outside the system runtime
+Apply effective denials to reads, execution and executable mappings,
+including denied paths, glob matches and owner limits. This also covers
+[system commands](0017-macos-backend-implementation.md#session-lifetime-and-runtime-roots).
+Never add a path because a command, an argument or an error mentions it.
+A program outside the system runtime
 without read access fails preparation with `ProgramRequiresRead` when
 the host supplies its absolute path.
 

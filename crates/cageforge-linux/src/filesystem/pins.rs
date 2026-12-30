@@ -6,10 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use super::Mount;
+use super::{Mount, insert_mount, is_redundant_bind, nearest_mount};
 use crate::error::{FilesystemLoweringError, FilesystemMetadataOperation, LinuxBackendError};
 
 #[derive(Debug, Default)]
@@ -92,6 +93,61 @@ fn mask_error(path: &Path, source: io::Error) -> LinuxBackendError {
     }
 }
 
+/// Separate read mounts of the same tree need their own masks. Derive the
+/// source from the descriptor that Bubblewrap will receive so a redirected
+/// symlink cannot select a different tree after the masks are planned.
+pub(super) fn mirror_read_denials(
+    mounts: &mut BTreeMap<PathBuf, Mount>,
+    pinned: &mut BTreeMap<PathBuf, File>,
+) -> Result<(), LinuxBackendError> {
+    if !mounts.values().any(|mount| *mount == Mount::Deny) {
+        return Ok(());
+    }
+    let mut mirrors = BTreeSet::new();
+    for (path, &mount) in mounts.iter() {
+        if mount != Mount::Read || path == Path::new("/") || is_redundant_bind(path, mount, mounts)
+        {
+            continue;
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(path)
+            .map_err(|e| mask_error(path, e))?;
+        let source = fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))
+            .map_err(|e| mask_error(path, e))?;
+        if source != *path {
+            let actual = file.metadata().map_err(|e| mask_error(path, e))?;
+            let current = fs::metadata(&source).map_err(|e| mask_error(path, e))?;
+            MaskPins::check(path, &actual, &current)?;
+            // A separate grant of a child can sit under a traversal-only
+            // parent. Use the closest mount, not every ancestor mask.
+            if mounts
+                .get(&source)
+                .copied()
+                .or_else(|| nearest_mount(&source, mounts))
+                == Some(Mount::Deny)
+            {
+                mirrors.insert(path.clone());
+                continue;
+            }
+            for (target, &kind) in mounts.range(source.clone()..) {
+                let Ok(suffix) = target.strip_prefix(&source) else {
+                    break;
+                };
+                if kind == Mount::Deny {
+                    mirrors.insert(path.join(suffix));
+                }
+            }
+        }
+        pinned.insert(path.clone(), file);
+    }
+    for path in mirrors {
+        insert_mount(mounts, path, Mount::Deny);
+    }
+    Ok(())
+}
+
 /// A regular file cannot contain protected children. Keep the exact source
 /// for its bind so a replacement directory cannot inherit that exception.
 pub(super) fn pin_writable_file(path: &Path) -> Result<Option<File>, LinuxBackendError> {
@@ -154,6 +210,36 @@ pub(super) fn anchor_nested_writes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_aliases_keep_their_source_and_only_the_matching_masks() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("bin");
+        let similar = root.path().join("bin-tools");
+        let alias = root.path().join("alias");
+        let nested = root.path().join("nested");
+        fs::create_dir_all(source.join("private/child")).unwrap();
+        fs::create_dir(&similar).unwrap();
+        std::os::unix::fs::symlink(&source, &alias).unwrap();
+        std::os::unix::fs::symlink(source.join("private/child"), &nested).unwrap();
+        let mut mounts = BTreeMap::from([
+            (alias.clone(), Mount::Read),
+            (nested.clone(), Mount::Read),
+            (source.join("private"), Mount::Deny),
+            (similar.join("other"), Mount::Deny),
+        ]);
+        let mut pinned = BTreeMap::new();
+        mirror_read_denials(&mut mounts, &mut pinned).unwrap();
+        assert_eq!(mounts[&alias.join("private")], Mount::Deny);
+        assert_eq!(mounts[&nested], Mount::Deny);
+        assert!(!mounts.contains_key(&alias.join("other")));
+        fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&similar, &alias).unwrap();
+        assert_eq!(
+            pinned[&alias].metadata().unwrap().ino(),
+            fs::metadata(&source).unwrap().ino()
+        );
+    }
 
     #[test]
     fn a_file_grant_cannot_turn_into_a_directory_bind() {
