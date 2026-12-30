@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 from runpy import run_path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -24,6 +25,34 @@ def write_package(path, files):
     with ZipFile(path, "w") as archive:
         for name, data in files.items():
             archive.writestr(name, data)
+
+
+class CargoPackages(unittest.TestCase):
+    def test_private_binding_dependencies_stay_out_of_the_registry(self):
+        packages = run_path(str(Path(__file__).with_name("check-helper-packages.py")))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "Cargo.toml").write_text('[workspace]\nresolver="3"\nmembers=["crates/*"]\n')
+            for name, dep in [("facade", None), ("cli", "facade"),
+                              ("bridge", "facade"), ("binding", "bridge")]:
+                crate = root / "crates" / name
+                (crate / "src").mkdir(parents=True)
+                (crate / "src/lib.rs").touch()
+                manifest = f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n'
+                if name in ("bridge", "binding"):
+                    manifest += 'publish=false\n'
+                if dep:
+                    manifest += f'[dependencies]\n{dep}={{path="../{dep}",version="0.1.0"}}\n'
+                (crate / "Cargo.toml").write_text(manifest)
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
+            with patch.object(native, "ROOT", root):
+                command = packages["package_command"](native.workspace())
+            subprocess.run([*command, "--offline", "--quiet", "--target-dir", "target"],
+                           cwd=root, check=True)
+            output = root / "target/package"
+            for directory in (output, output / "tmp-registry"):
+                self.assertEqual({p.name for p in directory.glob("*.crate")},
+                                 {"facade-0.1.0.crate", "cli-0.1.0.crate"}, directory)
 
 
 class JvmReports(unittest.TestCase):

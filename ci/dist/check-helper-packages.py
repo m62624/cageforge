@@ -13,6 +13,16 @@ from native import ROOT
 from targets import TARGETS
 
 
+def package_command(packages):
+    # Unlike cargo publish, cargo package also resolves private workspace
+    # members and looks for their private dependencies on crates.io.
+    command = ["cargo", "package", "--locked", "--workspace", "--allow-dirty", "--no-verify"]
+    for name, package in packages.items():
+        if package["publish"] == []:
+            command.extend(["--exclude", name])
+    return command
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compare", type=Path)
@@ -27,8 +37,7 @@ def main():
         directory = Path("crates") / ("cageforge-" + system) / "native-assets" / target
         for name in [*files, "manifest.json"]:
             subprocess.run(["git", "add", "-f", "--", directory / name], check=True)
-    subprocess.run(["cargo", "package", "--locked", "--workspace", "--allow-dirty",
-                    "--no-verify"], check=True)
+    subprocess.run(package_command(packages), check=True)
     for directory in [registry, args.compare]:
         if directory is not None:
             found = {path.name for path in directory.glob("*.crate")}
