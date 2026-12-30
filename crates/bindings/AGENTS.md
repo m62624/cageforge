@@ -1,8 +1,10 @@
 # Cageforge bindings
 
 Read the root instructions, Specifications 0018, 0020, 0021, 0022 and 0025–0027, and the
-contract for the feature. Apply the shared rules to both adapters. Use the language
-sections below for package-specific checks.
+contract for the feature. Apply the shared rules to both adapters. Follow the local guides
+for [shared Rust code](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-bindings-core/AGENTS.md),
+[Python](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/AGENTS.md)
+and [Java and Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/AGENTS.md).
 
 ## Shared contract
 
@@ -18,6 +20,12 @@ sections below for package-specific checks.
   public facade for sandbox operations. Keep PyO3 and JNI focused on
   conversion, lifetime and error mapping. Never grant a capability absent from the
   public Rust contract.
+- Share profile and base selection in the Rust adapter. Use the facade to bind
+  profiles. Test equivalent inputs with different document, host and command
+  directories. Neither a base directory nor an argument grants access.
+- Leave helper membership and native error priority to the OS crates. The
+  adapters check the extra files in their packages and translate typed reports.
+  Do not duplicate the engine compatibility rules or return CLI advice.
 - Route Windows ACL maintenance through `WindowsSetup`. Keep settings immutable
   and preserve the original revision across edits. Test stale updates, typed
   diagnostics and the same values in both packaged bindings. Leave migration,
@@ -42,34 +50,6 @@ sections below for package-specific checks.
 - Compare equivalent Rust, Python, Java and Kotlin scenarios on the same backend. Assert
   the expected operation and its denial. Include an observable control, such as a known
   file marker. A matching method name is insufficient.
-
-## Python
-
-- Keep PyO3 exports, the public package, `__all__`, `py.typed` and generated stubs
-  consistent. Test imports, constructors, properties, enum values and exceptions at
-  runtime.
-- Release the interpreter with `Python::detach` for blocking native work. Translate the
-  typed result after reattachment. Keep shared state safe in free-threaded builds.
-- Generate `python/cageforge/_cageforge.pyi` with `stub_gen`. Fix the declaration or
-  generator instead of editing the output. Check the regenerated diff, strict mypy,
-  stubtest, Ruff and pytest. Cover the public surface in `tests/test_contract.py`.
-- Install the actual wheel outside the source tree. Test supported standard and
-  free-threaded interpreters. Check the source package separately. Verify helper
-  resources and native targets against the distribution contract.
-
-## Java and Kotlin
-
-- Keep the Kotlin facade callable from Java. Use explicit overloads where needed. Check
-  generics, nullability, getters, enum names, duration conversions and exception
-  categories from both languages.
-- Keep `NativeBridge.java` internal to the package. Check each JNI signature against its
-  Rust implementation. Do not expose native IDs to consumers.
-- Retain the handle until each in-flight call returns. Test `AutoCloseable`, Java
-  try-with-resources, Kotlin `use`, explicit close, repeated close and concurrent
-  access. Keep blocking operations outside JVM monitors and registry locks.
-- Run the Gradle checks, including Java and Kotlin API tests, Checkstyle and ktlint.
-  Compile and execute independent Java and Kotlin consumers against the packaged JAR.
-  Check native loading and a typed denial in each.
 
 ## Delivery
 

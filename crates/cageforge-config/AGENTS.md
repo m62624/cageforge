@@ -1,0 +1,21 @@
+# cageforge-config
+
+## Ownership
+
+Parse trusted TOML and retain document origin, base and field context. Resolve
+profile names, inheritance and platform overlays in `src/resolve.rs` and
+`src/merge.rs`. Keep `src/schema.rs` aligned with the parser.
+
+## Boundaries
+
+Resolve relative paths without granting access. The CLI selects input flags. The
+facade binds the resolved profile. Do not download helpers, install OS components or
+enable the proxy runtime through this crate.
+
+## Verification
+
+Run `cargo test -p cageforge-config` and `python3 ci/cli/test_config_evidence.py`.
+Cover missing profiles, cycles, overlay precedence, relative paths, error locations,
+the schema and the examples.
+
+Related specifications [0009](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md) · [0026](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md).

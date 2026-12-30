@@ -12,6 +12,7 @@ cargo test "${cli[@]}" --lib
 cargo clippy "${cli[@]}" --features config --all-targets -- -D warnings
 cargo test "${cli[@]}" --features config
 cargo doc "${cli[@]}" --features config --no-deps
+python3 ci/checks/crate_boundaries.py --cli none config
 
 # Native Linux CLI tests run inside the disposable guest. Keep the concurrent
 # service fixture separate from the remaining bundled tests, as in the full suite.

@@ -11,6 +11,23 @@
   demonstrate the change. Resolve a conflict in the contract before changing
   enforcement.
 
+## Where a change belongs
+
+Follow the [contract owners](https://github.com/m62624/cageforge/blob/main/specs/0003-crate-api-audit.md#contract-owners)
+and each package's local guide. Put a rule in the lowest layer that has the information
+to decide it. Share that decision across callers. Repeat checks of mutable state at
+the point of use.
+
+- The models validate inputs. Composition intersects owner limits. The backend contract
+  binds preparation to the selected instance. Each OS owns enforcement, native resource
+  layout and native error classification.
+- The facade coordinates sessions and requests. CLI and
+  [language adapters](https://github.com/m62624/cageforge/blob/main/crates/bindings/AGENTS.md)
+  present the result. Keep commands and language-specific advice in the interface.
+- Review new dependencies with the [CI rules](https://github.com/m62624/cageforge/blob/main/ci/AGENTS.md).
+  Every workspace member needs its own `AGENTS.md` with the package name and sections
+  for Ownership, Boundaries and Verification.
+
 ## Ownership and provenance
 
 - Keep Cageforge independent. Use upstream names only for accurate attribution. Keep

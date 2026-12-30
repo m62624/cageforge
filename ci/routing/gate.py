@@ -69,6 +69,8 @@ def verify_selection(required, outputs):
 def check_jobs(required, needs, release_tag=""):
     verify(required, {job: data.get("result") for job, data in needs.items()})
     outputs = needs["changes"].get("outputs", {})
+    if outputs.get("boundaries") != "success":
+        raise ValueError("Missing successful crate boundary checks in changes")
     verify_selection(required, outputs)
     suites = ["windows", "consumer"]
     if release_tag:
