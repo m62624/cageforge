@@ -301,7 +301,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cageforge"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-backend-api",
  "cageforge-command",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-backend-api"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-command",
  "cageforge-path",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-bindings-core"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge",
  "serde_json",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-bwrap"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cc",
  "pkg-config",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-cli"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anstream",
  "cageforge",
@@ -392,7 +392,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-command"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-path",
  "pretty_assertions",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-config"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-backend-api",
  "cageforge-command",
@@ -424,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-java"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge",
  "cageforge-bindings-core",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-linux"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-backend-api",
  "cageforge-bwrap",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-macos"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "block2",
  "cageforge-backend-api",
@@ -483,7 +483,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-network-proxy"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "bytes",
  "cageforge-command",
@@ -502,14 +502,14 @@ dependencies = [
 
 [[package]]
 name = "cageforge-path"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "cageforge-permissions"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-path",
  "libc",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-policy"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-path",
  "globset",
@@ -535,7 +535,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-policy-compose"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-command",
  "cageforge-path",
@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-python"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge",
  "cageforge-bindings-core",
@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-upstream-review"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-path",
  "clap",
@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "cageforge-windows"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "cageforge-backend-api",
  "cageforge-command",
