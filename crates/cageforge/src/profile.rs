@@ -69,12 +69,27 @@ impl ProfileFile {
         self
     }
 
+    /// Resolve a profile's base before binding an explicit runtime context.
+    ///
+    /// Pass the host override or the document directory when available.
+    /// Profiles with relative paths require a base. Only self-contained
+    /// profiles may fall back to the process working directory.
+    pub fn resolve_base(
+        profile: &ResolvedProfile,
+        base: Option<&Path>,
+    ) -> Result<PathBuf, RunError> {
+        match base {
+            Some(base) => {
+                crate::PathSelector::absolute(base)?;
+                Ok(base.to_owned())
+            }
+            None if profile.requires_base() => Err(RunError::MissingBase),
+            None => Ok(std::env::current_dir()?),
+        }
+    }
+
     fn bind(&self, profile: &ResolvedProfile) -> Result<Sandbox, RunError> {
-        let cwd = match &self.base {
-            Some(base) => base.clone(),
-            None if profile.requires_base() => return Err(RunError::MissingBase),
-            None => std::env::current_dir()?,
-        };
+        let cwd = Self::resolve_base(profile, self.base.as_deref())?;
         Sandbox::bind_profile(
             profile,
             &cwd,
@@ -119,6 +134,46 @@ impl<'a> ProfileInputs<'a> {
         minimal_path: Option<&Path>,
         host: Option<&PolicyCeiling>,
     ) -> Result<Self, RuntimeInputError> {
+        let inputs = Self::compose(profile, current_directory, minimal_path, host)?;
+        // Keep ordinary profile binding lazy. Glob requirements are the
+        // only engine-dependent inputs at this stage, before any command.
+        #[cfg(target_os = "windows")]
+        {
+            let requirements = inputs.effective.filesystem().requirements();
+            if requirements.globs() {
+                let selected = crate::WindowsBackend::select_mode(profile.windows_backend())
+                    .map_err(|error| RuntimeInputError::Windows(Box::new(error)))?;
+                crate::WindowsBackend::check_compatibility(selected, requirements, None)
+                    .map_err(|error| RuntimeInputError::Windows(Box::new(error)))?;
+            }
+        }
+        Ok(inputs)
+    }
+
+    /// Inspect a resolved profile against the engine selected by a host
+    /// probe. This uses the same path base and inherited limits as [Self::resolve].
+    /// It never opens a backend or returns inputs that could authorize a launch.
+    #[cfg(target_os = "windows")]
+    pub fn inspect_windows(
+        profile: &'a ResolvedProfile,
+        current_directory: &Path,
+        selected: crate::WindowsBackendMode,
+    ) -> Result<(), RuntimeInputError> {
+        let inputs = Self::compose(profile, current_directory, None, None)?;
+        crate::WindowsBackend::check_compatibility(
+            selected,
+            inputs.effective.filesystem().requirements(),
+            None,
+        )
+        .map_err(|error| RuntimeInputError::Windows(Box::new(error)))
+    }
+
+    fn compose(
+        profile: &'a ResolvedProfile,
+        current_directory: &Path,
+        minimal_path: Option<&Path>,
+        host: Option<&PolicyCeiling>,
+    ) -> Result<Self, RuntimeInputError> {
         let owner = PolicyCeiling::intersection(
             host.cloned()
                 .into_iter()
@@ -141,18 +196,6 @@ impl<'a> ProfileInputs<'a> {
             owner,
             &context,
         )?;
-        // A profile can inherit a glob. Check the composed policy before
-        // the host opens a launch backend or prepares native helpers.
-        #[cfg(target_os = "windows")]
-        if effective.filesystem().requirements().globs()
-            && crate::WindowsBackend::select_mode(profile.windows_backend())
-                .map_err(|error| RuntimeInputError::Windows(Box::new(error)))?
-                == crate::WindowsBackendMode::Mxc
-        {
-            return Err(RuntimeInputError::Windows(Box::new(
-                crate::WindowsBackendError::MxcGlobUnsupported,
-            )));
-        }
         Ok(Self {
             profile,
             context,

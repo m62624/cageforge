@@ -1,5 +1,5 @@
 ---
-source: crates/cageforge-cli/src/execution/approval_tests.rs
+source: crates/cageforge-cli/src/execution/launch/approval_tests.rs
 expression: failures
 ---
 [cli_permission_denied] The trusted approval host denied the permission request.

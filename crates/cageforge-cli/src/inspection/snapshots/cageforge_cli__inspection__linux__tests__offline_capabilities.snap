@@ -1,5 +1,5 @@
 ---
-source: crates/cageforge-cli/src/inspection.rs
+source: crates/cageforge-cli/src/inspection/linux.rs
 expression: "String::from_utf8(text).unwrap()"
 ---
 Landlock ABI: 6

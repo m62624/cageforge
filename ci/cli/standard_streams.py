@@ -116,13 +116,15 @@ class Suite:
               f"in {monotonic() - start:.2f}s", flush=True)
 
     @staticmethod
-    def reject(result, modes):
+    def reject(result, modes, *, profile=False):
         assert result.returncode == 2 and not result.stdout, result
         report = json.loads(result.stderr)
         assert report["code"] == "windows_mxc_streams_unsupported", report
         assert report["workload_state"] == "not_created", report
+        assert report["operation"] == "prepare_stdio" and report["field"] == "command.stdio", report
         assert " / ".join(modes) in report["message"], report
         assert "--windows-backend acl" in report["hint"], report
+        assert ("command.stdio" if profile else "--stdin") in report["hint"], report
 
     def configured(self):
         for modes in [(N, P, P), (N, I, I)]:
@@ -142,7 +144,13 @@ class Suite:
                 result = self.run([*self.base, "run", *self.backend, "--config", profile,
                                    *replacement], b"ignored")
                 if self.mxc and modes == (N, I, I):
-                    self.reject(result, modes)
+                    self.reject(result, modes, profile=True)
+                    preview = self.run([*self.base, "explain", *self.backend, "--config", profile,
+                                        *replacement])
+                    assert preview.returncode == 0, preview
+                    lines = [line.split() for line in preview.stdout.decode().splitlines()]
+                    for stream, mode in zip(("Stdin", "Stdout", "Stderr"), modes):
+                        assert [stream, mode.title()] in lines, preview
                 else:
                     assert (result.returncode, result.stdout, result.stderr) == (code, b"out:", b"err"), result
 
@@ -165,6 +173,20 @@ class Suite:
         review = ["--approval-mode", "preflight-and-on-demand", "--approval-persistence",
                   "persistent", "--permission-store", store, "--request-read", extra]
         writable = ["--read-write", "out"] + (["--windows-os-sockets"] if self.backend else [])
+        if self.mxc:
+            # The first call would need a prompt. The second can persist a
+            # grant without a terminal, so also verify its positive control.
+            preflight_store = trace.parent / "preflight.json"
+            options = [*preflight, "--approval-persistence", "persistent",
+                       "--permission-store", preflight_store, *writable]
+            for approval in [[], ["--approve"]]:
+                result = self.run(self.command((N, I, I), "mark", options=options + approval))
+                self.reject(result, (N, I, I))
+                assert not marker.exists() and not preflight_store.exists(), result
+            control = self.run(self.command((N, P, P), "mark", options=[*options, "--approve"]))
+            assert control.returncode == 7 and marker.read_bytes() == b"yes", control
+            assert preflight_store.is_file(), control
+            marker.unlink()
         denied = self.command((N, P, N), "mark", options=[*review, *writable, "--approve"])
         result = self.run(denied, b"yes\n")
         assert result.returncode == 2 and not result.stdout, result

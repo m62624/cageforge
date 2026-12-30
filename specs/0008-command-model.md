@@ -116,30 +116,20 @@ your shell connected to them. A regular `spawn` in Rust, Python, Java or
 Kotlin defaults to `null / pipe / pipe`. These defaults are the same on
 Linux, macOS and Windows.
 
-The table shows examples of supported and unsupported combinations after the
-[CLI stream rules](0019-cageforge-cli.md#standard-input) take effect.
-For example, setting only `stdin = "null"` leaves both outputs inherited.
-On Windows that combination requires ACL.
+Apply the [CLI stream rules](0019-cageforge-cli.md#standard-input) before
+checking compatibility. The table covers all 27 final combinations.
 
-| stdin / stdout / stderr | Linux | macOS | ACL | MXC |
-| --- | --- | --- | --- | --- |
-| inherit / inherit / inherit | ✅ | ✅ | ✅ | ✅ |
-| null / pipe / pipe | ✅ | ✅ | ✅ | ✅ |
-| pipe / pipe / pipe | ✅ | ✅ | ✅ | ✅ |
-| null / null / null | ✅ | ✅ | ✅ | ✅ |
-| null / inherit / inherit | ✅ | ✅ | ✅ | ❌ |
-| inherit / pipe / pipe | ✅ | ✅ | ✅ | ❌ |
-| pipe / inherit / null | ✅ | ✅ | ✅ | ❌ |
-| null / pipe / null | ✅ | ✅ | ✅ | ✅ |
+| Final modes for stdin, stdout and stderr | Combinations | Linux | macOS | ACL | MXC |
+| --- | --- | --- | --- | --- | --- |
+| All three use `inherit` | 1 | ✅ | ✅ | ✅ | ✅ |
+| Each uses `null` or `pipe` independently | 8 | ✅ | ✅ | ✅ | ✅ |
+| One or two use `inherit` and the rest use `null` or `pipe` | 18 | ✅ | ✅ | ✅ | ❌ |
 
-Linux, macOS and Windows ACL support all 27 combinations. Each stream
-can independently use `inherit`, `null` or `pipe`.
-
-[Windows MXC](0016-windows-backend-implementation.md#windows-backend-compatibility)
-supports 9 of the 27 combinations. Either all three streams use `inherit`,
-or each uses `null` or `pipe` in any of the eight possible combinations.
-Mixing `inherit` with another mode stops the launch before the program
-starts. Cageforge does not switch engines to resolve it.
+For example, setting only `stdin = "null"` in the CLI leaves both outputs
+inherited. On Windows that combination requires ACL.
+The [Windows backend](0016-windows-backend-implementation.md#environment-and-standard-streams)
+checks the selected engine without changing the requested modes. The CLI
+checks before requesting or recording approval.
 
 A standard stream in `pipe` mode connects the caller and the child.
 Access to [Windows named pipes and Unix sockets](0023-local-ipc-capability.md)

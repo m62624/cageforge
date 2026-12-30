@@ -54,9 +54,7 @@ pub enum HelperError {
     #[error("Incompatible native helper target or executable {0}")]
     Target(String),
     /// Existing files require explicit repair.
-    #[error(
-        "Conflicting or incomplete helpers in {0:?}. Use --replace to repair a managed installation"
-    )]
+    #[error("Conflicting or incomplete helpers in {0:?}")]
     Conflict(PathBuf),
     /// The component is needed for teardown.
     #[error("Keep a verified Windows setup source available for uninstall")]

@@ -25,7 +25,7 @@ use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD,
 use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOEXW;
 use windows_sys::Win32::System::SystemServices::VER_NT_WORKSTATION;
 
-use crate::{WindowsBackend, WindowsBackendError};
+use crate::{EffectiveFilesystemRequirements, WindowsBackend, WindowsBackendError};
 
 /// Result of checking MXC Process Isolation without opening or changing setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,21 +64,13 @@ impl WindowsMxcSupport {
             Self::MissingPathDenials => Some("Windows cannot enforce MXC path denials."),
         }
     }
-}
 
-impl WindowsMxcSupport {
     /// Returns a concrete backend, or rejects an unavailable explicit request.
     pub fn select(
         self,
         mode: WindowsBackendMode,
     ) -> Result<WindowsBackendMode, WindowsBackendError> {
-        use WindowsBackendMode::{Acl, Auto, Mxc};
-        match (mode, self) {
-            (Acl, _) => Ok(Acl),
-            (_, Self::Available) => Ok(Mxc),
-            (Auto, _) => Ok(Acl),
-            _ => Err(WindowsBackendError::MxcUnavailable),
-        }
+        WindowsBackend::select_from_probe(mode, Ok(self))
     }
 }
 
@@ -110,18 +102,74 @@ impl WindowsBackend {
         }
         Ok(WindowsMxcSupport::Available)
     }
-}
 
-impl WindowsBackend {
     /// Resolve the requested engine once. A policy cannot change this choice.
     pub fn select_mode(
         mode: WindowsBackendMode,
     ) -> Result<WindowsBackendMode, WindowsBackendError> {
-        if mode == WindowsBackendMode::Acl {
-            return Ok(mode);
-        }
-        Self::probe_mxc_support()?.select(mode)
+        select(mode, Self::probe_mxc_support)
     }
+
+    /// Select an engine using an existing host inspection. An explicit ACL
+    /// choice is independent of even a failed optional MXC probe.
+    pub fn select_from_probe(
+        mode: WindowsBackendMode,
+        support: Result<WindowsMxcSupport, WindowsBackendError>,
+    ) -> Result<WindowsBackendMode, WindowsBackendError> {
+        select(mode, || support)
+    }
+
+    /// Check the composed filesystem requirements and optional final streams.
+    /// Concrete modes need no host access here. With Auto, select the engine
+    /// first. This performs no setup, filesystem scan or native preparation.
+    /// This check reports [WindowsBackendError::MxcPolicy] only for a mixed
+    /// stream triple. Full native preparation has additional policy checks.
+    pub fn check_compatibility(
+        mode: WindowsBackendMode,
+        filesystem: EffectiveFilesystemRequirements,
+        stdio: Option<StdioSpec>,
+    ) -> Result<(), WindowsBackendError> {
+        let selected = match mode {
+            WindowsBackendMode::Auto => Self::select_mode(mode)?,
+            selected => selected,
+        };
+        check_filesystem(selected, filesystem)?;
+        if selected == WindowsBackendMode::Mxc
+            && let Some(stdio) = stdio
+        {
+            options(stdio)?;
+        }
+        Ok(())
+    }
+}
+
+fn select(
+    mode: WindowsBackendMode,
+    probe: impl FnOnce() -> Result<WindowsMxcSupport, Error>,
+) -> Result<WindowsBackendMode, Error> {
+    use WindowsBackendMode::{Acl, Auto, Mxc};
+    if mode == Acl {
+        return Ok(Acl);
+    }
+    match probe()? {
+        WindowsMxcSupport::Available => Ok(Mxc),
+        _ if mode == Auto => Ok(Acl),
+        _ => Err(Error::MxcUnavailable),
+    }
+}
+
+pub(super) fn supports_globs(mode: WindowsBackendMode) -> bool {
+    mode == WindowsBackendMode::Acl
+}
+
+fn check_filesystem(
+    mode: WindowsBackendMode,
+    filesystem: EffectiveFilesystemRequirements,
+) -> Result<(), Error> {
+    if !supports_globs(mode) && filesystem.globs() {
+        return Err(Error::MxcGlobUnsupported);
+    }
+    Ok(())
 }
 
 // Microsoft's build numbers are serviced independently. A larger build can
@@ -259,9 +307,7 @@ pub(super) fn prepare(
     mode: WindowsExecutionMode,
 ) -> Result<Prepared, Error> {
     let sandbox = request.sandbox(backend)?;
-    if sandbox.filesystem().requirements().globs() {
-        return Err(Error::MxcGlobUnsupported);
-    }
+    check_filesystem(backend.mode(), sandbox.filesystem().requirements())?;
     let stdio = request.stdio(backend)?;
     let options = options(stdio)?;
     let plan = FilesystemPlan::for_container(backend, request, backend.container_scopes.as_deref())
@@ -416,5 +462,56 @@ mod tests {
         assert_eq!(WindowsMxcSupport::Available.select(Auto).unwrap(), Mxc);
         assert_eq!(WindowsMxcSupport::Available.select(Acl).unwrap(), Acl);
         assert_eq!(WindowsMxcSupport::Available.select(Mxc).unwrap(), Mxc);
+        assert_eq!(select(Acl, || panic!("unexpected probe")).unwrap(), Acl);
+        for mode in [Auto, Mxc] {
+            assert!(matches!(
+                WindowsBackend::select_from_probe(mode, Err(Error::MxcProbe)),
+                Err(Error::MxcProbe)
+            ));
+        }
+        assert_eq!(
+            WindowsBackend::select_from_probe(Acl, Err(Error::MxcProbe)).unwrap(),
+            Acl
+        );
+    }
+
+    #[test]
+    fn stream_check_matches_sdk_lowering_for_every_triple() {
+        use StdioMode::{Inherit, Null, Pipe};
+        use WindowsBackendMode::{Acl, Mxc};
+        let policy = crate::SandboxPolicy::full_access();
+        let env = crate::EnvironmentSpec::inherit_all();
+        let ceiling = crate::PolicyCeiling::new(policy.clone(), env.clone());
+        let effective =
+            crate::compose(crate::CompositionRequest::new(&policy, &env, &ceiling)).unwrap();
+        let fs = effective.filesystem().requirements();
+        let modes = [Inherit, Null, Pipe];
+        let mut accepted = 0;
+        for input in modes {
+            for output in modes {
+                for error in modes {
+                    let stdio = StdioSpec::new(input, output, error);
+                    WindowsBackend::check_compatibility(Acl, fs, Some(stdio)).unwrap();
+                    let inherited = [input, output, error]
+                        .iter()
+                        .filter(|&&m| m == Inherit)
+                        .count();
+                    let result = WindowsBackend::check_compatibility(Mxc, fs, Some(stdio));
+                    if matches!(inherited, 1 | 2) {
+                        assert!(matches!(result, Err(Error::MxcPolicy(_))));
+                        assert!(options(stdio).is_err());
+                    } else {
+                        result.unwrap();
+                        accepted += 1;
+                        let native = options(stdio).unwrap();
+                        assert!(matches!(
+                            (inherited, native.stdio),
+                            (0, v1::SpawnStdio::Pipes) | (3, v1::SpawnStdio::Inherit)
+                        ));
+                    }
+                }
+            }
+        }
+        assert_eq!(accepted, 9);
     }
 }

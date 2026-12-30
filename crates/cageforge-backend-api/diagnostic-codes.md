@@ -239,6 +239,17 @@ may have a known file path without a source excerpt or native error number.
 | windows_setup_account_identity_mismatch | setup | prepare |
 | windows_setup_legacy_acl | setup | prepare |
 | windows_setup_verification | setup | prepare |
+| windows_volume_sync_unavailable | setup | prepare |
+| windows_setup_acl_missing | setup | prepare |
+| windows_setup_mxc_missing | setup | prepare |
+| windows_setup_project_cleanup | cleanup | cleanup |
+| windows_project_unknown | cleanup | cleanup |
+| windows_project_unassigned | cleanup | cleanup |
+| windows_project_restore_failed | cleanup | cleanup |
+| windows_project_journal_locked | cleanup | cleanup |
+| windows_project_journal_invalid | cleanup | cleanup |
+| windows_project_journal_io | cleanup | cleanup |
+| windows_project_journal_write_failed | cleanup | cleanup |
 | windows_setup_account_lookup | setup | prepare |
 | windows_setup_account_verification | setup | prepare |
 | windows_setup_current_executable | setup | prepare |

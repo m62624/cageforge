@@ -170,6 +170,12 @@ launches.
 
 ## Native backend responsibilities
 
+The native crate owns the ordered search for its error types. Its
+`diagnostic_for` method borrows the selected error through
+`BackendDiagnostic`. Both metadata and the full report come from that
+error. A wrapper can add profile context without losing the original
+source or [nested causes](0026-structured-configuration-diagnostics.md#native-boundary).
+
 The native backend remains responsible for:
 
 - selecting and verifying its actual OS enforcement mechanism;

@@ -655,6 +655,14 @@ def test_session_shutdown_and_one_shot_are_independent(tmp_path: Path) -> None:
             for project in before.projects:
                 assert isinstance(project, WindowsProject)
                 assert project.id and project.root.is_absolute() and project.profiles > 0
+            with pytest.raises(CageforgeWindowsSetupError) as missing:
+                WindowsSetup.prune(project="not-registered", dry_run=True, helpers=helpers)
+            diagnostic = missing.value.diagnostic_json
+            assert diagnostic is not None and "cageforge-cli" not in diagnostic
+            report = json.loads(diagnostic)
+            assert report["code"] == "windows_setup_project_cleanup"
+            assert report["causes"][0]["code"] == "windows_project_unknown"
+            assert "WindowsSetup.stats(helpers=helpers)" in report["hint"]
             preview = WindowsSetup.prune(all=True, dry_run=True, helpers=helpers)
             assert isinstance(preview, WindowsPruneReport)
             assert preview.restored == before.objects and preview.shared == 0

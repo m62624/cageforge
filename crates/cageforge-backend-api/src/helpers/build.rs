@@ -14,8 +14,8 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    HelperError, HelperFile, HelperManager, HelperSource, MAX_FILE, Manifest, NativeHelpers,
-    digest, storage,
+    HelperError, HelperFile, HelperManager, HelperSource, Kind, Layout, MAX_FILE, Manifest,
+    NativeHelpers, Payload, digest, storage,
 };
 
 type BuildPins = HashMap<PathBuf, Manifest>;
@@ -191,7 +191,7 @@ pub(super) fn build(m: &HelperManager) -> Result<NativeHelpers, HelperError> {
             .arg("--version")
             .arg(format!("={}", m.version));
     }
-    for name in m.binaries {
+    for name in m.binaries() {
         cargo.arg("--bin").arg(name.trim_end_matches(".exe"));
     }
     #[cfg(unix)]
@@ -215,27 +215,24 @@ pub(super) fn build(m: &HelperManager) -> Result<NativeHelpers, HelperError> {
         return Err(HelperError::Build(status));
     }
     let mut content = Vec::new();
-    let mut files = Vec::new();
-    for &name in m.binaries {
-        let bytes = storage::read(&stage.path().join("bin").join(name), MAX_FILE)?;
-        files.push(HelperFile {
-            name: name.into(),
-            sha256: digest(&bytes),
-        });
-        content.push(bytes);
+    for resource in &m.resources {
+        if resource.kind == Kind::CargoBinary {
+            let path = stage.path().join("bin").join(resource.name);
+            content.push(Payload {
+                name: resource.name.into(),
+                bytes: storage::read(&path, MAX_FILE)?,
+            });
+        } else if resource.embedded.is_some() {
+            content.push(resource.payload()?);
+        }
     }
-    for (name, bytes) in m
-        .names()
-        .into_iter()
-        .zip(&m.resources)
-        .skip(m.binaries.len())
-    {
-        files.push(HelperFile {
-            name: name.into(),
-            sha256: digest(bytes),
-        });
-        content.push(bytes.to_vec());
-    }
+    let files = content
+        .iter()
+        .map(|payload| HelperFile {
+            name: payload.name.clone(),
+            sha256: digest(&payload.bytes),
+        })
+        .collect();
     let manifest = Manifest {
         files,
         schema: 1,
@@ -245,7 +242,8 @@ pub(super) fn build(m: &HelperManager) -> Result<NativeHelpers, HelperError> {
         fingerprint: Some(fingerprint),
         archive_sha256: None,
     };
-    let set = storage::publish(dir.clone(), manifest.clone(), content, m.replace)?;
+    let set = m.selection(dir.clone(), manifest.clone(), Layout::Managed)?;
+    storage::publish(&set, content, m.replace)?;
     BUILDS
         .get_or_init(Default::default)
         .lock()

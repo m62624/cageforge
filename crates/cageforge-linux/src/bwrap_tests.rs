@@ -297,6 +297,43 @@ fn bundled_bubblewrap_requires_a_matching_digest_manifest() {
 }
 
 #[test]
+fn bundled_bubblewrap_digest_must_be_exact_before_and_after_pinning() {
+    let temp = tempfile::tempdir().unwrap();
+    let binary = temp.path().join("bwrap");
+    let manifest = temp.path().join("bwrap.sha256");
+    fs::write(&binary, b"trusted fixture").unwrap();
+    let file = File::open(&binary).unwrap();
+    let digest = super::sha256_file(&binary).unwrap();
+    fs::write(&manifest, &digest).unwrap();
+    verify_bundled_digest(&binary).unwrap();
+    super::verify_bundled_digest_file(&file, &binary).unwrap();
+    for malformed in [
+        format!("{digest}\n"),
+        format!("{digest}\r\n"),
+        format!("{digest} "),
+        format!(" {digest}"),
+        digest.to_ascii_uppercase(),
+        digest[..63].to_owned(),
+        format!("{digest}0"),
+        format!("g{}", &digest[1..]),
+    ] {
+        fs::write(&manifest, &malformed).unwrap();
+        for result in [
+            verify_bundled_digest(&binary),
+            super::verify_bundled_digest_file(&file, &binary),
+        ] {
+            assert!(
+                matches!(
+                    result,
+                    Err(LinuxBackendError::BubblewrapDigestUnavailable { .. })
+                ),
+                "{malformed:?}: {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bundled_bubblewrap_digest_read_failure_preserves_the_manifest_io_error() {
     let temporary = tempfile::tempdir().expect("temporary root");
     let binary = temporary.path().join("bwrap");

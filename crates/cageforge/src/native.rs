@@ -112,89 +112,37 @@ pub fn native_diagnostic_metadata(error: &(dyn Error + 'static)) -> NativeDiagno
     }) {
         return resource.diagnostic_metadata();
     }
-    #[cfg(target_os = "macos")]
-    {
-        find_error_source::<cageforge_macos::MacosBackendError>(error)
-            .map(BackendDiagnostic::diagnostic_metadata)
-            .or_else(|| {
-                find_error_source::<cageforge_macos::MacosFilesystemError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_macos::MacosNetworkError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_macos::SeatbeltProfileError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_macos::MacosHelperError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_macos::MacosBackendConfigError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .unwrap_or_else(|| BackendDiagnosticMetadata::new("macos_native_error", None))
+    if let Some(native) = platform_diagnostic(error) {
+        return native.diagnostic_metadata();
     }
+    #[cfg(target_os = "linux")]
+    let code = "linux_native_error";
+    #[cfg(target_os = "macos")]
+    let code = "macos_native_error";
+    #[cfg(target_os = "windows")]
+    let code = "windows_native_error";
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let code = "native_error";
+    BackendDiagnosticMetadata::new(code, None)
+}
 
+fn platform_diagnostic<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn BackendDiagnostic> {
     #[cfg(target_os = "linux")]
     {
-        find_error_source::<cageforge_linux::LinuxBackendError>(error)
-            .map(BackendDiagnostic::diagnostic_metadata)
-            .or_else(|| {
-                find_error_source::<cageforge_linux::LinuxBackendConfigError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .unwrap_or_else(|| BackendDiagnosticMetadata::new("linux_native_error", None))
+        cageforge_linux::LinuxBackendError::diagnostic_for(error)
     }
-
+    #[cfg(target_os = "macos")]
+    {
+        cageforge_macos::MacosBackendError::diagnostic_for(error)
+    }
     #[cfg(target_os = "windows")]
     {
-        find_error_source::<cageforge_windows::WindowsBackendError>(error)
-            .map(BackendDiagnostic::diagnostic_metadata)
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsSetupError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsElevationError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsBackendConfigError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            // Account verification can own a nested account lookup failure.
-            // Select the parent report before the lookup cause.
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsStandardStreamError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsFilesystemShapeError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .or_else(|| {
-                find_error_source::<cageforge_windows::WindowsNetworkCombinationError>(error)
-                    .map(BackendDiagnostic::diagnostic_metadata)
-            })
-            .unwrap_or_else(|| BackendDiagnosticMetadata::new("windows_native_error", None))
+        cageforge_windows::WindowsBackendError::diagnostic_for(error)
     }
-
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = error;
-        BackendDiagnosticMetadata::new("native_error", None)
+        None
     }
 }
 
@@ -212,10 +160,13 @@ pub fn native_diagnostic_report(error: &(dyn Error + 'static)) -> DiagnosticRepo
         }
         return report;
     }
-    let metadata = native_diagnostic_metadata(error);
-    let owned = backend_owned_report(error);
-    let unclassified = owned.is_none() && !metadata.is_classified();
-    let mut report = owned.unwrap_or_else(|| metadata.diagnostic_report());
+    let (mut report, unclassified) = match backend_owned_report(error) {
+        Some(report) => (report, false),
+        None => {
+            let metadata = native_diagnostic_metadata(error);
+            (metadata.diagnostic_report(), !metadata.is_classified())
+        }
+    };
     if unclassified {
         if let Some(error) = find_error_source::<SandboxExecutionError>(error) {
             use DiagnosticCategory as Category;
@@ -319,77 +270,8 @@ fn backend_owned_report(error: &(dyn Error + 'static)) -> Option<DiagnosticRepor
             error.to_string(),
         ));
     }
-    #[cfg(target_os = "linux")]
-    if let Some(error) = find_error_source::<cageforge_linux::LinuxBackendError>(error) {
-        return Some(error.diagnostic_report());
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(error) = find_error_source::<cageforge_linux::LinuxBackendConfigError>(error) {
-        return Some(error.diagnostic_report());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        if let Some(error) = find_error_source::<cageforge_macos::MacosBackendError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) = find_error_source::<cageforge_macos::MacosFilesystemError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) = find_error_source::<cageforge_macos::MacosNetworkError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) = find_error_source::<cageforge_macos::SeatbeltProfileError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) = find_error_source::<cageforge_macos::MacosHelperError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) = find_error_source::<cageforge_macos::MacosBackendConfigError>(error) {
-            return Some(error.diagnostic_report());
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(error) = find_error_source::<cageforge_windows::WindowsBackendError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) = find_error_source::<cageforge_windows::WindowsSetupError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) = find_error_source::<cageforge_windows::WindowsElevationError>(error) {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsBackendConfigError>(error)
-        {
-            return Some(error.diagnostic_report());
-        }
-        // Verification is the primary operation; account lookup is its cause.
-        if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsAccountVerificationError>(error)
-        {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsAccountLookupError>(error)
-        {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsStandardStreamError>(error)
-        {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsFilesystemShapeError>(error)
-        {
-            return Some(error.diagnostic_report());
-        }
-        if let Some(error) =
-            find_error_source::<cageforge_windows::WindowsNetworkCombinationError>(error)
-        {
-            return Some(error.diagnostic_report());
-        }
+    if let Some(native) = platform_diagnostic(error) {
+        return Some(native.diagnostic_report());
     }
     find_error_source::<NativeResourceError>(error)
         .map(BackendDiagnostic::diagnostic_report)

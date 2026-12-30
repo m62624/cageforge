@@ -63,15 +63,42 @@ def check_helper_copies() -> None:
         file = directory / name
         shutil.copy(packaged.directory / name, file)
         file.chmod(file.stat().st_mode & ~0o022)
-    selected = Cageforge.helpers().directory(directory).trusted_manifest(packaged.manifest()).resolve()
+    # Recreate the managed layout with the exact shared CLI and wheel release
+    # payload. The library must verify the files against its own compiled pins.
+    manager = Cageforge.helpers().directory(directory)
+    record = directory / "manifest.json"
+    record.write_bytes(manager.release_manifest())
+    record.chmod(0o600)
+    selected = manager.resolve()
+    assert selected.files == packaged.files
+    assert not (directory / "bubblewrap-COPYING").exists()
     with patch.dict(os.environ, {"PATH": str(smoke_directory)}):
         with Cageforge.builder().helpers(selected).build() as custom:
             assert custom.command(["/bin/true"]).status().exit_code == 0
+        with patch.dict(os.environ, {"CAGEFORGE_NATIVE_DIR": str(directory / "missing")}):
+            check_profile_session(selected)
         # A managed set contains the three files listed by the CLI.
         with patch.dict(os.environ, {"CAGEFORGE_NATIVE_DIR": str(directory)}):
             assert Cageforge.packaged_helpers().directory == directory
             with Cageforge.builder().build() as custom:
                 assert custom.command(["/bin/true"]).status().exit_code == 0
+            for name, _ in selected.files:
+                original = selected.verified_bytes(name)
+                path = directory / name
+                path.write_bytes(original + b"!")
+                try:
+                    for inspect in (manager.verify, selected.verify, Cageforge.packaged_helpers, Cageforge.builder().build):
+                        try:
+                            inspect()
+                        except CageforgeInitializationError as error:
+                            assert error.code == "helper_checksum_mismatch", error
+                        else:
+                            raise AssertionError(f"accepted changed override {name}")
+                finally:
+                    path.write_bytes(original)
+            selected.verify()
+        record.unlink()
+        manager.trusted_manifest(packaged.manifest()).resolve().verify()
         # The remaining checks simulate a complete wheel.
         shutil.copy(packaged.directory / "bubblewrap-COPYING", directory)
         directory.chmod(0o775)
@@ -98,6 +125,56 @@ def check_helper_copies() -> None:
                         raise AssertionError(f"accepted changed package file {file}")
                     path.write_bytes(original)
     print("python-sealed-helpers=ok")
+
+
+def check_profile_session(selected) -> None:
+    # Neither the file's parent nor the command directory is the host base.
+    document = smoke_directory / "document"
+    host = smoke_directory / "host"
+    command = host / "command"
+    for folder in (document, host, command):
+        folder.mkdir()
+        (folder / "control").write_bytes(folder.name.encode())
+    profile = document / "profile.toml"
+    profile.write_text("""
+default_profile = "app"
+[profiles.app.approval]
+mode = "on-demand"
+[profiles.app.filesystem]
+paths = [
+  { path = "control", access = "read" },
+  { path = "command", access = "read" },
+  { path = "command/control", access = "deny" },
+]
+[profiles.app.command]
+program = "/bin/pwd"
+working_directory = "command"
+""", encoding="utf-8")
+    with (
+        Cageforge.from_toml_file(profile, context=RuntimeContext(host), helpers=selected) as runtime,
+        runtime.start() as session,
+    ):
+        def read(folder: Path) -> bytes:
+            result = session.command(["/bin/cat", str(folder / "control")]).output()
+            assert (result.exit_code == 0) == bool(result.stdout)
+            return result.stdout
+
+        assert session.command().output().stdout.strip() == os.fsencode(command)
+        assert read(host) == b"host" and not read(document) and not read(command)
+        request = session.request().path(document / "control", Access.READ).build()
+        grant = PermissionApprover().approve(request, PermissionScope.SESSION)
+        # The live session keeps its original sealed executables across apply.
+        # Reopening this selection or consulting the environment would fail.
+        path = selected.directory / "cageforge-linux-helper"
+        original = path.read_bytes()
+        try:
+            path.write_bytes(b"changed after session start")
+            session.apply(grant)
+            assert read(document) == b"document" and read(host) == b"host" and not read(command)
+        finally:
+            path.write_bytes(original)
+        selected.verify()
+    print("python-profile-session=ok")
 
 
 check_helper_copies()

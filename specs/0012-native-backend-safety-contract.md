@@ -77,6 +77,10 @@ Run these tests on each backend's own operating system.
 - Disconnect a client during a proxy reply. Release the connection slot,
   keep the bytes already charged and admit the next client in that session.
 - Return typed errors for unsupported capabilities.
+- Compare the direct and wrapped diagnostic for each native error family.
+  Preserve the original operation, the cause and independent cleanup failures.
+  An adapter can [suggest a recovery step](0026-structured-configuration-diagnostics.md#evidence-and-advice).
+  Producing a report must never launch a workload, install helpers or request elevation.
 
 These tests cannot be replaced by portable lexical unit tests.
 

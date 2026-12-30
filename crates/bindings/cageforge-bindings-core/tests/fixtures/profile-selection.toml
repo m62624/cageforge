@@ -1,0 +1,58 @@
+default_profile = "reader"
+
+[ceilings.owner.filesystem]
+system = "minimal"
+paths = [
+  { path = "app", access = "read-write" },
+  { glob = "app/**/*.secret", access = "deny" },
+]
+
+[ceilings.owner.network_limits]
+connections = 4
+
+[ceilings.owner.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[profiles.reader]
+ceiling = "owner"
+description = "Default reader"
+
+[profiles.reader.filesystem]
+system = "minimal"
+paths = [
+  { path = "app", access = "read-write" },
+  { path = "app/readonly", access = "read" },
+]
+
+[profiles.reader.platforms.windows]
+backend = "acl"
+
+[profiles.reader.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+[profiles.reader.approval]
+mode = "preflight-and-on-demand"
+
+[profiles.reader.network_limits]
+connections = 8
+
+[profiles.reader.network.gateway]
+dns_timeout_ms = 750
+
+[profiles.reader.command]
+program = "fixture-tool"
+args = ["--inspect"]
+working_directory = "app/command"
+
+[profiles.reader.command.environment]
+set = { PROFILE_ENV = "fixture" }
+
+[profiles.alternate]
+inherits = ["reader"]
+description = "Named child"
+
+[profiles.alternate.network_limits]
+connections = 2
+
+[profiles.alternate.network.gateway]
+dns_timeout_ms = 500

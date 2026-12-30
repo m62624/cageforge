@@ -47,6 +47,23 @@ struct DiagnosticClassification {
 /// responsible for preserving the backend-specific typed error; this trait is
 /// only an adapter-facing classification layer.
 pub trait BackendDiagnostic {
+    /// Find this concrete error anywhere in a source chain. Backends check
+    /// the operation before its causes, even when an adapter wraps them.
+    fn find_in_chain<'a>(
+        error: &'a (dyn std::error::Error + 'static),
+    ) -> Option<&'a dyn BackendDiagnostic>
+    where
+        Self: std::error::Error + Sized + 'static,
+    {
+        std::iter::successors(Some(error), |current| current.source())
+            .find_map(|current| {
+                current
+                    .downcast_ref::<Self>()
+                    .or_else(|| current.downcast_ref::<Box<Self>>().map(Box::as_ref))
+            })
+            .map(|found| found as &dyn BackendDiagnostic)
+    }
+
     /// Classifies this error without replacing or flattening the typed error.
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata;
 

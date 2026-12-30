@@ -25,6 +25,24 @@ const WINDOWS_NATIVE_ERROR: &str = "windows_native_error";
 const WINDOWS_PSEC_UNAVAILABLE: &str = "windows_psec_unavailable";
 const WINDOWS_UNSUPPORTED_CAPABILITY: &str = "windows_unsupported_capability";
 
+impl WindowsBackendError {
+    /// Select the diagnostic for the outer operation before its nested causes.
+    /// Metadata and full reports borrow the same original error.
+    pub fn diagnostic_for<'a>(
+        error: &'a (dyn std::error::Error + 'static),
+    ) -> Option<&'a dyn BackendDiagnostic> {
+        Self::find_in_chain(error)
+            .or_else(|| crate::WindowsSetupError::find_in_chain(error))
+            .or_else(|| crate::WindowsElevationError::find_in_chain(error))
+            .or_else(|| crate::WindowsBackendConfigError::find_in_chain(error))
+            .or_else(|| crate::WindowsAccountVerificationError::find_in_chain(error))
+            .or_else(|| crate::WindowsAccountLookupError::find_in_chain(error))
+            .or_else(|| crate::WindowsStandardStreamError::find_in_chain(error))
+            .or_else(|| crate::WindowsFilesystemShapeError::find_in_chain(error))
+            .or_else(|| crate::WindowsNetworkCombinationError::find_in_chain(error))
+    }
+}
+
 impl BackendDiagnostic for WindowsBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {

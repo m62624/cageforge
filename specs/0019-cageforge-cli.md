@@ -204,6 +204,11 @@ multiple ceilings. The command must satisfy all of them.
 Use `doctor` alone to check the host. Use `doctor --config PATH` for
 a specific file or `doctor --profile NAME` for the same profile selection
 as `run`. On Windows, the report includes the requested and selected backend.
+With a profile, `doctor` uses the same base, inherited limits and
+`--windows-backend` override as `run`. It reports setup and helper status
+before returning a profile compatibility error. It never installs helpers,
+migrates a journal or launches a command. The report covers static
+requirements only. Native checks still apply at launch.
 
 Start with `cageforge-cli explain` to preview the default policy. If
 `CAGEFORGE_CONFIG` is set, this previews the selected file instead.
@@ -217,6 +222,9 @@ the launch directory. The command working directory grants no access.
 Check the source, base directory and selected profile. Compare the
 requested rules with the effective ones after owner limits apply.
 The preview shows proposed changes before approval.
+On Windows, the preview uses the selected engine. MXC rejects a
+filesystem glob in any layer, including a ceiling. `explain` shows all
+three final stream modes even when they would prevent execution.
 
 If a profile or ceiling sets `network_limits`, look for `Proxy bytes` and
 `Connections`. The effective policy shows the lowest limit on each.
@@ -226,9 +234,10 @@ environment mode, stdin, stdout, stderr, approval and access rules.
 Argument and environment values stay hidden. Paths, domains and the program
 name remain visible. A policy preview cannot predict every native denial.
 
-Use `check` to resolve the inputs and attempt native preparation. A policy
-without a program uses a system program as a probe. Neither command runs
-the requested workload, opens the grant store or asks for approval. Omit
+Use `check` to attempt native preparation for the final command, including
+any proposed changes and their limits. A policy without a program uses
+a system program as a probe. Neither command runs the requested workload,
+opens the grant store or asks for approval. Omit
 `--approve` and `--permission-store`. A successful check cannot guarantee
 that a later launch will succeed.
 On Windows, check and run must report the same private Temp conflict.
@@ -290,6 +299,10 @@ program replacement. See [standard stream compatibility](0008-command-model.md#s
 Set `--stdin`, `--stdout` and `--stderr` independently in inline mode.
 `null` supplies EOF or discards that output. `inherit` passes the host
 stream through. `pipe` forwards bytes through a separate channel.
+
+On Windows, `check` and `run` validate the final modes against the selected
+engine. An incompatible combination stops `run` before a prompt, access
+to the permission store or process creation.
 
 Ask for approval before forwarding input. Keep prompts and diagnostics
 separate from program output. Pump both outputs concurrently while
@@ -359,6 +372,11 @@ Use `--diagnostic-format json` to parse a report. By default, reports go to
 stderr. Use `--diagnostic-file PATH` to create a separate, uncolored file
 when output is available. An existing file is never overwritten. A delivery
 failure produces a warning on stderr and preserves the command result.
+
+The message describes the failure. When a recovery step is known, both
+formats include the same hint. For a damaged managed cache the CLI can
+suggest a repair command. For a directory you selected, check that directory
+and its trusted manifest. The CLI never runs a suggested repair for you.
 
 Use `--diagnostic-trace` for the stages leading to a failure. Use
 `--diagnostic-trace=full` for a complete trace even on success.

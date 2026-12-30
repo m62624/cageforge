@@ -72,6 +72,16 @@ def check_setup_helper_pins(work):
                              *selected, success=False)
             assert json.loads(result.stderr)["code"] == "helper_checksum_mismatch", result
     pins.write_bytes(original)
+    # Automatic setup can select MXC even when this launch requires ACL.
+    for action in ("doctor", "check", "run"):
+        argv = [] if action == "doctor" else ["--windows-os-pipes", "--", "cmd.exe", "/d", "/c", "exit"]
+        result = command("--diagnostic-format", "json", action, "--windows-backend", "acl",
+                         *selected, *argv, success=False)
+        report = json.loads(result.stderr)
+        assert result.returncode == 2 and report["code"] == "windows_setup_missing", result
+        assert report["hint"].count("setup install") == 1, report
+        assert "setup install --windows-backend acl" in report["hint"], report
+        assert "same helper options" in report["hint"], report
     absent()
     return selected
 
@@ -168,6 +178,17 @@ def check_maintenance():
     assert "ACL maintenance: Disabled" in result.stdout
     inspect("Disabled")
     command("setup", "prune", "--all", "--dry-run")
+    missing = ("setup", "prune", "--project", "not-registered", "--dry-run")
+    text = command(*missing, success=False)
+    structured = command("--diagnostic-format", "json", *missing, success=False)
+    assert text.returncode == structured.returncode == 2
+    report = json.loads(structured.stderr)
+    assert report["code"] == "windows_setup_project_cleanup"
+    assert report["causes"][0]["code"] == "windows_project_unknown"
+    assert "setup stats" not in report["message"] and "\x1b" not in structured.stderr
+    assert "cageforge-cli setup stats" in report["hint"]
+    assert text.stderr.count(report["hint"]) == 1
+    assert "Keep the permissions journal" in text.stderr
     invalid("--unused-days", "0")
     invalid("--max-database-mib", "384")
     refused = command("setup", "maintenance", "--target-database-mib", "512", success=False)
@@ -345,12 +366,18 @@ def check_legacy_upgrade(accounts):
         assert "LegacyAcl" in status.stdout, status
         result = command("doctor", success=mxc)
         assert "legacy ACL installation" in result.stdout, result
-        assert "cageforge-cli setup install" in result.stdout, result
+        guidance = result.stdout if mxc else result.stderr
+        assert "cageforge-cli setup install" in guidance, result
         assert ("setup install --windows-backend mxc" in result.stdout) == mxc, result
         if mxc:
             assert result.stdout.index("setup uninstall") < result.stdout.index("setup install --windows-backend mxc")
         explicit = command("doctor", "--windows-backend", "acl", success=False)
         assert "windows_setup_legacy_acl" in explicit.stderr, explicit
+        assert (explicit.stdout + explicit.stderr).count("cageforge-cli setup install") == 1, explicit
+        structured = command("--diagnostic-format", "json", "doctor", "--windows-backend", "acl",
+                             success=False)
+        hint = json.loads(structured.stderr)["hint"]
+        assert "cageforge-cli setup install" in hint and explicit.stderr.count(hint) == 1, explicit
         assert "setup uninstall" not in explicit.stdout + explicit.stderr
         assert marker.read_bytes() == old and database.read_bytes() == before
     except BaseException:

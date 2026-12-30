@@ -1,5 +1,134 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::fs;
+use std::path::Path;
+
+use cageforge::{Config, ConfigError, PlatformId, ProfileInputs, RunError};
+use cageforge_bindings_core::{profile_base, resolve_profile};
+
+const SOURCE: &str = include_str!("fixtures/profile-selection.toml");
+
+#[test]
+fn adapter_profile_choices_bind_only_the_selected_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let document = root.path().join("document");
+    let host = root.path().join("host");
+    let minimal = root.path().join("runtime");
+    fs::create_dir(&minimal).unwrap();
+    for directory in [&document, &host] {
+        fs::create_dir_all(directory.join("app/command")).unwrap();
+        fs::create_dir(directory.join("app/readonly")).unwrap();
+    }
+    let file = document.join("profile.toml");
+    fs::write(&file, SOURCE).unwrap();
+    let disk = Config::from_file_reported(&file).unwrap();
+    let memory = Config::from_toml_reported(SOURCE).unwrap();
+    // Empty names select the default only at the Python and JVM boundary.
+    assert!(
+        memory
+            .resolve_for_platform("", PlatformId::current().unwrap())
+            .is_err()
+    );
+    for row in include_str!("fixtures/profile-selection.tsv")
+        .lines()
+        .skip(1)
+    {
+        let cells = row.split('\t').collect::<Vec<_>>();
+        let [name, description, connections, timeout] = cells.as_slice() else {
+            panic!("invalid profile decision {row}");
+        };
+        let name = match *name {
+            "<omitted>" => None,
+            "<empty>" => Some(""),
+            name => Some(name),
+        };
+        for (config, explicit, expected) in [
+            (&disk, None, &document),
+            (&disk, Some(host.as_path()), &host),
+            (&memory, Some(host.as_path()), &host),
+        ] {
+            let profile = resolve_profile(config, name).unwrap();
+            assert_eq!(profile.description(), Some(*description));
+            assert_eq!(
+                profile.network_gateway().dns_timeout().as_millis(),
+                timeout.parse::<u128>().unwrap()
+            );
+            let base = profile_base(config, &profile, explicit).unwrap();
+            assert_eq!(&base, expected);
+            let inputs = ProfileInputs::resolve(&profile, &base, Some(&minimal)).unwrap();
+            assert_eq!(
+                inputs.network_limits().connections.unwrap().get(),
+                connections.parse::<u32>().unwrap()
+            );
+            assert_eq!(
+                inputs.context().current_directory(),
+                Some(expected.as_path())
+            );
+            assert!(inputs.context().minimal_paths().contains(&minimal));
+        }
+    }
+    let profile = resolve_profile(&memory, None).unwrap();
+    assert!(matches!(
+        profile_base(&memory, &profile, None),
+        Err(RunError::MissingBase)
+    ));
+    assert!(profile_base(&disk, &profile, Some(Path::new("relative"))).is_err());
+    let absolute = Config::from_toml("[profiles.plain]").unwrap();
+    let profile = resolve_profile(&absolute, Some("plain")).unwrap();
+    assert_eq!(
+        profile_base(&absolute, &profile, None).unwrap(),
+        std::env::current_dir().unwrap()
+    );
+}
+
+#[test]
+fn selection_failures_preserve_the_source_and_never_pick_the_first_name() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("profiles.toml");
+    let without_default = SOURCE.split_once('\n').unwrap().1;
+    fs::write(&file, without_default).unwrap();
+    let config = Config::from_file_reported(&file).unwrap();
+    for name in [None, Some("")] {
+        let failure = resolve_profile(&config, name).err().unwrap();
+        assert!(matches!(
+            failure.error(),
+            ConfigError::NoDefaultProfile { .. }
+        ));
+        assert_eq!(
+            failure.error().context().unwrap().config_path.as_ref(),
+            Some(&file)
+        );
+    }
+    assert!(resolve_profile(&config, Some("reader")).is_ok());
+    for (document, name) in [
+        (SOURCE.to_owned(), "missing"),
+        (
+            SOURCE.replace("inherits = [\"reader\"]", "inherits = [\"missing\"]"),
+            "alternate",
+        ),
+    ] {
+        fs::write(&file, document).unwrap();
+        let config = Config::from_file_reported(&file).unwrap();
+        let failure = resolve_profile(&config, Some(name)).err().unwrap();
+        assert!(matches!(
+            failure.error(),
+            ConfigError::UnknownProfile { .. }
+        ));
+        let context = failure.error().context().unwrap();
+        assert_eq!(context.config_path.as_ref(), Some(&file));
+        assert_eq!(context.platform, Some(PlatformId::current().unwrap()));
+    }
+    fs::write(
+        &file,
+        SOURCE.replace("backend = \"acl\"", "backend = \"unknown\""),
+    )
+    .unwrap();
+    let failure = Config::from_file_reported(&file).err().unwrap();
+    let context = failure.error().context().unwrap();
+    assert_eq!(context.config_path.as_ref(), Some(&file));
+    assert!(context.location.is_some());
+}
+
 #[cfg(target_os = "windows")]
 #[test]
 fn stale_binding_snapshots_match_verification_without_repair() {
@@ -8,7 +137,6 @@ fn stale_binding_snapshots_match_verification_without_repair() {
         WindowsSetupStaleReason, WindowsSetupStatus,
     };
     use cageforge_bindings_core::BindingWindowsSetupStatus;
-    use std::fs;
 
     // Only this test directory is used. No installed accounts or helpers are needed.
     let temp = tempfile::tempdir().unwrap();

@@ -3,6 +3,11 @@ stderr. Use --diagnostic-file PATH to create a separate, uncolored file when
 output is available. An existing file is never overwritten. A delivery
 failure produces a warning on stderr and preserves the command result.
 
+The message describes the failure. When a recovery step is known, both
+formats include the same hint. For a damaged managed cache the CLI can
+suggest a repair command. For a directory you selected, check that directory
+and its trusted manifest. The CLI never runs a suggested repair for you.
+
 Use --diagnostic-trace for the stages leading to a failure. Use
 --diagnostic-trace=full for a complete trace even on success. A nonzero
 child exit alone does not trigger a compact human trace. JSON tracing

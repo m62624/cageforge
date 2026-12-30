@@ -342,47 +342,23 @@ fn discover_and_probe_one(
 }
 
 fn verify_bundled_digest(path: &Path) -> Result<(), LinuxBackendError> {
-    let manifest = path.with_file_name("bwrap.sha256");
-    let contents = match fs::read_to_string(&manifest) {
-        Ok(contents) => contents,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => {
-            return Err(LinuxBackendError::BubblewrapDigestUnavailable {
-                path: path.to_path_buf(),
-            });
-        }
-        Err(source) => {
-            return Err(LinuxBackendError::BubblewrapDigestReadFailed {
-                path: path.to_path_buf(),
-                manifest,
-                source,
-            });
-        }
-    };
-    let expected = contents
-        .split_whitespace()
-        .next()
-        .filter(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| LinuxBackendError::BubblewrapDigestUnavailable {
-            path: path.to_path_buf(),
-        })?;
-    let actual = sha256_file(path).map_err(|source| LinuxBackendError::BubblewrapHashFailed {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    if actual != expected {
-        return Err(LinuxBackendError::BubblewrapDigestMismatch {
-            path: path.to_path_buf(),
-            expected,
-            actual,
-        });
-    }
-    Ok(())
+    verify_bundled_hash(path, || sha256_file(path))
 }
 
 fn verify_bundled_digest_file(file: &File, path: &Path) -> Result<(), LinuxBackendError> {
+    verify_bundled_hash(path, || sha256_file_handle(file))
+}
+
+fn verify_bundled_hash(
+    path: &Path,
+    hash: impl FnOnce() -> io::Result<String>,
+) -> Result<(), LinuxBackendError> {
     let manifest = path.with_file_name("bwrap.sha256");
-    let contents = match fs::read_to_string(&manifest) {
+    let expected = match File::open(&manifest).and_then(|file| {
+        let mut contents = String::new();
+        file.take(65).read_to_string(&mut contents)?;
+        Ok(contents)
+    }) {
         Ok(contents) => contents,
         Err(source) if source.kind() == io::ErrorKind::NotFound => {
             return Err(LinuxBackendError::BubblewrapDigestUnavailable {
@@ -397,19 +373,19 @@ fn verify_bundled_digest_file(file: &File, path: &Path) -> Result<(), LinuxBacke
             });
         }
     };
-    let expected = contents
-        .split_whitespace()
-        .next()
-        .filter(|digest| digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .map(str::to_ascii_lowercase)
-        .ok_or_else(|| LinuxBackendError::BubblewrapDigestUnavailable {
+    if expected.len() != 64
+        || !expected
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(LinuxBackendError::BubblewrapDigestUnavailable {
             path: path.to_path_buf(),
-        })?;
-    let actual =
-        sha256_file_handle(file).map_err(|source| LinuxBackendError::BubblewrapHashFailed {
-            path: path.to_path_buf(),
-            source,
-        })?;
+        });
+    }
+    let actual = hash().map_err(|source| LinuxBackendError::BubblewrapHashFailed {
+        path: path.to_path_buf(),
+        source,
+    })?;
     if actual != expected {
         return Err(LinuxBackendError::BubblewrapDigestMismatch {
             path: path.to_path_buf(),

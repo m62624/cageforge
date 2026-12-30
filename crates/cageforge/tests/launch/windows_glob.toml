@@ -1,0 +1,22 @@
+default_profile = "restricted"
+[profiles.exact]
+ceiling = "paths"
+filesystem.paths = [{ path = "app", access = "read" }]
+platforms.windows.local_ipc.windows_named_pipe_mode = "os_policy"
+command.program = 'C:\Windows\System32\findstr.exe'
+command.working_directory = "app/nested"
+command.args = ["match", "open.txt"]
+[profiles.restricted]
+inherits = ["exact"]
+ceiling = "secrets"
+[ceilings.paths]
+filesystem.system = "standard"
+filesystem.paths = [{ path = "app", access = "read" }]
+platforms.windows.local_ipc.windows_named_pipe_mode = "os_policy"
+[ceilings.secrets]
+filesystem.system = "standard"
+filesystem.paths = [
+    { path = "app", access = "read" },
+    { glob = "app/**/*.key", access = "deny" },
+]
+platforms.windows.local_ipc.windows_named_pipe_mode = "os_policy"

@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Choose human recovery steps from the typed failure and the selected source.
+//! Choose recovery steps from the typed failure and the selected source.
 //! These actions are display text only. Never execute them during diagnosis.
+
+#[cfg(target_os = "windows")]
+mod windows;
+
+#[cfg(target_os = "windows")]
+pub(crate) use windows::{legacy_setup_hint, owner_hint, setup_hint};
 
 use std::error::Error;
 
-use cageforge::{Cageforge, DiagnosticReport, HelperError};
 #[cfg(target_os = "windows")]
-use cageforge::{WindowsSetupError, WindowsSetupVerificationError};
+use cageforge::WindowsSetupError;
+use cageforge::{Cageforge, DiagnosticReport, HelperError};
 
 use crate::{CLI_NAME, CliError, Command, HelpersCommand};
 
@@ -23,10 +29,19 @@ pub(crate) enum Action {
     Recovery,
     #[cfg(target_os = "windows")]
     CustomState,
+    #[cfg(target_os = "windows")]
+    SelectedBackend {
+        backend: &'static str,
+        explicit_helpers: bool,
+    },
 }
 
 impl Action {
     pub(crate) fn for_command(command: &Command) -> Self {
+        #[cfg(target_os = "windows")]
+        if let Some(action) = Self::for_windows_launch(command) {
+            return action;
+        }
         match command {
             Command::Run(args) | Command::Check(args) if args.helpers.explicit() => Self::Explicit,
             Command::Doctor(args) if args.helpers.explicit() => Self::Explicit,
@@ -47,39 +62,33 @@ impl Action {
                 ..
             } => Self::Prepare,
             #[cfg(target_os = "windows")]
-            Command::Doctor(args) if args.state_dir.is_some() => Self::CustomState,
-            #[cfg(target_os = "windows")]
-            Command::Setup(setup) if setup.helpers().explicit() => Self::Explicit,
-            #[cfg(target_os = "windows")]
-            Command::Setup(setup) => match setup {
-                crate::SetupCommand::Install { .. } => Self::Install,
-                crate::SetupCommand::Uninstall { .. } => Self::Uninstall,
-                crate::SetupCommand::Prune { recovery: true, .. }
-                | crate::SetupCommand::Prune {
-                    discard_recovery: true,
-                    ..
-                } => Self::Recovery,
-                crate::SetupCommand::Status {
-                    state_dir: Some(_), ..
-                }
-                | crate::SetupCommand::Stats {
-                    state_dir: Some(_), ..
-                }
-                | crate::SetupCommand::Maintenance {
-                    state_dir: Some(_), ..
-                } => Self::CustomState,
-                crate::SetupCommand::Status {
-                    state_dir: None, ..
-                }
-                | crate::SetupCommand::Stats {
-                    state_dir: None, ..
-                }
-                | crate::SetupCommand::Maintenance {
-                    state_dir: None, ..
-                }
-                | crate::SetupCommand::Prune { .. } => Self::Default,
-            },
+            Command::Setup(setup) => Self::for_setup(setup),
             _ => Self::Default,
+        }
+    }
+
+    /// Store the recommendation in the report for both renderers. The human
+    /// renderer puts multiline command examples after the trace.
+    pub(crate) fn advise(
+        &self,
+        error: &CliError,
+        report: &mut DiagnosticReport,
+        command: Option<&str>,
+    ) -> bool {
+        if matches!(
+            error,
+            CliError::Preflight(cageforge::PreflightError::UnsupportedMode(_))
+        ) {
+            report.hint = Some(
+                "Use explain to inspect the policy. On-demand approval needs a host application."
+                    .into(),
+            );
+        }
+        if let Some(action) = self.hint(error, report, command) {
+            report.hint = Some(action);
+            true
+        } else {
+            false
         }
     }
 
@@ -89,6 +98,23 @@ impl Action {
         report: &mut DiagnosticReport,
         command: Option<&str>,
     ) -> Option<String> {
+        #[cfg(target_os = "windows")]
+        if let Self::SelectedBackend {
+            backend,
+            explicit_helpers,
+        } = self
+        {
+            if report.code == "windows_setup_missing" {
+                return Some(windows::selected_setup_hint(backend, *explicit_helpers));
+            }
+            // Other failures still depend on the helper source.
+            let source = if *explicit_helpers {
+                Self::Explicit
+            } else {
+                Self::Default
+            };
+            return source.hint(error, report, command);
+        }
         // Transparent error variants can forward source() past the helper
         // itself. Inspect the typed wrapper at each layer, including profiles.
         let mut cause: &(dyn Error + 'static) = error;
@@ -129,6 +155,12 @@ impl Action {
         command: Option<&str>,
     ) -> Option<String> {
         use HelperError as E;
+        #[cfg(target_os = "windows")]
+        if matches!(self, Self::CustomState) {
+            return Some(
+                "Check --state-dir and the helper set selected by the setup owner.".into(),
+            );
+        }
         let explicit = matches!(self, Self::Explicit);
         let hint = match error {
             E::Missing(..) => {
@@ -197,86 +229,6 @@ impl Action {
         }
         format!("To restore a managed cache from a trusted release, run\n  {command} --replace")
     }
-
-    #[cfg(target_os = "windows")]
-    fn windows_hint(
-        &self,
-        error: &WindowsSetupError,
-        report: &mut DiagnosticReport,
-        command: Option<&str>,
-    ) -> Option<String> {
-        use WindowsSetupError as E;
-        let review = if matches!(self, Self::CustomState) {
-            "setup maintenance --state-dir PATH"
-        } else {
-            "setup maintenance"
-        };
-        match error {
-            E::Missing { .. }
-            | E::LegacyAcl
-            | E::BackendMissing { .. }
-            | E::VersionMismatch { .. }
-            | E::NativeHelpers(_)
-                if matches!(self, Self::CustomState) =>
-            {
-                report.hint = None;
-                Some("Check --state-dir and use the application that installed this copy to update it.".into())
-            }
-            E::LegacyAcl => Some(legacy_setup_hint(false)),
-            E::MaintenanceInvalid { detail } => Some(format!(
-                "{detail}\nReview the current settings with {CLI_NAME} {review}."
-            )),
-            E::MaintenanceConflict => Some(format!(
-                "Run {CLI_NAME} {review} before repeating your edit."
-            )),
-            E::StateDecode { .. }
-            | E::Verification(WindowsSetupVerificationError::CapabilityStateInvalid { .. }) => {
-                Some(format!(
-                    "Keep the setup files and permissions journal. Stop all sandboxes. Restore the last verified backup for this Windows account before you retry {CLI_NAME} doctor."
-                ))
-            }
-            E::NativeHelpers(HelperError::Checksum(_) | HelperError::Untrusted)
-                if matches!(self, Self::Default) =>
-            {
-                report.message = "Windows sandbox setup requires an update.".into();
-                Some(setup_hint())
-            }
-            E::NativeHelpers(helper) => {
-                report.message = helper.to_string();
-                self.cache_hint(helper, report, command)
-            }
-            E::Missing { .. } if matches!(self, Self::Explicit) => Some(format!(
-                "Stop active sandboxes and run {CLI_NAME} setup install with the same helper options."
-            )),
-            E::Missing { .. } => Some(format!(
-                "{}\nFor an explicit ACL launch, run\n  {CLI_NAME} setup install --windows-backend acl",
-                setup_hint()
-            )),
-            E::VersionMismatch { .. }
-            | E::OwnerMismatch { .. }
-            | E::AccountIdentityMismatch
-            | E::Verification(WindowsSetupVerificationError::DigestMismatch {
-                component: "setup helper" | "command runner",
-                ..
-            }) if matches!(self, Self::Default) => Some(setup_hint()),
-            E::UninstallFilesystemCleanup { .. } if matches!(self, Self::Recovery) => {
-                Some(format!(
-                    "Keep the recovery records. Stop all sandboxes and check the records as the same Windows user.\n  {CLI_NAME} setup prune --recovery --dry-run"
-                ))
-            }
-            E::UninstallFilesystemCleanup { .. } => {
-                let selection = if matches!(self, Self::Explicit) {
-                    " with the same helper options"
-                } else {
-                    ""
-                };
-                Some(format!(
-                    "Keep the CLI and its permissions journal. Close apps using managed files.\nRetry as the same Windows user in an elevated terminal{selection}.\n  {CLI_NAME} setup uninstall"
-                ))
-            }
-            _ => None,
-        }
-    }
 }
 
 pub(crate) fn preparation_command() -> Option<String> {
@@ -300,27 +252,7 @@ pub(crate) fn missing_hint(explicit: bool, command: Option<&str>) -> String {
     }
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn setup_hint() -> String {
-    format!("Stop active sandboxes and run\n  {CLI_NAME} setup install")
-}
-
-#[cfg(any(test, target_os = "windows"))]
-pub(crate) fn legacy_setup_hint(offer_mxc: bool) -> String {
-    if !offer_mxc {
-        return format!(
-            "Stop active sandboxes. To keep ACL and migrate the permissions journal, run\n  {CLI_NAME} setup install"
-        );
-    }
-    format!(
-        "Stop active sandboxes. Use the same Windows account. Choose one option.\n\
-         1. Keep ACL and add MXC. Use this option for glob rules.\n  {CLI_NAME} setup install\n\
-         2. Use only MXC. First remove the old installation and its two ACL accounts.\n  {CLI_NAME} setup uninstall\n\
-         Only after uninstall succeeds, run\n  {CLI_NAME} setup install --windows-backend mxc"
-    )
-}
-
-#[cfg(test)]
+#[cfg(all(test, target_os = "windows"))]
 mod upgrade_tests {
     #[test]
     fn acl_upgrade_choices() {

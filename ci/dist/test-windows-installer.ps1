@@ -88,6 +88,13 @@ Invoke-Msi i $msi
 try {
     Assert-InstalledFiles $bin
     $cache = "$work\verified"
+    foreach ($directory in @("$work\zip", "$env:CAGEFORGE_CLI_INSTALL_DIR\bin", $bin)) {
+        $status = & "$directory\cageforge-cli.exe" --diagnostic-format=json helpers status --directory $cache |
+            ConvertFrom-Json
+        if ($LASTEXITCODE -or $status.installed -ne $false -or (Test-Path $cache)) {
+            throw "Expected read-only inspection of a missing cache from $directory"
+        }
+    }
     Invoke-InstalledCli @('helpers', 'embedded', '--directory', $cache) | Out-Null
     Invoke-InstalledCli @('helpers', 'verify', '--directory', $cache) | Out-Null
     foreach ($name in $names[1..2]) {
@@ -103,6 +110,16 @@ try {
     Invoke-InstalledCli @('setup', 'install', '--helpers-dir', $cache) | Out-Null
     Invoke-InstalledCli @('setup', 'install') | Out-Null
     try {
+        $before = Invoke-InstalledCli @('setup', 'status')
+        if ($before -notmatch 'setup is ready') { throw "Setup did not complete: $before" }
+        Set-Content -Path "$cache\unrelated" -Value preserve -NoNewline
+        Invoke-InstalledCli @('helpers', 'remove', '--directory', $cache, '--yes') | Out-Null
+        if ((Get-Content "$cache\unrelated" -Raw) -ne 'preserve' -or (Test-Path "$cache\manifest.json")) {
+            throw 'Scoped cache removal failed'
+        }
+        Invoke-InstalledCli @('helpers', 'remove', '--yes') | Out-Null
+        $after = Invoke-InstalledCli @('setup', 'status')
+        if ($after -notmatch 'setup is ready') { throw "Cache removal affected protected setup: $after" }
         $output = Invoke-InstalledCli @('run', '--windows-os-pipes', '--',
             "$env:SystemRoot\System32\cmd.exe", '/d', '/c', 'echo', 'installed')
         if ($output -ne 'installed') { throw "Unexpected sandbox output: $output" }

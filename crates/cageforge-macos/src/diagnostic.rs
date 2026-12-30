@@ -140,6 +140,21 @@ impl BackendDiagnostic for MacosFilesystemError {
     }
 }
 
+impl MacosBackendError {
+    /// Select the diagnostic for the outer operation before its nested causes.
+    /// Metadata and full reports borrow the same original error.
+    pub fn diagnostic_for<'a>(
+        error: &'a (dyn std::error::Error + 'static),
+    ) -> Option<&'a dyn BackendDiagnostic> {
+        Self::find_in_chain(error)
+            .or_else(|| crate::MacosFilesystemError::find_in_chain(error))
+            .or_else(|| crate::MacosNetworkError::find_in_chain(error))
+            .or_else(|| crate::SeatbeltProfileError::find_in_chain(error))
+            .or_else(|| crate::MacosHelperError::find_in_chain(error))
+            .or_else(|| crate::MacosBackendConfigError::find_in_chain(error))
+    }
+}
+
 impl BackendDiagnostic for MacosBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {

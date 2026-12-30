@@ -102,6 +102,26 @@ file names and SHA-256 values. `verify()` rechecks the files. `status()` disting
 an absent installation from a verified one. Invalid installations return errors.
 Inspection, verification and resolution are read-only, including on an empty host.
 
+Each native crate declares its resources with `HelperManager::for_platform`.
+Each `HelperResource` binds the name, role and optional embedded bytes.
+The declaration fixes the release order and the binaries built by Cargo.
+An archive, manifest or local record cannot change those roles. The shared
+manager checks the target, version, layout, hashes, permissions and native
+executable formats. The receiving backend checks selections against its own
+declaration and authenticates the files at handoff.
+
+| Backend | Required release files in order | Explicit Cargo build |
+| --- | --- | --- |
+| Linux | `cageforge-linux-helper`, `bwrap`, `bwrap.sha256` | Build the first file. Include the supplied executable and digest together when embedded. |
+| macOS | `cageforge-macos-helper` | Build the helper. |
+| Windows | `cageforge-windows-setup.exe`, `cageforge-windows-command-runner.exe` | Build both executables. |
+
+An official selection always requires the whole release set. A separately
+pinned Linux build can contain just the hardening helper. The host still
+needs a [compatible launcher](0015-bundled-bubblewrap.md#runtime-selection).
+The data file `bwrap.sha256` contains the SHA-256 of `bwrap` as exactly 64
+lowercase ASCII hex bytes. The data file's manifest entry hashes those 64 bytes.
+
 An explicit selection through `command.helpers(&set)`, `builder.helpers(&set)`,
 `ProfileFile::with_helpers` or native configuration takes precedence. Otherwise prefer the embedded set,
 then a trusted prepared set at the default location. Backends with existing
@@ -211,6 +231,14 @@ native library. Creating a backend verifies its selection even if the
 caller never requested a separate integrity check. A configuration review
 can finish before the backend exists.
 
+The [Python adapter](0021-cageforge-python-binding.md#native-helper-distribution)
+checks `bubblewrap-COPYING` in the Linux wheel. Explicit helper sets take
+priority over `CAGEFORGE_NATIVE_DIR`, then the wheel. The environment variable
+selects a managed directory even inside a wheel. Managed directories do
+not require a separate license file for verification. The
+[JVM loader](0020-cageforge-java-binding.md#native-helper-distribution)
+selects the JAR resources independently.
+
 Check the directory and each open file. Reject links, cache records and
 pending transactions in a package. The owner can be the current user,
 root on Unix or the built-in Administrators group on Windows.
@@ -227,6 +255,11 @@ Exporting the manifest transfers only the pins. Explicit directories, cache
 writes and removal still require the current user's directory.
 
 ## Trust and recovery
+
+For an explicit directory, use the independently supplied manifest first,
+then the build result retained by this process, then the compiled release
+hashes. Stop if the selected pins fail. A local `manifest.json` records
+provenance and must agree with the trusted pins.
 
 Release manifests bind schema 1, version, target, ordered component names,
 per-file SHA-256 and archive SHA-256. The manifest compiled into the native

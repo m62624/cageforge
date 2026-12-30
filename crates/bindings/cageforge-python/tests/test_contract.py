@@ -555,6 +555,97 @@ def test_typed_builders_and_explicit_request_boundary(tmp_path: Path) -> None:
             cmd.stdin("pipe")  # type: ignore[arg-type]
 
 
+def test_shared_profile_selection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from cageforge import Cageforge, PermissionApprover, PermissionScope, RuntimeContext
+
+    fixtures = Path(__file__).resolve().parents[2] / "cageforge-bindings-core/tests/fixtures"
+    source = (fixtures / "profile-selection.toml").read_text(encoding="utf-8")
+    cases = (fixtures / "profile-selection.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    host = tmp_path / "host"
+    document = tmp_path / "document"
+    minimal = tmp_path / "runtime"
+    minimal.mkdir()
+    standalone = 'default_profile = "p"\n[profiles.p.filesystem]\nsystem = "minimal"'
+    Cageforge.check_toml(standalone)
+    request = Cageforge.permission_request(standalone, context=RuntimeContext(tmp_path, minimal))
+    assert ("read", str(minimal)) in request.filesystem()
+    for base in (document, host):
+        (base / "app/command").mkdir(parents=True)
+        (base / "app/readonly").mkdir()
+    file = document / "profiles.toml"
+    file.write_text(source, encoding="utf-8")
+    monkeypatch.chdir(host)
+    context = RuntimeContext()
+    monkeypatch.chdir(document / "app/command")
+    assert context.current_directory == host
+    if sys.platform == "win32" and cageforge.WindowsSetup.status().selected_backend == "mxc":
+        # The only glob belongs to the ceiling inherited by alternate.
+        mxc = source.replace('backend = "acl"', 'backend = "mxc"')
+        exact = mxc.replace('glob = "app/**/*.secret"', 'path = "app/file.secret"')
+        Cageforge.check_toml(exact, "alternate", context)
+        with pytest.raises(cageforge.CageforgeConfigurationError) as denied:
+            Cageforge.check_toml(mxc, "alternate", context)
+        diagnostic = denied.value.diagnostic_json
+        assert diagnostic is not None
+        report = json.loads(diagnostic)
+        assert report["code"] == denied.value.code == "windows_mxc_glob_unsupported"
+        assert report["operation"] == "prepare_filesystem"
+    for row in cases:
+        key, description, connections, timeout = row.split("\t")
+        name = {"<omitted>": None, "<empty>": ""}.get(key, key)
+        assert Cageforge.profile_description(source, name) == description
+        Cageforge.check_toml_file(file, name)
+        Cageforge.check_toml(source, name, context)
+        with (
+            Cageforge.from_toml_file(file, name) as local,
+            Cageforge.from_toml_file(file, name, context) as explicit,
+            Cageforge.from_toml(source, name, context) as memory,
+        ):
+            monkeypatch.chdir(host / "app/command")
+            for sandbox, base in ((local, document), (explicit, host), (memory, host)):
+                assert sandbox.network_limits.connections == int(connections)
+                assert sandbox.gateway.dns_timeout_ms == int(timeout)
+                review = sandbox.command().request().build()
+                assert review.current_dir() == base / "app/command"
+                assert review.environment_overrides() == [("PROFILE_ENV", "fixture")]
+                paths = review.filesystem()
+                rights = {(op, Path(path)) for op, path in paths if not path.startswith("glob:")}
+                assert ("write", base / "app") in rights
+                assert ("read", base / "app/readonly") in rights
+                assert all(path != base for _, path in rights)
+                globs = {Path(path[5:]) for op, path in paths if op == "deny" and path.startswith("glob:")}
+                assert base / "app/**/*.secret" in globs
+                expected = Cageforge.permission_request(source, name, RuntimeContext(base))
+                assert expected.filesystem() == paths
+
+    with monkeypatch.context() as env:
+        missing = tmp_path / "uninstalled"
+        env.setenv("CAGEFORGE_NATIVE_DIR", str(missing))
+        Cageforge.check_toml_file(file)
+        request = Cageforge.permission_request(source, context=context)
+        grant = PermissionApprover().approve(request, PermissionScope.SESSION)
+        assert grant.matches(Cageforge.permission_request(source, "", context))
+        for value, replacement in (
+            ("fixture-tool", "other-tool"),
+            ("--inspect", "--replace"),
+            ("app/command", "app/readonly"),
+            ('PROFILE_ENV = "fixture"', 'PROFILE_ENV = "private"'),
+        ):
+            changed = Cageforge.permission_request(source.replace(value, replacement), context=context)
+            assert not grant.matches(changed)
+        assert not missing.exists()
+
+    for text, name, expected_code in (
+        (source, "missing", "unknown_profile"),
+        (source.partition("\n")[2], "", "missing_default_profile"),
+        (source.replace('inherits = ["reader"]', 'inherits = ["missing"]'), "alternate", "unknown_profile"),
+        (source.replace('backend = "acl"', 'backend = "invalid"'), None, "invalid_toml"),
+    ):
+        with pytest.raises(cageforge.CageforgeConfigurationError) as error:
+            Cageforge.check_toml(text, name, context)
+        assert error.value.code == expected_code
+
+
 def test_named_owner_reuse_and_independent_bases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -588,6 +679,9 @@ def test_named_owner_reuse_and_independent_bases(
     profile_file.write_text(profile_text, encoding="utf-8")
     limits = PolicyCeiling.from_toml_file(owner_file, "owner")
     memory = PolicyCeiling.from_toml(owner_text, "owner", RuntimeContext(tmp_path))
+    override = PolicyCeiling.from_toml_file(owner_file, "owner", RuntimeContext(reports))
+    assert ("absolute", reports / "project", Access.READ) in override.layers[0].paths
+    assert ("absolute", project, Access.READ) in limits.layers[0].paths
     owner_file.write_text("invalid", encoding="utf-8")
     monkeypatch.chdir(reports)
     with pytest.raises(cageforge.CageforgeConfigurationError):
@@ -853,6 +947,28 @@ def test_native_directory_override_uses_the_managed_files(
                 verify()
             assert caught.value.code == "helper_checksum_mismatch"
         (directory / name).write_bytes(original)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux wheel license")
+def test_wheel_license_is_required_only_for_packaged_selection(
+    helper_copy: tuple[Path, Path, bool], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory, _, _ = helper_copy
+    module = importlib.import_module("cageforge._cageforge")
+    assert module.__file__
+    monkeypatch.setattr(module, "__file__", str(directory.parent.parent / Path(module.__file__).name))
+    monkeypatch.delenv("CAGEFORGE_NATIVE_DIR", raising=False)
+    api = cageforge.Cageforge
+    assert not (directory / "bubblewrap-COPYING").exists()
+    for verify in (api.packaged_helpers, api.builder().build):
+        with pytest.raises(cageforge.CageforgeInitializationError) as missing:
+            verify()
+        assert missing.value.code == "native_resource_unavailable"
+        assert missing.value.diagnostic_json
+        assert json.loads(missing.value.diagnostic_json)["resource"]["value"] == "bubblewrap-COPYING"
+    selected = api.helpers().directory(directory).resolve()
+    monkeypatch.setenv("CAGEFORGE_NATIVE_DIR", str(directory))
+    assert api.packaged_helpers().files == selected.files
 
 
 def test_packaged_helpers_recheck_the_selected_files(

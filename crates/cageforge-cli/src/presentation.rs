@@ -106,10 +106,15 @@ impl Presentation {
         &mut self,
         mut report: DiagnosticReport,
         untraced_text: Option<String>,
-        hint: Option<String>,
+        action_hint: bool,
     ) {
         match self.options.format {
             DiagnosticFormat::Human => {
+                let hint = if action_hint {
+                    report.hint.take()
+                } else {
+                    None
+                };
                 let mut text = match report.trace.take() {
                     Some(trace) if self.options.trace == Some(TraceDetail::Full) => {
                         format!("{}\n\n{}", report.render_human(), styled_trace(&trace))
@@ -479,6 +484,48 @@ mod tests {
     }
 
     #[test]
+    fn helper_conflict_has_one_action_in_both_formats() {
+        let conflict = HelperError::Conflict("helpers".into());
+        assert!(!conflict.to_string().contains("--replace"));
+        let error = CliError::Helpers(conflict);
+        assert_eq!(error.exit_code(), 2);
+        for action in [Action::Default, Action::Explicit, Action::Prepare] {
+            let mut report = error.diagnostic_report();
+            let display =
+                action.advise(&error, &mut report, Some("cageforge-cli helpers embedded"));
+            let hint = report.hint.as_deref().unwrap();
+            assert_eq!(
+                hint.contains("--replace"),
+                matches!(action, Action::Default)
+            );
+            for format in [DiagnosticFormat::Human, DiagnosticFormat::Json] {
+                let directory = tempfile::tempdir().unwrap();
+                let file = directory.path().join("report");
+                let mut presentation = Presentation::new(PresentationOptions {
+                    format,
+                    color: ColorMode::Never,
+                    file: Some(file.clone()),
+                    log: None,
+                    trace: None,
+                });
+                presentation.report(report.clone(), None, display);
+                drop(presentation);
+                let text = std::fs::read_to_string(file).unwrap();
+                match format {
+                    DiagnosticFormat::Human => assert_eq!(text.matches(hint).count(), 1),
+                    DiagnosticFormat::Json => {
+                        assert!(!text.contains('\x1b'));
+                        let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        assert_eq!(data["code"], "helper_conflict");
+                        assert_eq!(data["hint"], hint);
+                        assert_eq!(data["message"], report.message);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn helper_guidance_follows_the_diagnostic_and_trace() {
         let checksum = CliError::Helpers(HelperError::Checksum("launcher".into()));
         let missing = CliError::Helpers(HelperError::Missing("helpers".into(), String::new()));
@@ -560,7 +607,7 @@ mod tests {
             trace.execution_id = 1;
             report = report.with_trace(trace);
         }
-        let hint = action.hint(error, &mut report, Some("cageforge-cli helpers embedded"));
+        let hint = action.advise(error, &mut report, Some("cageforge-cli helpers embedded"));
         presentation.report(report, None, hint);
         let rendered = std::fs::read_to_string(path).unwrap();
         insta::assert_snapshot!(name, rendered);

@@ -28,6 +28,12 @@ for programs you can run.
 | [`cageforge/error.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/error.rs) | Profile, preflight and initialization failures |
 
 See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
+On Windows, `LaunchPlan::windows_backend()` returns the preference, which
+can be `Auto`. Use `selected_windows_backend(Some(&request))` to display
+the engine bound to a review. The compatibility check uses that same choice.
+An unrelated command cannot reuse the review. The host checks the engine
+again before consuming the grant.
+
 On Windows, the facade reexports `WindowsSetup`, `WindowsUninstallReport`
 and `WindowsUninstallProgress`. Follow the same [setup removal](0016-windows-backend-implementation.md#setup-removal)
 rules as the native crate.
@@ -260,6 +266,19 @@ target still receives only its matching native re-export through
 target-specific dependencies and guards.
 
 ## Resolve a profile
+
+Choose a [named or default profile](0009-config-model.md#choosing-a-profile)
+with `Cageforge::from_file(path)?.profile("reader")?` or
+`Cageforge::from_toml(text)?.with_base(base)?.default_profile()?`.
+An explicit Rust name, even an empty one, uses named resolution.
+`with_base` requires an absolute path and overrides the file's captured
+directory. It leaves an [independent ceiling](0010-policy-composition.md#independent-ceilings)
+bound to its own directory.
+
+`ProfileFile::resolve_base` accepts the selected host or document directory.
+Without either, a profile that needs a base returns `RunError::MissingBase`.
+Other profiles may use the current directory. Choosing a base grants no
+access and does not start a session.
 
 With `config`, call `ProfileInputs::resolve` with a resolved profile, the
 absolute host directory and an optional minimal root. Resolution includes

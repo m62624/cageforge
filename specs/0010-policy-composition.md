@@ -30,6 +30,13 @@ trusted runtime paths through `resolve_system`. The owner and the profile
 need independent runtime paths. A custom system list supplies absolute
 read-only paths. Resolve relative owner paths once, before intersection.
 
+For example, a ceiling in `/owner/limits.toml` binds `data` to
+`/owner/data`. An equivalent string needs the owner base `/owner`.
+Applying either limit to a [profile](0009-config-model.md#choosing-a-profile)
+bound to `/project` keeps the owner's path and all inherited limits.
+The profile's own `data` still means `/project/data`. Neither base grants
+access. A command working directory cannot move either set of rules.
+
 Use `PolicyCeiling::from_limits` for independently selected filesystem,
 network and environment constraints. An omitted area leaves the request
 unchanged. An explicit restriction applies even if its permitted list is

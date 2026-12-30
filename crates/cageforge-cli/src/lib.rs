@@ -18,7 +18,7 @@ mod helpers;
 mod inline;
 #[cfg(feature = "config")]
 mod inspection;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 mod maintenance;
 mod manual;
 mod presentation;
@@ -121,7 +121,7 @@ fn run_outcome() -> i32 {
                 }
                 let human = (report.trace.is_none() && presentation.is_human())
                     .then(|| cli::usage_text(&report, &arguments));
-                presentation.report(report, human, None);
+                presentation.report(report, human, false);
                 return error.exit_code();
             }
             let _ = error.print();
@@ -152,27 +152,23 @@ fn run_outcome() -> i32 {
                     report = report.with_trace(recorder.finish());
                 }
             }
-            let hint = if presentation.is_human() {
-                action.hint(
-                    &error,
-                    &mut report,
-                    helper_advice::preparation_command().as_deref(),
-                )
-            } else {
-                None
-            };
+            let action_hint = action.advise(
+                &error,
+                &mut report,
+                helper_advice::preparation_command().as_deref(),
+            );
             let human =
-                (hint.is_none() && report.trace.is_none() && presentation.is_human()).then(|| {
+                (!action_hint && report.trace.is_none() && presentation.is_human()).then(|| {
                     match error {
                         CliError::MissingCommand
                         | CliError::InvalidOptions
                         | CliError::PermissionStoreConfirmationRequired => {
                             cli::usage_text(&report, &arguments)
                         }
-                        _ => error.render(),
+                        _ => error.render(&report),
                     }
                 });
-            presentation.report(report, human, hint);
+            presentation.report(report, human, action_hint);
             i32::from(error.exit_code())
         }
     }

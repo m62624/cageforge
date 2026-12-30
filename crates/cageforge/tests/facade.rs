@@ -400,3 +400,199 @@ fn packaged_sandbox_rejects_invalid_directories_before_initialization() {
         );
     }
 }
+
+#[test]
+fn run_error_keeps_related_failures_and_helper_initialization() {
+    use cageforge::{
+        HelperError, NativeSandboxError, RunError, SandboxExecutionError as E,
+        native_diagnostic_report,
+    };
+    let execution = E::Spawn {
+        source: Box::new(std::io::Error::from_raw_os_error(2)),
+    }
+    .with_related(E::Kill {
+        source: Box::new(std::io::Error::from_raw_os_error(5)),
+    })
+    .with_related(E::Wait {
+        source: Box::new(std::io::Error::from_raw_os_error(6)),
+    });
+    let report = native_diagnostic_report(&execution);
+    assert_eq!(report.related.len(), 2);
+    assert_eq!(
+        native_diagnostic_report(&RunError::Execution(execution)),
+        report
+    );
+
+    let error = NativeSandboxError::Initialization {
+        source: Box::new(HelperError::Untrusted),
+    };
+    let report = native_diagnostic_report(&error);
+    assert_eq!(report.code, HelperError::Untrusted.code());
+    assert_eq!(native_diagnostic_report(&RunError::Native(error)), report);
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_preview_uses_the_reviewed_engine_only_for_its_target() {
+    use cageforge::{PermissionMode, RunError, Sandbox, WindowsBackendMode};
+    let sandbox = Sandbox::builder()
+        .windows_backend(WindowsBackendMode::Acl)
+        .approval(PermissionMode::Preflight)
+        .build()
+        .unwrap();
+    let plan = sandbox.one_shot().command("reader").plan().unwrap();
+    let other = sandbox.one_shot().command("writer").plan().unwrap();
+    let request = plan.clone().request().build().unwrap();
+    for review in [None, Some(&request)] {
+        assert_eq!(
+            plan.selected_windows_backend(review).unwrap(),
+            WindowsBackendMode::Acl
+        );
+        plan.check_windows_compatibility(review).unwrap();
+    }
+    assert!(matches!(
+        other.selected_windows_backend(Some(&request)),
+        Err(RunError::ForeignGrant)
+    ));
+    assert!(matches!(
+        other.check_windows_compatibility(Some(&request)),
+        Err(RunError::ForeignGrant)
+    ));
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn mxc_reports_survive_profile_and_run_errors() {
+    use cageforge::{
+        BackendDiagnostic, RunError, RuntimeInputError, WindowsBackendError as E,
+        native_diagnostic_metadata, native_diagnostic_report,
+    };
+    for error in [
+        E::MxcGlobUnsupported,
+        E::MxcPolicy("unsupported stream combination"),
+    ] {
+        let report = error.diagnostic_report();
+        let metadata = error.diagnostic_metadata();
+        let input = RuntimeInputError::Windows(Box::new(error));
+        assert_eq!(native_diagnostic_report(&input), report);
+        assert_eq!(native_diagnostic_metadata(&input), metadata);
+        let run = RunError::Inputs(input);
+        assert_eq!(native_diagnostic_report(&run), report);
+        assert_eq!(native_diagnostic_metadata(&run), metadata);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[test]
+fn native_diagnostics_keep_the_operation_and_cause_through_wrappers() {
+    use cageforge::{
+        BackendDiagnostic, NativeSandboxError, native_diagnostic_metadata, native_diagnostic_report,
+    };
+    fn check(
+        error: impl BackendDiagnostic + std::error::Error + Send + Sync + 'static,
+        code: &str,
+    ) {
+        let metadata = error.diagnostic_metadata();
+        let report = error.diagnostic_report();
+        assert_eq!(report.code, code);
+        assert_eq!(
+            metadata.code(),
+            format!("{}_native_error", std::env::consts::OS)
+        );
+        assert_eq!(native_diagnostic_metadata(&error), metadata);
+        assert_eq!(native_diagnostic_report(&error), report);
+        let boxed = Box::new(error);
+        assert_eq!(native_diagnostic_report(&boxed), report);
+        let wrapped = NativeSandboxError::Initialization { source: boxed };
+        assert_eq!(native_diagnostic_metadata(&wrapped), metadata);
+        assert_eq!(native_diagnostic_report(&wrapped), report);
+        assert!(!report.to_json().unwrap().contains("private-fixture-value"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        check(
+            cageforge::LinuxBackendError::ProcessTimedOut,
+            "linux_process_timed_out",
+        );
+        check(
+            cageforge::LinuxBackendConfigError::ZeroDefaultTimeout,
+            "linux_config_zero_default_timeout",
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        check(
+            cageforge::MacosBackendError::ProcessTimedOut,
+            "macos_process_timed_out",
+        );
+        check(
+            cageforge::MacosBackendConfigError::ZeroDefaultTimeout,
+            "macos_config_zero_default_timeout",
+        );
+        check(
+            cageforge::MacosFilesystemError::ExternalOwnership,
+            "macos_filesystem_external_ownership",
+        );
+        check(
+            cageforge::MacosNetworkError::ExternalOwnership,
+            "macos_network_external_ownership",
+        );
+        check(
+            cageforge::SeatbeltProfileError::InvalidDefinitionName {
+                name: "private-fixture-value".into(),
+            },
+            "macos_seatbelt_invalid_definition_name",
+        );
+        check(
+            cageforge::MacosHelperError::RecoveryOwned,
+            "macos_helper_recovery_owned",
+        );
+    }
+    #[cfg(target_os = "windows")]
+    {
+        check(
+            cageforge::WindowsBackendError::ProcessTimedOut,
+            "windows_process_timed_out",
+        );
+        check(
+            cageforge::WindowsSetupError::MaintenanceConflict,
+            "windows_setup_maintenance_conflict",
+        );
+        check(
+            cageforge::WindowsElevationError::MissingProcessHandle,
+            "windows_elevation_missing_process_handle",
+        );
+        check(
+            cageforge::WindowsBackendConfigError::ZeroDefaultTimeout,
+            "windows_config_zero_default_timeout",
+        );
+        let secret = "private-fixture-value";
+        let lookup = || cageforge::WindowsAccountLookupError::SidRead {
+            account: secret.into(),
+            code: 5,
+        };
+        check(lookup(), "windows_account_lookup_sid_read");
+        let verify = cageforge::WindowsAccountVerificationError::GroupSidLookup {
+            account: secret.into(),
+            group: secret.into(),
+            source: lookup(),
+        };
+        assert_eq!(
+            native_diagnostic_report(&verify).causes[0].code,
+            "windows_account_lookup_sid_read"
+        );
+        check(verify, "windows_account_verify_group_sid_lookup");
+        check(
+            cageforge::WindowsStandardStreamError::InvalidPipe { stream: "stdin" },
+            "windows_stream_invalid_pipe",
+        );
+        check(
+            cageforge::WindowsFilesystemShapeError::ExternalOwnership,
+            "windows_filesystem_external_ownership",
+        );
+        check(
+            cageforge::WindowsNetworkCombinationError::ExternalOwnership,
+            "windows_network_external_ownership",
+        );
+    }
+}

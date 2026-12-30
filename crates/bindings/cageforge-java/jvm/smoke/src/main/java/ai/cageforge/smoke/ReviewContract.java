@@ -23,6 +23,7 @@ import ai.cageforge.RevokeResult;
 import ai.cageforge.RuntimeContext;
 import ai.cageforge.SystemPaths;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -43,8 +44,81 @@ final class ReviewContract {
             checkBuilder(context, app);
             checkStoredLaunch(context, app);
             checkRanges(context, app);
+            checkProfiles(context, app);
         } finally {
             Files.delete(app);
+        }
+    }
+
+    record ProfileCase(String name, String description, int connections, long dnsTimeoutMs) {}
+
+    static String fixture(String extension) throws IOException {
+        try (var input = ReviewContract.class.getResourceAsStream("/profile-selection." + extension)) {
+            if (input == null) throw new IOException("Missing shared profile fixture");
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    static List<ProfileCase> profileCases() throws IOException {
+        return fixture("tsv").lines().skip(1).map(row -> {
+            String[] cells = row.split("\t");
+            String name = switch (cells[0]) {
+                case "<omitted>" -> null;
+                case "<empty>" -> "";
+                default -> cells[0];
+            };
+            return new ProfileCase(name, cells[1], Integer.parseInt(cells[2]), Long.parseLong(cells[3]));
+        }).toList();
+    }
+
+    static void checkMxcCeiling(RuntimeContext context) throws IOException {
+        // Only the inherited ceiling contains a glob. Keep MXC explicit for both checks.
+        String mxc = fixture("toml").replace("backend = \"acl\"", "backend = \"mxc\"");
+        String exact = mxc.replace("glob = \"app/**/*.secret\"", "path = \"app/file.secret\"");
+        Cageforge.checkToml(exact, "alternate", context);
+        try {
+            Cageforge.checkToml(mxc, "alternate", context);
+            throw new AssertionError("MXC accepted a glob in an inherited ceiling");
+        } catch (CageforgeConfigurationException failure) {
+            var report = RuntimeContract.checkedReport(failure, "windows_mxc_glob_unsupported");
+            if (!"prepare_filesystem".equals(report.getOperation())) throw failure;
+        }
+    }
+
+    private static void checkProfiles(RuntimeContext host, Path directory) throws IOException {
+        String source = fixture("toml");
+        Path file = Files.writeString(directory.resolve("shared.toml"), source);
+        try {
+            for (var expected : profileCases()) {
+                String name = expected.name();
+                Cageforge.checkTomlFile(file, name);
+                if (!expected.description().equals(Cageforge.profileDescription(source, name))) {
+                    throw new AssertionError("Wrong profile selected");
+                }
+                try (var local = Cageforge.fromTomlFile(file, name);
+                     var override = Cageforge.fromTomlFile(file, name, host);
+                     var command = local.command().request().build();
+                     var bound = override.command().request().build();
+                     var review = Cageforge.permissionRequest(source, name, host)) {
+                    if (!directory.resolve("app/command").equals(command.getCurrentDir())
+                            || !host.getCurrentDirectory().resolve("app/command").equals(bound.getCurrentDir())
+                            || !review.getFilesystem().equals(bound.getFilesystem())
+                            || local.getNetworkLimits().getConnections() != expected.connections()
+                            || local.getGateway().getDnsTimeout().toMillis() != expected.dnsTimeoutMs()) {
+                        throw new AssertionError("Incorrect profile base or inherited limits");
+                    }
+                }
+            }
+            try {
+                Cageforge.checkTomlFile(file, "missing");
+                throw new AssertionError("Unexpected fallback to the default profile");
+            } catch (CageforgeConfigurationException failure) {
+                if (!"unknown_profile".equals(failure.getCode()) || !file.toString().equals(failure.getConfigPath())) {
+                    throw failure;
+                }
+            }
+        } finally {
+            Files.delete(file);
         }
     }
 

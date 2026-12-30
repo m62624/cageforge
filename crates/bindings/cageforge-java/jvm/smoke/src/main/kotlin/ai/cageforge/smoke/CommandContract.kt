@@ -160,6 +160,33 @@ private fun checkReview(context: RuntimeContext) {
     }
 }
 
+private fun checkProfiles(context: RuntimeContext) {
+    val source = ReviewContract.fixture("toml")
+    try {
+        Cageforge.checkToml(source)
+        error("A string with relative paths needs a host context")
+    } catch (failure: CageforgeConfigurationException) {
+        failure.checkedReport("config_missing_base")
+    }
+    for (expected in ReviewContract.profileCases()) {
+        val name = expected.name()
+        check(Cageforge.profileDescription(source, name) == expected.description())
+        Cageforge.checkToml(source, name, context)
+        Cageforge.fromToml(source, name, context).use { sandbox ->
+            check(sandbox.networkLimits.connections == expected.connections())
+            check(sandbox.gateway.dnsTimeout == Duration.ofMillis(expected.dnsTimeoutMs()))
+            sandbox.command().request().build().use { command ->
+                val app = context.currentDirectory.resolve("app")
+                check(command.currentDir == app.resolve("command"))
+                check(command.environmentOverrides.single().value == "fixture")
+                check(command.filesystem.any { (op, path) -> op == "read" && Path.of(path) == app.resolve("readonly") })
+                check(command.filesystem.any { (op, path) -> op == "deny" && path.startsWith("glob:") })
+                check(command.filesystem.none { it.second == context.currentDirectory.toString() })
+            }
+        }
+    }
+}
+
 private fun checkGateway() {
     val root = Files.createTempDirectory("gateway ").toRealPath()
     val file = root.resolve("gateway.toml")
@@ -168,6 +195,7 @@ private fun checkGateway() {
             it.readAllBytes().decodeToString()
         } + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n[profiles.gateway-base.network_limits]\nconnections = 3\n"
         val context = RuntimeContext(root)
+        checkProfiles(context)
         checkReview(context)
         val owner = """
             [ceilings.trusted.environment]

@@ -299,6 +299,10 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 
 ## Native helper distribution
 
+The Linux crate declares the [release layout](0027-native-helper-distribution.md#host-contract).
+An independently pinned hardening helper can also be used on its own with
+a compatible system or bundled launcher. Fail before launch if neither works.
+
 Codex's Linux launcher can dispatch through its current executable. Cageforge
 uses the separate `cageforge-linux-helper` executable for the CLI and facade.
 Keep the authenticated handoff, sealed snapshots, seccomp and namespace checks.

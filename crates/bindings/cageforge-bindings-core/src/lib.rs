@@ -8,7 +8,7 @@ mod profile;
 mod windows_setup;
 
 pub use command::{CommandOptions, OUTPUT, Operation, SPAWN, STATUS};
-pub use profile::BindingProfile;
+pub use profile::{BindingProfile, profile_base, resolve_profile};
 pub use windows_setup::BindingWindowsSetupStatus;
 
 use std::{

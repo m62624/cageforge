@@ -420,7 +420,11 @@ fn linux_extended_report_codes_have_individual_snapshots() {
             "Missing registry row: {row}"
         );
         assert_eq!(cageforge::native_diagnostic_report(&error), report);
-        assert_eq!(CliError::Linux(error).diagnostic_report(), report);
+        let mut cli = CliError::Linux(error).diagnostic_report();
+        if name == "linux_bubblewrap_incompatible" {
+            assert!(cli.hint.take().unwrap().contains("Bubblewrap"));
+        }
+        assert_eq!(cli, report);
         assert!(!report.to_json().unwrap().contains(secret));
         assert!(!report.render_human().contains(secret));
         snapshot(name, &report);

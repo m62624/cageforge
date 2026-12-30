@@ -302,6 +302,14 @@ pub(super) fn setup_check_error(error: impl cageforge::BackendDiagnostic, explic
 #[cfg(target_os = "windows")]
 pub(super) fn setup_error(error: impl cageforge::BackendDiagnostic, explicit: bool) -> PyErr {
     let mut report = error.diagnostic_report();
+    if cageforge_bindings_core::BindingWindowsSetupStatus::unknown_project(&report) {
+        let stats = if explicit {
+            "WindowsSetup.stats(helpers=helpers)"
+        } else {
+            "WindowsSetup.stats()"
+        };
+        report.hint = Some(format!("Use {stats} to list registered projects."));
+    }
     if report.operation.as_deref() == Some("verify_native_helpers") {
         report.message = if explicit {
             "The selected Windows helpers could not be verified."

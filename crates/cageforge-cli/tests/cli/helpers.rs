@@ -86,7 +86,7 @@ fn isolated_cli(root: &Path) -> Command {
 
 #[cfg(all(
     feature = "config",
-    any(target_os = "linux", target_os = "macos", windows)
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
 ))]
 #[test]
 fn doctor_leaves_missing_cache_unprepared() {
@@ -94,7 +94,7 @@ fn doctor_leaves_missing_cache_unprepared() {
     let path = root.path().canonicalize().unwrap();
     let result = isolated_cli(&path).arg("doctor").output().unwrap();
     // An installed Windows backend does not require a user cache.
-    #[cfg(not(windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     assert!(!result.status.success(), "{result:?}");
     #[cfg(target_os = "linux")]
     {
@@ -107,6 +107,22 @@ fn doctor_leaves_missing_cache_unprepared() {
         String::from_utf8_lossy(&result.stdout),
         String::from_utf8_lossy(&result.stderr)
     );
+    #[cfg(target_os = "windows")]
+    {
+        assert!(
+            message.contains("Optional helper cache: missing"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("cageforge-cli helpers embedded"),
+            "{message}"
+        );
+        assert!(
+            !message.contains("cageforge-cli helpers download"),
+            "{message}"
+        );
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if Cageforge::helpers().has_embedded() {
         assert!(
             message.contains("cageforge-cli helpers embedded"),
@@ -166,7 +182,22 @@ fn damaged_cache_requires_explicit_replacement() {
     let json = run(&["--diagnostic-format=json", "--diagnostic-trace", "doctor"]);
     let report: Value = serde_json::from_slice(&json.stderr).unwrap();
     assert_eq!(report["code"], "helper_checksum_mismatch");
-    assert!(!report.to_string().contains("--replace"));
+    let repair = "cageforge-cli helpers embedded --replace";
+    assert_eq!(json.status.code(), Some(2));
+    assert!(!json.stderr.contains(&0x1b));
+    assert!(!report["message"].as_str().unwrap().contains("--replace"));
+    assert_eq!(report["hint"].as_str().unwrap().matches(repair).count(), 1);
+    let selected = cli(dir).arg("verify").output().unwrap();
+    assert_eq!(selected.status.code(), Some(2));
+    let selected: Value = serde_json::from_slice(&selected.stderr).unwrap();
+    assert_eq!(selected["code"], report["code"]);
+    assert!(!selected.to_string().contains("--replace"));
+    assert!(
+        selected["hint"]
+            .as_str()
+            .unwrap()
+            .contains("selected directory")
+    );
     let explicit = isolated_cli(&path)
         .args(["helpers", "--directory"])
         .arg(dir)
