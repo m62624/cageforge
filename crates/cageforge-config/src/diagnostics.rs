@@ -434,7 +434,6 @@ fn public_assignment_prefix(line: &str) -> Option<usize> {
         "inherits",
         "system",
         "temp",
-        "executable_roots",
         "program",
         "args",
         "working_directory",

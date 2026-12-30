@@ -238,7 +238,7 @@ pub(super) fn packaged_helper_report(
 ) -> cageforge::DiagnosticReport {
     use cageforge::{HelperError, OwnerDirectoryError};
 
-    let mut report = cageforge::binding::helper_report(error);
+    let mut report = cageforge_bindings_core::helper_report(error);
     let hint = match error {
         HelperError::Permissions(_, OwnerDirectoryError::OwnerMismatch) if cfg!(windows) => {
             "Install the wheel in a virtual environment owned by your account or the built-in Administrators group."
@@ -266,7 +266,7 @@ pub(super) fn packaged_helper_error(error: cageforge::HelperError) -> PyErr {
 }
 
 pub(super) fn helper_error(error: cageforge::HelperError) -> PyErr {
-    initialization_error(cageforge::binding::helper_report(&error))
+    initialization_error(cageforge_bindings_core::helper_report(&error))
 }
 
 pub(super) fn initialization_error(report: cageforge::DiagnosticReport) -> PyErr {
@@ -285,8 +285,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::packaged_helper_report;
-    use cageforge::binding::helper_report;
     use cageforge::{HelperError, OwnerDirectoryError};
+    use cageforge_bindings_core::helper_report;
 
     #[test]
     fn helper_ownership_advice_preserves_the_code_and_distinguishes_other_unsafe_paths() {

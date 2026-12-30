@@ -125,24 +125,22 @@ public final class Main {
         }
     }
 
-    private static void verifyMissingRuntimeRootReport(String toml, RuntimeContext context, Path root) {
-        String invalid = toml + "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = [\""
-                + tomlString(root) + "\"]\n";
-        try (Cageforge runtime = openRuntime(invalid, context, "/bin/echo")) {
-            try (SandboxProcess ignored = runtime.launch(List.of("/bin/echo"))) {
-                throw new AssertionError("missing executable root was accepted");
+    private static void verifyProgramReadReport(String toml, RuntimeContext context, Path program) {
+        try (Cageforge runtime = openRuntime(toml, context, program.toString())) {
+            try (SandboxProcess ignored = runtime.launch(List.of(program.toString()))) {
+                throw new AssertionError("an executable outside the readable directory started");
             } catch (CageforgeLaunchException expected) {
+                var diagnostic = RuntimeContract.checkedReport(expected, "macos_program_requires_read");
                 String report = expected.getDiagnosticJson();
-                var diagnostic = RuntimeContract.checkedReport(expected, "macos_executable_root_missing");
-                if (!"configuration".equals(diagnostic.getCategory())
-                        || report == null || !report.contains("\"code\":\"macos_executable_root_missing\"")
-                        || !report.contains("\"category\":\"configuration\"")
-                        || !report.contains("\"stage\":\"prepare\"")
-                        || !report.contains("\"platform\":\"macos\"")
-                        || !report.contains("\"field\":\"runtime.executable_roots\"")) {
-                    throw new AssertionError("missing runtime root report differs from the Rust report");
+                if (!"policy_denied".equals(diagnostic.getCategory())
+                        || !"prepare".equals(diagnostic.getStage())
+                        || !"command.program".equals(diagnostic.getField())
+                        || !"validate_executable".equals(diagnostic.getOperation())
+                        || report == null || !report.contains("\"platform\":\"macos\"")
+                        || !report.contains("\"workload_state\":\"not_created\"")) {
+                    throw new AssertionError("program read denial differs from the Rust report", expected);
                 }
-                System.out.println("macos-missing-runtime-root-report=ok");
+                System.out.println("macos-program-requires-read-report=ok");
             }
         }
     }
@@ -386,7 +384,7 @@ public final class Main {
             if (nativeTarget.startsWith("linux-")) {
                 verifyMissingCommandReport(toml, context, currentDirectory.resolve("missing-command"));
             } else if (nativeTarget.startsWith("macos-")) {
-                verifyMissingRuntimeRootReport(toml, context, currentDirectory.resolve("missing-runtime"));
+                verifyProgramReadReport(toml, context, RuntimeContract.binary(args).toRealPath());
             }
             verifyExplicitPaths(context, currentDirectory, windows);
             System.out.println("stage=concurrent-instances");

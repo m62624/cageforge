@@ -1,0 +1,30 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: section
+---
+.TH CAGEFORGE-CLI 1 "" "Cageforge <version>"
+.SH APPROVAL
+\&The default disabled mode turns off prompts and extra requests. The sandbox
+\&still enforces its rules. With preflight, review each command without adding
+\&permissions. Use on\-demand to review only requests for more access. With
+\&preflight\-and\-on\-demand, review the command and any additions together.
+.PP
+\&cageforge\-cli explain \-\-read . \-\-approval\-mode preflight \-\- git status
+.PP
+\&Use \-\-approval\-persistence launch for a fresh decision every time. The
+\&default session lasts at most one session. Each CLI invocation starts one
+\&command. For persistent approval, saving a new decision requires a verified
+\&program and an explicit \-\-permission\-store PATH. A matching saved decision
+\&can replace a prompt.
+.PP
+\&Use \-\-request\-read PATH, \-\-request\-read\-write PATH or \-\-request\-net HOST for
+\&additional access. Include an optional \-\-reason TEXT of up to 160 characters
+\&on one line. A request outside an owner ceiling or against an explicit deny
+\&fails before any prompt. Review with check or explain. Neither issues a
+\&grant.
+.PP
+\&For run, \-\-approve covers only the original preflight. An addition needs its
+\&own decision. Interactive confirmation requires a terminal on stdin and
+\&stderr. Refusal, end\-of\-file or an expired deadline stops the launch. The
+\&default deadline is 10000 milliseconds. Use \-\-approval\-timeout\-ms to change
+\&it for an inline policy.

@@ -13,6 +13,26 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "BUILT-IN PROFILES",
         include_str!("../../assets/manual/0019-built-in-profiles.txt"),
     ),
+    // 0019 - Filesystem
+    (
+        "FILESYSTEM",
+        include_str!("../../assets/manual/0019-filesystem.txt"),
+    ),
+    // 0019 - Network
+    (
+        "NETWORK",
+        include_str!("../../assets/manual/0019-network.txt"),
+    ),
+    // 0019 - Gateway
+    (
+        "GATEWAY",
+        include_str!("../../assets/manual/0019-gateway.txt"),
+    ),
+    // 0019 - Ceiling
+    (
+        "CEILING",
+        include_str!("../../assets/manual/0019-ceiling.txt"),
+    ),
     // 0027 - Managing helpers
     (
         "NATIVE HELPERS",
@@ -111,7 +131,7 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
     // 0024 - Loading programs
     #[cfg(target_os = "macos")]
     (
-        "EXECUTABLE ROOTS",
+        "LOADING PROGRAMS",
         include_str!("../../assets/manual/0024-loading-programs.txt"),
     ),
     // 0019 - Approval

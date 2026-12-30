@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/cageforge-backend-api",
     "crates/cageforge-bwrap",
@@ -15,6 +15,7 @@ members = [
     "crates/cageforge-permissions",
     "crates/cageforge",
     "crates/cageforge-cli",
+    "crates/bindings/cageforge-bindings-core",
     "crates/bindings/cageforge-java",
     "crates/bindings/cageforge-python",
     "tools/cageforge-upstream-review",
@@ -72,6 +73,7 @@ codegen-units = 16
 cageforge = { default-features = false, path = "crates/cageforge", version = "0.18.0" }
 cageforge-command = { path = "crates/cageforge-command", version = "0.18.0" }
 cageforge-backend-api = { path = "crates/cageforge-backend-api", version = "0.18.0" }
+cageforge-bindings-core = { path = "crates/bindings/cageforge-bindings-core", version = "0.18.0" }
 cageforge-bwrap = { path = "crates/cageforge-bwrap", version = "0.18.0", default-features = false }
 cageforge-config = { path = "crates/cageforge-config", version = "0.18.0" }
 cageforge-linux = { path = "crates/cageforge-linux", version = "0.18.0" }

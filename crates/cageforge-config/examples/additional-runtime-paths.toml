@@ -25,9 +25,6 @@ paths = [
   { path = "/opt/example-tool/runtime", access = "read" },
 ]
 
-[profiles.tool.platforms.macos.runtime]
-executable_roots = ["/opt/example-tool/runtime"]
-
 [profiles.tool.platforms.windows.filesystem]
 paths = [
   { path = 'C:\Apps\ExampleTool', access = "read" },

@@ -61,13 +61,18 @@ struct Invocation {
 
 /// Executes a parsed CLI request and returns the historical eight-bit
 /// embedding result. The executable preserves wider native status values.
+///
+/// Invocations share the host process's standard streams. Finish an interactive
+/// approval before letting another invocation read stdin. For independent
+/// concurrent input and output, use [cageforge::Sandbox] and per-child pipes.
 pub fn execute(cli: Cli) -> Result<u8, CliError> {
     let mut presentation = Presentation::for_cli(&cli);
     execute_inner(cli, None, &mut presentation).map(|code| code as u8)
 }
 
 /// Executes a parsed request with a caller-owned lifecycle recorder and the
-/// same historical eight-bit embedding result as [`execute`].
+/// same historical eight-bit embedding result as [`execute`]. The recorder
+/// is per invocation. Standard streams are shared as described in [`execute`].
 pub fn execute_with_trace(
     cli: Cli,
     recorder: &mut DiagnosticTraceRecorder,
@@ -129,8 +134,8 @@ pub(crate) fn execute_inner(
             presentation,
         ),
         Command::Schema => execute_schema(),
-        Command::Manual { format } => {
-            crate::manual::write(std::io::stdout().lock(), format)?;
+        Command::Manual { topic, format } => {
+            crate::manual::write(std::io::stdout().lock(), format, topic)?;
             Ok(0)
         }
         Command::Permissions(command) => execute_permissions(command, presentation),
@@ -279,12 +284,12 @@ fn execute_permissions_revoke_all(
 
 #[cfg(feature = "config")]
 fn execute_run(
-    args: RunArgs,
+    mut args: RunArgs,
     action: Action,
     mut trace: Option<&mut DiagnosticTraceRecorder>,
     presentation: &mut Presentation,
 ) -> Result<i32, CliError> {
-    use cageforge::{PermissionMode, Sandbox};
+    use cageforge::Sandbox;
     if (action != Action::Run && (args.approve || args.permission_store.is_some()))
         || (action == Action::Explain && args.helpers.explicit())
     {
@@ -292,14 +297,19 @@ fn execute_run(
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
     let mut overview = None;
-    let (runtime, source) = if let Some(path) = &args.config {
-        // Enforce this at the adapter boundary as well as in clap. Embedders
-        // can construct RunArgs directly without using the process parser.
-        if crate::inspection::has_overrides(&args) {
-            return Err(CliError::InvalidOptions);
-        }
+    let template = if args.config.is_none() {
+        args.profile.as_deref()
+    } else {
+        None
+    };
+    let has_document = args.config.is_some() || template.is_some();
+    // Embedders can construct RunArgs without the process parser.
+    if has_document && *args.policy != crate::PolicyArgs::default() {
+        return Err(CliError::PolicyConflict);
+    }
+    let (profile, base) = if has_document {
         let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
-            cageforge::Config::from_file_reported(path)
+            crate::inspection::document(args.config.as_deref(), args.profile.as_deref())
         })?;
         if action == Action::Explain
             && args.profile.is_none()
@@ -309,36 +319,34 @@ fn execute_run(
             return Ok(0);
         }
         let profile = observe(&mut trace, TraceOperation::ResolveProfile, || {
-            match args.profile.as_deref() {
-                Some(name) => config.resolve_for_platform(name, platform),
-                None => config.resolve_default_for_platform(platform),
-            }
-        })
-        .map_err(|error| config.report_error(error))?;
-        #[cfg(target_os = "windows")]
-        let profile = match args.windows_backend.as_deref() {
-            Some(value) => profile.with_windows_backend(crate::inspection::backend_mode(value)?),
-            None => profile,
-        };
-        let base = config.base_directory().ok_or(CliError::InvalidOptions)?;
-        let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
-            Sandbox::from_profile(&profile, base, None)
+            crate::inspection::select(&config, args.profile.as_deref(), platform)
         })?;
+        let base = match config.base_directory() {
+            Some(path) => path.to_owned(),
+            None => std::env::current_dir()?,
+        };
         if action == Action::Explain && args.profile.is_none() {
             overview = Some(config);
         }
-        (runtime, Some(profile))
+        (profile, base)
     } else {
-        if args.profile.is_some() {
-            return Err(CliError::InvalidOptions);
-        }
-        let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
-            crate::inspection::builtin(&args)
-        })?;
-        (runtime, None)
+        let base = std::env::current_dir()?;
+        let profile =
+            args.policy
+                .resolve(&base, platform, args.command.first().map(|s| s.as_os_str()))?;
+        (profile, base)
     };
-    let mut argv = args.command;
-    let missing = argv.is_empty() && runtime.template().is_none();
+    #[cfg(target_os = "windows")]
+    let profile = match args.windows_backend.as_deref() {
+        Some(value) => profile.with_windows_backend(crate::inspection::backend_mode(value)?),
+        None => profile,
+    };
+    let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
+        Sandbox::from_profile(&profile, &base, None)
+    })?;
+    let source = has_document.then_some(profile);
+    let mut argv = std::mem::take(&mut args.command);
+    let missing = argv.is_empty() && (!has_document || runtime.template().is_none());
     if missing {
         if action == Action::Run {
             return Err(CliError::MissingCommand);
@@ -375,37 +383,13 @@ fn execute_run(
         )
     });
     let settings = launch.approval();
-    let preflight = matches!(
-        settings.mode(),
-        PermissionMode::Preflight | PermissionMode::PreflightAndOnDemand
-    );
-    let additions = !args.request_read.is_empty()
-        || !args.request_read_write.is_empty()
-        || !args.request_net.is_empty();
-    let request = if additions || preflight {
-        let mut request = launch
-            .clone()
-            .request()
-            .paths(args.request_read, cageforge::Access::Read)
-            .paths(args.request_read_write, cageforge::Access::ReadWrite);
-        for domain in args.request_net {
-            request = request.net(domain, cageforge::DomainAccess::Allow);
+    let request = build_request(&launch, &args).map_err(|error| {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        if let Some(context) = &context {
+            return enrich_native_error(context.clone(), error);
         }
-        if let Some(reason) = args.reason {
-            request = request.reason(reason);
-        }
-        Some(request.build().map_err(|error| {
-            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-            if let Some(context) = &context {
-                return enrich_native_error(context.clone(), error.into());
-            }
-            CliError::from(error)
-        })?)
-    } else if args.reason.is_some() {
-        return Err(CliError::InvalidOptions);
-    } else {
-        None
-    };
+        error
+    })?;
     if action == Action::Explain {
         if let Some(config) = overview {
             crate::inspection::profile_overview(&config, platform, presentation)?;
@@ -415,10 +399,21 @@ fn execute_run(
             request.as_ref(),
             missing,
             source.as_ref(),
+            template,
             presentation,
         );
     }
     let source = context;
+    #[cfg(target_os = "windows")]
+    if let Err(error) = crate::streams::check_mxc(launch.command().stdio())
+        && cageforge::WindowsBackend::select_mode(launch.windows_backend())?
+            == cageforge::WindowsBackendMode::Mxc
+    {
+        return Err(match source {
+            Some(source) => enrich_native_error(source, error),
+            None => error,
+        });
+    }
     let helpers = args.helpers.selected()?;
     if action == Action::Check {
         return crate::inspection::check(
@@ -442,7 +437,7 @@ fn execute_run(
             settings,
             args.approve,
             args.permission_store.as_deref(),
-            presentation,
+            |request, scope, timeout| prompt_for_approval(request, scope, timeout, presentation),
         )?
     } else {
         launch.into_authorized()?
@@ -456,12 +451,49 @@ fn execute_run(
 }
 
 #[cfg(feature = "config")]
+fn build_request(
+    launch: &cageforge::LaunchPlan,
+    args: &RunArgs,
+) -> Result<Option<cageforge::LaunchRequest>, CliError> {
+    use cageforge::PermissionMode;
+    let preflight = matches!(
+        launch.approval().mode(),
+        PermissionMode::Preflight | PermissionMode::PreflightAndOnDemand
+    );
+    let additions = !args.request_read.is_empty()
+        || !args.request_read_write.is_empty()
+        || !args.request_net.is_empty();
+    if additions || preflight {
+        let mut request = launch
+            .clone()
+            .request()
+            .paths(&args.request_read, cageforge::Access::Read)
+            .paths(&args.request_read_write, cageforge::Access::ReadWrite);
+        for domain in &args.request_net {
+            request = request.net(domain, cageforge::DomainAccess::Allow);
+        }
+        if let Some(reason) = &args.reason {
+            request = request.reason(reason);
+        }
+        Ok(Some(request.build()?))
+    } else if args.reason.is_some() {
+        Err(CliError::InvalidOptions)
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(feature = "config")]
 fn authorize_command(
     request: cageforge::LaunchRequest,
     settings: cageforge::ApprovalConfig,
     approve_base: bool,
     path: Option<&Path>,
-    presentation: &Presentation,
+    confirm: impl FnOnce(
+        &cageforge::LaunchRequest,
+        cageforge::PermissionScope,
+        u64,
+    ) -> Result<bool, CliError>,
 ) -> Result<cageforge::AuthorizedLaunch, CliError> {
     use cageforge::{ApprovalPersistence, GrantAuthority, PermissionScope, PermissionStore};
     let changes = !request.changes().is_empty();
@@ -483,9 +515,7 @@ fn authorize_command(
     } else {
         PermissionScope::Launch
     };
-    if (changes || !approve_base)
-        && !prompt_for_approval(&request, scope, settings.timeout_ms(), presentation)?
-    {
+    if (changes || !approve_base) && !confirm(&request, scope, settings.timeout_ms())? {
         return Err(CliError::PermissionDenied);
     }
     let grant = GrantAuthority::new().approve(&request, scope)?;
@@ -620,19 +650,13 @@ fn prompt_for_approval(
     )?;
     stderr.flush()?;
     drop(stderr);
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut answer = String::new();
-        let read = io::stdin().read_line(&mut answer);
-        let _ = sender.send((read, answer));
-    });
-    let (read, answer) = receiver
-        .recv_timeout(std::time::Duration::from_millis(timeout_ms))
-        .map_err(|_| CliError::Preflight(cageforge::PreflightError::ApprovalTimeout))?;
-    if !matches!(read, Ok(count) if count > 0) {
-        return Err(CliError::PermissionApprovalUnavailable);
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    return crate::streams::approval(timeout_ms);
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        let _ = timeout_ms;
+        Err(CliError::PermissionApprovalUnavailable)
     }
-    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "YES"))
 }
 
 #[cfg(target_os = "windows")]
@@ -896,15 +920,23 @@ fn execute_native_inner(
     let backend = observe(&mut trace, TraceOperation::InitializeBackend, || {
         cageforge::native_sandbox_with(config)
     })?;
+    let command = invocation.launch.request().command();
+    let stdio = command.stdio();
+    let timeout = command.timeout_policy();
     let mut child = invocation.launch.launch_observed(
         backend.as_ref(),
         trace.as_deref_mut(),
         &mut |warning| presentation.launch_warning(warning),
     )?;
-    if let Some(recorder) = trace.as_deref_mut() {
+    if stdio.stdout() == cageforge::StdioMode::Inherit
+        && stdio.stderr() == cageforge::StdioMode::Inherit
+        && let Some(recorder) = trace.as_deref_mut()
+    {
         recorder.record_inherited_workload_output();
     }
-    let status = observe(&mut trace, TraceOperation::Wait, || child.wait())?;
+    let status = observe(&mut trace, TraceOperation::Wait, || {
+        crate::streams::wait(&mut child, stdio, timeout)
+    })?;
     if let Some(recorder) = trace {
         child.collect_completed_trace(recorder);
         recorder.record_workload_exit(status);
@@ -973,7 +1005,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_null_stdin_survives_profile_and_argv_selection() {
+    fn explicit_streams_survive_profile_and_argv_selection() {
         use cageforge::{Config, PlatformId, StdioMode, StdioSpec};
 
         let config = Config::from_toml(
@@ -1016,7 +1048,15 @@ stderr = "null"
                 let request = plan.command();
                 assert_eq!(
                     request.stdio(),
-                    StdioSpec::inherited().with_stdin(stdin),
+                    StdioSpec::new(
+                        stdin,
+                        StdioMode::Pipe,
+                        if platform == PlatformId::Windows {
+                            StdioMode::Null
+                        } else {
+                            StdioMode::Inherit
+                        }
+                    ),
                     "{name} on {platform}"
                 );
             }
@@ -1045,3 +1085,6 @@ stderr = "null"
         ));
     }
 }
+
+#[cfg(all(test, feature = "config"))]
+mod approval_tests;

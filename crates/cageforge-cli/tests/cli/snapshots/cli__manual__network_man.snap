@@ -1,0 +1,34 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: section
+---
+.TH CAGEFORGE-CLI 1 "" "Cageforge <version>"
+.SH NETWORK
+\&Cageforge blocks IP access by default. Use \-\-net index.crates.io:443 to
+\&allow one destination, or choose a profile that permits the connections you
+\&need. This preview allows access to the index on port 443.
+.PP
+\&cageforge\-cli explain \-\-net index.crates.io:443
+.PP
+\&Repeat \-\-net for another destination. Omitting the port covers every port on
+\&that host. \-\-deny\-net index.crates.io:80 blocks one port even if another
+\&rule allows the host. A deny alone never enables IP.
+.PP
+\&\-\-net selects restricted domains. \-\-network\-mode enabled alone enables
+\&domains, denies local network access and disables pathname sockets. To allow
+\&public hosts except for a blocked destination, set both
+\&\-\-network\-mode enabled and \-\-domain\-mode enabled with \-\-deny\-net. Use
+\&\-\-local\-network\-access allow only if local destinations are intended. An
+\&exact local IP rule can grant that address. An exact localhost rule permits
+\&loopback.
+.PP
+\&Offline has no IP access. Proxy checks destinations and requires a client
+\&that uses the proxy. Direct allows unrestricted IP, including private
+\&networks. Check the effective route with explain and use check for native
+\&support. Local IPC has separate rules.
+.PP
+\&On Windows, use doctor to see which engine Auto selected. Both engines
+\&require the Windows pipe policy. Proxy requires setup. On MXC, start the
+\&proxy client directly. Choose ACL if a child needs the proxy. Use
+\&\-\-windows\-backend acl or \-\-windows\-backend mxc to require one engine. An
+\&incompatible policy stops the launch.

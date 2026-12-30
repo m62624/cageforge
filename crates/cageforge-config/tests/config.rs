@@ -1836,7 +1836,7 @@ fn exposes_json_schema_and_structured_diagnostics() {
     assert!(schema_text.contains("\"windows_named_pipe_mode\""));
     assert!(!schema_text.contains("workspace_roots"));
     assert!(schema_text.contains("paths"));
-    assert!(schema_text.contains("root"));
+    assert!(!schema_text.contains("executable_roots"));
     assert!(schema_text.contains("description"));
     assert!(schema_text.contains("filters"));
     assert!(schema_text.contains("gateway"));
@@ -2064,6 +2064,43 @@ stdin = "pipe"
         config.resolve("pipe").unwrap().configured_stdin(),
         Some(StdioMode::Pipe)
     );
+}
+
+#[test]
+fn explicit_output_pipes_survive_inheritance_and_platform_overrides() {
+    use cageforge_config::PlatformId;
+    let config = Config::from_toml(
+        r#"
+[profiles.tool.command]
+program = "tool"
+[profiles.batch]
+inherits = ["tool"]
+command.stdio.stdout = "pipe"
+[profiles.pipe]
+inherits = ["batch"]
+command.stdio.stderr = "pipe"
+[profiles.pipe.platforms.windows.command.stdio]
+stdout = "inherit"
+"#,
+    )
+    .unwrap();
+    let tool = config.resolve("tool").unwrap();
+    let batch = config.resolve("batch").unwrap();
+    let pipe = config.resolve("pipe").unwrap();
+    assert_eq!(tool.command(), batch.command());
+    assert_eq!(batch.command(), pipe.command());
+    assert_ne!(tool, batch);
+    assert_ne!(batch, pipe);
+    assert_eq!(tool.configured_stdout(), None);
+    assert_eq!(batch.configured_stderr(), None);
+    assert_eq!(pipe.configured_stdout(), Some(StdioMode::Pipe));
+    assert_eq!(pipe.configured_stderr(), Some(StdioMode::Pipe));
+    let windows = config
+        .resolve_for_platform("pipe", PlatformId::Windows)
+        .unwrap();
+    assert_eq!(windows.configured_stdout(), Some(StdioMode::Inherit));
+    assert_eq!(windows.configured_stderr(), Some(StdioMode::Pipe));
+    assert_eq!(windows.configured_stdin(), None);
 }
 
 #[test]

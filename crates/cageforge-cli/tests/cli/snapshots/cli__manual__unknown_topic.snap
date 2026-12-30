@@ -1,0 +1,8 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: message
+---
+cageforge-cli: [cli_usage_error] A command-line value is invalid. Consult the command help for accepted values.
+
+Choose a topic from network, filesystem, approval, ceiling, gateway or omit it for the full manual.
+See cageforge-cli manual --help for options.

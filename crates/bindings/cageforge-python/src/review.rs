@@ -114,7 +114,7 @@ impl From<&cageforge::CeilingLayer> for CeilingLayer {
         Self {
             source: layer.source().into(),
             filesystem_mode: FilesystemMode(fs.mode()),
-            paths: cageforge::binding::ceiling_paths(layer)
+            paths: cageforge_bindings_core::ceiling_paths(layer)
                 .into_iter()
                 .map(|(kind, path, mode)| {
                     (kind.to_owned(), path.map(Path::to_path_buf), Access(mode))

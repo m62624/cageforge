@@ -49,20 +49,20 @@ class RuntimeContextTest {
         val error =
             CageforgeLaunchException(
                 "native launch failed",
-                "macos_program_requires_executable_root",
+                "macos_program_requires_read",
                 "/tmp/tool.toml",
                 "tool",
                 "macos",
-                "runtime.executable_roots",
+                "command.program",
                 8,
                 1,
                 "/opt/tool/bin/runner --worker one",
             )
-        assertEquals("macos_program_requires_executable_root", error.code)
+        assertEquals("macos_program_requires_read", error.code)
         assertEquals("/tmp/tool.toml", error.configPath)
         assertEquals("tool", error.profile)
         assertEquals("macos", error.platform)
-        assertEquals("runtime.executable_roots", error.field)
+        assertEquals("command.program", error.field)
         assertEquals(8, error.line)
         assertEquals(1, error.column)
         assertEquals("/opt/tool/bin/runner --worker one", error.command)

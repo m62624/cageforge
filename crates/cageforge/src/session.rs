@@ -26,7 +26,7 @@ pub struct Session {
 // Count operations until resources have been released outside the lock.
 struct Admission<'a>(&'a Mutex<State>, &'a Condvar);
 
-/// Shared session supervision for native language adapters.
+/// Supervises admitted children and holds their native resources.
 #[doc(hidden)]
 pub struct BackendSession {
     budget: cageforge_policy_compose::SessionBudget,
@@ -130,15 +130,7 @@ impl Session {
     /// Bind a complete command to this session's current policy.
     /// The plan remains independent of later edits to the original command.
     pub fn plan(&self, command: &crate::CommandRequest) -> Result<LaunchPlan, RunError> {
-        self.plan_with(command.clone(), crate::launch::Options::default())
-    }
-
-    pub(crate) fn plan_with(
-        &self,
-        command: crate::CommandRequest,
-        options: crate::launch::Options,
-    ) -> Result<LaunchPlan, RunError> {
-        let mut plan = self.policy()?.command_plan(command, options)?;
+        let mut plan = self.policy()?.plan(command)?;
         plan.session = Some(Arc::downgrade(&self.scope));
         Ok(plan)
     }
@@ -665,11 +657,7 @@ impl Drop for SessionChild {
 impl Sandbox {
     /// Prepare a new session. Its commands share only this policy and verified resources.
     pub fn start(&self) -> Result<Session, RunError> {
-        self.start_on(self.session_backend()?)
-    }
-
-    pub(crate) fn start_on(&self, backend: Arc<dyn Backend>) -> Result<Session, RunError> {
-        let scope = BackendSession::start(backend)?;
+        let scope = BackendSession::start(self.session_backend()?)?;
         scope.budget.set_limits(self.network_limits());
         Ok(Session {
             sandbox: self.clone(),

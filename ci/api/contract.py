@@ -22,7 +22,24 @@ import config_evidence
 
 TARGETS = {"linux", "macos", "windows-acl", "windows-mxc"}
 # Map removals since the baseline to their replacement operations.
-REMOVED = {}
+REMOVED = {
+    # Readable files can supply code under the ordinary path policy.
+    "cageforge_backend_api::BackendCapability.FilesystemExecutableMapping": "policy.paths",
+    "cageforge_config::ResolvedProfile.executable_roots": "policy.paths",
+    "cageforge_permissions::FilesystemOperation.MapExecutable": "policy.paths",
+    "cageforge_policy::PathResolutionContext.executable_roots": "policy.paths",
+    "cageforge_policy::PathResolutionContext.with_executable_root": "policy.paths",
+    "cageforge_policy_compose::EffectivePathContext.executable_roots": "policy.paths",
+    "cageforge_macos::MacosFilesystemError.ExecutableRootMissing": "diagnostics.errors",
+    "cageforge_macos::MacosFilesystemError.ExecutableRootNotDirectory": "diagnostics.errors",
+    "cageforge_macos::MacosFilesystemError.ExecutableRootNotReadable": "diagnostics.errors",
+    "cageforge_macos::MacosFilesystemError.InvalidExecutableRoot": "diagnostics.errors",
+    "cageforge_macos::MacosFilesystemError.ProgramRequiresExecutableRoot": "diagnostics.errors",
+    # Pre-JNI diagnostics now belong to the JVM loader.
+    "cageforge::PackagedNativeResource.LinuxJvmLibrary": "diagnostics.errors",
+    "cageforge::PackagedNativeResource.MacosJvmLibrary": "diagnostics.errors",
+    "cageforge::PackagedNativeResource.WindowsJvmLibrary": "diagnostics.errors",
+}
 
 
 def read(path):

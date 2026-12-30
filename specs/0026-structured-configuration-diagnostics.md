@@ -226,11 +226,9 @@ source context.
 ## Native boundary
 
 The selected backend performs native capability checks after composition and
-before process creation. For macOS, Seatbelt owns the fixed executable
-baseline and checks absolute custom programs against effective read access and
-explicit `runtime.executable_roots`. It returns typed errors such as
-`ProgramRequiresRead` and `ProgramRequiresExecutableRoot`; config does not
-duplicate the Seatbelt baseline. The CLI, Rust facade helper, and
+before process creation. On macOS, the backend checks absolute programs
+outside the fixed system runtime against effective read access. A denied
+program returns `ProgramRequiresRead` before launch. The CLI, Rust facade and
 host-language adapters may wrap the typed native cause in a source-aware
 diagnostic, but must retain the original typed error for programmatic
 inspection.

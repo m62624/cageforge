@@ -1,0 +1,47 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Check the native backend and host prerequisites
+
+Usage: cageforge-cli doctor [OPTIONS]
+
+Options:
+      --config <CONFIG>
+          Inspect a TOML configuration without preparing or launching a command
+
+      --profile <PROFILE>
+          Select a file profile, or a built-in template without a file
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Native helpers:
+      --helpers-dir <PATH>
+          Use verified native helpers from this absolute directory for this invocation
+
+      --trusted-manifest <PATH>
+          Use independent SHA-256 pins from an absolute path outside the helper directory
+
+Diagnostics:
+      --diagnostic-format <FORMAT>
+          Report as human or json
+
+          [default: human]
+
+      --diagnostic-trace[=<MODE>]
+          Trace failures (compact) or all events (full)
+
+      --diagnostic-file <PATH>
+          Write reports to a new file instead of stderr
+
+      --diagnostic-log <PATH>
+          Append live events as JSON Lines
+
+      --color <COLOR>
+          Color (auto, always or never)
+
+          [default: auto]
+
+Try: cageforge-cli doctor
+Optional features matter only when a profile requests them.

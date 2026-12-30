@@ -8,6 +8,7 @@ shift
 packages=(
     -p cageforge-backend-api
     -p cageforge
+    -p cageforge-bindings-core
     -p cageforge-command
     -p cageforge-config
     -p cageforge-network-proxy

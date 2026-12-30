@@ -16,7 +16,11 @@ The host-owned permission store supports lookup, bounded inspection and revocati
 ## Stable identities
 
 `PermissionRequest::grant_id()` is the SHA-256 digest of the canonical complete
-request. It is rendered as lowercase hexadecimal. A changed tool identity,
+request, rendered as lowercase hexadecimal. On macOS, hash the canonical
+pair `["macos-read-execute", request]` to distinguish approvals that cover
+loading code from earlier read-only decisions. Earlier macOS grants remain
+available for listing and revocation. A lookup requires a fresh approval.
+The Linux and Windows digest formats stay unchanged. A changed tool identity,
 version, manifest/config digest, target, architecture, or capability set
 therefore selects a different grant. Random and sequential identifiers are not
 used.
@@ -65,6 +69,12 @@ The existing store remains intact. Release the lock between page calls.
 Use `permissions list` to inspect saved approvals for future launches.
 For the rules of a particular command, use `explain`. An empty store
 prints a short message on a human terminal and no rows in a pipeline.
+
+Select persistent approval in a profile or use
+`--approval-persistence persistent` with inline rules. For a verified
+program, `run` can reuse an exact match in the selected store.
+To save a new approval across invocations, specify the store explicitly.
+Without an explicit path, a new approval lasts for one launch.
 
 Pass the cursor from `permissions list` to
 `--cursor` for the next page. If the store changes, restart at the first

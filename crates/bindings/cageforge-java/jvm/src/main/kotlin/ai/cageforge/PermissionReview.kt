@@ -19,7 +19,6 @@ enum class FilesystemOperation {
     READ,
     WRITE,
     DENY,
-    MAP_EXECUTABLE,
 }
 
 enum class RequestTarget {

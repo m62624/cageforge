@@ -7,8 +7,9 @@ use std::ffi::OsStr;
 
 use cageforge::{
     Access, DomainAccess, EnvironmentOverride, EnvironmentSpec, NetworkLimits, PermissionChange,
-    PermissionSet, RunError, SandboxPolicy, TimeoutPolicy, binding::Request,
+    PermissionSet, RunError, SandboxPolicy, TimeoutPolicy,
 };
+use cageforge_bindings_core::Request;
 
 use super::{
     access::runtime_error,

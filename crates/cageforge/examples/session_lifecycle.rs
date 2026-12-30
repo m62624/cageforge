@@ -10,7 +10,7 @@ use std::{error::Error, time::Duration};
 fn main() -> Result<(), Box<dyn Error>> {
     let project = support::Project::new()?;
     let builder = project.builder.path(&project.data, Access::Read);
-    let session = support::build(builder, &project.tool)?.start()?;
+    let session = builder.build()?.start()?;
     let reader = |mode: &str| {
         session
             .command(&project.tool)

@@ -117,7 +117,9 @@ pub enum PlatformId {
     Windows,
 }
 
-/// Controls whether a profile participates in host-mediated approval.
+/// Selects which commands and access requests require host approval.
+/// Compare [approval modes](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes).
+/// Disabling approval leaves the sandbox restrictions in force.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize, JsonSchema,
 )]
@@ -162,15 +164,12 @@ pub enum ApprovalPersistence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FilesystemOperation {
-    /// Read a file or directory.
+    /// Read a file or directory. Readable binaries can run if the OS allows.
     Read,
     /// Create, modify, or remove entries below a path.
     Write,
     /// Explicitly deny access to a path.
     Deny,
-    /// Map executable files from a runtime root into process memory.
-    #[serde(rename = "map-executable")]
-    MapExecutable,
 }
 
 /// One network endpoint capability.
@@ -372,12 +371,19 @@ impl PermissionRequest {
 
     /// Computes the canonical request digest used to bind a grant.
     pub fn digest(&self) -> String {
-        digest_hex(canonical_digest(self))
+        self.grant_id().to_hex()
     }
 
     /// Returns the stable identity used by the persistent grant store.
+    /// macOS requests use a distinct identity so grants saved before
+    /// read access included executable code require fresh approval.
     pub fn grant_id(&self) -> GrantId {
-        GrantId::from_request(self)
+        // Never reuse a macOS decision made before reads included executable
+        // mappings, even if the host supplies exactly the same identity.
+        match self.platform {
+            PlatformId::Macos => GrantId(canonical_digest(&("macos-read-execute", self))),
+            PlatformId::Linux | PlatformId::Windows => GrantId(canonical_digest(self)),
+        }
     }
 }
 
@@ -653,7 +659,6 @@ impl FilesystemOperation {
             Self::Read => "read",
             Self::Write => "write",
             Self::Deny => "deny",
-            Self::MapExecutable => "map-executable",
         }
     }
 }
@@ -735,10 +740,6 @@ impl GrantId {
     /// Returns the canonical lowercase hexadecimal representation.
     pub fn to_hex(self) -> String {
         self.0.iter().map(|byte| format!("{byte:02x}")).collect()
-    }
-
-    fn from_request(request: &PermissionRequest) -> Self {
-        Self(canonical_digest(request))
     }
 }
 
@@ -862,10 +863,6 @@ fn canonical_digest<T: Serialize>(value: &T) -> [u8; 32] {
         writer.0.update(b"\0cageforge-serialization-error");
     }
     writer.0.finalize().into()
-}
-
-fn digest_hex(digest: [u8; 32]) -> String {
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn unix_timestamp() -> u64 {

@@ -45,47 +45,6 @@ impl Project {
     }
 }
 
-// The example runs a private executable. On macOS, bind its containing
-// directory separately from the permission to read the project.
-pub fn build(
-    builder: SandboxBuilder,
-    tool: &std::path::Path,
-) -> Result<Sandbox, Box<dyn std::error::Error>> {
-    let sandbox = builder.build()?;
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = tool;
-        Ok(sandbox)
-    }
-    #[cfg(target_os = "macos")]
-    {
-        use cageforge::{
-            CompositionRequest, EnvironmentSpec, FilesystemRule, PathSelector, PolicyCeiling,
-            SandboxPolicy,
-        };
-
-        let project = tool.parent().ok_or("missing project")?;
-        let reports = project.with_file_name("reports");
-        let plan = sandbox.command(tool).plan()?;
-        let context = plan.context().clone().with_executable_root(project)?;
-        let policy = plan.policy();
-        let limit = policy.filesystem().clone().with_rule(FilesystemRule::new(
-            PathSelector::absolute(reports)?,
-            Access::ReadWrite,
-        ))?;
-        let owner = PolicyCeiling::new(
-            SandboxPolicy::new(limit, policy.network().clone()),
-            EnvironmentSpec::inherit_all(),
-        );
-        let input = CompositionRequest::new(policy, plan.command().environment(), &owner)
-            .with_workspace_roots(context.workspace_roots())?;
-        Ok(Sandbox::builder()
-            .composition(input, &context)
-            .approval_config(plan.approval())
-            .build()?)
-    }
-}
-
 fn run_child(mode: &str) -> io::Result<()> {
     match mode {
         "show" => {

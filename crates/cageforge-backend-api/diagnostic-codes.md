@@ -118,11 +118,6 @@ may have a known file path without a source excerpt or native error number.
 | linux_process_wait_failed | runtime | wait |
 | linux_boundary_owned_by_recovery | cleanup | cleanup |
 | macos_program_requires_read | policy_denied | prepare |
-| macos_program_requires_executable_root | policy_denied | prepare |
-| macos_invalid_executable_root | configuration | prepare |
-| macos_executable_root_missing | configuration | prepare |
-| macos_executable_root_not_directory | configuration | prepare |
-| macos_executable_root_read_denied | policy_denied | prepare |
 | macos_process_start | launch | spawn |
 | macos_process_wait | runtime | wait |
 | macos_process_timed_out | timeout | wait |
@@ -534,7 +529,7 @@ platform. Neither kind of test is a substitute for native enforcement coverage.
 | Rust native owner / facade / CLI | Windows | top-level typed native errors | corresponding Windows registry row and observed typed status when available | windows_typed_error_reports_match_snapshotted_contract; windows_reports_have_named_snapshots_and_typed_parity |
 | Rust / CLI / installed Python / JVM consumer | Windows | verification reports missing setup without installing | setup, windows_setup_missing, prepare, verify_setup; no unverified authorization inference | windows_setup_reports_have_named_snapshots_and_typed_parity; test_windows_setup_verify_reports_missing_without_installing; Windows Java consumer missing-setup check |
 | Rust / installed Python / JVM consumer | Linux | ordinary missing executable in the existing smoke profile | setup, linux_setup_handshake_failed, errno and typed launch cause without authorization inference | linux_missing_program_report_retains_typed_start_cause; Linux QEMU Python and JVM missing-command checks |
-| Rust / installed Python / JVM consumer | macOS | nonexistent configured executable runtime root | configuration, macos_executable_root_missing, known field and operation; no fabricated OS status | macos_typed_error_reports_match_snapshotted_contract; test_macos_missing_executable_root_has_typed_report; macOS Java consumer missing-root check |
+| Rust / installed Python / JVM consumer | macOS | program outside the allowed read paths | policy_denied, macos_program_requires_read, command.program, validate_executable, workload not created | macos_typed_error_reports_match_snapshotted_contract; test_macos_program_requires_read_has_typed_report; macOS Java consumer program read check |
 | Rust native owner / facade / CLI | Windows | setup, elevation, account and configuration typed error | corresponding registry row, observed HRESULT/Win32/NetAPI/process-exit or explicitly unclassified status when supplied | windows_setup_reports_have_named_snapshots_and_typed_parity; windows_setup_components_reports_have_named_snapshots_and_typed_parity |
 | Rust shared envelope | Linux, macOS, Windows | native status serialization | distinct domains and unsigned Windows bit patterns | native_fact_namespaces_and_unsigned_statuses_are_distinct |
 | Process/stream adapter / Python / JVM | Linux, macOS, Windows | closed handle, unavailable stream, typed I/O failure | runtime/stream/internal code from shared ProcessAccessError; no unverified policy inference | process_access_errors_have_named_reports; standard_stream_io_preserves_status_namespace_not_policy_denial; installed consumer closed-handle checks |

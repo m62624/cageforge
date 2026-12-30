@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Read the offline manual for this operating system
+
+Usage: cageforge-cli manual [OPTIONS] [TOPIC]
+
+Arguments:
+  [TOPIC]  Show one topic. Omit it for the full manual [possible values: network, filesystem, approval, ceiling, gateway]
+
+Options:
+      --format <FORMAT>  Select text for a terminal or man for a section 1 manual page [default: text] [possible values: text, man]
+  -h, --help             Print help (see more with '--help')
+
+Try: cageforge-cli manual network
+Use --format man for a section 1 manual page.

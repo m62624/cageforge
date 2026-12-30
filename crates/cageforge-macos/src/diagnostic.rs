@@ -21,9 +21,7 @@ const CLEANUP_BOUNDARY: &str = "cleanup_boundary";
 const CREATE_PROCESS: &str = "create_process";
 const INITIALIZE_GATEWAY: &str = "initialize_gateway";
 const PLATFORM: &str = "macos";
-const MACOS_INVALID_EXECUTABLE_ROOT: &str = "macos_invalid_executable_root";
 const MACOS_NATIVE_ERROR: &str = "macos_native_error";
-const MACOS_PROGRAM_REQUIRES_EXECUTABLE_ROOT: &str = "macos_program_requires_executable_root";
 const MACOS_PROGRAM_REQUIRES_READ: &str = "macos_program_requires_read";
 const MANAGE_HELPER: &str = "manage_helper";
 const MANAGE_PROCESS: &str = "manage_process";
@@ -33,10 +31,8 @@ const PREPARE_NETWORK: &str = "prepare_network";
 const PREPARE_POLICY: &str = "prepare_policy";
 const PREPARE_TIMEOUT: &str = "prepare_timeout";
 const RUN_GATEWAY: &str = "run_gateway";
-const RUNTIME_EXECUTABLE_ROOTS: &str = "runtime.executable_roots";
 const VALIDATE_BACKEND_CONFIG: &str = "validate_backend_config";
 const VALIDATE_EXECUTABLE: &str = "validate_executable";
-const VALIDATE_EXECUTABLE_ROOT: &str = "validate_executable_root";
 const VALIDATE_FILESYSTEM: &str = "validate_filesystem";
 const VALIDATE_HELPER: &str = "validate_helper";
 const VALIDATE_LAUNCHER: &str = "validate_launcher";
@@ -45,90 +41,84 @@ const WAIT_PROCESS: &str = "wait_process";
 impl BackendDiagnostic for MacosFilesystemError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {
-            Self::ExecutableRootMissing { .. } => BackendDiagnosticMetadata::new(
-                MACOS_INVALID_EXECUTABLE_ROOT,
-                Some(RUNTIME_EXECUTABLE_ROOTS),
-            )
-            .with_classification(
-                "macos_executable_root_missing",
-                Category::Configuration,
+            Self::ProgramRequiresRead { .. } => {
+                BackendDiagnosticMetadata::new(MACOS_PROGRAM_REQUIRES_READ, Some("command.program"))
+                    .with_classification(
+                        MACOS_PROGRAM_REQUIRES_READ,
+                        Category::PolicyDenied,
+                        Stage::Prepare,
+                        "The effective filesystem policy does not permit reading the executable.",
+                        Some(PLATFORM),
+                    )
+                    .with_operation(VALIDATE_EXECUTABLE)
+                    .with_decision_source(DiagnosticDecisionSource::CageforgePolicy)
+            }
+            Self::BackendContract { .. } => {
+                BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None)
+            }
+            Self::ExternalOwnership { .. } => macos_report(
+                "macos_filesystem_external_ownership",
+                Category::Unsupported,
                 Stage::Prepare,
-                "The configured executable root does not exist.",
-                Some(PLATFORM),
-            )
-            .with_operation(VALIDATE_EXECUTABLE_ROOT),
-            Self::ExecutableRootNotDirectory { .. } => BackendDiagnosticMetadata::new(
-                MACOS_INVALID_EXECUTABLE_ROOT,
-                Some(RUNTIME_EXECUTABLE_ROOTS),
-            )
-            .with_classification(
-                "macos_executable_root_not_directory",
-                Category::Configuration,
-                Stage::Prepare,
-                "The configured executable root is not a directory.",
-                Some(PLATFORM),
-            )
-            .with_operation(VALIDATE_EXECUTABLE_ROOT),
-            Self::ExecutableRootNotReadable { .. } => BackendDiagnosticMetadata::new(
-                MACOS_INVALID_EXECUTABLE_ROOT,
-                Some(RUNTIME_EXECUTABLE_ROOTS),
-            )
-            .with_classification(
-                "macos_executable_root_read_denied",
-                Category::PolicyDenied,
-                Stage::Prepare,
-                "The effective filesystem policy does not permit reading the configured executable root.",
-                Some(PLATFORM),
-            )
-            .with_operation(VALIDATE_EXECUTABLE_ROOT)
-            .with_decision_source(DiagnosticDecisionSource::CageforgePolicy),
-            Self::InvalidExecutableRoot { .. } => BackendDiagnosticMetadata::new(
-                MACOS_INVALID_EXECUTABLE_ROOT,
-                Some(RUNTIME_EXECUTABLE_ROOTS),
-            )
-            .with_classification(
-                MACOS_INVALID_EXECUTABLE_ROOT,
-                Category::Configuration,
-                Stage::Prepare,
-                "The configured executable root is invalid or unavailable.",
-                Some(PLATFORM),
+                PREPARE_FILESYSTEM,
+                "The requested filesystem ownership is not supported by this backend.",
             ),
-            Self::ProgramRequiresExecutableRoot { .. } => BackendDiagnosticMetadata::new(
-                MACOS_PROGRAM_REQUIRES_EXECUTABLE_ROOT,
-                Some(RUNTIME_EXECUTABLE_ROOTS),
-            )
-            .with_classification(
-                MACOS_PROGRAM_REQUIRES_EXECUTABLE_ROOT,
-                Category::PolicyDenied,
+            Self::RequiredPathMissing { .. } => macos_report(
+                "macos_filesystem_required_path_missing",
+                Category::Configuration,
                 Stage::Prepare,
-                "The executable was rejected by the effective executable-root policy.",
-                Some(PLATFORM),
-            )
-            .with_operation(VALIDATE_EXECUTABLE)
-            .with_decision_source(DiagnosticDecisionSource::CageforgePolicy),
-            Self::ProgramRequiresRead { .. } => BackendDiagnosticMetadata::new(
-                MACOS_PROGRAM_REQUIRES_READ,
-                Some("command.program"),
-            )
-            .with_classification(
-                MACOS_PROGRAM_REQUIRES_READ,
-                Category::PolicyDenied,
+                PREPARE_FILESYSTEM,
+                "A required filesystem resource is unavailable.",
+            ),
+            Self::Metadata { .. } => macos_report(
+                "macos_filesystem_metadata",
+                Category::Setup,
                 Stage::Prepare,
-                "The effective filesystem policy does not permit reading the executable.",
-                Some(PLATFORM),
-            )
-            .with_operation(VALIDATE_EXECUTABLE)
-            .with_decision_source(DiagnosticDecisionSource::CageforgePolicy),
-            Self::BackendContract { .. } => BackendDiagnosticMetadata::new(MACOS_NATIVE_ERROR, None),
-            Self::ExternalOwnership { .. } => macos_report("macos_filesystem_external_ownership", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem ownership is not supported by this backend."),
-            Self::RequiredPathMissing { .. } => macos_report("macos_filesystem_required_path_missing", Category::Configuration, Stage::Prepare, PREPARE_FILESYSTEM, "A required filesystem resource is unavailable."),
-            Self::Metadata { .. } => macos_report("macos_filesystem_metadata", Category::Setup, Stage::Prepare, "inspect_filesystem", "A required filesystem resource could not be inspected."),
-            Self::Symlink { .. } => macos_report("macos_filesystem_symlink", Category::Configuration, Stage::Prepare, VALIDATE_FILESYSTEM, "A filesystem resource failed validation."),
-            Self::ReadOnlyOutsideRoot { .. } => macos_report("macos_filesystem_read_only_outside_root", Category::Configuration, Stage::Prepare, VALIDATE_FILESYSTEM, "A read-only resource is outside its configured root."),
-            Self::InvalidScope { .. } => macos_report("macos_filesystem_invalid_scope", Category::Configuration, Stage::Prepare, VALIDATE_FILESYSTEM, "A configured filesystem scope is invalid."),
-            Self::GlobRootNotUtf8 { .. } => macos_report("macos_filesystem_glob_root_not_utf8", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "A filesystem pattern root could not be represented."),
-            Self::GlobCanonicalPathNotUtf8 { .. } => macos_report("macos_filesystem_glob_canonical_path_not_utf8", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "A filesystem pattern target could not be represented."),
-            Self::NonDenyGlob { .. } => macos_report("macos_filesystem_non_deny_glob", Category::Unsupported, Stage::Prepare, PREPARE_FILESYSTEM, "The requested filesystem pattern mode is not supported."),
+                "inspect_filesystem",
+                "A required filesystem resource could not be inspected.",
+            ),
+            Self::Symlink { .. } => macos_report(
+                "macos_filesystem_symlink",
+                Category::Configuration,
+                Stage::Prepare,
+                VALIDATE_FILESYSTEM,
+                "A filesystem resource failed validation.",
+            ),
+            Self::ReadOnlyOutsideRoot { .. } => macos_report(
+                "macos_filesystem_read_only_outside_root",
+                Category::Configuration,
+                Stage::Prepare,
+                VALIDATE_FILESYSTEM,
+                "A read-only resource is outside its configured root.",
+            ),
+            Self::InvalidScope { .. } => macos_report(
+                "macos_filesystem_invalid_scope",
+                Category::Configuration,
+                Stage::Prepare,
+                VALIDATE_FILESYSTEM,
+                "A configured filesystem scope is invalid.",
+            ),
+            Self::GlobRootNotUtf8 { .. } => macos_report(
+                "macos_filesystem_glob_root_not_utf8",
+                Category::Unsupported,
+                Stage::Prepare,
+                PREPARE_FILESYSTEM,
+                "A filesystem pattern root could not be represented.",
+            ),
+            Self::GlobCanonicalPathNotUtf8 { .. } => macos_report(
+                "macos_filesystem_glob_canonical_path_not_utf8",
+                Category::Unsupported,
+                Stage::Prepare,
+                PREPARE_FILESYSTEM,
+                "A filesystem pattern target could not be represented.",
+            ),
+            Self::NonDenyGlob { .. } => macos_report(
+                "macos_filesystem_non_deny_glob",
+                Category::Unsupported,
+                Stage::Prepare,
+                PREPARE_FILESYSTEM,
+                "The requested filesystem pattern mode is not supported.",
+            ),
         }
     }
 
@@ -139,17 +129,12 @@ impl BackendDiagnostic for MacosFilesystemError {
             return report;
         }
         let mut report = macos_with_io_fact(self.diagnostic_metadata().diagnostic_report(), self);
-        match self {
-            Self::ProgramRequiresRead { path }
-            | Self::ProgramRequiresExecutableRoot { path }
-            | Self::ExecutableRootNotReadable { path } => {
-                report.resource = Some(DiagnosticResource {
-                    kind: DiagnosticResourceKind::Path,
-                    value: Some(path.display().to_string()),
-                });
-                report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
-            }
-            _ => {}
+        if let Self::ProgramRequiresRead { path } = self {
+            report.resource = Some(DiagnosticResource {
+                kind: DiagnosticResourceKind::Path,
+                value: Some(path.display().to_string()),
+            });
+            report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
         }
         report
     }

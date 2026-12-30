@@ -49,7 +49,7 @@ ENUMS = {
     "DomainMode": "disabled enabled restricted",
     "RequestTarget": "command future-commands",
     "TimeoutMode": "backend-default limit disabled",
-    "FilesystemOperation": "read write deny map-executable",
+    "FilesystemOperation": "read write deny",
 }
 
 

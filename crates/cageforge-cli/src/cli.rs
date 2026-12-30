@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Clap representation of the small public CLI surface.
+//! Clap definitions for the CLI and its grouped launch options.
+
+mod policy;
+pub use policy::*;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{CommandFactory, Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 
 use crate::CLI_NAME;
 
@@ -22,23 +25,35 @@ use crate::CLI_NAME;
 )]
 pub struct Cli {
     /// Report as human or json.
-    #[arg(long, global = true, value_enum, hide_possible_values = true, value_name = "FORMAT", default_value_t = DiagnosticFormat::Human)]
+    #[arg(long, global = true, help_heading = "Diagnostics", hide_short_help = true, value_enum, hide_possible_values = true, value_name = "FORMAT", default_value_t = DiagnosticFormat::Human)]
     pub diagnostic_format: DiagnosticFormat,
     /// Trace failures (compact) or all events (full).
-    #[arg(long, global = true, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "MODE", hide_possible_values = true)]
+    #[arg(long, global = true, help_heading = "Diagnostics", hide_short_help = true, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "MODE", hide_possible_values = true)]
     pub diagnostic_trace: Option<TraceDetail>,
     /// Write reports to a new file instead of stderr.
-    #[arg(long, global = true, value_name = "PATH")]
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Diagnostics",
+        hide_short_help = true,
+        value_name = "PATH"
+    )]
     pub diagnostic_file: Option<PathBuf>,
     /// Append live events as JSON Lines.
-    #[arg(long, global = true, value_name = "PATH")]
+    #[arg(
+        long,
+        global = true,
+        help_heading = "Diagnostics",
+        hide_short_help = true,
+        value_name = "PATH"
+    )]
     pub diagnostic_log: Option<PathBuf>,
     /// Color (auto, always or never).
-    #[arg(long, global = true, value_enum, hide_possible_values = true, default_value_t = ColorMode::Auto)]
+    #[arg(long, global = true, help_heading = "Diagnostics", hide_short_help = true, value_enum, hide_possible_values = true, default_value_t = ColorMode::Auto)]
     pub color: ColorMode,
     /// Legacy Windows ACL warning (auto, always or never).
     #[cfg(target_os = "windows")]
-    #[arg(long, global = true, value_enum, value_name = "MODE", hide_possible_values = true,
+    #[arg(long, global = true, help_heading = "Diagnostics", hide_short_help = true, value_enum, value_name = "MODE", hide_possible_values = true,
           env = "CAGEFORGE_ACL_WARNING", hide_env = true, default_value_t = AclWarning::Auto)]
     pub acl_warning: AclWarning,
     #[command(subcommand)]
@@ -49,17 +64,17 @@ pub struct Cli {
 /// Supported CLI operations.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Run a program in a separate OneShot sandbox.
-    #[command(group(launch_input()), after_help = launch_help("run"),
+    /// Run a program in a sandbox.
+    #[command(group(launch_input()), after_help = short_launch_help(), after_long_help = launch_help("run"),
         override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"))]
     Run(RunArgs),
     /// Check sandbox support for a policy without launching.
-    #[command(group(launch_input()), after_help = launch_help("check"),
-        override_usage = format!("{CLI_NAME} check [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} check --config PATH [-- PROGRAM [ARGS...]]"),
+    #[command(after_help = short_launch_help(), after_long_help = launch_help("check"),
+        override_usage = format!("{CLI_NAME} check [OPTIONS] [-- PROGRAM [ARGS...]]\n       {CLI_NAME} check --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Check(RunArgs),
     /// Show permissions and limits. Omit --profile to list profiles too.
-    #[command(after_help = launch_help("explain"),
+    #[command(after_help = short_launch_help(), after_long_help = launch_help("explain"),
         override_usage = format!("{CLI_NAME} explain [OPTIONS] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)),
         mut_arg("helpers_dir", |a| a.hide(true)), mut_arg("trusted_manifest", |a| a.hide(true)))]
@@ -82,9 +97,12 @@ pub enum Command {
     Schema,
     /// Read the offline manual for this operating system.
     #[command(
-        after_help = format!("Try: {CLI_NAME} manual\nUse --format man for a section 1 manual page.")
+        after_help = format!("Try: {CLI_NAME} manual network\nUse --format man for a section 1 manual page.")
     )]
     Manual {
+        /// Show one topic. Omit it for the full manual.
+        #[arg(value_enum)]
+        topic: Option<ManualTopic>,
         /// Select text for a terminal or man for a section 1 manual page.
         #[arg(long, value_enum, default_value_t = ManualFormat::Text)]
         format: ManualFormat,
@@ -139,11 +157,21 @@ pub enum PermissionsCommand {
 #[derive(Debug, Default, Eq, PartialEq, clap::Args)]
 pub struct HelperArgs {
     /// Use verified native helpers from this absolute directory for this invocation.
-    #[arg(long, value_name = "PATH")]
+    #[arg(
+        long,
+        help_heading = "Native helpers",
+        hide_short_help = true,
+        value_name = "PATH"
+    )]
     pub helpers_dir: Option<PathBuf>,
 
     /// Use independent SHA-256 pins from an absolute path outside the helper directory.
-    #[arg(long, value_name = "PATH")]
+    #[arg(
+        long,
+        help_heading = "Native helpers",
+        hide_short_help = true,
+        value_name = "PATH"
+    )]
     pub trusted_manifest: Option<PathBuf>,
 }
 
@@ -156,8 +184,8 @@ pub struct DoctorArgs {
     /// Inspect a TOML configuration without preparing or launching a command.
     #[arg(long)]
     pub config: Option<PathBuf>,
-    /// Select a named profile inside the configuration.
-    #[arg(long, requires = "config")]
+    /// Select a file profile, or a built-in template without a file.
+    #[arg(long)]
     pub profile: Option<String>,
     /// Select the Windows engine to inspect.
     #[cfg(target_os = "windows")]
@@ -199,6 +227,21 @@ pub enum ManualFormat {
     Text,
     /// Roff source for the man formatter.
     Man,
+}
+
+/// Standalone sections of the offline reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum ManualTopic {
+    /// Choose the destinations a program can reach.
+    Network,
+    /// Select paths and temporary storage.
+    Filesystem,
+    /// Review a command or an access request.
+    Approval,
+    /// Limit the permissions that can be granted.
+    Ceiling,
+    /// Set proxy deadlines and traffic limits.
+    Gateway,
 }
 
 /// Detail level for human-readable CLI traces.
@@ -398,94 +441,82 @@ pub struct MaintenanceArgs {
 }
 
 /// Arguments for one sandbox instance.
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Default, clap::Args)]
 pub struct RunArgs {
-    /// Load trusted TOML. Relative rules start in the file’s directory.
+    /// Load trusted TOML. Relative rules start in the file's directory.
     #[arg(
         long,
+        help_heading = "Profiles",
         env = "CAGEFORGE_CONFIG",
         hide_env_values = true,
         value_name = "PATH"
     )]
     pub config: Option<PathBuf>,
 
-    /// Select a named profile. This overrides default_profile in the TOML file.
-    #[arg(long, requires = "config", value_name = "NAME")]
+    /// Select a profile in the file, or a built-in template without a file.
+    #[arg(long, help_heading = "Profiles", value_name = "NAME")]
     pub profile: Option<String>,
+
+    /// Choose the Windows engine for this invocation (default auto).
+    #[cfg(target_os = "windows")]
+    #[arg(long, help_heading = "Profiles", value_parser=["auto","mxc","acl"])]
+    pub windows_backend: Option<String>,
+
+    /// Base rules for a single invocation without a file or template.
+    #[command(flatten)]
+    pub policy: Box<PolicyArgs>,
 
     /// Select host-owned native files.
     #[command(flatten)]
     pub helpers: HelperArgs,
 
-    /// Select read-only system files. The default is standard.
-    #[arg(long, conflicts_with_all = ["config", "system_path"], value_parser=["standard","minimal"])]
-    pub system: Option<String>,
-
-    /// Replace the system set with absolute read-only paths. Repeat for more paths.
-    #[arg(long, conflicts_with = "config", value_name = "PATH")]
-    pub system_path: Vec<PathBuf>,
-
-    /// Use a private temporary directory for this command.
-    #[arg(long, conflicts_with = "config", value_parser=["disabled","private"])]
-    pub temp: Option<String>,
-
-    /// Choose a Windows engine before checking the policy (auto by default).
-    #[cfg(target_os = "windows")]
-    #[arg(long,value_parser=["auto","mxc","acl"])]
-    pub windows_backend: Option<String>,
-
-    /// Read one file or directory. Repeat for more paths.
-    #[arg(long, conflicts_with = "config", value_name = "PATH")]
-    pub read: Vec<PathBuf>,
-
-    /// Read and change one file or directory.
-    #[arg(long, conflicts_with = "config", value_name = "PATH")]
-    pub read_write: Vec<PathBuf>,
-
-    /// Block a file or directory, including its descendants.
-    #[arg(long, conflicts_with = "config", value_name = "PATH")]
-    pub deny: Vec<PathBuf>,
-
-    /// Allow an outbound domain pattern through the gateway.
-    #[arg(long, conflicts_with = "config", value_name = "HOST[:PORT]")]
-    pub net: Vec<String>,
-
-    /// Set one variable for the command.
-    #[arg(long, conflicts_with = "config", value_name = "NAME=VALUE")]
-    pub env: Vec<String>,
-
-    /// Delegate named pipes to the Windows token and pipe ACLs.
-    #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "config")]
-    pub windows_os_pipes: bool,
-
-    /// Delegate pathname sockets to Windows, independent of IP access.
-    #[cfg(target_os = "windows")]
-    #[arg(long, conflicts_with = "config")]
-    pub windows_os_sockets: bool,
-
     /// Ask to read one additional path for this command. Repeat for more paths.
-    #[arg(long, requires = "config", value_name = "PATH")]
+    #[arg(
+        long,
+        hide_short_help = true,
+        help_heading = "Permission requests",
+        value_name = "PATH"
+    )]
     pub request_read: Vec<PathBuf>,
 
     /// Ask to read and write one additional path for this command.
-    #[arg(long, requires = "config", value_name = "PATH")]
+    #[arg(
+        long,
+        hide_short_help = true,
+        help_heading = "Permission requests",
+        value_name = "PATH"
+    )]
     pub request_read_write: Vec<PathBuf>,
 
     /// Ask for one additional domain. Repeat for more domains.
-    #[arg(long, requires = "config", value_name = "HOST[:PORT]")]
+    #[arg(
+        long,
+        hide_short_help = true,
+        help_heading = "Permission requests",
+        value_name = "HOST[:PORT]"
+    )]
     pub request_net: Vec<String>,
 
     /// Explain a request in one line of up to 160 characters.
-    #[arg(long, requires = "config", value_name = "TEXT")]
+    #[arg(
+        long,
+        hide_short_help = true,
+        help_heading = "Permission requests",
+        value_name = "TEXT"
+    )]
     pub reason: Option<String>,
 
     /// Approve the base preflight only. Additional access needs a separate decision.
-    #[arg(long)]
+    #[arg(long, help_heading = "Approval", hide_short_help = true)]
     pub approve: bool,
 
     /// Grant store (defaults to the current user's state directory).
-    #[arg(long, value_name = "PATH")]
+    #[arg(
+        long,
+        help_heading = "Approval",
+        hide_short_help = true,
+        value_name = "PATH"
+    )]
     pub permission_store: Option<PathBuf>,
 
     /// Program and native argv values after `--`. Shell syntax is not
@@ -520,7 +551,7 @@ fn after_help() -> String {
 
 fn launch_input() -> clap::ArgGroup {
     clap::ArgGroup::new("input")
-        .args(["config", "command"])
+        .args(["config", "profile", "command"])
         .multiple(true)
         .required(true)
 }
@@ -532,6 +563,12 @@ pub(crate) fn example_command() -> String {
     );
     #[cfg(not(target_os = "windows"))]
     format!("{CLI_NAME} run -- echo hello")
+}
+
+fn short_launch_help() -> String {
+    format!(
+        "IP access is off by default.\nUse --help for all options or {CLI_NAME} manual -h for help by topic."
+    )
 }
 
 fn launch_help(action: &str) -> String {
@@ -556,12 +593,45 @@ fn launch_help(action: &str) -> String {
 
 /// Use only recognized command names and static examples from the help tree.
 /// Partial matches are for guidance only. Never execute them or print their values.
+pub(crate) fn policy_conflict_hint(arguments: &[OsString]) -> Option<&'static str> {
+    // Ask clap which values came from the caller. Never inspect arguments
+    // after -- or include a raw command, path or variable in this diagnostic.
+    use clap::parser::ValueSource;
+    let mut root = Cli::command().ignore_errors(true);
+    let partial = root.try_get_matches_from_mut(arguments).ok()?;
+    let (name, args) = partial.subcommand()?;
+    let command = root.find_subcommand(name)?;
+    let inline = command
+        .get_groups()
+        .filter(|g| g.get_id().as_str().starts_with("inline_"))
+        .flat_map(|g| g.get_args())
+        .any(|id| args.value_source(id.as_str()) == Some(ValueSource::CommandLine));
+    if !inline {
+        return None;
+    }
+    match args.value_source("config") {
+        Some(ValueSource::EnvVariable) => Some(
+            "CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inline rules to keep the file.",
+        ),
+        Some(ValueSource::CommandLine) => Some(
+            "Choose --config or inline rules. Use --request-read, --request-read-write or --request-net for an on-demand profile.",
+        ),
+        _ if args.contains_id("profile") => Some(
+            "Choose --profile or inline rules. To change a built-in profile, use profile export and edit the saved file.",
+        ),
+        _ => None,
+    }
+}
+
 pub(crate) fn usage_text(report: &cageforge::DiagnosticReport, arguments: &[OsString]) -> String {
     format!(
         "[{}] {}\n\n{}",
         report.code,
         report.message,
-        usage_guide(arguments)
+        report
+            .hint
+            .clone()
+            .unwrap_or_else(|| usage_guide(arguments))
     )
 }
 
@@ -583,8 +653,19 @@ fn usage_guide(arguments: &[OsString]) -> String {
         current = next;
     }
     let mut guide = match command.get_name() {
+        "manual" => {
+            let topics = ManualTopic::value_variants()
+                .iter()
+                .filter_map(ManualTopic::to_possible_value)
+                .map(|topic| topic.get_name().to_owned())
+                .collect::<Vec<_>>();
+            format!(
+                "Choose a topic from {} or omit it for the full manual.",
+                topics.join(", ")
+            )
+        }
         "run" | "check" | "explain" => format!(
-            "Use --config for a file, or -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nUse --read . or --read-write . to share the launch directory."
+            "Use --config or CAGEFORGE_CONFIG for a file. Without a file, choose --profile or inline rules.\nPut -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nUse --read . or --read-write . to share the launch directory."
         ),
         _ => command
             .get_after_help()

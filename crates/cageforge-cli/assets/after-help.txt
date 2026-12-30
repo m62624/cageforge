@@ -3,4 +3,5 @@ Examples:
   {cli} explain --config sandbox.toml
   {cli} profile list
 {setup_example}
-{setup_note}Use {cli} run --help for launch options or {cli} manual for the full guide.
+{setup_note}Use {cli} run --help for all launch options.
+Use {cli} manual -h to browse topics and examples.

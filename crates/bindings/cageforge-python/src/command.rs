@@ -11,7 +11,8 @@ use std::{
     },
 };
 
-use cageforge::{ChildCompletion, LaunchPlan, RunError, TimeoutPolicy, binding::CommandOptions};
+use cageforge::{ChildCompletion, RunError, TimeoutPolicy};
+use cageforge_bindings_core::{CommandOptions, OUTPUT, Operation, SPAWN, STATUS};
 use pyo3::{
     prelude::{Bound, PyRefMut, PyResult, Python, pyclass, pymethods},
     types::PyBytes,
@@ -90,18 +91,15 @@ impl Command {
         &self,
         py: Python<'_>,
         diagnostic_log: Option<PathBuf>,
-        run: impl FnOnce(
-            &RuntimeState,
-            LaunchPlan,
-            Option<cageforge::TraceJournal>,
-        ) -> Result<T, RunError>
-        + Send,
+        operation: Operation<T>,
     ) -> PyResult<T> {
         let (runtime, options) = self.take()?;
-        let plan = py.detach(|| runtime.plan(options)).map_err(runtime_error)?;
+        let plan = py
+            .detach(|| operation.plan(&runtime, options))
+            .map_err(runtime_error)?;
         let command = plan.command().clone();
         let journal = open_journal(py, diagnostic_log.as_deref())?;
-        py.detach(|| run(&runtime, plan, journal))
+        py.detach(|| operation.run(plan, journal))
             .map_err(|error| match error {
                 RunError::Execution(e) => launch_diagnostic_error(&runtime.source, &command, &e),
                 other => runtime_error(other),
@@ -183,7 +181,7 @@ impl Command {
         {
             return Err(launch_error("one-shot already used"));
         }
-        py.detach(|| owner.check(&owner.plan(self.options.clone())?))
+        py.detach(|| owner.plan(self.options.clone())?.check())
             .map_err(runtime_error)
     }
 
@@ -194,7 +192,7 @@ impl Command {
         py: Python<'_>,
         diagnostic_log: Option<PathBuf>,
     ) -> PyResult<SandboxProcess> {
-        self.execute(py, diagnostic_log, RuntimeState::launch)
+        self.execute(py, diagnostic_log, SPAWN)
             .map(SandboxProcess::new)
     }
 
@@ -202,14 +200,14 @@ impl Command {
     /// A nonzero exit code is a workload result.
     #[pyo3(signature = (*, diagnostic_log=None))]
     fn status(&self, py: Python<'_>, diagnostic_log: Option<PathBuf>) -> PyResult<ProcessResult> {
-        self.execute(py, diagnostic_log, RuntimeState::status)
+        self.execute(py, diagnostic_log, STATUS)
             .map(|(status, warnings)| ProcessResult::completed(status, &warnings))
     }
 
     /// Close stdin and drain stdout and stderr concurrently. Each retains at most 1 MiB.
     #[pyo3(signature = (*, diagnostic_log=None))]
     fn output(&self, py: Python<'_>, diagnostic_log: Option<PathBuf>) -> PyResult<Output> {
-        self.execute(py, diagnostic_log, RuntimeState::output)
+        self.execute(py, diagnostic_log, OUTPUT)
             .map(|inner| Output { inner })
     }
 }

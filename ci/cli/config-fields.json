@@ -14,9 +14,6 @@
     "RawApproval.mode", "RawApproval.on_timeout", "RawApproval.persistence", "RawApproval.timeout_ms"
   ],
   "windows_backend_selection_is_inherited_and_can_be_reset": ["RawPlatformProfile.backend"],
-  "macos_runtime_roots_are_selected_only_by_the_macos_overlay": [
-    "RawPlatformProfile.runtime", "RawProfile.runtime", "RawRuntime.executable_roots"
-  ],
   "windows_pipe_mode_is_explicit_and_scoped_to_the_target": [
     "RawPlatformProfile.local_ipc", "RawLocalIpc.windows_named_pipe_mode"
   ],

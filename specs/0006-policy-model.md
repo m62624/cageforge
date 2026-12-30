@@ -27,6 +27,17 @@ Check network destinations and ports separately from local IPC. Turning
 off IP networking alone does not determine which local services a command
 can reach.
 
+### Read access and execution
+
+A command can run programs and load libraries from paths that it can read.
+This applies to both `Read` and `ReadWrite`, including access granted for
+one launch or through `Session::apply`. Existing OS restrictions still apply.
+For example, a Linux file needs execute permission for direct launch.
+
+Give a command access to just the data files it needs. A read-only project
+can contain programs and scripts. An interpreter can read a script as data.
+Child processes inherit the same sandbox restrictions.
+
 ## Public model
 
 The public policy types include:

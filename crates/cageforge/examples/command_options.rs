@@ -15,7 +15,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .path(&project.data, Access::Read)
         .env("NOTE", "base")
         .env("HIDE", "value");
-    let sandbox = support::build(builder, &project.tool)?;
+    let sandbox = builder.build()?;
     let session = sandbox.start()?;
     let show = || session.command(&project.tool).arg("show");
     let result = show()

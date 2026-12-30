@@ -3,12 +3,10 @@
 //! Check declarations before merging profiles and validate resolved approval settings.
 
 use crate::error::{ConfigError, invalid_value};
-use crate::merge::{environment_filter_key, filesystem_rule_key};
+use crate::merge::{DeclarationKey, environment_filter_key, filesystem_rule_key};
 use crate::model::{RawApproval, RawConfig, RawNetworkLimits, RawSystemPaths};
 use cageforge_command::EnvironmentNameKey;
-use cageforge_path::{
-    PathDialect, PlatformPathKey, contains_parent_traversal_text, is_absolute_text,
-};
+use cageforge_path::{PathDialect, contains_parent_traversal_text, is_absolute_text};
 use cageforge_permissions::{ApprovalConfig, PermissionMode, PlatformId};
 use cageforge_policy::{DomainAccess, DomainRule};
 use std::collections::{BTreeSet, HashSet};
@@ -50,14 +48,6 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
         )?;
         validate_approval(name, profile.approval.as_ref())?;
         validate_network_limits(name, profile.network_limits)?;
-        if let Some(runtime) = &profile.runtime {
-            validate_absolute_paths(
-                name,
-                "runtime.executable_roots",
-                &runtime.executable_roots,
-                path_dialect(None),
-            )?;
-        }
         for (platform, overlay) in &profile.platforms {
             validate_description(name, overlay.description.as_deref())?;
             if overlay.backend.is_some() && *platform != PlatformId::Windows {
@@ -82,14 +72,6 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
                 .and_then(|cmd| cmd.environment.as_ref())
             {
                 validate_environment(name, environment)?;
-            }
-            if let Some(runtime) = &overlay.runtime {
-                validate_absolute_paths(
-                    name,
-                    "runtime.executable_roots",
-                    &runtime.executable_roots,
-                    path_dialect(Some(*platform)),
-                )?;
             }
         }
         let mut inherited = BTreeSet::new();
@@ -237,7 +219,7 @@ pub(super) fn validate_policy_duplicates(
         let mut protected_paths =
             HashSet::with_capacity(filesystem.additional_protected_paths.len());
         for path in &filesystem.additional_protected_paths {
-            if !protected_paths.insert(PlatformPathKey::new(path, dialect)) {
+            if !protected_paths.insert(DeclarationKey::new(path, dialect)) {
                 return Err(invalid_value(
                     name,
                     "filesystem.additional_protected_paths",
@@ -261,7 +243,7 @@ pub(super) fn validate_policy_duplicates(
         }
         let mut sockets = HashSet::with_capacity(network.unix_sockets.len());
         for rule in &network.unix_sockets {
-            if !sockets.insert(PlatformPathKey::new(&rule.path, dialect)) {
+            if !sockets.insert(DeclarationKey::new(&rule.path, dialect)) {
                 return Err(invalid_value(
                     name,
                     "network.unix_sockets",
@@ -311,36 +293,45 @@ fn validate_profile_name(name: &str) -> Result<(), ConfigError> {
 fn validate_absolute_paths(
     profile: &str,
     field: &'static str,
-    paths: &[String],
+    paths: &[std::path::PathBuf],
     dialect: PathDialect,
 ) -> Result<(), ConfigError> {
     let mut roots = HashSet::with_capacity(paths.len());
     for root in paths {
-        if root.is_empty() {
+        if root.as_os_str().is_empty() {
             return Err(invalid_value(profile, field, "path must not be empty"));
         }
-        if root.contains('\0') {
+        if root.as_os_str().as_encoded_bytes().contains(&0) {
             return Err(invalid_value(
                 profile,
                 field,
                 "path must not contain a NUL character",
             ));
         }
-        if !is_absolute_text(root, dialect) {
+        if !root.to_str().map_or_else(
+            || root.is_absolute(),
+            |text| is_absolute_text(text, dialect),
+        ) {
             return Err(invalid_value(
                 profile,
                 field,
                 format!("path must be absolute: {root:?}"),
             ));
         }
-        if contains_parent_traversal_text(root, dialect) {
+        if root.to_str().map_or_else(
+            || {
+                root.components()
+                    .any(|c| c == std::path::Component::ParentDir)
+            },
+            |text| contains_parent_traversal_text(text, dialect),
+        ) {
             return Err(invalid_value(
                 profile,
                 field,
                 format!("path must not contain parent traversal: {root:?}"),
             ));
         }
-        if !roots.insert(PlatformPathKey::new(root, dialect)) {
+        if !roots.insert(DeclarationKey::new(root, dialect)) {
             return Err(invalid_value(
                 profile,
                 field,

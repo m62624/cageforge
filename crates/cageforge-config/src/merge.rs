@@ -11,33 +11,41 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 
 use cageforge_command::{EnvironmentNameKey, EnvironmentPattern};
-use cageforge_path::{PathDialect, PlatformPathKey};
+use cageforge_path::{NativePathKey, PathDialect, PlatformPathKey};
 use cageforge_permissions::PlatformId;
 use cageforge_policy::{DomainAccess, DomainRule};
+use std::path::Path;
 
 use crate::model::{
     RawAccessMode, RawApproval, RawCommand, RawEnvironment, RawFilesystem, RawFilesystemMode,
     RawFilesystemRule, RawGatewayConfig, RawLocalIpc, RawNetwork, RawNetworkLimits, RawNetworkMode,
-    RawPlatformProfile, RawProfile, RawRuntime, RawStdio, RawTimeout,
+    RawPlatformProfile, RawProfile, RawStdio, RawTimeout,
 };
 
 pub(crate) struct ProfileMerger {
     dialect: PathDialect,
     merged: MergedProfile,
     ceilings: HashSet<String>,
-    protected_paths: HashSet<PlatformPathKey>,
+    protected_paths: HashSet<DeclarationKey>,
     filesystem_rules: HashMap<FilesystemRuleKey, usize>,
     domain_rules: HashMap<String, usize>,
-    unix_sockets: HashMap<PlatformPathKey, usize>,
-    local_ipc_unix_sockets: HashMap<PlatformPathKey, usize>,
-    executable_roots: HashMap<PlatformPathKey, usize>,
+    unix_sockets: HashMap<DeclarationKey, usize>,
+    local_ipc_unix_sockets: HashMap<DeclarationKey, usize>,
     environment_filters: HashMap<EnvironmentFilterKey, String>,
     environment_overrides: BTreeMap<EnvironmentNameKey, (String, Option<String>)>,
 }
 
+/// Text in a document uses the selected platform. Only host input may
+/// contain names that have no Unicode representation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum DeclarationKey {
+    Text(PlatformPathKey),
+    Native(NativePathKey),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum FilesystemRuleKey {
-    Path(PlatformPathKey),
+    Path(DeclarationKey),
     Glob(PlatformPathKey),
 }
 
@@ -52,13 +60,21 @@ pub(crate) struct MergedProfile {
     pub(crate) local_ipc: Option<RawLocalIpc>,
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
-    pub(crate) runtime: Option<RawRuntime>,
 }
 
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) enum EnvironmentFilterKey {
     Valid(EnvironmentPattern),
     Invalid(String),
+}
+
+impl DeclarationKey {
+    pub(crate) fn new(path: &Path, dialect: PathDialect) -> Self {
+        match path.to_str() {
+            Some(text) => Self::Text(PlatformPathKey::new(text, dialect)),
+            None => Self::Native(NativePathKey::new(path)),
+        }
+    }
 }
 
 impl ProfileMerger {
@@ -72,7 +88,6 @@ impl ProfileMerger {
             domain_rules: HashMap::new(),
             unix_sockets: HashMap::new(),
             local_ipc_unix_sockets: HashMap::new(),
-            executable_roots: HashMap::new(),
             environment_filters: HashMap::new(),
             environment_overrides: BTreeMap::new(),
         }
@@ -104,9 +119,6 @@ impl ProfileMerger {
         }
         if let Some(approval) = &profile.approval {
             self.merge_approval(approval);
-        }
-        if let Some(runtime) = &profile.runtime {
-            self.merge_runtime(runtime);
         }
         if let Some(platform) = platform
             && let Some(overlay) = profile.platforms.get(&platform)
@@ -143,23 +155,6 @@ impl ProfileMerger {
         if let Some(approval) = &overlay.approval {
             self.merge_approval(approval);
         }
-        if let Some(runtime) = &overlay.runtime {
-            self.merge_runtime(runtime);
-        }
-    }
-
-    fn merge_runtime(&mut self, child: &RawRuntime) {
-        let merged = self.merged.runtime.get_or_insert_with(RawRuntime::default);
-        for path in &child.executable_roots {
-            let key = PlatformPathKey::new(path, self.dialect);
-            if let Some(&index) = self.executable_roots.get(&key) {
-                merged.executable_roots[index] = path.clone();
-            } else {
-                self.executable_roots
-                    .insert(key, merged.executable_roots.len());
-                merged.executable_roots.push(path.clone());
-            }
-        }
     }
 
     fn merge_approval(&mut self, child: &RawApproval) {
@@ -190,7 +185,7 @@ impl ProfileMerger {
             merged.windows_named_pipe_mode = Some(mode);
         }
         for path in &child.unix_sockets {
-            let key = PlatformPathKey::new(path, self.dialect);
+            let key = DeclarationKey::new(path, self.dialect);
             if let Some(&index) = self.local_ipc_unix_sockets.get(&key) {
                 merged.unix_sockets[index] = path.clone();
             } else {
@@ -253,7 +248,7 @@ impl ProfileMerger {
         for path in &child.additional_protected_paths {
             if self
                 .protected_paths
-                .insert(PlatformPathKey::new(path, self.dialect))
+                .insert(DeclarationKey::new(path, self.dialect))
             {
                 merged.additional_protected_paths.push(path.clone());
             }
@@ -322,7 +317,7 @@ impl ProfileMerger {
             }
         }
         for rule in &child.unix_sockets {
-            let key = PlatformPathKey::new(&rule.path, self.dialect);
+            let key = DeclarationKey::new(&rule.path, self.dialect);
             if let Some(&index) = self.unix_sockets.get(&key) {
                 merged.unix_sockets[index] = rule.clone();
             } else {
@@ -391,8 +386,8 @@ pub(crate) fn filesystem_rule_key(
     if let Some(pattern) = &rule.glob {
         FilesystemRuleKey::Glob(PlatformPathKey::new(pattern, dialect))
     } else {
-        FilesystemRuleKey::Path(PlatformPathKey::new(
-            rule.path.as_deref().unwrap_or_default(),
+        FilesystemRuleKey::Path(DeclarationKey::new(
+            rule.path.as_deref().unwrap_or(Path::new("")),
             dialect,
         ))
     }

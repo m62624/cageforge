@@ -9,10 +9,8 @@ use std::{
     sync::Arc,
 };
 
-use cageforge::{
-    PermissionChange, RunError,
-    binding::{Grant, Request, Rules},
-};
+use cageforge::{PermissionChange, RunError};
+use cageforge_bindings_core::{Grant, Request, Rules};
 use pyo3::prelude::{
     Bound, PyErr, PyModule, PyModuleMethods, PyRefMut, PyResult, Python, pyclass, pymethods,
 };

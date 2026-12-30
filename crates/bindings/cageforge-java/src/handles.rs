@@ -9,10 +9,8 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
 };
 
-use cageforge::{
-    HostPermissionStore, PermissionGrant, PermissionRequest, PolicyCeiling,
-    binding::{Grant, Request},
-};
+use cageforge::{HostPermissionStore, PermissionGrant, PermissionRequest, PolicyCeiling};
+use cageforge_bindings_core::{Grant, Request};
 use jni::sys::jlong;
 
 use super::{ChildState, RuntimeState, error::BindingError};

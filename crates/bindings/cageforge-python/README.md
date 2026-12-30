@@ -5,6 +5,9 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+
 ## Install
 
 The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
@@ -35,6 +38,8 @@ done
 Run this script from that directory. It searches the log twice in one session.
 `Access.READ` lets both commands read the whole directory.
 The system search tool is available by default. Network access is off.
+A command can also [run binaries in a readable directory](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+when the operating system permits it.
 
 ```python
 import os
@@ -189,6 +194,7 @@ to `session.request().network_limits(...)`. Build, review, approve and apply
 the request as above. Check `session.network_usage` for bytes already
 charged to the [session budget](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#session-network-limits).
 
+The [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes) determines when to ask.
 Use `ApprovalPersistence` in the policy to limit how long the host can
 remember a decision. Choose a `PermissionScope` for each approval.
 Review `current()`, `additional()`, `revoked()`, `proposed()` and `scopes()`.
@@ -332,6 +338,11 @@ Cageforge checks the wheel's helpers when it prepares the backend.
 Call `Cageforge.packaged_helpers()` to check them earlier. System installations
 can belong to Administrators on Windows or root on Linux and macOS. For
 `helper_unsafe_path`, check `error.hint` before reinstalling.
+
+To use the helpers prepared by the CLI, set `CAGEFORGE_NATIVE_DIR` to the
+absolute directory printed by `cageforge-cli helpers embedded`. Cageforge
+checks it just like `Cageforge.helpers().directory(path).resolve()`.
+On Linux, keep `cageforge-linux-helper`, `bwrap` and `bwrap.sha256` together.
 
 For your own build, start with `manager = Cageforge.helpers().directory(path)`
 in a private directory. Use `pair = manager.source(checkout).build_from_source()`

@@ -171,7 +171,6 @@ option_type!(FilesystemOperation, cageforge::FilesystemOperation, {
     "read" => cageforge::FilesystemOperation::Read,
     "write" => cageforge::FilesystemOperation::Write,
     "deny" => cageforge::FilesystemOperation::Deny,
-    "map-executable" => cageforge::FilesystemOperation::MapExecutable,
 });
 
 option_type!(SystemPaths, Builtin, {

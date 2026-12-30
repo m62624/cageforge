@@ -352,6 +352,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cageforge-bindings-core"
+version = "0.18.0"
+dependencies = [
+ "cageforge",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "cageforge-bwrap"
 version = "0.18.0"
 dependencies = [
@@ -371,10 +381,12 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "insta",
+ "rustix",
  "serde_json",
  "tempfile",
  "terminal_size",
  "thiserror",
+ "toml",
  "windows-sys 0.61.2",
 ]
 
@@ -415,6 +427,7 @@ name = "cageforge-java"
 version = "0.18.0"
 dependencies = [
  "cageforge",
+ "cageforge-bindings-core",
  "jni",
  "serde_json",
 ]
@@ -536,6 +549,7 @@ name = "cageforge-python"
 version = "0.18.0"
 dependencies = [
  "cageforge",
+ "cageforge-bindings-core",
  "pyo3",
  "pyo3-stub-gen",
  "serde_json",

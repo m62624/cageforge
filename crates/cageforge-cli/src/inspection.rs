@@ -333,19 +333,19 @@ mod host {
 use std::ffi::OsString;
 use std::io::{self, Write};
 
-use cageforge::{
-    Access, CONFIG_TEMPLATES, Cageforge, FilesystemTarget, LaunchPlan, Sandbox, SystemPaths, Temp,
-};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use cageforge::Cageforge;
+use cageforge::{CONFIG_TEMPLATES, FilesystemTarget, LaunchPlan};
 
 use crate::presentation::{MessageStyle, Presentation};
-use crate::{CliError, ProfileCommand, RunArgs};
+use crate::{CliError, ProfileCommand};
 
 fn template(name: &str) -> Result<(&'static str, &'static str), CliError> {
     CONFIG_TEMPLATES
         .iter()
         .copied()
         .find(|(key, _)| *key == name)
-        .ok_or(CliError::InvalidOptions)
+        .ok_or(CliError::UnknownTemplate)
 }
 
 fn template_description(document: &str) -> Result<String, CliError> {
@@ -387,91 +387,33 @@ pub(crate) fn profile(
     Ok(0)
 }
 
-pub(crate) fn has_overrides(args: &RunArgs) -> bool {
-    #[cfg(target_os = "windows")]
-    if args.windows_os_pipes || args.windows_os_sockets {
-        return true;
+/// A selected file is authoritative even when it contains no matching profile.
+pub(crate) fn document(
+    path: Option<&std::path::Path>,
+    name: Option<&str>,
+) -> Result<cageforge::Config, CliError> {
+    if let Some(path) = path {
+        return Ok(cageforge::Config::from_file_reported(path)?);
     }
-    args.system.is_some()
-        || !args.system_path.is_empty()
-        || args.temp.is_some()
-        || !args.deny.is_empty()
-        || !args.read.is_empty()
-        || !args.read_write.is_empty()
-        || !args.net.is_empty()
-        || !args.env.is_empty()
+    let (_, document) = template(name.ok_or(CliError::InvalidOptions)?)?;
+    Ok(cageforge::Config::from_toml(document)?)
+}
+
+pub(crate) fn select(
+    config: &cageforge::Config,
+    name: Option<&str>,
+    platform: cageforge::PlatformId,
+) -> Result<cageforge::ResolvedProfile, CliError> {
+    let resolved = match (config.base_directory(), name) {
+        (Some(_), Some(name)) => config.resolve_for_platform(name, platform),
+        _ => config.resolve_default_for_platform(platform),
+    };
+    resolved.map_err(|error| config.report_error(error).into())
 }
 
 #[cfg(target_os = "windows")]
 pub(crate) fn backend_mode(value: &str) -> Result<cageforge::WindowsBackendMode, CliError> {
     cageforge::WindowsBackendMode::named(value).ok_or(CliError::InvalidOptions)
-}
-
-pub(crate) fn builtin(args: &RunArgs) -> Result<Sandbox, CliError> {
-    let system = if !args.system_path.is_empty() {
-        SystemPaths::custom(&args.system_path)
-    } else if args.system.as_deref() == Some("minimal") {
-        SystemPaths::Minimal
-    } else {
-        SystemPaths::Standard
-    };
-    let temp = if args.temp.as_deref() == Some("private") {
-        Temp::Private
-    } else {
-        Temp::Disabled
-    };
-    let mut builder = Cageforge::builder()
-        .system(system)
-        .temp(temp)
-        .paths(&args.read, Access::Read)
-        .paths(&args.read_write, Access::ReadWrite)
-        .paths(&args.deny, Access::Deny);
-    #[cfg(target_os = "windows")]
-    {
-        let mode = args
-            .windows_backend
-            .as_deref()
-            .map(backend_mode)
-            .transpose()?
-            .unwrap_or_default();
-        let has_pattern = args
-            .read
-            .iter()
-            .chain(&args.read_write)
-            .chain(&args.deny)
-            .chain(&args.system_path)
-            .any(|path| {
-                path.components().any(|part| match part {
-                    std::path::Component::Normal(name) => {
-                        name.to_string_lossy().contains(['*', '?'])
-                    }
-                    _ => false,
-                })
-            });
-        if has_pattern
-            && cageforge::WindowsBackend::select_mode(mode)? == cageforge::WindowsBackendMode::Mxc
-        {
-            return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
-        }
-        builder = builder.windows_backend(mode);
-    }
-    for domain in &args.net {
-        builder = builder.net(domain, cageforge::DomainAccess::Allow);
-    }
-    for value in &args.env {
-        let (k, v) = value.split_once('=').ok_or(CliError::InvalidOptions)?;
-        builder = builder.env(k, v);
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if args.windows_os_pipes {
-            builder = builder.windows_os_pipes();
-        }
-        if args.windows_os_sockets {
-            builder = builder.windows_os_sockets();
-        }
-    }
-    Ok(builder.build()?)
 }
 
 pub(crate) fn probe_program() -> Result<OsString, CliError> {
@@ -525,13 +467,22 @@ pub(crate) fn explain(
     request: Option<&cageforge::LaunchRequest>,
     policy_only: bool,
     source: Option<&cageforge::ResolvedProfile>,
+    template_name: Option<&str>,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let mut out = presentation.terminal_stdout().lock();
     let label = MessageStyle::Info.paint("Source");
     if let Some(profile) = source {
         let source = profile.source_context();
-        write!(out, "{label}        TOML profile {:?}", source.profile())?;
+        if let Some(name) = template_name {
+            write!(
+                out,
+                "{label}        Built-in {name:?}, TOML profile {:?}",
+                source.profile()
+            )?;
+        } else {
+            write!(out, "{label}        TOML profile {:?}", source.profile())?;
+        }
         if let Some(path) = source.config_path() {
             write!(out, " in {path:?}")?;
         }
@@ -642,6 +593,9 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         env.filters().len()
     )?;
     writeln!(out, "Stdin         {:?}", command.stdio().stdin())?;
+    writeln!(out, "Stdout        {:?}", command.stdio().stdout())?;
+    writeln!(out, "Stderr        {:?}", command.stdio().stderr())?;
+    writeln!(out, "Timeout       {:?}", command.timeout_policy())?;
     writeln!(out, "System files  {:?}", plan.system())?;
     writeln!(out, "Temp          {:?}", plan.temp())?;
     let approval = plan.approval().mode();
@@ -715,9 +669,6 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     }
     for path in fs.protected_relative_paths() {
         writeln!(out, "  Protected under writable roots: {path:?}")?;
-    }
-    for path in context.executable_roots() {
-        writeln!(out, "  Executable root {path:?}")?;
     }
     Ok(())
 }
@@ -805,14 +756,18 @@ pub(crate) fn doctor(
     presentation: &Presentation,
     args: &crate::cli::DoctorArgs,
 ) -> Result<i32, CliError> {
-    let profile = if let Some(path) = &args.config {
-        let config = cageforge::Config::from_file_reported(path)?;
+    let from_env = args
+        .profile
+        .as_ref()
+        .and_then(|_| std::env::var_os("CAGEFORGE_CONFIG"));
+    let file = args
+        .config
+        .as_deref()
+        .or_else(|| from_env.as_deref().map(std::path::Path::new));
+    let profile = if file.is_some() || args.profile.is_some() {
+        let config = document(file, args.profile.as_deref())?;
         let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
-        match &args.profile {
-            Some(name) => config.resolve_for_platform(name, platform),
-            None => config.resolve_default_for_platform(platform),
-        }
-        .map_err(|e| config.report_error(e))?
+        select(&config, args.profile.as_deref(), platform)?
     } else {
         cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?
     };
@@ -878,4 +833,95 @@ fn unsupported_platform(_: &Presentation) -> Result<i32, CliError> {
         target_os: std::env::consts::OS,
     }
     .into())
+}
+
+#[cfg(all(
+    test,
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod tests {
+    use cageforge::{Config, PlatformId, Sandbox, StdioMode, StdioSpec};
+    use clap::Parser;
+
+    // Exercise the same formatter as explain without launching a CLI process
+    // for every platform, source and replacement argv.
+    #[test]
+    fn stream_matrix_matches_toml_inline_and_replaced_commands() {
+        use StdioMode::{Inherit, Null, Pipe};
+        let base = std::env::current_dir().unwrap();
+        let modes = [("inherit", Inherit), ("pipe", Pipe), ("null", Null)];
+        let mut total = 0;
+        let mut mxc = 0;
+        for (input, stdin) in modes {
+            for (out, stdout) in modes {
+                for (err, stderr) in modes {
+                    let expected = StdioSpec::new(stdin, stdout, stderr);
+                    let parsed = crate::Cli::try_parse_from([
+                        "cageforge-cli",
+                        "explain",
+                        "--stdin",
+                        input,
+                        "--stdout",
+                        out,
+                        "--stderr",
+                        err,
+                        "--",
+                        "replacement",
+                    ])
+                    .unwrap();
+                    let crate::Command::Explain(args) = parsed.command else {
+                        unreachable!()
+                    };
+                    let config = Config::from_toml(&format!(
+                        "[profiles.tool.command]\nprogram='source'\n[profiles.tool.command.stdio]\nstdin='{input}'\nstdout='{out}'\nstderr='{err}'"
+                    )).unwrap();
+                    for os in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+                        let template = config.resolve_for_platform("tool", os).unwrap();
+                        let flags = args
+                            .policy
+                            .resolve(&base, os, Some("replacement".as_ref()))
+                            .unwrap();
+                        let bound = Sandbox::from_profile(&template, &base, None).unwrap();
+                        let inline = Sandbox::from_profile(&flags, &base, None).unwrap();
+                        for command in [
+                            bound.template_command().unwrap(),
+                            bound.command("replacement"),
+                            inline.command(&args.command[0]),
+                        ] {
+                            let plan = command.plan().unwrap().terminal();
+                            assert_eq!(plan.command().stdio(), expected);
+                            let mut bytes = Vec::new();
+                            super::describe(&mut bytes, &plan, false).unwrap();
+                            let text = String::from_utf8(bytes).unwrap();
+                            for (key, value) in
+                                [("Stdin", stdin), ("Stdout", stdout), ("Stderr", stderr)]
+                            {
+                                assert!(
+                                    text.lines().any(|l| l
+                                        .strip_prefix(key)
+                                        .is_some_and(|s| s.trim() == format!("{value:?}"))),
+                                    "{text}"
+                                );
+                            }
+                        }
+                    }
+                    let inherited = [stdin, stdout, stderr]
+                        .into_iter()
+                        .filter(|m| *m == Inherit)
+                        .count();
+                    let result = crate::streams::check_mxc(expected);
+                    total += 1;
+                    if matches!(inherited, 0 | 3) {
+                        result.unwrap();
+                        mxc += 1;
+                    } else {
+                        let report = result.unwrap_err().diagnostic_report();
+                        assert_eq!(report.code, "windows_mxc_streams_unsupported");
+                        assert!(report.message.contains(&format!("{input} / {out} / {err}")));
+                    }
+                }
+            }
+        }
+        assert_eq!((total, mxc, total - mxc), (27, 9, 18));
+    }
 }

@@ -29,7 +29,6 @@ filters = { "DEMO_SECRET*" = "exclude" }
 
 [profiles.search]
 ceiling = "audit"
-runtime.executable_roots = []
 local_ipc.unix_sockets = []
 
 [profiles.search.filesystem]

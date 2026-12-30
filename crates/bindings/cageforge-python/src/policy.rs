@@ -5,7 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use cageforge::{ApprovalConfig, BindingProfile, Config};
+use cageforge::{ApprovalConfig, Config};
+use cageforge_bindings_core::BindingProfile;
 use pyo3::prelude::{
     Bound, PyModule, PyModuleMethods, PyRefMut, PyResult, Python, pyclass, pymethods,
 };

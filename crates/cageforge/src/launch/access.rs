@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cageforge_permissions::{GrantAuthority as Issuer, approval_reason};
 
-use super::{AuthorizedLaunch, Command, LaunchPlan, Sandbox, capture_output};
+use super::{AuthorizedLaunch, Command, LaunchPlan, Sandbox};
 use crate::{
     Access, ApprovalPersistence, BackendSession, Child, CommandRequest, FilesystemOperation,
     Output, PermissionError, PermissionMode, PermissionRequest, PermissionScope, PermissionSet,
@@ -715,13 +715,6 @@ impl LaunchRequest {
             {
                 return Err(RunError::AccessConflict);
             }
-            for cap in original.filesystem() {
-                if cap.operation() == FilesystemOperation::MapExecutable
-                    && !subset.filesystem().contains(cap)
-                {
-                    return Err(RunError::AccessConflict);
-                }
-            }
             let mut review = (*self.review).clone();
             let current = &self.review.next.0;
             let policy =
@@ -735,7 +728,7 @@ impl LaunchRequest {
                 Fingerprint::read(&review.next, &review.changes, Some(self.command()))?;
             let narrowed = Self::from_review(self.plan.clone(), review)?;
             // Denies can never be removed. Reject any retained positive rule
-            // that the host did not choose, including executable mappings.
+            // that the host did not choose.
             let result = narrowed.request.capabilities();
             if result.filesystem().iter().any(|cap| {
                 cap.operation() != FilesystemOperation::Deny && !subset.filesystem().contains(cap)
@@ -763,7 +756,7 @@ impl LaunchRequest {
         Ok(narrowed)
     }
 
-    pub(crate) fn owns_grant(&self, grant: &LaunchGrant) -> bool {
+    fn owns_grant(&self, grant: &LaunchGrant) -> bool {
         Arc::ptr_eq(&self.review, &grant.review)
             && grant.decision.matches(&self.request)
             && grant.decision.approved() == self.request.capabilities()
@@ -777,9 +770,9 @@ impl LaunchRequest {
         Ok(launch)
     }
 
-    // Immediate callers go straight to launch_on, which revalidates the
+    // Immediate callers go straight to launch, which revalidates the
     // executable and decision. Adapters may hold an authorization for later.
-    pub(crate) fn prepare_grant(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
+    fn prepare_grant(&self, grant: LaunchGrant) -> Result<AuthorizedLaunch, RunError> {
         if !self.owns_grant(&grant) {
             return Err(RunError::ForeignGrant);
         }
@@ -822,7 +815,7 @@ impl LaunchRequest {
         if self.command().stdio() != crate::StdioSpec::captured() {
             return Err(RunError::IncompatibleStreams);
         }
-        capture_output(self.spawn(grant)?)
+        Output::capture(self.spawn(grant)?)
     }
 }
 

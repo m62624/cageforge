@@ -5,9 +5,10 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
-The program runs directly on your computer and can use the tools and libraries
-already installed there, within the permissions you grant. Cageforge does not
-start a virtual machine. Changes to writable files persist after the program exits.
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine. Programs can use installed tools
+and libraries within the permissions you grant. Changes to writable files
+persist after the program exits.
 
 ## Start with the CLI
 
@@ -54,6 +55,9 @@ cageforge-cli run --read . --windows-os-pipes -- "$env:SystemRoot\System32\finds
 
 The command prints `2:ready` and exits with code 0. The `2` is the line number.
 Each `run` starts a separate `OneShot` sandbox.
+To reuse a set of rules without saving a file, start with the
+[built-in profiles](https://docs.rs/cageforge-cli/latest/cageforge_cli/#inspect-and-export-profiles).
+Use `cageforge-cli manual network` to check how to allow a destination.
 
 **Block access to one file.** Copy `job.log` to `private.log` and search the copy.
 Once you see `2:ready`, repeat the search with `--deny private.log` before `--`.

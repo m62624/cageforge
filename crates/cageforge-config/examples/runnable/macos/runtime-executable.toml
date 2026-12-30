@@ -1,5 +1,4 @@
-# A macOS runtime-root example. Replace the placeholder root with the
-# directory that contains the executable and its runtime libraries.
+# Replace the example path with the directory containing your program and libraries.
 default_profile = "runtime"
 
 [profiles.runtime.filesystem]
@@ -10,13 +9,10 @@ paths = [{ path = ".", access = "read-write" }]
 mode = "disabled"
 
 [profiles.runtime.platforms.macos.command]
-program = "/tmp/cageforge-runtime-executable-root/echo"
+program = "/tmp/cageforge-macos-runtime/echo"
 args = ["cageforge-runtime-root-smoke"]
 
 [profiles.runtime.platforms.macos.filesystem]
 paths = [
-  { path = "/tmp/cageforge-runtime-executable-root", access = "read" },
+  { path = "/tmp/cageforge-macos-runtime", access = "read" },
 ]
-
-[profiles.runtime.platforms.macos.runtime]
-executable_roots = ["/tmp/cageforge-runtime-executable-root"]

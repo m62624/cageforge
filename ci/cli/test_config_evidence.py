@@ -111,6 +111,7 @@ class EvidenceChecks(unittest.TestCase):
         text = examples.README.read_text(encoding="utf-8")
         self.assertIn("helpers", {row["id"] for row in examples.expected("linux", "offline")})
         for broken in [text + "\n```sh\ncageforge-cli new\n```\n", text.replace("mkdir out", "mkdir else"),
+                       text.replace('"$PWD/reports/result.txt"', '$PWD/reports/result.txt'),
                        text.replace("helpers verify --directory", "helpers unknown --directory")]:
             with self.assertRaises(ValueError):
                 examples.discover(broken)
@@ -120,6 +121,23 @@ class EvidenceChecks(unittest.TestCase):
                 report["documentation"][0][field] = "invalid"
                 with self.assertRaisesRegex(ValueError, "CLI README"):
                     evidence.validate(report, Path(__file__), "offline")
+
+    def test_linux_build_requires_the_unset_prefix_and_reviewed_command(self):
+        examples = evidence.readme_examples
+        text = examples.README.read_text(encoding="utf-8")
+        self.assertEqual({row["id"] for row in examples.expected("linux", "build")}, {"https", "cold-build"})
+        for source, replacement in (
+            ("env -u CAGEFORGE_CONFIG cageforge-cli", "cageforge-cli"),
+            ("env -u CAGEFORGE_CONFIG", "env -u OTHER"),
+            ("--read /etc/alternatives", "--read /etc"),
+            ("--net static.crates.io:443", "--net example.org:443"),
+            ("$(rustc --print sysroot)", "$(other)"),
+            ('"CARGO_HOME=$PWD/target/cargo-home"', 'CARGO_HOME=$PWD/target/cargo-home'),
+            ('"$(rustc --print sysroot)"', "'$(rustc --print sysroot)'"),
+            ("cargo build --workspace --locked'", "cargo build --workspace --locked && other'"),
+        ):
+            with self.subTest(source=source), self.assertRaises(ValueError):
+                examples.discover(text.replace(source, replacement))
 
     def test_field_coverage_requires_schema_examples_and_observed_behavior(self):
         field = "RawGatewayConfig.dns_timeout_ms"

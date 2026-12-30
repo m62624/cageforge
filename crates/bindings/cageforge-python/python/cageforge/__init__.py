@@ -184,7 +184,6 @@ class FilesystemOperation(_StringOption):
     READ = "read"
     WRITE = "write"
     DENY = "deny"
-    MAP_EXECUTABLE = "map-executable"
 
 
 class RequestTarget(_StringOption):

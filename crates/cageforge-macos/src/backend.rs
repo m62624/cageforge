@@ -12,9 +12,7 @@ use cageforge_backend_api::{
     PreparedBackendRequest, PreparedExecution, SandboxBackend,
 };
 use cageforge_command::{CoreEnvironment, EnvironmentBase, EnvironmentInput};
-use cageforge_path::is_within;
-use cageforge_policy::FilesystemDecision;
-use cageforge_policy::PathResolutionContext;
+use cageforge_policy::{FilesystemDecision, PathResolutionContext};
 
 use crate::config::MacosBackendConfig;
 use crate::error::{MacosBackendError, MacosFilesystemError};
@@ -98,25 +96,14 @@ impl MacosBackend {
             return Ok(());
         }
         match prepared.filesystem_access_for_path(self, &program)? {
-            FilesystemDecision::Read | FilesystemDecision::Write => {}
+            FilesystemDecision::Read | FilesystemDecision::Write => Ok(()),
             FilesystemDecision::Deny => {
-                return Err(MacosFilesystemError::ProgramRequiresRead { path: program }.into());
+                Err(MacosFilesystemError::ProgramRequiresRead { path: program }.into())
             }
             FilesystemDecision::ExternallyEnforced => {
-                return Err(MacosFilesystemError::ExternalOwnership.into());
+                Err(MacosFilesystemError::ExternalOwnership.into())
             }
         }
-        let path_context = prepared.path_context(self)?;
-        if !path_context
-            .executable_roots()
-            .iter()
-            .any(|root| is_within(&program, root))
-        {
-            return Err(
-                MacosFilesystemError::ProgramRequiresExecutableRoot { path: program }.into(),
-            );
-        }
-        Ok(())
     }
 
     /// Launches one command in its own Seatbelt process boundary.
@@ -285,7 +272,6 @@ impl SandboxBackend for MacosBackend {
             BackendCapability::FilesystemRestricted,
             BackendCapability::FilesystemUnrestricted,
             BackendCapability::FilesystemScopes,
-            BackendCapability::FilesystemExecutableMapping,
             BackendCapability::FilesystemAbsoluteScopes,
             BackendCapability::FilesystemWorkspaceScopes,
             BackendCapability::FilesystemRootScopes,

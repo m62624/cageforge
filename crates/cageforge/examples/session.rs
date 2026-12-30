@@ -11,7 +11,7 @@ use std::{error::Error, time::Duration};
 fn main() -> Result<(), Box<dyn Error>> {
     let project = support::Project::new()?;
     let builder = project.builder.path(&project.data, Access::Read);
-    let sandbox = support::build(builder, &project.tool)?;
+    let sandbox = builder.build()?;
     let session = sandbox.start()?;
     for index in 1..=2 {
         let result = session

@@ -199,9 +199,12 @@ impl Limits {
             fs.paths.iter().any(|rule| {
                 rule.path
                     .iter()
-                    .chain(&rule.glob)
                     .chain(&rule.read_only_subpaths)
-                    .any(|path| Path::new(path).is_relative())
+                    .any(|path| path.is_relative())
+                    || rule
+                        .glob
+                        .as_ref()
+                        .is_some_and(|p| Path::new(p).is_relative())
             })
         })
     }

@@ -31,7 +31,7 @@ all-features = true
 [features]
 default = ["config", "download-helpers"]
 download-helpers = ["cageforge/download-helpers"]
-config = ["cageforge/config"]
+config = ["cageforge/config", "dep:rustix", "dep:toml"]
 linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
 
 [dependencies]
@@ -39,11 +39,15 @@ anstream = "1.0.1"
 cageforge = { workspace = true, features = ["embedded-helpers"] }
 clap.workspace = true
 serde_json.workspace = true
+toml = { workspace = true, optional = true }
 terminal_size = "0.4.4"
 thiserror.workspace = true
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1.1.7", optional = true, features = ["event"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Time"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Threading", "Win32_System_Time"] }
 
 [dev-dependencies]
 tempfile.workspace = true

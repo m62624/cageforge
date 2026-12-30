@@ -278,19 +278,6 @@ impl PreflightPlan {
         if grant.approved().child_processes() != self.request.capabilities().child_processes() {
             return Err(PreflightError::PartialGrantUnsupported);
         }
-        for capability in self.request.capabilities().filesystem() {
-            if capability.operation() != FilesystemOperation::MapExecutable {
-                continue;
-            }
-            let read =
-                FilesystemCapability::new(FilesystemOperation::Read, capability.path().to_owned())?;
-            if !grant.approved().filesystem().contains(capability)
-                || (self.request.capabilities().filesystem().contains(&read)
-                    && !grant.approved().filesystem().contains(&read))
-            {
-                return Err(PreflightError::PartialGrantUnsupported);
-            }
-        }
         let effective = if grant.approved() == self.request.capabilities() {
             self.effective.clone()
         } else if let Some(inputs) = &self.narrowing {
@@ -408,12 +395,6 @@ pub(crate) fn permission_set(
             "filesystem://unrestricted",
         )?);
     }
-    for path in context.executable_roots() {
-        capabilities = capabilities.with_filesystem(FilesystemCapability::new(
-            FilesystemOperation::MapExecutable,
-            permission_path(path)?,
-        )?);
-    }
     for domain in policy.network().domains() {
         if domain.access() == DomainAccess::Allow {
             capabilities = capabilities.with_network(NetworkCapability::new(domain.pattern())?);
@@ -465,7 +446,6 @@ pub(crate) fn expanded_policy(
 ) -> Result<(SandboxPolicy, cageforge_policy::PathResolutionContext), PreflightError> {
     let mut filesystem = policy.filesystem().clone();
     let mut network = policy.network().clone();
-    let mut context = context.clone();
 
     for capability in additional.filesystem() {
         match capability.operation() {
@@ -485,22 +465,6 @@ pub(crate) fn expanded_policy(
                             }
                         },
                     ))
-                    .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
-            }
-            FilesystemOperation::MapExecutable => {
-                let read = FilesystemCapability::new(
-                    FilesystemOperation::Read,
-                    capability.path().to_owned(),
-                )?;
-                if !policy_permission_contains(policy, &context, &read)?
-                    && !additional.filesystem().contains(&read)
-                {
-                    return Err(PreflightError::UnsupportedEscalationCapability(
-                        "map-executable without read",
-                    ));
-                }
-                context = context
-                    .with_executable_root(capability.path())
                     .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
             }
             FilesystemOperation::Deny => {
@@ -561,19 +525,9 @@ pub(crate) fn expanded_policy(
     let policy = SandboxPolicy::new(filesystem, network);
     // An approval can add project paths, but it must preserve the same
     // read-only system roots and volume boundary as the initial request.
-    let context = crate::runtime::checked_context(&policy, context, true)
+    let context = crate::runtime::checked_context(&policy, context.clone(), true)
         .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
     Ok((policy, context))
-}
-
-fn policy_permission_contains(
-    policy: &SandboxPolicy,
-    context: &cageforge_policy::PathResolutionContext,
-    capability: &FilesystemCapability,
-) -> Result<bool, PreflightError> {
-    Ok(permission_set(policy, context)?
-        .filesystem()
-        .contains(capability))
 }
 
 pub(crate) fn narrow_policy(
@@ -893,7 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn executable_mapping_is_a_separate_capability_and_cannot_be_partially_approved() {
+    fn macos_runtime_access_uses_the_same_read_grant_as_other_files() {
         let runtime_root = test_absolute_path("runtime-root");
         let policy = SandboxPolicy::new(
             FilesystemPolicy::restricted([FilesystemRule::new(
@@ -902,9 +856,7 @@ mod tests {
             )]),
             NetworkPolicy::disabled(),
         );
-        let context = cageforge_policy::PathResolutionContext::new()
-            .with_executable_root(runtime_root.clone())
-            .unwrap();
+        let context = cageforge_policy::PathResolutionContext::new();
         let environment = EnvironmentSpec::default();
         let ceiling = PolicyCeiling::new(policy.clone(), environment.clone());
         let effective = compose(CompositionRequest::new(&policy, &environment, &ceiling)).unwrap();
@@ -929,30 +881,12 @@ mod tests {
             runtime_root.to_string_lossy().into_owned(),
         )
         .unwrap();
-        let map = FilesystemCapability::new(
-            FilesystemOperation::MapExecutable,
-            runtime_root.to_string_lossy().into_owned(),
-        )
-        .unwrap();
+        assert_eq!(plan.request().capabilities().filesystem().len(), 1);
         assert!(plan.request().capabilities().filesystem().contains(&read));
-        assert!(plan.request().capabilities().filesystem().contains(&map));
-        assert_eq!(
-            FilesystemOperation::MapExecutable.as_str(),
-            "map-executable"
-        );
-
         let grant = GrantAuthority::new()
-            .approve(
-                plan.request()
-                    .narrow(PermissionSet::new().with_filesystem(read))
-                    .unwrap(),
-                PermissionScope::Session,
-            )
+            .approve(plan.request(), PermissionScope::Session)
             .unwrap();
-        assert!(matches!(
-            plan.authorize(grant),
-            Err(PreflightError::PartialGrantUnsupported)
-        ));
+        plan.authorize(grant).unwrap();
     }
 
     #[test]

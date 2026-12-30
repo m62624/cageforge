@@ -6,9 +6,10 @@
 use std::time::Duration;
 
 use cageforge::{
-    ChildCompletion, EnvironmentBase, EnvironmentFilterAction, LaunchPlan, LaunchWarning, RunError,
-    StdioMode, TimeoutPolicy, binding::CommandOptions,
+    ChildCompletion, EnvironmentBase, EnvironmentFilterAction, LaunchWarning, RunError, StdioMode,
+    TimeoutPolicy,
 };
+use cageforge_bindings_core::{CommandOptions, OUTPUT, Operation, SPAWN, STATUS};
 use jni::{
     Env, EnvUnowned,
     objects::{JClass, JObject, JObjectArray, JString, JValue},
@@ -16,7 +17,7 @@ use jni::{
 };
 
 use super::{
-    ChildState, RuntimeState,
+    ChildState,
     access::runtime_error,
     error::{BindingError, BindingErrorKind, ffi_call_kind},
     handles::CHILDREN,
@@ -211,19 +212,15 @@ fn execute<'a, T>(
     runtime: jlong,
     command: JObject<'a>,
     log: JString<'a>,
-    operation: impl FnOnce(
-        &RuntimeState,
-        LaunchPlan,
-        Option<cageforge::TraceJournal>,
-    ) -> Result<T, RunError>,
+    operation: Operation<T>,
 ) -> Result<T, BindingError> {
     let runtime = runtime_ref(runtime)?;
-    let plan = runtime
-        .plan(options(env, &command)?)
+    let plan = operation
+        .plan(&runtime, options(env, &command)?)
         .map_err(runtime_error)?;
     let command = plan.command().clone();
     let journal = open_journal(env, log)?;
-    operation(&runtime, plan, journal).map_err(|error| match error {
+    operation.run(plan, journal).map_err(|error| match error {
         RunError::Execution(e) => {
             BindingError::runtime(BindingErrorKind::Launch, &runtime.source, &command, &e)
         }
@@ -243,7 +240,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckCommand<'a>(
         let plan = runtime
             .plan(options(env, &command)?)
             .map_err(runtime_error)?;
-        runtime.check(&plan).map_err(runtime_error)
+        plan.check().map_err(runtime_error)
     })
 }
 
@@ -256,7 +253,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeLaunch<'a>(
     log: JString<'a>,
 ) -> jlong {
     ffi_call_kind(&mut raw, BindingErrorKind::Launch, |env| {
-        let child = execute(env, runtime, command, log, RuntimeState::launch)?;
+        let child = execute(env, runtime, command, log, SPAWN)?;
         CHILDREN.insert(ChildState::new(child))
     })
 }
@@ -270,7 +267,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeOutput<'a>(
     log: JString<'a>,
 ) -> jobject {
     ffi_call_kind(&mut raw, BindingErrorKind::Launch, |env| {
-        let output = execute(env, runtime, command, log, RuntimeState::output)?;
+        let output = execute(env, runtime, command, log, OUTPUT)?;
         java_output(env, output)
     })
 }
@@ -284,7 +281,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeStatus<'a>(
     log: JString<'a>,
 ) -> jobject {
     ffi_call_kind(&mut raw, BindingErrorKind::Launch, |env| {
-        let (status, warnings) = execute(env, runtime, command, log, RuntimeState::status)?;
+        let (status, warnings) = execute(env, runtime, command, log, STATUS)?;
         java_status(env, status, &warnings)
     })
 }

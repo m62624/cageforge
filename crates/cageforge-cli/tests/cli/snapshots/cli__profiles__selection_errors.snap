@@ -1,0 +1,91 @@
+---
+source: crates/cageforge-cli/tests/cli/profiles.rs
+expression: "diagnostics.join(\"\\n\")"
+---
+inline and environment
+cageforge-cli: [cli_usage_error] The selected command-line arguments conflict. Consult the command help.
+
+CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inline rules to keep the file.
+
+{
+  "category": "configuration",
+  "code": "cli_usage_error",
+  "hint": "CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inline rules to keep the file.",
+  "message": "The selected command-line arguments conflict. Consult the command help.",
+  "operation": "parse_arguments",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}
+inline and file
+cageforge-cli: [cli_usage_error] The selected command-line arguments conflict. Consult the command help.
+
+Choose --config or inline rules. Use --request-read, --request-read-write or --request-net for an on-demand profile.
+
+{
+  "category": "configuration",
+  "code": "cli_usage_error",
+  "hint": "Choose --config or inline rules. Use --request-read, --request-read-write or --request-net for an on-demand profile.",
+  "message": "The selected command-line arguments conflict. Consult the command help.",
+  "operation": "parse_arguments",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}
+inline and builtin
+cageforge-cli: [cli_usage_error] The selected command-line arguments conflict. Consult the command help.
+
+Choose --profile or inline rules. To change a built-in profile, use profile export and edit the saved file.
+
+{
+  "category": "configuration",
+  "code": "cli_usage_error",
+  "hint": "Choose --profile or inline rules. To change a built-in profile, use profile export and edit the saved file.",
+  "message": "The selected command-line arguments conflict. Consult the command help.",
+  "operation": "parse_arguments",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_load"
+}
+missing profile
+cageforge-cli: [cli_unknown_template] Use profile list to see built-in profiles, or --config PATH to select a profile from a file.
+  stage: resolve profile
+
+{
+  "category": "configuration",
+  "code": "cli_unknown_template",
+  "message": "Use profile list to see built-in profiles, or --config PATH to select a profile from a file.",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}
+external
+cageforge-cli: [composition_external_owner_mismatch] The requested external enforcement has no matching shared owner declaration.
+  stage: compose policy
+  operation: compose
+
+{
+  "category": "composition",
+  "code": "composition_external_owner_mismatch",
+  "message": "The requested external enforcement has no matching shared owner declaration.",
+  "operation": "compose",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "compose"
+}
+owner
+cageforge-cli: [approval_ceiling_exceeded] requested access exceeds the owner limit for network.domains
+  stage: authorize operation
+  field: network.domains
+  hint: Use explain to review owner limits. Approval cannot override them.
+
+{
+  "category": "permission",
+  "code": "approval_ceiling_exceeded",
+  "field": "network.domains",
+  "hint": "Use explain to review owner limits. Approval cannot override them.",
+  "message": "requested access exceeds the owner limit for network.domains",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "authorize"
+}

@@ -16,7 +16,7 @@ use cageforge_policy::{
 use cageforge_policy_compose::{CompositionRequest, PolicyCeiling, compose};
 use tempfile::TempDir;
 
-use super::{backend, context_for_command, policy_for_command, request_for, shell_command};
+use super::{backend, context, policy_for_command, request_for, shell_command};
 
 const PROBE: &str = "CAGEFORGE_DESCRIPTOR_TEST";
 const MAKE_COMPRESSED: i32 = 80;
@@ -108,7 +108,7 @@ fn nested_grants_keep_denials_and_carve_outs_from_either_layer() {
         .unwrap()
         .with_environment(env.clone())
         .with_stdio(StdioSpec::captured());
-        let context = context_for_command(&work, Path::new("/bin/sh"));
+        let context = context(&work);
         let prepared = backend
             .prepare(BackendRequest::new(&command, &effective), &context)
             .unwrap();
@@ -232,7 +232,7 @@ fn descriptor_mutations_are_restricted_even_with_a_writable_workspace() {
             ]),
         };
         let exe = std::env::current_exe().unwrap();
-        let context = context_for_command(&work, &exe);
+        let context = context(&work);
         let policy = policy_for_command(
             &SandboxPolicy::new(fs_policy, NetworkPolicy::disabled()),
             &exe,

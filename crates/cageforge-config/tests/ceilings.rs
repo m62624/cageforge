@@ -659,7 +659,6 @@ fn schema_and_parser_reject_runtime_controls_on_owner_definitions() {
         "environment.set={ KEY='value' }",
         "network.gateway.dns_timeout_ms=10",
         "local_ipc.named_pipes=[]",
-        "runtime.executable_roots=[]",
         "platforms.windows.backend='acl'",
         "platforms.linux.environment.set={ KEY='value' }",
     ] {

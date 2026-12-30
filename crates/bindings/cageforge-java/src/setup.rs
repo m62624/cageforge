@@ -33,7 +33,7 @@ fn windows_setup(
     let helper_error = |error: cageforge::HelperError| {
         BindingError::with_report(
             BindingErrorKind::WindowsSetup,
-            cageforge::binding::helper_report(&error),
+            cageforge_bindings_core::helper_report(&error),
         )
     };
     let set = if helpers != 0 {
@@ -43,8 +43,7 @@ fn windows_setup(
             java_string(env, native_directory, "native resource directory")?,
             "native resource directory",
         )?;
-        cageforge::Cageforge::helpers()
-            .resolve_packaged(&directory)
+        cageforge::Cageforge::packaged_helpers(&directory)
             .map_err(helper_error)?
             .into()
     };
@@ -110,7 +109,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeWindowsSetupStatus<'
             let requested = java_string(env, backend, "Windows backend")?;
             let mode = cageforge::WindowsBackendMode::named(&requested)
                 .ok_or_else(|| BindingError::from("Invalid Windows backend".to_string()))?;
-            let status = cageforge::BindingWindowsSetupStatus::read(
+            let status = cageforge_bindings_core::BindingWindowsSetupStatus::read(
                 &windows_setup(env, native_directory, helpers)?,
                 mode,
                 uses_proxy,

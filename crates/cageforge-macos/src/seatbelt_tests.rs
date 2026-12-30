@@ -7,14 +7,13 @@ use std::path::{Path, PathBuf};
 
 use crate::filesystem::MacosFilesystemPlan;
 use crate::network::MacosNetworkPlan;
-use crate::runtime::{FIXED_EXECUTABLE_ROOTS, is_fixed_executable};
+use crate::runtime::{SYSTEM_COMMAND_DIRS, is_fixed_executable};
 use crate::seatbelt::{SeatbeltProfile, glob_to_seatbelt_regex, glob_to_seatbelt_regex_exact};
 
 fn filesystem_plan(denied_path: &str) -> MacosFilesystemPlan {
     MacosFilesystemPlan {
         read_roots: vec![PathBuf::from("/workspace")],
         write_roots: vec![PathBuf::from("/workspace")],
-        executable_roots: Vec::new(),
         denied_paths: vec![PathBuf::from(denied_path)],
         write_denied_paths: vec![PathBuf::from("/workspace/readonly")],
         denied_globs: vec![
@@ -27,7 +26,7 @@ fn filesystem_plan(denied_path: &str) -> MacosFilesystemPlan {
 }
 
 #[test]
-fn fixed_runtime_baseline_covers_shared_system_executable_roots() {
+fn fixed_runtime_baseline_covers_system_commands() {
     let profile = SeatbeltProfile::build(
         &filesystem_plan("/workspace/private"),
         &MacosNetworkPlan::Disabled {
@@ -37,11 +36,62 @@ fn fixed_runtime_baseline_covers_shared_system_executable_roots() {
     .expect("profile");
     let policy = profile.policy();
 
-    for root in FIXED_EXECUTABLE_ROOTS {
+    assert!(!policy.contains("(allow process-exec)"));
+    for root in SYSTEM_COMMAND_DIRS {
         assert!(
-            policy.contains(&format!("(subpath \"{root}\")")),
-            "fixed macOS baseline does not mention {root}"
+            policy.contains(&format!(
+                "(allow file-read-data file-read-metadata process-exec (require-all (subpath \"{root}\")"
+            )),
+            "missing scoped execution grant for {root}"
         );
+    }
+}
+
+#[test]
+fn system_commands_exclude_exact_paths_globs_and_denied_parents() {
+    let network = MacosNetworkPlan::Disabled {
+        unix: Default::default(),
+    };
+    for root in SYSTEM_COMMAND_DIRS {
+        let path = Path::new(root).join("blocked");
+        let pattern = format!("{root}/blocke?");
+        let plan = MacosFilesystemPlan {
+            denied_paths: vec![path.clone()],
+            denied_globs: vec![pattern.clone()],
+            ..Default::default()
+        };
+        let profile = SeatbeltProfile::build(&plan, &network).unwrap();
+        let policy = profile.policy();
+        let rule = policy
+            .lines()
+            .find(|line| line.contains(&format!("(subpath \"{root}\")")))
+            .expect("system command directory");
+        assert!(rule.contains("process-exec"), "{rule}");
+        assert!(
+            rule.contains(r#"(require-not (literal (param "DENIED_PATH_0")))"#),
+            "{rule}"
+        );
+        assert!(
+            rule.contains(r#"(require-not (subpath (param "DENIED_PATH_0")))"#),
+            "{rule}"
+        );
+        let regex = glob_to_seatbelt_regex(&pattern);
+        assert!(
+            rule.contains(&format!(r##"(require-not (regex #"{regex}"))"##)),
+            "{rule}"
+        );
+        assert!(policy.contains(r#"(deny process-exec (literal (param "DENIED_PATH_0"))"#));
+        assert!(policy.contains(&format!(r##"(deny process-exec (regex #"{regex}"))"##)));
+    }
+
+    let plan = MacosFilesystemPlan {
+        denied_paths: vec!["/usr".into()],
+        ..Default::default()
+    };
+    let profile = SeatbeltProfile::build(&plan, &network).unwrap();
+    for root in SYSTEM_COMMAND_DIRS {
+        let covered = profile.policy().contains(&format!("(subpath \"{root}\")"));
+        assert_eq!(covered, !Path::new(root).starts_with("/usr"), "{root}");
     }
 }
 
@@ -68,8 +118,14 @@ fn write_only_carveouts_remain_readable_in_the_profile() {
     let policy = profile.policy();
 
     assert!(policy.contains("(require-not (subpath (param \"WRITE_DENIED_PATH_0\")))"));
-    assert!(!policy.contains("(deny file-read* (subpath (param \"WRITE_DENIED_PATH_0\")))"));
-    assert!(policy.contains("(deny file-read* (subpath (param \"DENIED_PATH_0\")))"));
+    assert!(!policy.contains(
+        "(deny file-read* file-map-executable (subpath (param \"WRITE_DENIED_PATH_0\")))"
+    ));
+    assert!(
+        policy
+            .contains("(deny file-read* file-map-executable (subpath (param \"DENIED_PATH_0\")))")
+    );
+    assert!(policy.contains("(deny file-read* file-map-executable (regex #\"^/workspace/"));
     assert!(policy.contains("(deny file-write-unlink (regex #\"^/workspace/"));
     assert!(policy.contains("(deny file-write-create (regex #\"^/workspace/"));
     assert!(policy.contains(r#"[^/]*\.secret$"#));
@@ -194,7 +250,12 @@ fn base_profile_does_not_widen_restricted_filesystem_scopes() {
     assert!(!policy.contains("file-write* (subpath \"/private/tmp\")"));
     assert!(policy.contains("(subpath \"/usr/lib\")"));
     assert!(policy.contains("(subpath \"/System/Library/Frameworks\")"));
-    assert!(policy.contains("(subpath (param \"READ_ROOT_0\"))"));
+    assert!(policy.contains(
+        "(allow file-read* file-map-executable process-exec\n  (require-all (subpath (param \"READ_ROOT_0\"))"
+    ));
+    assert!(!policy.contains(
+        "(allow file-read* file-map-executable process-exec (require-all (subpath \"/\")"
+    ));
     assert!(!policy.contains("user-preference-read"));
 }
 
@@ -245,6 +306,9 @@ fn unrestricted_profile_is_the_only_profile_that_reads_user_preferences() {
     )
     .expect("unrestricted profile");
     assert!(unrestricted.policy().contains("user-preference-read"));
+    assert!(unrestricted.policy().contains(
+        r#"(allow file-read* file-map-executable process-exec (require-all (subpath "/")))"#
+    ));
 }
 
 #[test]
@@ -284,7 +348,9 @@ fn file_roots_use_literal_rules() {
     .expect("profile");
     let policy = profile.policy();
 
-    assert!(policy.contains("(literal (param \"READ_ROOT_0\"))"));
+    assert!(policy.contains(
+        "(allow file-read* file-map-executable process-exec\n  (require-all (literal (param \"READ_ROOT_0\"))"
+    ));
     assert!(!policy.contains("(subpath (param \"READ_ROOT_0\"))"));
 }
 
@@ -294,7 +360,6 @@ fn explicit_roots_allow_metadata_traversal_only_for_their_ancestors() {
     let profile = SeatbeltProfile::build(
         &MacosFilesystemPlan {
             read_roots: vec![root.clone()],
-            executable_roots: vec![root.clone()],
             ..MacosFilesystemPlan::default()
         },
         &MacosNetworkPlan::Disabled {
@@ -364,7 +429,7 @@ fn path_exclusions_use_component_boundaries() {
     assert!(
         profile
             .policy()
-            .contains("(deny file-read* (subpath (param \"DENIED_PATH_0\")))")
+            .contains("(deny file-read* file-map-executable (subpath (param \"DENIED_PATH_0\")))")
     );
 }
 

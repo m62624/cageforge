@@ -33,7 +33,7 @@ and what happens if a command fails.
 - [0015 · Bubblewrap](0015-bundled-bubblewrap.md) — Select a system executable or verify the bundled fallback.
 - [0016 · Windows](0016-windows-backend-implementation.md) — Choose MXC or ACL, check compatibility and manage setup.
 - [0017 · macOS](0017-macos-backend-implementation.md) — Check Seatbelt access and track descendants with launchd.
-- [0024 · macOS executable roots](0024-macos-executable-runtime-roots.md) — Run a program outside the system runtime.
+- [0024 · Loading programs on macOS](0024-macos-program-loading.md) — Run a program outside the system runtime.
 - [0027 · Native helpers](0027-native-helper-distribution.md) — Locate, verify, prepare or remove platform tools.
 
 ## How does a backend enforce the policy?

@@ -215,7 +215,7 @@ pub enum NativeSandboxError {
     },
 }
 
-/// Failure to locate a required native resource in a binding package.
+/// Failure to locate a required native resource in a release package.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum NativeResourceError {

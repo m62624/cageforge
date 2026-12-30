@@ -97,7 +97,7 @@ impl Sandbox {
             default_directory: current.default_directory.clone(),
             system: current.system.clone(),
             temp: current.temp,
-            closed_input: current.closed_input,
+            terminal: current.terminal,
             #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
             gateway: current.gateway.clone(),
             approval: current.approval,

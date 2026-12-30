@@ -34,6 +34,18 @@ pub enum CliError {
     /// A high-level command rejected the requested combination.
     #[error(transparent)]
     Run(Box<cageforge::RunError>),
+    /// Path modifiers must refer to an existing, compatible rule.
+    #[error("invalid path modifier")]
+    PathModifier,
+    /// A destination flag conflicts with the selected IP policy.
+    #[error("inconsistent network options")]
+    NetworkConflict,
+    /// Inline settings conflict with a selected policy document.
+    #[error("multiple launch policy sources")]
+    PolicyConflict,
+    /// The requested built-in template does not exist.
+    #[error("unknown built-in profile")]
+    UnknownTemplate,
     /// The config feature is required for `run`.
     #[error("the CLI was built without the `config` feature; rebuild with `--features config`")]
     ConfigFeatureRequired,
@@ -111,6 +123,13 @@ pub enum CliError {
     /// Reading the current directory or schema failed.
     #[error("I/O: {0}")]
     Io(#[from] io::Error),
+    /// The CLI could not forward a standard stream.
+    #[error("standard stream transfer: {0}")]
+    Stream(#[source] io::Error),
+    /// MXC cannot mix inherited streams with closed or piped streams.
+    #[cfg(any(test, target_os = "windows"))]
+    #[error("MXC cannot use {0:?} for this command")]
+    MxcStreams(cageforge::StdioSpec),
     /// The configuration schema could not be serialized.
     #[error("schema: {0}")]
     Schema(#[from] serde_json::Error),
@@ -161,6 +180,9 @@ impl CliError {
     pub fn diagnostic_report(&self) -> DiagnosticReport {
         let mut report = self.source_report();
         let hint = match report.code.as_str() {
+            "preflight_escalation_disabled" => {
+                Some("Extra permissions require on-demand or preflight-and-on-demand approval.")
+            }
             "unknown_ceiling" => {
                 Some("Set ceiling to a name defined in this file under [ceilings.NAME].")
             }
@@ -170,9 +192,9 @@ impl CliError {
             "composition_network_limits_require_proxy" => {
                 Some("Set network.mode = \"disabled\" or restrict destinations to use the proxy.")
             }
-            "approval_ceiling_exceeded" => Some(
-                "Use explain --config PATH to review owner limits. Approval cannot override them.",
-            ),
+            "approval_ceiling_exceeded" => {
+                Some("Use explain to review owner limits. Approval cannot override them.")
+            }
             "approval_access_conflict" => {
                 Some("Review the original denials with explain and request a compatible change.")
             }
@@ -229,6 +251,30 @@ impl CliError {
                 "cli_helpers_confirmation_required",
                 Stage::ConfigResolve,
                 "Use --yes to confirm helper removal.",
+            ),
+            Self::PathModifier => (
+                Category::Configuration,
+                "cli_path_modifier",
+                Stage::ConfigResolve,
+                "Declare the path once before modifying it. A read-only exception needs a writable root.",
+            ),
+            Self::NetworkConflict => (
+                Category::Configuration,
+                "cli_network_conflict",
+                Stage::ConfigResolve,
+                "Use --net for a restricted network. For all public hosts except --deny-net, specify --network-mode enabled --domain-mode enabled.",
+            ),
+            Self::PolicyConflict => (
+                Category::Configuration,
+                "cli_policy_conflict",
+                Stage::ConfigResolve,
+                "Choose a profile or inline rules. Check --config and CAGEFORGE_CONFIG. To request extra access, use an on-demand profile.",
+            ),
+            Self::UnknownTemplate => (
+                Category::Configuration,
+                "cli_unknown_template",
+                Stage::ConfigResolve,
+                "Use profile list to see built-in profiles, or --config PATH to select a profile from a file.",
             ),
             Self::InvalidOptions => (
                 Category::Configuration,
@@ -307,6 +353,35 @@ impl CliError {
                 Stage::Authorize,
                 "Revoking every grant requires explicit confirmation.",
             ),
+            Self::Stream(_) => (
+                Category::Stream,
+                "cli_stream_transfer_failed",
+                Stage::Run,
+                "The CLI could not forward a standard stream.",
+            ),
+            #[cfg(any(test, target_os = "windows"))]
+            Self::MxcStreams(modes) => {
+                let selected = format!(
+                    "{:?} / {:?} / {:?}",
+                    modes.stdin(),
+                    modes.stdout(),
+                    modes.stderr()
+                )
+                .to_ascii_lowercase();
+                let mut report = DiagnosticReport::new(
+                    Category::Unsupported,
+                    "windows_mxc_streams_unsupported",
+                    Stage::Prepare,
+                    format!(
+                        "MXC cannot mix inherited streams with null or pipe. Selected stdin / stdout / stderr: {selected}."
+                    ),
+                );
+                report.field = Some("command.stdio".into());
+                report.platform = Some("windows".into());
+                report.operation = Some("prepare_stdio".into());
+                report.workload_state = Some(DiagnosticWorkloadState::NotCreated);
+                return report;
+            }
             Self::Io(_) => (
                 Category::Internal,
                 "cli_io_failed",
@@ -405,6 +480,12 @@ impl From<cageforge::RunError> for CliError {
 fn windows_advice(report: &mut DiagnosticReport) {
     let configured = report.profile.is_some() || report.config_path.is_some();
     let hint = match (report.code.as_str(), configured) {
+        ("windows_mxc_streams_unsupported", true) => {
+            "In command.stdio, inherit all three streams or use only null and pipe. For closed input and visible output, use null / pipe / pipe. With ACL installed, --windows-backend acl keeps the selected modes."
+        }
+        ("windows_mxc_streams_unsupported", false) => {
+            "Inherit all three streams or use only null and pipe. For closed input and visible output, use --stdin null --stdout pipe --stderr pipe. With ACL installed, --windows-backend acl keeps the selected modes."
+        }
         ("windows_setup_acl_missing", _) => {
             "Stop active sandboxes and run cageforge-cli setup install --windows-backend acl"
         }
@@ -472,6 +553,28 @@ pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_streams_explain_both_alternatives_before_launch() {
+        use cageforge::StdioMode::{Inherit, Null};
+        let mut report = CliError::MxcStreams(cageforge::StdioSpec::new(Null, Inherit, Inherit))
+            .diagnostic_report();
+        assert_eq!(
+            report.workload_state,
+            Some(DiagnosticWorkloadState::NotCreated)
+        );
+        for source in ["inline", "profile"] {
+            if source == "profile" {
+                report.profile = Some("batch".to_owned());
+                windows_advice(&mut report);
+            }
+            let rendered = format!("{}\n\n{}", report.render_human(), report.to_json().unwrap());
+            insta::assert_snapshot!(format!("mxc_streams_{source}"), rendered);
+        }
+        let failure = CliError::Stream(io::ErrorKind::BrokenPipe.into()).diagnostic_report();
+        assert_eq!(failure.category, DiagnosticCategory::Stream);
+        assert_eq!(failure.code, "cli_stream_transfer_failed");
+    }
 
     #[test]
     fn missing_backend_help_matches_the_cli_in_text_and_json() {

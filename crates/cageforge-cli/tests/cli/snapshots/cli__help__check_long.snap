@@ -1,0 +1,76 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Check sandbox support for a policy without launching
+
+Usage: cageforge-cli check [OPTIONS] [-- PROGRAM [ARGS...]]
+       cageforge-cli check --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]
+
+Arguments: [same section group as run --help]
+
+Approval:
+      --approval-mode <MODE>
+          Require approval for the command, extra permissions or both (default disabled)
+
+          [possible values: disabled, preflight, on-demand, preflight-and-on-demand]
+
+      --approval-timeout-ms <MS>
+          Time to answer in ms (default 10000). A timeout denies the request
+
+      --approval-persistence <MODE>
+          Limit how long a decision can be reused (default session)
+
+          [possible values: launch, session, persistent]
+
+Local IPC: [same section group as run --help]
+
+Native helpers:
+      --helpers-dir <PATH>
+          Use verified native helpers from this absolute directory for this invocation
+
+      --trusted-manifest <PATH>
+          Use independent SHA-256 pins from an absolute path outside the helper directory
+
+Permission requests:
+      --request-read <PATH>
+          Ask to read one additional path for this command. Repeat for more paths
+
+      --request-read-write <PATH>
+          Ask to read and write one additional path for this command
+
+      --request-net <HOST[:PORT]>
+          Ask for one additional domain. Repeat for more domains
+
+      --reason <TEXT>
+          Explain a request in one line of up to 160 characters
+
+Diagnostics:
+      --diagnostic-format <FORMAT>
+          Report as human or json
+
+          [default: human]
+
+      --diagnostic-trace[=<MODE>]
+          Trace failures (compact) or all events (full)
+
+      --diagnostic-file <PATH>
+          Write reports to a new file instead of stderr
+
+      --diagnostic-log <PATH>
+          Append live events as JSON Lines
+
+      --color <COLOR>
+          Color (auto, always or never)
+
+          [default: auto]
+
+Examples:
+  cageforge-cli check --config sandbox.toml
+  cageforge-cli check --config sandbox.toml -- tool arg
+
+Choose one source. Use --profile NAME for a built-in template unless
+--config or CAGEFORGE_CONFIG selects a file. Then NAME must be in that file.
+Without a profile or file, grant project access with --read . or --read-write .
+IP access is off by default. See cageforge-cli manual network for examples.
+This command never runs the program or grants approval.

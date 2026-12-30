@@ -25,11 +25,20 @@ Omit the program to run the command defined in the profile. An explicit
 program replaces that command and its arguments. The profile still controls
 the working directory, environment and timeout.
 
-The CLI passes its input to the child by default. To give the child EOF,
-set `stdin = "null"` in the profile's `command.stdio` table. This also applies
-after `--`. You can still answer approval prompts. The CLI forwards stdout
-and stderr to its own streams. Use a binding or the Rust API for separate
-pipes.
+The CLI inherits stdin, stdout and stderr on Linux, macOS and Windows.
+Shell pipelines and redirection work with these defaults. A regular
+`spawn` in Rust, Python, Java or Kotlin starts with closed input and
+separate output and error pipes.
+
+Set `--stdin null` to give the child end-of-file. Set `--stdout null` or
+`--stderr null` to discard that output. With `pipe`, the CLI forwards
+bytes through a separate channel. Approval prompts and diagnostics still
+belong to the CLI. In a profile, set each stream under `command.stdio`.
+A replacement command keeps those choices.
+
+On Windows, MXC requires all three streams to inherit together or each
+stream to use `null` or `pipe`. To close input and still see the output
+on MXC, use `--stdin null --stdout pipe --stderr pipe`.
 
 ## Canonical model
 
@@ -95,12 +104,46 @@ representation.
 
 ### `StdioSpec`
 
-Each of stdin, stdout, and stderr independently uses `Inherit`, `Null`, or
-`Pipe`. The Rust, Python and JVM defaults are null stdin and piped stdout
-and stderr. `CommandRequest::without_stdin()` selects the null device and
-keeps both output modes. It only controls standard input. A later
-`with_stdio` call replaces all three modes. PTY allocation and terminal
-resizing remain backend or adapter concerns.
+Each of stdin, stdout and stderr uses `Inherit`, `Null` or `Pipe`.
+`CommandRequest::without_stdin()` selects the null device for stdin and
+keeps both output modes. A later `with_stdio` call replaces all three modes.
+The backend or adapter handles PTY allocation and terminal resizing.
+
+#### Standard stream compatibility
+
+The CLI inherits all three streams by default, including any pipes or files
+your shell connected to them. A regular `spawn` in Rust, Python, Java or
+Kotlin defaults to `null / pipe / pipe`. These defaults are the same on
+Linux, macOS and Windows.
+
+The table shows examples of supported and unsupported combinations after the
+[CLI stream rules](0019-cageforge-cli.md#standard-input) take effect.
+For example, setting only `stdin = "null"` leaves both outputs inherited.
+On Windows that combination requires ACL.
+
+| stdin / stdout / stderr | Linux | macOS | ACL | MXC |
+| --- | --- | --- | --- | --- |
+| inherit / inherit / inherit | ✅ | ✅ | ✅ | ✅ |
+| null / pipe / pipe | ✅ | ✅ | ✅ | ✅ |
+| pipe / pipe / pipe | ✅ | ✅ | ✅ | ✅ |
+| null / null / null | ✅ | ✅ | ✅ | ✅ |
+| null / inherit / inherit | ✅ | ✅ | ✅ | ❌ |
+| inherit / pipe / pipe | ✅ | ✅ | ✅ | ❌ |
+| pipe / inherit / null | ✅ | ✅ | ✅ | ❌ |
+| null / pipe / null | ✅ | ✅ | ✅ | ✅ |
+
+Linux, macOS and Windows ACL support all 27 combinations. Each stream
+can independently use `inherit`, `null` or `pipe`.
+
+[Windows MXC](0016-windows-backend-implementation.md#windows-backend-compatibility)
+supports 9 of the 27 combinations. Either all three streams use `inherit`,
+or each uses `null` or `pipe` in any of the eight possible combinations.
+Mixing `inherit` with another mode stops the launch before the program
+starts. Cageforge does not switch engines to resolve it.
+
+A standard stream in `pipe` mode connects the caller and the child.
+Access to [Windows named pipes and Unix sockets](0023-local-ipc-capability.md)
+has separate rules.
 
 ### `TimeoutPolicy`
 

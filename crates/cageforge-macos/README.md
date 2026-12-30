@@ -5,15 +5,18 @@
 Run commands under macOS Seatbelt with [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to check a property list with `plutil`.
 
-Commands run directly on your Mac without a virtual machine. Seatbelt applies
-your file and network rules to installed tools such as `plutil` and the
-libraries they load. Changes to writable files persist after the command exits.
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+Mac without starting a virtual machine. Seatbelt applies your file and
+network rules to installed tools such as `plutil` and the libraries they load.
+Changes to writable files persist after the command exits.
 
 Use this crate to prepare and start a [command directly](https://docs.rs/cageforge-macos/latest/cageforge_macos/#read-a-file).
 For [sessions](https://docs.rs/cageforge-macos/latest/cageforge_macos/#run-a-session), use the Rust facade.
 Run as the signed-in user with [launchd](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements).
 The default system paths include tools, frameworks and libraries.
-Reading a custom executable does not grant permission to run it. Set `runtime.executable_roots` separately.
+[Read access](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+also lets a command run programs and load libraries from the allowed paths
+when macOS permits it.
 
 ## Prepare a backend
 
@@ -74,7 +77,7 @@ The 30-second limit applies to each search.
 
 ### Change access during a session
 
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access),
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes),
 [`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
 A new grant can [reopen a port](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs) closed by `apply()`.
 [Initial denies and owner limits](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) still apply.
@@ -196,10 +199,8 @@ When you restrict destinations, the command uses its own [network gateway](https
 
 ## macOS requirements
 
-Seatbelt checks file access and the right to map executable code separately.
-For a tool outside the system runtime, specify its
-[executable directories](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
-An extra read rule alone can leave the program unable to load a library.
+For a tool outside the system runtime, grant read access to its executable
+and the libraries it loads. See the [macOS example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-programs).
 
 Run as the signed-in user in a [session with launchd](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#first-run).
 Use `pwd -P` to find a [physical helper directory](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md#macos-helper-directory) without symbolic links.

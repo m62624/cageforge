@@ -81,6 +81,11 @@ The Cargo workspace version is the single release version for
 Cargo package version. The Python project name and import package are both
 `cageforge`; the internal Cargo package remains `cageforge-python`.
 
+The [shared adapter](0018-cageforge-facade.md#managed-applications) owns
+profile serialization, request lifetimes and single-use grants. Cargo links
+`cageforge-bindings-core` into the native library. It has no separate
+distribution or runtime dependency.
+
 The release workflow builds the sdist and all wheels from the exact candidate
 commit that receives the final tag after validation. Reject a missing or
 inconsistent version. The wheel and sdist metadata therefore identify the
@@ -258,8 +263,11 @@ An unsafe path raises `CageforgeInitializationError` with code
 `helper_unsafe_path`. Read `hint` for platform-specific installation advice.
 When available, the first cause in `diagnostic_json` distinguishes
 `owner_directory_owner_mismatch` from `owner_directory_excess_access`.
-When `CAGEFORGE_NATIVE_DIR` is set, `packaged_helpers()` applies the owner
-checks of `Cageforge.helpers().directory(path)` even for the wheel path.
+When `CAGEFORGE_NATIVE_DIR` is set, both `packaged_helpers()` and backend
+creation use `Cageforge.helpers().directory(path).resolve()`. Apply the
+managed directory checks even if the path points into the wheel.
+On Linux, require the [three helper files](0027-native-helper-distribution.md#linux-helper-directory).
+Check `bubblewrap-COPYING` only as part of the wheel.
 An explicit `helpers` argument takes precedence over both sources. Failed
 verification stops the operation without selecting a different set.
 

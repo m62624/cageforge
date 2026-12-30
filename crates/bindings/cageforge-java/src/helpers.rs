@@ -22,7 +22,7 @@ use super::{
 pub(super) fn helper_error(error: HelperError) -> BindingError {
     BindingError::with_report(
         BindingErrorKind::Initialization,
-        cageforge::binding::helper_report(&error),
+        cageforge_bindings_core::helper_report(&error),
     )
 }
 

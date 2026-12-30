@@ -19,10 +19,9 @@ for programs you can run.
 | [`cageforge/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
 | [`cageforge/runtime.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/runtime.rs) | Host paths and composition |
 | [`cageforge/temp.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/temp.rs) | Private storage and lease cleanup |
-| [`CONFIG_TEMPLATES`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/lib.rs) | Names and TOML examples for profile export |
+| [`CONFIG_TEMPLATES`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/lib.rs) | Names and TOML examples for direct selection and export |
 | [`cageforge/profile.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/profile.rs) | Profile context and ceiling |
 | [`cageforge/launch/access.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/launch/access.rs) | Command requests, session changes and typed grants |
-| [`cageforge/binding.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/binding.rs) | Shared request and grant ownership for Python and the JVM |
 | [`cageforge/preflight.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/preflight.rs) | Low-level policy review and narrowing |
 | [`cageforge/native.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/native.rs) | Selection and packaged resources |
 | [`cageforge/journal_launch.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/journal_launch.rs) | Launch with diagnostics |
@@ -42,6 +41,20 @@ editing. If the file is invalid, cleanup pauses and `settings()` provides
 defaults for repair. Clone the settings, change the fields you need and pass
 the result to `WindowsSetup::update_maintenance`. On `MaintenanceConflict`,
 read the latest settings and review the change again.
+
+## Managed applications
+
+The [shared adapter](https://github.com/m62624/cageforge/tree/main/crates/bindings/cageforge-bindings-core)
+links into the Python and JVM packages. It translates managed references
+into single-use Rust grants. The facade and CLI do not depend on it.
+The JVM package owns its JNI filenames and the reports needed before loading Rust.
+
+A host can inspect `ProfileInputs::network_limits` before preparing helpers.
+`Cageforge::packaged_helpers` verifies the files against compiled release hashes.
+`ProfileInputs::into_sandbox` binds the selected helpers to the resolved policy.
+Launches use the same checks as a Rust command, including the approval deadline.
+After a launch with a diagnostic journal, `Output::capture` can collect the
+child's piped output with the same limits as `Command::output`.
 
 ## One command or a reusable policy
 
@@ -89,7 +102,7 @@ Use `sandbox.plan(&command)`, `session.plan(&command)` or `one_shot.plan(&comman
 to bind a complete [CommandRequest](0008-command-model.md#commandrequest).
 The plan owns an immutable snapshot. It keeps the chosen policy and ceiling.
 Use `plan.request().build()?` for a fresh
-[approval](0025-dynamic-permission-escalation.md). A saved plan does not
+[approval](0025-dynamic-permission-escalation.md). The CLI uses `plan.terminal()` to inherit each unspecified stream and preserve explicit [stream choices](0008-command-model.md#standard-stream-compatibility). A saved plan does not
 acquire rights from a later session change. Only the trusted host can
 approve a command. Review the final executable and arguments.
 
@@ -250,7 +263,7 @@ target-specific dependencies and guards.
 
 With `config`, call `ProfileInputs::resolve` with a resolved profile, the
 absolute host directory and an optional minimal root. Resolution includes
-workspace roots, runtime aliases, executable roots and the selected environment.
+workspace roots, runtime aliases and the selected environment.
 An invalid path or composition returns `RuntimeInputError`. Capture the
 context before consuming the inputs.
 

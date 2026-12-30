@@ -5,10 +5,11 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
-Each `cageforge-cli run` starts a separate `OneShot` sandbox on your computer
-without a virtual machine. The command can use installed tools and libraries
-within the permissions you grant. In the examples below, files written to
-`out` stay there after the command exits.
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+Each `cageforge-cli run` starts a separate `OneShot` sandbox. The command
+can use installed tools and libraries within the permissions you grant.
+Files written to `out` in the examples stay there after the command exits.
 
 [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
 Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
@@ -18,6 +19,64 @@ On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when avai
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 See [Windows setup and cleanup](https://docs.rs/cageforge-cli/latest/cageforge_cli/#windows-setup-and-cleanup) to select an engine or remove prepared permissions.
 
+## Choose a policy
+
+Cageforge blocks IP access by default. Use `--net index.crates.io:443` to allow one destination, or choose a profile that permits the connections you need. A built-in profile uses the same TOML format as a profile in your own file. Use `cageforge-cli profile show build` to inspect a template and `cageforge-cli profile export build` to print its TOML.
+
+Use one source per launch. An explicit `--config` takes precedence over
+`CAGEFORGE_CONFIG`. With a file, `--profile` searches only that file.
+An unknown name stops the launch. Without a file, `--profile` selects a
+built-in template. Without either, use options like `--read .` and `--net`.
+You can replace a profile's command after `--` while keeping its rules.
+
+These Linux examples use an unset `CAGEFORGE_CONFIG` and a fresh test directory.
+The first lists the directory with the read-only template. The second lists
+`src` using the file below. For the last one, initialize an empty Git repository with
+`git init`. Review the command in a terminal and enter `yes` to see its status.
+
+```sh
+cageforge-cli run --profile read-only -- ls
+cageforge-cli run --config sandbox.toml --profile review -- ls
+cageforge-cli run --read . --approval-mode preflight --approval-persistence launch -- git status
+```
+
+<details>
+<summary>Prepare sandbox.toml and ask to read a report</summary>
+
+Create `src` and `reports` in the test directory. Save `ready` in
+`reports/result.txt` and this profile in `sandbox.toml` next to the directories.
+
+```toml
+default_profile = "review"
+
+[profiles.review]
+ceiling = "owner"
+approval.mode = "on-demand"
+approval.persistence = "launch"
+command.working_directory = "src"
+filesystem.paths = [{ path = "src", access = "read" }]
+
+[ceilings.owner.filesystem]
+system = "standard"
+paths = [
+  { path = "src", access = "read" },
+  { path = "reports", access = "read" },
+]
+```
+
+```sh
+cageforge-cli explain --config sandbox.toml --request-read reports -- /bin/cat "$PWD/reports/result.txt"
+cageforge-cli run --config sandbox.toml --request-read reports -- /bin/cat "$PWD/reports/result.txt"
+```
+
+The request for `reports` starts beside
+the TOML file. The program runs in `src`, so pass the absolute file name
+to `cat`. The preview shows the proposed change. Approve the request from `run`
+in a terminal to print `ready`. A request to write to `reports` exceeds the
+owner's limit and fails before the prompt.
+
+</details>
+
 ## Run without a file
 
 For a read-only check, [search a test file](https://github.com/m62624/cageforge/blob/main/README.md#start-with-the-cli).
@@ -26,11 +85,15 @@ Start in an empty directory. Leave `CAGEFORGE_CONFIG` unset.
 Put the program and its arguments after `--`.
 The CLI passes each argument to the program without opening a shell.
 
-The default policy reads system files and blocks the network.
+The default policy allows reads of standard system files.
 Use `--read .` or `--read-write .` to grant project access. Use `--deny ./secrets` for an exception.
 Each flag takes one path. Relative paths start at the launch directory.
 Choose `--system minimal` for fewer system files. The default is `standard`.
 Repeat `--system-path PATH` to replace that set with absolute read-only paths.
+
+With `--read` or `--read-write`, a command can also
+[run programs and load libraries](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+from the selected paths when the OS permits it.
 
 Use `--temp private` for a fresh directory per command. Cageforge sets `TEMP`, `TMP` and `TMPDIR`.
 For tools that ignore these variables, `--read-write /tmp` or PowerShell's `--read-write "$env:TEMP"`
@@ -83,8 +146,8 @@ cat out/app.json
 ```
 
 The first run checks the file. The second writes a JSON object with `Name` set to `Sample`.
-For a program outside the system runtime, check its
-[executable directories](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
+For a [tool installed under `/opt/sdk`](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-program-loading.md#loading-programs),
+add `--read /opt/sdk`.
 See the [macOS requirements](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements).
 
 </details>
@@ -159,11 +222,10 @@ connections. Each `run` starts with a fresh allowance.
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see
 only its permissions. Each profile can have a one-line description of up to 160 characters.
-Keep permission changes in the file when you use `--config`.
-An explicit path takes priority over `CAGEFORGE_CONFIG`.
-
-Use a single source for your settings. Point `--config` or `CAGEFORGE_CONFIG` to the file.
 The CLI reads the file on each invocation and applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#execution-sequence).
+Edit the profile to change its base policy. For a single command, you can
+[request additional access](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals)
+when the profile allows requests.
 
 ## Inspect and export profiles
 
@@ -175,17 +237,28 @@ cageforge-cli profile show build
 cageforge-cli profile export read-only > base.toml
 ```
 
-Choose `read-only` to inspect a project or `development` to edit selected directories.
-The `build` template permits specific HTTPS hosts. Edit its toolchain paths before use.
-Use `proxy` for restricted networking. Review `direct` before use. It permits a wider network.
-Export a template and select it with `--config base.toml`.
+You can also run a template directly with `--profile NAME`. Export one to
+change its rules. All five templates disable approval.
+
+| Template | Access and command |
+| --- | --- |
+| `read-only` | Read the current directory offline. Supply a program. |
+| `development` | Write in the current tree except protected paths. Block `project/secrets`. Run `cargo test --workspace` in `project`. |
+| `build` | Write in `work`, including Git metadata. Reach three HTTPS destinations and run `cargo build --locked` in `work`. |
+| `proxy` | Reach `example.com` and its subdomains through the proxy. Supply a program. |
+| `direct` | Allow unrestricted IP access, including local addresses. Supply a program. |
+
+Prepare the working directories and [toolchain paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace)
+before running Cargo. Each template selects its TOML default. In an exported
+file, `development` uses the profile name `workspace-dev` and `proxy` uses
+`restricted-network`.
 
 For restricted access with `--net` on MXC, start the client directly.
 A child process cannot use the parent’s proxy route.
 
 ## Custom profiles
 
-Save this file as `base.toml`. Each profile changes one tool's settings.
+In a new directory, save this file as `base.toml`. Each profile changes one tool's settings.
 The example lets Cargo write in `target`. Create that directory before use.
 
 ```toml
@@ -224,6 +297,57 @@ cageforge-cli explain --config base.toml --profile rust -- cargo check
 This preview needs no toolchain. For a real build, add the
 [toolchain and cache paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace).
 On Windows, also select the [pipe policy](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#first-launch-and-local-ipc).
+
+## Build Cageforge with an empty Cargo cache
+
+Run this from the root of a fresh Cageforge checkout on Linux. Install Cageforge CLI, Rust with Cargo, Python 3 and the native build tools first. This example uses the CA bundle at `/etc/ssl/certs/ca-certificates.crt`. Adjust both references if your distribution stores it elsewhere.
+
+Start with an empty or missing `target/cargo-home`. Check that Cargo and
+rustc are both in `$(rustc --print sysroot)/bin`. Your shell creates the
+directories and resolves paths. The final `/bin/sh` runs both the helper
+preparation and Cargo inside the sandbox.
+
+On Debian and Ubuntu, the system linker command `/usr/bin/cc` can point
+through `/etc/alternatives`. The example lets the toolchain follow those
+links. Omit the `--read /etc/alternatives` line on systems without that
+directory or with a direct path to the compiler.
+
+```sh
+mkdir -p target crates/cageforge-linux/native-assets
+
+env -u CAGEFORGE_CONFIG cageforge-cli run \
+  --read . \
+  --read /etc/alternatives \
+  --read "$(rustc --print sysroot)" \
+  --read "$(realpath /etc/ssl/certs/ca-certificates.crt)" \
+  --read-write target \
+  --read-write crates/cageforge-linux/native-assets \
+  --temp private \
+  --net index.crates.io:443 \
+  --net static.crates.io:443 \
+  --env "PATH=$(rustc --print sysroot)/bin:/usr/bin:/bin" \
+  --env "CARGO_HTTP_CAINFO=$(realpath /etc/ssl/certs/ca-certificates.crt)" \
+  --env "CARGO_HOME=$PWD/target/cargo-home" \
+  -- /bin/sh -c 'python3 ci/dist/prepare-native-helpers.py && cargo build --workspace --locked'
+```
+
+Cargo downloads dependencies into `target/cargo-home` during the build. The two writable directories keep the build output and the prepared Linux helpers. The command can reach the crates.io index and package servers on port 443. A successful build exits with code 0.
+Git dependencies and registry mirrors may need different destinations.
+
+To repeat the build offline, keep `target/cargo-home`, remove both
+`--net` options and add `--env CARGO_NET_OFFLINE=true` and
+`--env "CARGO_TARGET_DIR=$PWD/target/offline-build"`. The new target
+directory forces Cargo to compile again with the cached dependencies.
+Replace `run` with `explain` first to check that IP access is disabled.
+
+## Standard streams
+
+The CLI inherits stdin, stdout and stderr on Linux, macOS and Windows. Shell pipelines and redirection work with these defaults. A regular `spawn` in Rust, Python, Java or Kotlin starts with closed input and separate output and error pipes. On Windows, MXC requires all three streams to inherit together or each stream to use `null` or `pipe`. To close input and still see the output on MXC, use `--stdin null --stdout pipe --stderr pipe`.
+
+Use `--stdout null` to discard program output. `--stderr null` drops the
+program's errors. CLI diagnostics and approval prompts stay visible.
+See [stream combinations](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#standard-stream-compatibility).
+Windows named pipes and Unix sockets have their own rules.
 
 ## Use your own helpers
 
@@ -299,6 +423,11 @@ With the Windows ACL backend, [set up auditing](https://github.com/m62624/cagefo
 
 ## Manage approvals
 
+Choose an [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes).
+With `disabled`, the sandbox still enforces its rules. Use `preflight`
+to review each command and `on-demand` to review requests for extra access.
+`preflight-and-on-demand` covers both in one decision.
+
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.
 For an on-demand profile, add `--request-read PATH`, `--request-read-write PATH`
@@ -324,10 +453,19 @@ See [grant storage and revocation](https://github.com/m62624/cageforge/blob/main
 ## Offline help
 
 ```sh
+cageforge-cli run -h
 cageforge-cli run --help
 cageforge-cli manual
+cageforge-cli manual network
+cageforge-cli manual filesystem
+cageforge-cli manual approval
+cageforge-cli manual ceiling
+cageforge-cli manual gateway
 ```
 
-The manual describes the commands for your system.
+Use `-h` for common options and `--help` for all groups.
+Run `cageforge-cli manual -h` to list topics. Omit the topic for the
+complete manual for your system. Add `--format man` to either form
+to generate a section 1 page.
 See [Uninstall](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall) for file locations and cleanup commands on each system.
 Use the [Rust library](https://crates.io/crates/cageforge) to capture output in an application.

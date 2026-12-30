@@ -13,8 +13,9 @@ sections below for package-specific checks.
   option can use the same TOML in all languages. Test the option from a string and a
   file. Never require a CLI subprocess, a Rust extension written by the user or a
   private API.
-- Keep policy, validation, approval and launch behavior in Rust. Use the shared binding
-  adapter for ownership across managed references. Keep PyO3 and JNI focused on
+- Keep policy, validation, approval and launch behavior in Rust. Use the private workspace
+  crate `cageforge-bindings-core` for managed ownership. It depends only on the
+  public facade for sandbox operations. Keep PyO3 and JNI focused on
   conversion, lifetime and error mapping. Never grant a capability absent from the
   public Rust contract.
 - Route Windows ACL maintenance through `WindowsSetup`. Keep settings immutable

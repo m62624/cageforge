@@ -303,7 +303,9 @@ impl WindowsSetup {
             let setup = windows_setup(py, helpers)?;
             let status = py
                 .detach(move || {
-                    cageforge::BindingWindowsSetupStatus::read(&setup, mode, uses_proxy)
+                    cageforge_bindings_core::BindingWindowsSetupStatus::read(
+                        &setup, mode, uses_proxy,
+                    )
                 })
                 .map_err(|error| setup_check_error(error, helpers.is_some()))?;
             Ok(WindowsSetupStatus {
@@ -561,7 +563,7 @@ fn windows_setup(
     let config = py
         .detach(|| cageforge::WindowsSetupConfig::new().with_helpers(&selected.inner))
         .map_err(|error| {
-            crate::error::setup_exception(cageforge::binding::helper_report(&error))
+            crate::error::setup_exception(cageforge_bindings_core::helper_report(&error))
         })?;
     Ok(cageforge::WindowsSetup::new(config))
 }

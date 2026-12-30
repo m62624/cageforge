@@ -2,7 +2,7 @@
 
 //! Thin command-line adapter for the public Cageforge facade.
 //!
-//! [`run`] uses command-line settings or a profile from a selected TOML file.
+//! [`run`] uses command-line settings, a built-in template or a trusted TOML file.
 //! The CLI handles arguments and reporting.
 //! The Rust facade binds host paths, policy and approval to the command.
 
@@ -15,11 +15,18 @@ mod execution;
 mod helper_advice;
 mod helpers;
 #[cfg(feature = "config")]
+mod inline;
+#[cfg(feature = "config")]
 mod inspection;
 #[cfg(any(target_os = "windows", test))]
 mod maintenance;
 mod manual;
 mod presentation;
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod streams;
 
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
@@ -31,8 +38,10 @@ use cageforge::{TraceOperation, TraceOutcome};
 #[cfg(target_os = "windows")]
 pub use cli::{AclWarning, MaintenanceArgs, SetupCommand};
 pub use cli::{
-    Cli, ColorMode, Command, DiagnosticFormat, HelperArgs, ManualFormat, PermissionsCommand,
-    PermissionsListArgs, PermissionsRevokeAllArgs, PermissionsRevokeArgs, ProfileCommand, RunArgs,
+    ApprovalArgs, Cli, ColorMode, Command, CommandArgs, DiagnosticFormat, FileArgs, GatewayArgs,
+    HelperArgs, IpcArgs, ManualFormat, ManualTopic, NetworkArgs, OwnerEnvironmentArgs,
+    OwnerFileArgs, OwnerIpcArgs, OwnerNetworkArgs, PermissionsCommand, PermissionsListArgs,
+    PermissionsRevokeAllArgs, PermissionsRevokeArgs, PolicyArgs, ProfileCommand, RunArgs,
     TraceDetail,
 };
 pub use error::CliError;
@@ -99,6 +108,9 @@ fn run_outcome() -> i32 {
             if error.use_stderr() {
                 let mut presentation = Presentation::new(requested);
                 let mut report = error::usage_report(error.kind());
+                if error.kind() == clap::error::ErrorKind::ArgumentConflict {
+                    report.hint = cli::policy_conflict_hint(&arguments).map(str::to_owned);
+                }
                 if let Some(mut recorder) = presentation.recorder() {
                     recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
                     recorder.record(TraceOperation::ParseArguments, TraceOutcome::Failed);

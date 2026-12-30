@@ -39,11 +39,11 @@
   facade. Put host-specific code in adapters. Never require a consumer to use a hidden
   interface.
 - Use Specifications 0005–0013 for shared semantics, 0014–0017 for native execution,
-  0018–0022 for the facade, CLI, bindings and store, and 0023–0027 for IPC, executable
-  roots, approval, diagnostics and helpers.
-- For Linux check the actual kernel capabilities and the verified helper. For macOS keep
-  Seatbelt, executable mappings and process ownership separate. For Windows read the
-  local instructions before changing either engine.
+  0018–0022 for the facade, CLI, bindings and store, and 0023–0027 for IPC, program
+  loading, approval, diagnostics and helpers.
+- For Linux check the actual kernel capabilities and the verified helper. On macOS use the
+  same Seatbelt filters for reads and executable mappings. Check process ownership
+  separately. For Windows read the local instructions before changing either engine.
 
 ## Authority and lifecycle
 

@@ -1,0 +1,42 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+List, inspect or export TOML templates
+
+Usage: cageforge-cli profile [OPTIONS] [COMMAND]
+
+Commands:
+  list    List template names and descriptions
+  show    Describe a configuration template and its rules
+  export  Write a standalone TOML document to stdout
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Diagnostics:
+      --diagnostic-format <FORMAT>
+          Report as human or json
+
+          [default: human]
+
+      --diagnostic-trace[=<MODE>]
+          Trace failures (compact) or all events (full)
+
+      --diagnostic-file <PATH>
+          Write reports to a new file instead of stderr
+
+      --diagnostic-log <PATH>
+          Append live events as JSON Lines
+
+      --color <COLOR>
+          Color (auto, always or never)
+
+          [default: auto]
+
+      --acl-warning <MODE>
+          Legacy Windows ACL warning (auto, always or never)
+
+          [default: auto]

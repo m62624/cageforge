@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 from runpy import run_path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -24,6 +25,58 @@ def write_package(path, files):
     with ZipFile(path, "w") as archive:
         for name, data in files.items():
             archive.writestr(name, data)
+
+
+class CargoPackages(unittest.TestCase):
+    def test_private_binding_dependencies_stay_out_of_the_registry(self):
+        packages = run_path(str(Path(__file__).with_name("check-helper-packages.py")))
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "Cargo.toml").write_text('[workspace]\nresolver="3"\nmembers=["crates/*"]\n')
+            for name, dep in [("facade", None), ("cli", "facade"),
+                              ("bridge", "facade"), ("binding", "bridge")]:
+                crate = root / "crates" / name
+                (crate / "src").mkdir(parents=True)
+                (crate / "src/lib.rs").touch()
+                manifest = f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n'
+                if name in ("bridge", "binding"):
+                    manifest += 'publish=false\n'
+                if dep:
+                    manifest += f'[dependencies]\n{dep}={{path="../{dep}",version="0.1.0"}}\n'
+                (crate / "Cargo.toml").write_text(manifest)
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
+            with patch.object(native, "ROOT", root):
+                command = packages["package_command"](native.workspace())
+            subprocess.run([*command, "--offline", "--quiet", "--target-dir", "target"],
+                           cwd=root, check=True)
+            output = root / "target/package"
+            for directory in (output, output / "tmp-registry"):
+                self.assertEqual({p.name for p in directory.glob("*.crate")},
+                                 {"facade-0.1.0.crate", "cli-0.1.0.crate"}, directory)
+
+
+class JvmReports(unittest.TestCase):
+    def test_loader_reports_match_the_portable_rust_diagnostics(self):
+        # The JVM loader needs a report before it can load JNI. Reuse the
+        # Rust snapshots for native helpers and substitute only the basename
+        # when checking the JVM library on each platform.
+        reports = native.ROOT / ("crates/bindings/cageforge-java/jvm/src/main/resources/"
+                                 "META-INF/cageforge/native-resource-reports.properties")
+        actual = {}
+        for line in reports.read_text(encoding="utf-8").splitlines():
+            if line and not line.startswith("#"):
+                name, data = line.split("=", 1)
+                self.assertNotIn(name, actual)
+                actual[name] = json.loads(data)
+        snapshots = native.ROOT / "crates/cageforge-cli/tests/snapshots"
+        expected = {}
+        for path in snapshots.glob("diagnostic_reports__native_resource_*.snap"):
+            report = json.loads(path.read_text(encoding="utf-8").split("\nJSON:\n")[1])
+            resource = report["resource"]
+            expected[resource["value"]] = report
+            library = JVM_LIBRARIES[report["platform"]]
+            expected[library] = {**report, "resource": {**resource, "value": library}}
+        self.assertEqual(actual, expected)
 
 
 class BubblewrapResources(unittest.TestCase):

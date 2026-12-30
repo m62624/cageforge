@@ -4,7 +4,8 @@ expression: text
 ---
 cageforge-cli: [cli_usage_error] A required command-line argument is missing. Consult the command help.
 
-Use --config for a file, or -- before a program.
+Use --config or CAGEFORGE_CONFIG for a file. Without a file, choose --profile or inline rules.
+Put -- before a program.
   cageforge-cli run --config sandbox.toml
   cageforge-cli run -- PROGRAM [ARGS...]
 Use --read . or --read-write . to share the launch directory.

@@ -58,14 +58,22 @@ def check_helper_copies() -> None:
     packaged = Cageforge.packaged_helpers()
     directory = smoke_directory / "native" / Cageforge.native_target()
     directory.parent.mkdir(mode=0o700)
-    shutil.copytree(packaged.directory, directory)
-    directory.chmod(0o700)
-    for file in directory.iterdir():
+    directory.mkdir(mode=0o700)
+    for name, _ in packaged.files:
+        file = directory / name
+        shutil.copy(packaged.directory / name, file)
         file.chmod(file.stat().st_mode & ~0o022)
     selected = Cageforge.helpers().directory(directory).trusted_manifest(packaged.manifest()).resolve()
     with patch.dict(os.environ, {"PATH": str(smoke_directory)}):
         with Cageforge.builder().helpers(selected).build() as custom:
             assert custom.command(["/bin/true"]).status().exit_code == 0
+        # A managed set contains the three files listed by the CLI.
+        with patch.dict(os.environ, {"CAGEFORGE_NATIVE_DIR": str(directory)}):
+            assert Cageforge.packaged_helpers().directory == directory
+            with Cageforge.builder().build() as custom:
+                assert custom.command(["/bin/true"]).status().exit_code == 0
+        # The remaining checks simulate a complete wheel.
+        shutil.copy(packaged.directory / "bubblewrap-COPYING", directory)
         directory.chmod(0o775)
         for file in ("bwrap", "cageforge-linux-helper"):
             (directory / file).chmod(0o775)

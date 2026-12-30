@@ -26,12 +26,16 @@ fn request() -> PermissionRequest {
 }
 
 fn request_with_id(tool_id: &str) -> PermissionRequest {
+    request_for_platform(tool_id, PlatformId::Linux)
+}
+
+fn request_for_platform(tool_id: &str, platform: PlatformId) -> PermissionRequest {
     PermissionRequest::new(
         tool_id,
         "1.0.0",
         "a".repeat(64),
         "b".repeat(64),
-        PlatformId::Linux,
+        platform,
         "x86_64",
         PermissionSet::new().with_filesystem(
             FilesystemCapability::new(FilesystemOperation::Read, "/etc/tool").unwrap(),
@@ -137,21 +141,119 @@ fn escalation_rejects_a_request_without_new_capabilities() {
     ));
 }
 
-#[test]
-fn identical_requests_have_identical_grant_ids_and_identity_changes_do_not() {
-    let request = request();
-    assert_eq!(request.grant_id(), request.clone().grant_id());
-    assert_eq!(request.grant_id().to_hex(), request.digest());
-    let serialized = serde_json::to_vec(&request).unwrap();
-    let expected = Sha256::digest(serialized)
+fn original_digest(request: &PermissionRequest) -> String {
+    Sha256::digest(serde_json::to_vec(request).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    assert_eq!(request.digest(), expected);
-    assert!(GrantId::from_hex(&request.digest()).is_ok());
+        .collect()
+}
 
-    let changed = request_with_id("other");
-    assert_ne!(request.grant_id(), changed.grant_id());
+#[test]
+fn identical_requests_have_identical_grant_ids_and_identity_changes_do_not() {
+    for platform in [PlatformId::Linux, PlatformId::Windows, PlatformId::Macos] {
+        let request = request_for_platform("tool", platform);
+        assert_eq!(request.grant_id(), request.clone().grant_id());
+        assert_eq!(request.grant_id().to_hex(), request.digest());
+        assert!(GrantId::from_hex(&request.digest()).is_ok());
+        if platform == PlatformId::Macos {
+            assert_ne!(request.digest(), original_digest(&request));
+        } else {
+            assert_eq!(request.digest(), original_digest(&request));
+        }
+        let changed = request_for_platform("other", platform);
+        assert_ne!(request.grant_id(), changed.grant_id());
+    }
+}
+
+#[test]
+fn macos_read_approvals_need_fresh_consent_even_with_the_same_host_digests() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("permissions.json");
+    let store = PermissionStore::open(&path).unwrap();
+    let authority = GrantAuthority::new();
+    let mac = request_for_platform("tool", PlatformId::Macos);
+    let linux = request();
+    for request in [&mac, &linux] {
+        let grant = authority
+            .approve(request, PermissionScope::Persistent)
+            .unwrap();
+        store.put(&grant, request).unwrap();
+    }
+
+    // Recreate a store from before macOS reads included executable mappings.
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let grants = document["grants"].as_object_mut().unwrap();
+    let old_id = original_digest(&mac);
+    let mut entry = grants.remove(&mac.digest()).unwrap();
+    entry["request_digest"] = old_id.clone().into();
+    grants.insert(old_id.clone(), entry);
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+
+    let store = PermissionStore::open(&path).unwrap();
+    assert!(store.get(&mac).unwrap().is_none());
+    assert!(store.get(&linux).unwrap().is_some());
+    let fresh = authority
+        .approve(&mac, PermissionScope::Persistent)
+        .unwrap();
+    store.put(&fresh, &mac).unwrap();
+    let old_id = GrantId::from_hex(&old_id).unwrap();
+    let page = store
+        .list_page(GrantPageRequest::new(8, None).unwrap())
+        .unwrap();
+    assert!(page.entries().iter().any(|entry| entry.id == old_id));
+    assert_eq!(store.revoke(old_id).unwrap(), RevokeResult::Revoked);
+    assert_eq!(store.get(&mac).unwrap(), Some(fresh));
+}
+
+#[test]
+fn retired_mapping_records_are_preserved_for_revocation_but_never_granted() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("permissions.json");
+    let store = PermissionStore::open(&path).unwrap();
+    let authority = GrantAuthority::new();
+    let mac = request_for_platform("tool", PlatformId::Macos);
+    let grant = authority
+        .approve(&mac, PermissionScope::Persistent)
+        .unwrap();
+    store.put(&grant, &mac).unwrap();
+
+    // Even a matching key cannot make an obsolete operation usable.
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let old = &mut document["grants"][mac.digest()]["approved"]["filesystem"];
+    old.as_array_mut().unwrap().push(serde_json::json!({
+        "operation": "map-executable", "path": "/etc/tool"
+    }));
+    assert!(
+        serde_json::from_value::<PermissionSet>(
+            document["grants"][mac.digest()]["approved"].clone()
+        )
+        .is_err()
+    );
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+
+    let store = PermissionStore::open(&path).unwrap();
+    assert!(store.get(&mac).unwrap().is_none());
+    let linux = request();
+    let grant = authority
+        .approve(&linux, PermissionScope::Persistent)
+        .unwrap();
+    store.put(&grant, &linux).unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        after["grants"][mac.digest()],
+        document["grants"][mac.digest()]
+    );
+    assert_eq!(store.revoke(mac.grant_id()).unwrap(), RevokeResult::Revoked);
+    assert_eq!(store.get(&linux).unwrap(), Some(grant));
+
+    document["grants"][mac.digest()]["approved"]["filesystem"][1]["operation"] = "unknown".into();
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    assert!(matches!(
+        PermissionStore::open(&path),
+        Err(StoreError::Format { .. })
+    ));
 }
 
 #[test]

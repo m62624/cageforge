@@ -161,40 +161,7 @@ pub enum MacosFilesystemError {
         /// The missing path.
         path: PathBuf,
     },
-    /// A configured executable runtime root was not present at preflight.
-    #[error("configured executable runtime root is missing: {path:?}")]
-    ExecutableRootMissing {
-        /// The missing runtime root.
-        path: PathBuf,
-    },
-    /// A configured executable runtime root was not a directory.
-    #[error("configured executable runtime root is not a directory: {path:?}")]
-    ExecutableRootNotDirectory {
-        /// The rejected runtime root.
-        path: PathBuf,
-    },
-    /// A configured executable runtime root was not granted read or write
-    /// access by the effective filesystem policy.
-    #[error("configured executable runtime root is not readable: {path:?}")]
-    ExecutableRootNotReadable {
-        /// The runtime root without an effective read grant.
-        path: PathBuf,
-    },
-    /// A configured executable runtime root was not an absolute safe path.
-    #[error("configured executable runtime root is not an absolute safe path: {path:?}")]
-    InvalidExecutableRoot {
-        /// The rejected runtime root.
-        path: PathBuf,
-    },
-    /// An absolute command path is readable but is outside the fixed Seatbelt
-    /// executable baseline and all explicitly mapped runtime roots.
-    #[error("macOS program requires runtime.executable_roots: {path:?}")]
-    ProgramRequiresExecutableRoot {
-        /// The command path that needs executable mapping.
-        path: PathBuf,
-    },
-    /// An absolute command path is not readable by the effective filesystem
-    /// policy, so executable mapping cannot make it launchable.
+    /// The effective filesystem policy does not allow reading this absolute program path.
     #[error("macOS program requires a filesystem read rule: {path:?}")]
     ProgramRequiresRead {
         /// The command path without an effective read grant.

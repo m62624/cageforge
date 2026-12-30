@@ -5,10 +5,11 @@
 Run commands on Linux with the native backend for [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
 
-Commands run directly on Linux without a virtual machine. The search examples
-use your installed `grep` and its libraries. They allow reads in the current
-directory and block network access. If you allow writes, changes persist
-after the command exits.
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+The examples use your installed `grep` and its libraries. They allow reads
+in the current directory and block network access. If you allow writes,
+changes persist after the command exits.
 
 Use this crate to prepare and start a [command directly](https://docs.rs/cageforge-linux/latest/cageforge_linux/#read-a-file).
 For [sessions](https://docs.rs/cageforge-linux/latest/cageforge_linux/#run-a-session), use the Rust facade.
@@ -68,9 +69,12 @@ fn main() -> Result<(), RunError> {
 Expect `2:ready` and `3:done` with exit code 0. The numbers identify the matching lines.
 The 30-second limit applies to each search.
 
+With `Access::Read`, a command can also [run binaries from the directory](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+if Linux allows execution there.
+
 ### Change access during a session
 
-With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#changing-access),
+With [on-demand approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes),
 [`session.apply(grant)`](https://docs.rs/cageforge/latest/cageforge/struct.Session.html#method.apply) changes access for new commands in the same session.
 A new grant can [reopen a port](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs) closed by `apply()`.
 [Initial denies and owner limits](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change) still apply.

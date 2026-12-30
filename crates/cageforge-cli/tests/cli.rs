@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#[cfg(feature = "config")]
+#[path = "cli/fields.rs"]
+mod fields;
 #[path = "cli/guidance.rs"]
 mod guidance;
+#[path = "cli/help.rs"]
+mod help;
 #[path = "cli/helpers.rs"]
 mod helpers;
+#[path = "cli/manual.rs"]
+mod manual;
 
 #[cfg(all(
     feature = "config",
@@ -86,9 +93,9 @@ fn root_is_not_an_implicit_grant_and_cannot_be_enabled_with_dot() {
 }
 
 #[test]
-fn requires_a_config_path_for_run() {
+fn profile_without_file_selects_a_template_and_programs_need_the_separator() {
     assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());
-    // A profile name selects a section within a file.
+    // Resolution checks the template catalogue after parsing.
     let result = Cli::try_parse_from([
         "cageforge-cli",
         "run",
@@ -97,15 +104,11 @@ fn requires_a_config_path_for_run() {
         "--",
         "true",
     ]);
-    assert!(result.is_err());
+    assert!(result.is_ok());
     let cli = Cli::try_parse_from(["cageforge-cli", "run", "--", "true"]).unwrap();
     assert!(matches!(
         cli.command,
-        Command::Run(RunArgs {
-            config: None,
-            system: None,
-            ..
-        })
+        Command::Run(RunArgs { config: None, .. })
     ));
 }
 
@@ -265,8 +268,8 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
         );
     }
     let hint = cageforge::TraceBackend::current().unwrap().coverage_hint();
-    assert!(text.contains(hint));
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(text.contains(hint));
     assert_eq!(text.contains("setup install"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("LOCALAPPDATA"), cfg!(target_os = "windows"));
     assert_eq!(text.contains("named pipes"), cfg!(target_os = "windows"));
@@ -306,7 +309,6 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
         text.contains("Library/Application Support"),
         cfg!(target_os = "macos")
     );
-    assert_eq!(text.contains("executable_roots"), cfg!(target_os = "macos"));
     assert_eq!(text.contains("This build lacks"), !cfg!(feature = "config"));
 }
 
@@ -396,39 +398,6 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
             "{section}"
         );
     }
-}
-
-#[test]
-fn help_output_is_snapshotted() {
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-        .arg("--help")
-        .output()
-        .expect("run cageforge-cli --help");
-    assert!(output.status.success());
-    let help = String::from_utf8_lossy(&output.stdout)
-        .replace("\r\n", "\n")
-        .replace("cageforge-cli.exe", "cageforge-cli")
-        .replace(
-            "  setup        Manage the protected Windows sandbox installation\n",
-            "",
-        )
-        .replace("  cageforge-cli setup status\n", "")
-        .replace(
-            "Run `cageforge-cli doctor` to check the Windows backend. ACL and the MXC proxy require `cageforge-cli setup install`.\n\n",
-            "",
-        );
-    assert!(!help.contains(cageforge::TraceBackend::current().unwrap().coverage_hint()));
-    let help = help.replace(
-        r"cageforge-cli run --windows-os-pipes -- C:\Windows\System32\cmd.exe /d /c echo hello",
-        "cageforge-cli run -- echo hello",
-    );
-    let help = help
-        .lines()
-        .filter(|line| !line.trim_start().starts_with("--acl-warning "))
-        .map(str::trim_end)
-        .collect::<Vec<_>>()
-        .join("\n");
-    insta::assert_snapshot!(help);
 }
 
 fn assert_config_required(output: &std::process::Output) {
@@ -582,9 +551,6 @@ fn native_diagnostic_variants_are_snapshotted_with_source_context() {
 [profiles.tool.platforms.macos.command]
 program = "/opt/tool/bin/runner"
 args = ["--worker", "one"]
-
-[profiles.tool.platforms.macos.runtime]
-executable_roots = ["/opt/tool/runtime"]
 "#,
     )
     .expect("write diagnostic fixture");
@@ -609,36 +575,6 @@ executable_roots = ["/opt/tool/runtime"]
             "macos_program_requires_read",
             "macOS program requires a filesystem read rule: \"/opt/tool/bin/runner\"",
             Some("command.program"),
-        ),
-        (
-            "native_program_requires_executable_root",
-            "macos_program_requires_executable_root",
-            "macOS program requires runtime.executable_roots: \"/opt/tool/bin/runner\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_executable_root_missing",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is missing: \"/opt/tool/runtime\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_executable_root_not_directory",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is not a directory: \"/opt/tool/runtime\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_executable_root_not_readable",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is not readable: \"/opt/tool/runtime\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_invalid_executable_root",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is not an absolute safe path: \"relative/runtime\"",
-            Some("runtime.executable_roots"),
         ),
     ] {
         let diagnostic = ConfigDiagnostic::for_runtime_failure(&source, code, message, field);

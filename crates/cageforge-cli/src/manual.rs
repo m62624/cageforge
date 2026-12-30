@@ -7,13 +7,16 @@ mod topics;
 
 use std::io::{self, Write};
 
-use clap::CommandFactory;
+use clap::{CommandFactory, ValueEnum};
 
-use crate::{CLI_NAME, Cli, ManualFormat};
+use crate::{CLI_NAME, Cli, ManualFormat, ManualTopic};
+
+const DEFAULT_COLUMNS: usize = 76;
 
 struct Manual<W> {
     out: W,
     format: ManualFormat,
+    columns: usize,
 }
 
 impl<W: Write> Manual<W> {
@@ -26,18 +29,24 @@ impl<W: Write> Manual<W> {
 
     fn paragraph(&mut self, text: &str) -> io::Result<()> {
         match self.format {
+            ManualFormat::Text
+                if self.columns < DEFAULT_COLUMNS
+                    && text.lines().any(|line| line.len() > self.columns) =>
+            {
+                write_wrapped(&mut self.out, text, self.columns, "", "")
+            }
             ManualFormat::Text => writeln!(self.out, "{text}"),
             ManualFormat::Man => writeln!(self.out, "\\&{}", escape(text)),
         }
     }
 
-    fn table(&mut self, table: &str, items: &str, columns: usize) -> io::Result<()> {
+    fn table(&mut self, table: &str, items: &str) -> io::Result<()> {
         let width = table.lines().map(str::len).max().unwrap_or_default();
         match self.format {
-            ManualFormat::Text if width <= columns => writeln!(self.out, "{table}"),
+            ManualFormat::Text if width <= self.columns => writeln!(self.out, "{table}"),
             ManualFormat::Text => {
                 for item in items.split("\n* ") {
-                    write_bullet(&mut self.out, item, columns)?;
+                    write_wrapped(&mut self.out, item, self.columns, "* ", "  ")?;
                 }
                 Ok(())
             }
@@ -56,12 +65,34 @@ impl<W: Write> Manual<W> {
 
     fn entry(&mut self, term: &str, description: &str) -> io::Result<()> {
         match self.format {
-            ManualFormat::Text => writeln!(self.out, "  {term}\n      {description}"),
+            ManualFormat::Text => {
+                write_wrapped(&mut self.out, term, self.columns, "  ", "    ")?;
+                write_wrapped(&mut self.out, description, self.columns, "      ", "      ")
+            }
             ManualFormat::Man => {
                 writeln!(self.out, ".TP\n.B \\&{}", escape(term))?;
                 self.paragraph(description)
             }
         }
+    }
+
+    fn topic(&mut self, title: &str, body: &str) -> io::Result<()> {
+        self.section(title)?;
+        for (index, paragraph) in body.trim_end().split("\n\n").enumerate() {
+            if index > 0 {
+                match self.format {
+                    ManualFormat::Text => writeln!(self.out)?,
+                    ManualFormat::Man => writeln!(self.out, ".PP")?,
+                }
+            }
+            // The generator appends each alternative as a single "* " line.
+            if let Some((table, items)) = paragraph.split_once("\n* ") {
+                self.table(table, items)?;
+            } else {
+                self.paragraph(&paragraph.replace("{cli}", CLI_NAME))?;
+            }
+        }
+        Ok(())
     }
 
     fn commands(&mut self, parent: &clap::Command, prefix: &str) -> io::Result<()> {
@@ -72,7 +103,16 @@ impl<W: Write> Manual<W> {
             let name = format!("{prefix}{}", command.get_name());
             if let Some(about) = command.get_about() {
                 match self.format {
-                    ManualFormat::Text => writeln!(self.out, "\n{name} - {about}")?,
+                    ManualFormat::Text => {
+                        writeln!(self.out)?;
+                        write_wrapped(
+                            &mut self.out,
+                            &format!("{name} - {about}"),
+                            self.columns,
+                            "",
+                            "  ",
+                        )?;
+                    }
                     ManualFormat::Man => {
                         writeln!(self.out, ".SS {}", escape(&name))?;
                         self.paragraph(&about.to_string())?;
@@ -104,6 +144,17 @@ impl<W: Write> Manual<W> {
             }
             if let Some(help) = arg.get_help() {
                 let mut description = help.to_string();
+                if !arg.is_hide_possible_values_set()
+                    && let Some(values) = arg.get_value_parser().possible_values()
+                {
+                    let choices = values
+                        .filter(|value| !value.is_hide_set())
+                        .map(|value| value.get_name().to_owned())
+                        .collect::<Vec<_>>();
+                    if !choices.is_empty() {
+                        description.push_str(&format!(" [{}]", choices.join(", ")));
+                    }
+                }
                 if arg.get_action().takes_values()
                     && let Some(value) = arg.get_default_values().first()
                 {
@@ -116,16 +167,39 @@ impl<W: Write> Manual<W> {
     }
 }
 
-pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
-    let mut page = Manual { out, format };
+pub(crate) fn write(
+    out: impl Write,
+    format: ManualFormat,
+    topic: Option<ManualTopic>,
+) -> io::Result<()> {
+    let columns = terminal_size::terminal_size_of(io::stdout())
+        .map_or(DEFAULT_COLUMNS, |(terminal_size::Width(width), _)| {
+            usize::from(width)
+        });
+    let mut page = Manual {
+        out,
+        format,
+        columns,
+    };
     let version = env!("CARGO_PKG_VERSION");
     let title = CLI_NAME.to_ascii_uppercase();
-    let mut cli = Cli::command();
-    cli.build();
     match format {
         ManualFormat::Text => writeln!(page.out, "{title}(1)  {version}")?,
         ManualFormat::Man => writeln!(page.out, ".TH {title} 1 \"\" \"Cageforge {version}\"")?,
     }
+    if let Some(topic) = topic {
+        let name = topic.to_possible_value().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "Missing manual topic name")
+        })?;
+        let (title, body) = topics::TOPICS
+            .iter()
+            .find(|(title, _)| name.get_name().eq_ignore_ascii_case(title))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Missing manual topic"))?;
+        page.topic(title, body)?;
+        return page.out.flush();
+    }
+    let mut cli = Cli::command();
+    cli.build();
     page.section("NAME")?;
     page.paragraph(&format!(
         "{CLI_NAME} - run a command and its descendants in a native sandbox"
@@ -184,23 +258,7 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
         )?;
     }
     for &(title, body) in topics::TOPICS {
-        page.section(title)?;
-        for (index, paragraph) in body.trim_end().split("\n\n").enumerate() {
-            if index > 0 {
-                match format {
-                    ManualFormat::Text => writeln!(page.out)?,
-                    ManualFormat::Man => writeln!(page.out, ".PP")?,
-                }
-            }
-            // The generator appends each alternative as a single "* " line.
-            if let Some((table, items)) = paragraph.split_once("\n* ") {
-                let columns = terminal_size::terminal_size_of(io::stdout())
-                    .map_or(76, |(terminal_size::Width(width), _)| usize::from(width));
-                page.table(table, items, columns)?;
-            } else {
-                page.paragraph(&paragraph.replace("{cli}", CLI_NAME))?;
-            }
-        }
+        page.topic(title, body)?;
     }
     if let Some(backend) = cageforge::TraceBackend::current() {
         page.section("TRACE COVERAGE")?;
@@ -213,15 +271,21 @@ pub(crate) fn write(out: impl Write, format: ManualFormat) -> io::Result<()> {
     page.out.flush()
 }
 
-fn write_bullet(out: &mut impl Write, item: &str, columns: usize) -> io::Result<()> {
+fn write_wrapped(
+    out: &mut impl Write,
+    item: &str,
+    columns: usize,
+    first: &str,
+    indent: &str,
+) -> io::Result<()> {
     let mut used = 0;
-    for word in item.split_ascii_whitespace() {
-        if used == 0 {
-            write!(out, "* ")?;
-            used = 2;
+    for (index, word) in item.split_ascii_whitespace().enumerate() {
+        if index == 0 {
+            write!(out, "{first}")?;
+            used = first.len();
         } else if used + 1 + word.len() > columns {
-            write!(out, "\n  ")?;
-            used = 2;
+            write!(out, "\n{indent}")?;
+            used = indent.len();
         } else {
             write!(out, " ")?;
             used += 1;
@@ -245,19 +309,41 @@ mod tests {
     use super::{Manual, ManualFormat, escape};
 
     #[test]
+    fn manual_narrow_terminals_wrap_without_splitting_flags_or_losing_text() {
+        let example = "cageforge-cli explain --net index.crates.io:443 --network-bytes 104857600";
+        for columns in [24, 160] {
+            let mut page = Manual {
+                out: Vec::new(),
+                format: ManualFormat::Text,
+                columns,
+            };
+            page.topic("GATEWAY", example).unwrap();
+            let text = String::from_utf8(page.out).unwrap();
+            let body = text.strip_prefix("\nGATEWAY\n").unwrap();
+            assert!(body.lines().all(|line| line.len() <= columns));
+            assert_eq!(body.lines().count() == 1, columns == 160);
+            assert_eq!(
+                body.split_whitespace().collect::<Vec<_>>().join(" "),
+                example
+            );
+        }
+    }
+
+    #[test]
     fn manual_switches_to_wrapped_bullets_below_the_widest_row() {
         let table = "  Event  Result\n  100    File blocked\n  101    File read";
         let items = "100 - File blocked. Check the policy.\n* 101 - File read.";
         let mut page = Manual {
             out: Vec::new(),
             format: ManualFormat::Text,
+            columns: "  100    File blocked".len(),
         };
-        let width = "  100    File blocked".len();
-        page.table(table, items, width).unwrap();
+        page.table(table, items).unwrap();
         assert_eq!(page.out, format!("{table}\n").as_bytes());
 
         page.out.clear();
-        page.table(table, items, width - 1).unwrap();
+        page.columns -= 1;
+        page.table(table, items).unwrap();
         assert_eq!(
             page.out,
             b"* 100 - File\n  blocked. Check the\n  policy.\n* 101 - File read.\n"
