@@ -753,8 +753,6 @@ def helper_copy(tmp_path: Path, windows_identity: tuple[str, bool] | None) -> tu
     directory.mkdir(mode=0o700)
     for name, _ in helpers.files:
         shutil.copy(helpers.directory / name, directory / name)
-    if sys.platform == "linux":
-        shutil.copy(helpers.directory / "bubblewrap-COPYING", directory)
     pins = root / "trusted" / "pins.json"
     pins.parent.mkdir(mode=0o700)
     pins.write_bytes(helpers.manifest())
@@ -831,10 +829,40 @@ def test_independent_selection_is_rechecked_before_setup_or_launch(
         selected.verify()
 
 
+def test_native_directory_override_uses_the_managed_files(
+    helper_copy: tuple[Path, Path, bool], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory, _, _ = helper_copy
+    api = cageforge.Cageforge
+    selected = api.helpers().directory(directory).resolve()
+    assert {path.name for path in directory.iterdir()} == {name for name, _ in selected.files}
+    monkeypatch.setenv("CAGEFORGE_NATIVE_DIR", str(directory))
+    override = api.packaged_helpers()
+    assert override.directory == directory
+    assert override.files == selected.files
+    builder = api.builder().offline().approval(cageforge.PermissionMode.PREFLIGHT)
+    with builder.build():
+        override.verify()
+
+    # An intact wheel cannot replace a damaged override.
+    for name, _ in selected.files:
+        original = selected.verified_bytes(name)
+        (directory / name).write_bytes(original + b"!")
+        for verify in (api.packaged_helpers, builder.build):
+            with pytest.raises(cageforge.CageforgeInitializationError) as caught:
+                verify()
+            assert caught.value.code == "helper_checksum_mismatch"
+        (directory / name).write_bytes(original)
+
+
 def test_packaged_helpers_recheck_the_selected_files(
     helper_copy: tuple[Path, Path, bool], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     directory, _, elevated = helper_copy
+    if sys.platform == "linux":
+        # Only a wheel includes the license alongside the managed files.
+        license_file = cageforge.Cageforge.packaged_helpers().directory / "bubblewrap-COPYING"
+        shutil.copy(license_file, directory)
     module = importlib.import_module("cageforge._cageforge")
     # Redirect resource lookup for this test only. Never patch the installed wheel.
     assert module.__file__

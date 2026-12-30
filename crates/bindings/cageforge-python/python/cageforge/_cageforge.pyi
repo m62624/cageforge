@@ -112,7 +112,7 @@ class Cageforge:
     @staticmethod
     def packaged_helpers() -> NativeHelpers:
         r"""
-        Verify packaged binaries against this build's trusted release pins.
+        Verify the wheel helpers or the managed directory selected by CAGEFORGE_NATIVE_DIR.
         """
     @staticmethod
     def builder(context: typing.Optional[RuntimeContext] = None) -> SandboxBuilder:

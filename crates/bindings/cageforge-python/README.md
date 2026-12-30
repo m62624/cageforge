@@ -339,6 +339,11 @@ Call `Cageforge.packaged_helpers()` to check them earlier. System installations
 can belong to Administrators on Windows or root on Linux and macOS. For
 `helper_unsafe_path`, check `error.hint` before reinstalling.
 
+To use the helpers prepared by the CLI, set `CAGEFORGE_NATIVE_DIR` to the
+absolute directory printed by `cageforge-cli helpers embedded`. Cageforge
+checks it just like `Cageforge.helpers().directory(path).resolve()`.
+On Linux, keep `cageforge-linux-helper`, `bwrap` and `bwrap.sha256` together.
+
 For your own build, start with `manager = Cageforge.helpers().directory(path)`
 in a private directory. Use `pair = manager.source(checkout).build_from_source()`
 and save `pair.manifest()` separately. To reuse it later, load

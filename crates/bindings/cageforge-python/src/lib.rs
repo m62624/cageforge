@@ -455,7 +455,7 @@ impl Cageforge {
         let selected;
         let (directory, helpers) = if let Some(set) = helpers {
             (set.inner.directory().to_owned(), Some(set))
-        } else if let Some(directory) = native_override(py)? {
+        } else if let Some(directory) = native_override()? {
             selected = Self::helpers().directory(directory.clone()).resolve(py)?;
             (directory, Some(&selected))
         } else {
@@ -495,7 +495,7 @@ impl Cageforge {
         }
     }
 
-    /// Verify packaged binaries against this build's trusted release pins.
+    /// Verify the wheel helpers or the managed directory selected by CAGEFORGE_NATIVE_DIR.
     #[staticmethod]
     fn packaged_helpers(py: Python<'_>) -> PyResult<NativeHelpers> {
         resolve_default_helpers(py, helpers::initialization_error)
@@ -941,7 +941,7 @@ fn resolve_default_helpers(
     py: Python<'_>,
     exception: fn(cageforge::DiagnosticReport) -> PyErr,
 ) -> PyResult<NativeHelpers> {
-    let inner = if let Some(directory) = native_override(py)? {
+    let inner = if let Some(directory) = native_override()? {
         py.detach(|| {
             cageforge::Cageforge::helpers()
                 .directory(directory)
@@ -956,14 +956,12 @@ fn resolve_default_helpers(
     Ok(NativeHelpers { inner })
 }
 
-fn native_override(py: Python<'_>) -> PyResult<Option<PathBuf>> {
-    let Some(path) = std::env::var_os("CAGEFORGE_NATIVE_DIR") else {
-        return Ok(None);
-    };
-    let directory = absolute_path(PathBuf::from(path), "CAGEFORGE_NATIVE_DIR")?;
-    py.detach(|| validate_native_resources(&directory))
-        .map_err(initialization_diagnostic_error)?;
-    Ok(Some(directory))
+fn native_override() -> PyResult<Option<PathBuf>> {
+    // A managed helper directory follows the same contract as .directory().
+    // Only the wheel ships additional package resources such as licenses.
+    std::env::var_os("CAGEFORGE_NATIVE_DIR")
+        .map(|path| absolute_path(path.into(), "CAGEFORGE_NATIVE_DIR"))
+        .transpose()
 }
 
 fn wheel_directory(py: Python<'_>) -> PyResult<PathBuf> {
@@ -979,12 +977,12 @@ fn wheel_directory(py: Python<'_>) -> PyResult<PathBuf> {
         .parent()
         .ok_or_else(|| initialization_error("extension has no package directory"))?;
     let directory = package_directory.join("native").join(native_target_value());
-    py.detach(|| validate_native_resources(&directory))
+    py.detach(|| validate_wheel_resources(&directory))
         .map_err(initialization_diagnostic_error)?;
     Ok(directory)
 }
 
-fn validate_native_resources(directory: &Path) -> Result<(), cageforge::NativeSandboxError> {
+fn validate_wheel_resources(directory: &Path) -> Result<(), cageforge::NativeSandboxError> {
     use cageforge::PackagedNativeResource as Resource;
     let resources: &[Resource] = if cfg!(target_os = "linux") {
         &[
