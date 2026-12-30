@@ -211,62 +211,12 @@ named_pipes = ["\\\\.\\pipe\\windows-service"]
 }
 
 #[test]
-fn macos_runtime_roots_are_selected_only_by_the_macos_overlay() {
-    let config = Config::from_toml(
-        r#"
-default_profile = "tool"
-
-[profiles.tool.platforms.macos.runtime]
-executable_roots = ["/opt/example-runtime"]
-"#,
-    )
-    .expect("runtime-root configuration");
-
-    assert_eq!(
-        config
-            .resolve_default_for_platform(PlatformId::Macos)
-            .expect("macOS profile")
-            .executable_roots(),
-        &[std::path::PathBuf::from("/opt/example-runtime")]
-    );
-    assert!(
-        config
-            .resolve_default_for_platform(PlatformId::Linux)
-            .expect("Linux profile")
-            .executable_roots()
-            .is_empty()
-    );
-}
-
-#[test]
-fn platform_runtime_overlays_validate_their_target_path_syntax() {
-    let config = Config::from_toml(
-        r#"
-default_profile = "tool"
-
-[profiles.tool.platforms.macos.runtime]
-executable_roots = ["/opt/example-runtime"]
-
-[profiles.tool.platforms.windows.runtime]
-executable_roots = ["C:/Program Files/example-runtime"]
-"#,
-    )
-    .expect("target platform runtime paths should parse on every host");
-
-    assert_eq!(
-        config
-            .resolve_default_for_platform(PlatformId::Macos)
-            .expect("macOS runtime path")
-            .executable_roots(),
-        &[std::path::PathBuf::from("/opt/example-runtime")]
-    );
-    assert_eq!(
-        config
-            .resolve_default_for_platform(PlatformId::Windows)
-            .expect("Windows runtime path")
-            .executable_roots(),
-        &[std::path::PathBuf::from("C:/Program Files/example-runtime")]
-    );
+fn platform_overlays_reject_obsolete_runtime_grants_instead_of_ignoring_them() {
+    for profile in ["profiles.tool", "profiles.tool.platforms.macos"] {
+        let source = format!("[{profile}.runtime]\nexecutable_roots = ['/opt/sdk']");
+        let error = Config::from_toml(&source).expect_err("unknown profile section");
+        assert!(error.to_string().contains("runtime"), "{error}");
+    }
 }
 
 #[test]
@@ -275,14 +225,14 @@ fn windows_overlay_merges_use_windows_identity_on_a_non_windows_host() {
         r#"
 default_profile = "child"
 
-[profiles.base.platforms.windows.runtime]
-executable_roots = ["C:/Runtime"]
+[profiles.base.platforms.windows.filesystem]
+paths = [{path = "Runtime/bin", access = "read"}]
 
 [profiles.child]
 inherits = ["base"]
 
-[profiles.child.platforms.windows.runtime]
-executable_roots = ["c:\\runtime"]
+[profiles.child.platforms.windows.filesystem]
+paths = [{path = "runtime/bin", access = "deny"}]
 "#,
     )
     .expect("portable Windows overlay should parse");
@@ -290,22 +240,9 @@ executable_roots = ["c:\\runtime"]
     let resolved = config
         .resolve_default_for_platform(PlatformId::Windows)
         .expect("Windows overlay should resolve");
-    assert_eq!(
-        resolved.executable_roots(),
-        &[std::path::PathBuf::from("c:\\runtime")]
-    );
-}
-
-#[test]
-fn runtime_roots_require_absolute_unique_safe_paths() {
-    for source in [
-        "[profiles.tool.runtime]\nexecutable_roots = [\"runtime\"]\n",
-        "[profiles.tool.runtime]\nexecutable_roots = [\"/opt/../runtime\"]\n",
-        "[profiles.tool.runtime]\nexecutable_roots = [\"/opt/runtime\", \"/opt/runtime/\"]\n",
-    ] {
-        let error = Config::from_toml(source).expect_err("unsafe runtime root must be rejected");
-        assert!(matches!(error, ConfigError::InvalidValue { .. }));
-    }
+    let entries = resolved.policy().filesystem().entries();
+    assert_eq!(entries.len(), 2, "system and one merged path");
+    assert_eq!(entries[1].access(), cageforge_config::Access::Deny);
 }
 
 #[test]

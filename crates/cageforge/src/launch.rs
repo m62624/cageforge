@@ -1197,7 +1197,6 @@ impl SandboxBuilder {
             directory.as_deref().unwrap_or(&cwd),
             &roots,
             None,
-            &[],
             &self.system,
         )?;
         let mut env = EnvironmentSpec::inherit_core();

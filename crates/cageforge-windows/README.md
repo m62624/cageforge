@@ -3,9 +3,12 @@
 # cageforge-windows
 
 Run commands on Windows with [Cageforge](https://github.com/m62624/cageforge).
-The examples run the tools installed on your PC. They read local files without starting a VM.
-If you grant write access, changes to those files persist.
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to run a Windows system program.
+
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+The examples use tools installed on your PC to read local files.
+If you grant write access, changes to those files persist.
 
 Use this crate to check setup and [run a command directly](https://docs.rs/cageforge-windows/latest/cageforge_windows/#run-an-offline-command).
 For [sessions](https://docs.rs/cageforge-windows/latest/cageforge_windows/#run-a-session), use the Rust facade.

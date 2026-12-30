@@ -1836,7 +1836,7 @@ fn exposes_json_schema_and_structured_diagnostics() {
     assert!(schema_text.contains("\"windows_named_pipe_mode\""));
     assert!(!schema_text.contains("workspace_roots"));
     assert!(schema_text.contains("paths"));
-    assert!(schema_text.contains("root"));
+    assert!(!schema_text.contains("executable_roots"));
     assert!(schema_text.contains("description"));
     assert!(schema_text.contains("filters"));
     assert!(schema_text.contains("gateway"));

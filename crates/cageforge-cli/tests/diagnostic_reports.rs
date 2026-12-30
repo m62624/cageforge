@@ -321,35 +321,21 @@ fn expected(
 }
 
 fn macos_contracts() -> Vec<(&'static str, DiagnosticReport)> {
-    let root = || {
-        let mut r = expected(
-            "macos",
-            Category::Configuration,
-            "macos_invalid_executable_root",
-            Stage::Prepare,
-            "The configured executable root is invalid or unavailable.",
-        );
-        r.field = Some("runtime.executable_roots".to_owned());
-        r
-    };
-    let denial = |code, field: &str, operation: &str, message, path: &str| {
-        let mut r = expected(
-            "macos",
-            Category::PolicyDenied,
-            code,
-            Stage::Prepare,
-            message,
-        );
-        r.field = Some(field.to_owned());
-        r.operation = Some(operation.to_owned());
-        r.resource = Some(DiagnosticResource {
-            kind: DiagnosticResourceKind::Path,
-            value: Some(path.to_owned()),
-        });
-        r.workload_state = Some(DiagnosticWorkloadState::NotCreated);
-        r.decision_source = Some(Source::CageforgePolicy);
-        r
-    };
+    let mut denied = expected(
+        "macos",
+        Category::PolicyDenied,
+        "macos_program_requires_read",
+        Stage::Prepare,
+        "The effective filesystem policy does not permit reading the executable.",
+    );
+    denied.field = Some("command.program".to_owned());
+    denied.operation = Some("validate_executable".to_owned());
+    denied.resource = Some(DiagnosticResource {
+        kind: DiagnosticResourceKind::Path,
+        value: Some("/configured-program".to_owned()),
+    });
+    denied.workload_state = Some(DiagnosticWorkloadState::NotCreated);
+    denied.decision_source = Some(Source::CageforgePolicy);
     let mut start = expected(
         "macos",
         Category::Launch,
@@ -382,51 +368,7 @@ fn macos_contracts() -> Vec<(&'static str, DiagnosticReport)> {
         value: Some("stdio_pipe".to_owned()),
     });
     vec![
-        ("macos_executable_root_missing", {
-            let mut report = root();
-            report.code = "macos_executable_root_missing".to_owned();
-            report.message = "The configured executable root does not exist.".to_owned();
-            report.operation = Some("validate_executable_root".to_owned());
-            report
-        }),
-        ("macos_executable_root_not_directory", {
-            let mut report = root();
-            report.code = "macos_executable_root_not_directory".to_owned();
-            report.message = "The configured executable root is not a directory.".to_owned();
-            report.operation = Some("validate_executable_root".to_owned());
-            report
-        }),
-        ("macos_executable_root_invalid", root()),
-        (
-            "macos_executable_root_not_readable",
-            denial(
-                "macos_executable_root_read_denied",
-                "runtime.executable_roots",
-                "validate_executable_root",
-                "The effective filesystem policy does not permit reading the configured executable root.",
-                "/configured-runtime",
-            ),
-        ),
-        (
-            "macos_program_requires_executable_root",
-            denial(
-                "macos_program_requires_executable_root",
-                "runtime.executable_roots",
-                "validate_executable",
-                "The executable was rejected by the effective executable-root policy.",
-                "/configured-program",
-            ),
-        ),
-        (
-            "macos_program_requires_read",
-            denial(
-                "macos_program_requires_read",
-                "command.program",
-                "validate_executable",
-                "The effective filesystem policy does not permit reading the executable.",
-                "/configured-program",
-            ),
-        ),
+        ("macos_program_requires_read", denied),
         ("macos_process_start", start),
         ("macos_process_wait", wait),
         (
@@ -611,15 +553,10 @@ fn macos_and_windows_report_contract_snapshots() {
 #[test]
 fn macos_typed_error_reports_match_snapshotted_contract() {
     use cageforge::{MacosBackendError as E, MacosFilesystemError as F};
-    let root = || PathBuf::from("/configured-runtime");
-    let program = || PathBuf::from("/configured-program");
     let errors = [
-        E::Filesystem(F::ExecutableRootMissing { path: root() }),
-        E::Filesystem(F::ExecutableRootNotDirectory { path: root() }),
-        E::Filesystem(F::InvalidExecutableRoot { path: root() }),
-        E::Filesystem(F::ExecutableRootNotReadable { path: root() }),
-        E::Filesystem(F::ProgramRequiresExecutableRoot { path: program() }),
-        E::Filesystem(F::ProgramRequiresRead { path: program() }),
+        E::Filesystem(F::ProgramRequiresRead {
+            path: PathBuf::from("/configured-program"),
+        }),
         E::ProcessStart {
             source: std::io::Error::from_raw_os_error(2),
         },

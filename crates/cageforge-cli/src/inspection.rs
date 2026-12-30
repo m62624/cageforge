@@ -670,9 +670,6 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     for path in fs.protected_relative_paths() {
         writeln!(out, "  Protected under writable roots: {path:?}")?;
     }
-    for path in context.executable_roots() {
-        writeln!(out, "  Executable root {path:?}")?;
-    }
     Ok(())
 }
 

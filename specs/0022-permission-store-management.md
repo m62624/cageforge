@@ -16,7 +16,11 @@ The host-owned permission store supports lookup, bounded inspection and revocati
 ## Stable identities
 
 `PermissionRequest::grant_id()` is the SHA-256 digest of the canonical complete
-request. It is rendered as lowercase hexadecimal. A changed tool identity,
+request, rendered as lowercase hexadecimal. On macOS, hash the canonical
+pair `["macos-read-execute", request]` to distinguish approvals that cover
+loading code from earlier read-only decisions. Earlier macOS grants remain
+available for listing and revocation. A lookup requires a fresh approval.
+The Linux and Windows digest formats stay unchanged. A changed tool identity,
 version, manifest/config digest, target, architecture, or capability set
 therefore selects a different grant. Random and sequential identifiers are not
 used.

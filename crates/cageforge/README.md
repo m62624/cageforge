@@ -5,6 +5,9 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+
 Use a [Session](https://docs.rs/cageforge/latest/cageforge/struct.Session.html) for related commands
 or [OneShot](https://docs.rs/cageforge/latest/cageforge/#run-one-command) for a single command.
 See the [Rust examples](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/README.md)
@@ -17,8 +20,8 @@ Run `cargo add cageforge`. The [crate](https://crates.io/crates/cageforge) inclu
 On Windows, [check setup](https://docs.rs/cageforge/latest/cageforge/#check-windows-setup) for ACL or MXC Proxy.
 MXC needs no setup for this offline search.
 
-Cageforge runs your local copy of `grep` or `findstr` on the files you allow,
-without starting a virtual machine. If you grant write access, changes to those files persist.
+This example uses your installed copy of `grep` or `findstr`.
+If you grant write access, changes to those files persist.
 
 Create `job.log` in an empty directory with `start`, `ready` and `done` on separate lines.
 Run the example from that directory. It searches the file twice in one session.

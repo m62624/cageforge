@@ -214,8 +214,9 @@ for one permitted domain in a compatible network mode. Relative paths use
 the fixed sandbox base. Show the resolved paths. Duplicate rules coalesce.
 Reject conflicting access, volume roots and any new rule that violates the
 host ceiling. Preserve denies, protected paths, IPC limits and system rules.
-A read grant does not add an executable mapping, new IPC address or Direct
-network access. Never infer a grant from argv, the working directory or an error.
+A [read grant](0006-policy-model.md#read-access-and-execution) can allow a program to run.
+It does not add a new IPC address or Direct network access. Never infer
+a grant from argv, the working directory or an error.
 
 `reason` is optional. Omit it or pass null in the bindings. Trim spaces.
 Omit empty text. Reject control characters, line breaks, direction controls

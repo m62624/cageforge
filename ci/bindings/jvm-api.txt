@@ -387,7 +387,6 @@ FilesystemMode  public static kotlin.enums.EnumEntries<FilesystemMode> getEntrie
 FilesystemOperation  public static FilesystemOperation valueOf(java.lang.String)
 FilesystemOperation  public static FilesystemOperation[] values()
 FilesystemOperation  public static final FilesystemOperation DENY
-FilesystemOperation  public static final FilesystemOperation MAP_EXECUTABLE
 FilesystemOperation  public static final FilesystemOperation READ
 FilesystemOperation  public static final FilesystemOperation WRITE
 FilesystemOperation  public static kotlin.enums.EnumEntries<FilesystemOperation> getEntries() [return!]

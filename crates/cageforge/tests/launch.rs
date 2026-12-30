@@ -753,7 +753,7 @@ fn read_with_launch_grant(read: cageforge::Command, input: &Path) -> String {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_runtime_reads_are_separate_from_executable_mapping() {
+fn macos_standard_runtime_reads_exclude_user_installations() {
     use cageforge::{Sandbox, SystemPaths};
 
     let project = tempfile::tempdir().unwrap();
@@ -780,7 +780,6 @@ fn macos_runtime_reads_are_separate_from_executable_mapping() {
             "{root}"
         );
     }
-    assert!(launch.context().executable_roots().is_empty());
     for path in [
         "/private/etc/shells",
         "/private/tmp",

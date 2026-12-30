@@ -878,33 +878,31 @@ def test_async_wait_cancellation_terminates_the_process(tmp_path: Path, sleep_co
         runtime.close()
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS executable-root validation")
-def test_macos_missing_executable_root_has_typed_report(tmp_path: Path) -> None:
-    context = runtime_context(tmp_path)
-    missing = tmp_path / "missing-runtime"
-    assert not missing.exists()
-    toml = (
-        smoke_toml()
-        + "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = ["
-        + json.dumps(str(missing))
-        + "]\n"
-    )
-    with Cageforge.from_toml(toml, context=context) as runtime:
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS executable validation")
+def test_macos_program_requires_read_has_typed_report(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    program = tmp_path / "echo"
+    shutil.copy("/bin/echo", program)
+    argv = [str(program.resolve())]
+    with Cageforge.from_toml(toml_for_argv(argv), context=runtime_context(workspace)) as runtime:
         with pytest.raises(CageforgeLaunchError) as caught:
-            approved_launch(runtime, ["/bin/echo"])
+            approved_launch(runtime, argv)
         diagnostic_json = caught.value.diagnostic_json
         assert diagnostic_json is not None
         report = json.loads(diagnostic_json)
         assert report["schema_version"] == 1
-        assert report["code"] == "macos_executable_root_missing"
-        assert report["category"] == "configuration"
+        assert report["code"] == "macos_program_requires_read"
+        assert report["category"] == "policy_denied"
         assert report["stage"] == "prepare" and report["platform"] == "macos"
-        assert report["field"] == "runtime.executable_roots"
-        assert report["operation"] == "validate_executable_root"
+        assert report["field"] == "command.program"
+        assert report["operation"] == "validate_executable"
+        assert report["workload_state"] == "not_created"
         assert report["profile"] == "smoke"
         assert "native" not in report and "causes" not in report
         assert caught.value.code == report["code"]
         assert caught.value.category == report["category"]
+
 
 def verify_session_access(directory: Path, backend: str) -> None:
     """Use real file reads. An argv override must not grant the target."""

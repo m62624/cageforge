@@ -36,7 +36,6 @@ matrix! {
     FilesystemUnrestricted => "Filesystem policy",
     FilesystemExternal => "External filesystem ownership",
     FilesystemScopes => "Filesystem policy",
-    FilesystemExecutableMapping => "Executable roots",
     FilesystemAbsoluteScopes => "Filesystem policy",
     FilesystemWorkspaceScopes => "Filesystem policy",
     FilesystemRootScopes => "Filesystem policy",

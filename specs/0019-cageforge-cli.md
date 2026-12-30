@@ -93,6 +93,7 @@ create that directory first. This preview also blocks a private subtree.
 
 `cageforge-cli explain --read . --read-write out --deny private`
 
+Read access can also let the command run programs and load libraries.
 Repeat an option to grant another path. A deny covers descendants.
 Use `--deny-glob PATTERN` for exclusions and quote the pattern in the shell.
 A grant cannot cover a volume root. To keep `out/cache` read-only, give
@@ -328,12 +329,10 @@ target system for value choices.
 | `command.timeout.mode`, `milliseconds` | `--timeout-mode`, `--timeout-ms` |
 | `command.stdio` fields | `--stdin`, `--stdout`, `--stderr` |
 | `approval.mode`, `timeout_ms`, `persistence` | `--approval-mode`, `--approval-timeout-ms`, `--approval-persistence`. A timeout always denies the request. |
-| `runtime.executable_roots` | `--executable-root` on macOS |
 | `platforms.windows.backend` | `--windows-backend` on Windows, also available with a profile |
 
 On Windows, `--windows-os-sockets` means `--unix-socket-mode enabled`.
-Choose one spelling. It does not enable IP access. On macOS, executable
-roots allow mapping code. Grant read access separately.
+Choose one spelling. It does not enable IP access.
 
 For one inline [owner limit](0009-config-model.md#owner-limits), add
 `ceiling-` to filesystem, network, IPC, network limit and environment
@@ -425,7 +424,7 @@ and locations for saved grants.
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
 | Windows ACL cleanup | [ACL maintenance](#acl-maintenance) |
 | Local services | [Linux sockets](0023-local-ipc-capability.md#linux-sockets), [macOS sockets](0023-local-ipc-capability.md#macos-sockets), [Windows pipes](0023-local-ipc-capability.md#windows-pipes) |
-| macOS executable roots | [Loading programs](0024-macos-executable-runtime-roots.md#loading-programs) |
+| macOS programs | [Loading programs](0024-macos-program-loading.md#loading-programs) |
 | Permission requests and storage | [Approval](#approval), [grants](0022-permission-store-management.md#cli-grants), [Linux](0022-permission-store-management.md#linux-store), [macOS](0022-permission-store-management.md#macos-store), [Windows](0022-permission-store-management.md#windows-store) |
 | Reports and failures | [Diagnostics](#diagnostic-options), [troubleshooting](0026-structured-configuration-diagnostics.md#reading-a-failure) |
 | Windows auditing | [Setup](0026-structured-configuration-diagnostics.md#windows-diagnostic-auditing), [files](0026-structured-configuration-diagnostics.md#windows-file-access-auditing), [connections](0026-structured-configuration-diagnostics.md#outbound-connection-denials), [results](0026-structured-configuration-diagnostics.md#checking-windows-audit-results) |

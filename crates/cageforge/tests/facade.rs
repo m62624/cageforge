@@ -47,7 +47,7 @@ fn config_diagnostic_helper_combines_backend_and_toml_context() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn macos_native_diagnostic_metadata_preserves_runtime_fields() {
+fn macos_program_read_error_identifies_the_command_field() {
     use cageforge::BackendDiagnostic;
     use std::path::PathBuf;
 
@@ -59,60 +59,9 @@ fn macos_native_diagnostic_metadata_preserves_runtime_fields() {
         "macos_program_requires_read"
     );
 
-    let cases: &[(Box<dyn std::error::Error>, &str, Option<&str>)] = &[
-        (
-            Box::new(cageforge::MacosFilesystemError::ProgramRequiresRead {
-                path: PathBuf::from("/opt/tool/bin/runner"),
-            }),
-            "macos_program_requires_read",
-            Some("command.program"),
-        ),
-        (
-            Box::new(
-                cageforge::MacosFilesystemError::ProgramRequiresExecutableRoot {
-                    path: PathBuf::from("/opt/tool/bin/runner"),
-                },
-            ),
-            "macos_program_requires_executable_root",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            Box::new(cageforge::MacosFilesystemError::ExecutableRootMissing {
-                path: PathBuf::from("/opt/tool/runtime"),
-            }),
-            "macos_invalid_executable_root",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            Box::new(
-                cageforge::MacosFilesystemError::ExecutableRootNotDirectory {
-                    path: PathBuf::from("/opt/tool/runtime"),
-                },
-            ),
-            "macos_invalid_executable_root",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            Box::new(cageforge::MacosFilesystemError::ExecutableRootNotReadable {
-                path: PathBuf::from("/opt/tool/runtime"),
-            }),
-            "macos_invalid_executable_root",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            Box::new(cageforge::MacosFilesystemError::InvalidExecutableRoot {
-                path: PathBuf::from("relative/runtime"),
-            }),
-            "macos_invalid_executable_root",
-            Some("runtime.executable_roots"),
-        ),
-    ];
-
-    for (error, code, field) in cases {
-        let metadata = cageforge::native_diagnostic_metadata(error.as_ref());
-        assert_eq!(metadata.code(), *code);
-        assert_eq!(metadata.field(), *field);
-    }
+    let metadata = cageforge::native_diagnostic_metadata(&direct);
+    assert_eq!(metadata.code(), direct.diagnostic_metadata().code());
+    assert_eq!(metadata.field(), Some("command.program"));
 }
 
 #[cfg(feature = "network-runtime")]

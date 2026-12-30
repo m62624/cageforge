@@ -12,7 +12,7 @@ use cageforge_path::{NativePathKey, is_within};
 use crate::error::SeatbeltProfileError;
 use crate::filesystem::MacosFilesystemPlan;
 use crate::network::{MacosNetworkPlan, MacosUnixSocketPlan};
-use crate::runtime::FIXED_EXECUTABLE_ROOTS;
+use crate::runtime::SYSTEM_COMMAND_DIRS;
 
 const SEATBELT_BASE_POLICY: &str = concat!("\n\n", include_str!("../assets/seatbelt/base.sbpl"));
 
@@ -23,6 +23,10 @@ const SEATBELT_NETWORK_SERVICE_POLICY: &str = concat!(
 
 const SEATBELT_PREFERENCES_POLICY: &str =
     concat!("\n", include_str!("../assets/seatbelt/preferences.sbpl"));
+
+// Use the same native predicates for reading and mapping code. Fixed startup
+// rules and metadata-only traversal remain separate.
+const READ_OPERATIONS: &str = "file-read* file-map-executable";
 
 /// Complete policy text and safe path definitions for one launch.
 #[derive(Debug)]
@@ -80,7 +84,7 @@ impl SeatbeltProfile {
         builder.deny("default");
         builder.deny("file-map-executable");
         builder.push_raw(SEATBELT_BASE_POLICY);
-        builder.add_fixed_system_executable_roots();
+        builder.add_system_commands();
         builder.add_filesystem(filesystem)?;
         if filesystem.unrestricted() {
             builder.push_raw(SEATBELT_PREFERENCES_POLICY);
@@ -126,8 +130,8 @@ impl ProfileBuilder {
         self.policy.push('\n');
     }
 
-    fn add_fixed_system_executable_roots(&mut self) {
-        for root in FIXED_EXECUTABLE_ROOTS {
+    fn add_system_commands(&mut self) {
+        for root in SYSTEM_COMMAND_DIRS {
             self.policy
                 .push_str(&format!("(allow file-read-data (subpath \"{root}\"))\n"));
             self.policy.push_str(&format!(
@@ -140,7 +144,7 @@ impl ProfileBuilder {
         let expressions = GlobExpressions::new(plan.denied_globs())?;
         let denied = Exclusions::new(
             plan.denied_paths(),
-            plan.read_roots().len() + plan.write_roots().len() + plan.executable_roots().len(),
+            plan.read_roots().len() + plan.write_roots().len(),
         );
         let write_exclusions = write_exclusions(plan);
         let write_denied = Exclusions::new(&write_exclusions, plan.write_roots().len());
@@ -151,7 +155,7 @@ impl ProfileBuilder {
             self.add_definition(format!("WRITE_DENIED_PATH_{index}"), path.clone())?;
         }
         if plan.unrestricted() {
-            self.add_full_root("file-read*", plan.denied_paths(), &[])?;
+            self.add_full_root(READ_OPERATIONS, plan.denied_paths(), &[])?;
             self.add_full_root(
                 "file-write*",
                 plan.denied_paths(),
@@ -159,7 +163,7 @@ impl ProfileBuilder {
             )?;
         } else {
             self.add_roots(
-                "file-read*",
+                READ_OPERATIONS,
                 "READ_ROOT",
                 plan.read_roots(),
                 &denied,
@@ -174,20 +178,14 @@ impl ProfileBuilder {
                 &expressions,
                 &write_denied,
             )?;
-            self.add_root_metadata_ancestors(
-                plan.read_roots()
-                    .iter()
-                    .map(PathBuf::as_path)
-                    .chain(plan.executable_roots().iter().map(PathBuf::as_path)),
-            )?;
+            self.add_root_metadata_ancestors(plan.read_roots().iter().map(PathBuf::as_path))?;
         }
-        self.add_executable_roots(plan.executable_roots(), &denied, &expressions)?;
         self.add_denied_glob_rules(&expressions);
         self.add_writable_root_anchor_denies(plan.write_roots());
         self.add_protected_ancestor_denies(plan, &write_exclusions)?;
         for (index, _path) in plan.denied_paths().iter().enumerate() {
             let name = format!("DENIED_PATH_{index}");
-            self.deny(&format!("file-read* (subpath (param \"{name}\"))"));
+            self.deny(&format!("{READ_OPERATIONS} (subpath (param \"{name}\"))"));
             self.deny(&format!("file-write* (subpath (param \"{name}\"))"));
             self.deny(&format!("file-write-unlink (subpath (param \"{name}\"))"));
         }
@@ -196,33 +194,6 @@ impl ProfileBuilder {
             self.deny(&format!("file-write* (subpath (param \"{name}\"))"));
             self.deny(&format!("file-write-unlink (subpath (param \"{name}\"))"));
         }
-        Ok(())
-    }
-
-    fn add_executable_roots(
-        &mut self,
-        roots: &[PathBuf],
-        denied_paths: &Exclusions<'_>,
-        expressions: &GlobExpressions<'_>,
-    ) -> Result<(), SeatbeltProfileError> {
-        if roots.is_empty() {
-            return Ok(());
-        }
-        self.policy.push_str("\n(allow file-map-executable\n");
-        for (index, path) in roots.iter().enumerate() {
-            let name = format!("EXECUTABLE_ROOT_{index}");
-            self.add_definition(name.clone(), path.clone())?;
-            let mut requirements = vec![format!("(subpath (param \"{name}\"))")];
-            for index in denied_paths.under(path) {
-                self.push_path_exclusion(&mut requirements, "DENIED_PATH", index);
-            }
-            if !expressions.exclusions.is_empty() {
-                requirements.push(expressions.exclusions.clone());
-            }
-            self.policy
-                .push_str(&format!("  (require-all {})\n", requirements.join(" ")));
-        }
-        self.policy.push_str(")\n");
         Ok(())
     }
 
@@ -254,7 +225,7 @@ impl ProfileBuilder {
     fn add_denied_glob_rules(&mut self, expressions: &GlobExpressions<'_>) {
         let mut ancestors = BTreeSet::new();
         for (pattern, regex) in &expressions.patterns {
-            self.deny(&format!("file-read* (regex #\"{regex}\")"));
+            self.deny(&format!("{READ_OPERATIONS} (regex #\"{regex}\")"));
             self.deny(&format!("file-write* (regex #\"{regex}\")"));
             self.deny(&format!("file-write-create (regex #\"{regex}\")"));
             self.deny(&format!("file-write-unlink (regex #\"{regex}\")"));

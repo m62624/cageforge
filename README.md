@@ -5,9 +5,10 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
-The program runs directly on your computer and can use the tools and libraries
-already installed there, within the permissions you grant. Cageforge does not
-start a virtual machine. Changes to writable files persist after the program exits.
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine. Programs can use installed tools
+and libraries within the permissions you grant. Changes to writable files
+persist after the program exits.
 
 ## Start with the CLI
 

@@ -48,14 +48,6 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
         )?;
         validate_approval(name, profile.approval.as_ref())?;
         validate_network_limits(name, profile.network_limits)?;
-        if let Some(runtime) = &profile.runtime {
-            validate_absolute_paths(
-                name,
-                "runtime.executable_roots",
-                &runtime.executable_roots,
-                path_dialect(None),
-            )?;
-        }
         for (platform, overlay) in &profile.platforms {
             validate_description(name, overlay.description.as_deref())?;
             if overlay.backend.is_some() && *platform != PlatformId::Windows {
@@ -80,14 +72,6 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
                 .and_then(|cmd| cmd.environment.as_ref())
             {
                 validate_environment(name, environment)?;
-            }
-            if let Some(runtime) = &overlay.runtime {
-                validate_absolute_paths(
-                    name,
-                    "runtime.executable_roots",
-                    &runtime.executable_roots,
-                    path_dialect(Some(*platform)),
-                )?;
             }
         }
         let mut inherited = BTreeSet::new();

@@ -277,7 +277,7 @@ def check_platform_examples(cli, root):
         runtime = stage_macos_runtime(root)
         name = "runnable/macos/runtime-executable.toml"
         config = stage(work, name)
-        source = config.read_text(encoding="utf-8").replace("/tmp/cageforge-runtime-executable-root", str(runtime))
+        source = config.read_text(encoding="utf-8").replace("/tmp/cageforge-macos-runtime", str(runtime))
         config.write_text(source, encoding="utf-8")
         review = preview(cli, work, config)
         result = subprocess.run([cli, "run", "--config", config], cwd=work, check=True,

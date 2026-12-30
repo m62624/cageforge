@@ -1,5 +1,7 @@
-If a program outside the system runtime fails with
-ProgramRequiresExecutableRoot, check its absolute path. The profile must
-allow reads and include its runtime directory in runtime.executable_roots.
-Choose a directory that exists and has no symlinked ancestors. A mapping
-grant alone does not grant permission to read or write the files.
+Give a program read access to its executable and libraries. For example, to
+run a tool installed in /opt/sdk, use the same read rule as on Linux.
+
+{cli} run --read /opt/sdk -- /opt/sdk/bin/tool --version
+
+If the program cannot start, check its execute permission and the paths of
+the libraries it loads. A program path on the command line grants no access.

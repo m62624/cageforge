@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let builder = project.builder;
     #[cfg(windows)]
     let builder = builder.windows_backend(cageforge::WindowsBackendMode::Acl);
-    let session = support::build(builder, &project.tool)?.start()?;
+    let session = builder.build()?.start()?;
     let host = GrantAuthority::new();
     let change = |access| -> Result<(), cageforge::RunError> {
         let request = session.request().path(&project.data, access).build()?;

@@ -3,7 +3,7 @@
 //! Exercise session admission with live commands. The pipe handshake is the
 //! synchronization point. Only the outer test driver has a hang timeout.
 
-use std::{fs, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
 use cageforge::{
     Access, Config, GrantAuthority, PermissionMode, PermissionScope, PreflightAccessError,
@@ -32,6 +32,9 @@ pub(super) fn check() {
     let reports = base.join("additional");
     fs::create_dir(&project).unwrap();
     fs::create_dir(&reports).unwrap();
+    let reader = reports.join("reader");
+    fs::write(&reader, fs::read("/bin/cat").unwrap()).unwrap();
+    fs::set_permissions(&reader, fs::Permissions::from_mode(0o755)).unwrap();
     let control = project.join("control");
     let file = reports.join("report");
     fs::write(&control, b"control").unwrap();
@@ -85,6 +88,22 @@ pub(super) fn check() {
     assert_eq!(once.run(grant).unwrap().stdout, b"approved");
     assert!(!read().output().unwrap().status.success());
 
+    // A launch grant on the executable permits that tool to read the control
+    // file. Its sibling report is still outside the grant.
+    let tool = session
+        .command(&reader)
+        .arg(&control)
+        .arg(&file)
+        .stdin(cageforge::StdioMode::Null)
+        .request()
+        .path(&reader, Access::Read)
+        .build()
+        .unwrap();
+    let grant = host.approve(&tool, PermissionScope::Launch).unwrap();
+    let result = tool.run(grant).unwrap();
+    assert!(!result.status.success());
+    assert_eq!(result.stdout, b"control");
+
     let request = session
         .request()
         .path(&reports, Access::Read)
@@ -96,19 +115,20 @@ pub(super) fn check() {
     assert!(matches!(superseded.launch(), Err(RunError::StaleRequest)));
     assert!(pending.request().path(&file, Access::Read).build().is_err());
     assert_eq!(read().output().unwrap().stdout, b"approved");
-    #[cfg(target_os = "macos")]
-    {
-        // Reading a report does not make its directory an executable root.
-        let plan = session.command(&file).plan().unwrap();
-        assert!(plan.context().executable_roots().is_empty());
-        let cageforge::RunError::Execution(error) = plan.check().unwrap_err() else {
-            panic!("expected a native executable-root diagnostic");
-        };
-        assert_eq!(
-            cageforge::native_diagnostic_report(&error).code,
-            "macos_program_requires_executable_root"
-        );
-    }
+    // The same grant lets the session launch a native tool from the directory.
+    let output = session.command(&reader).arg(&file).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"approved");
+    // Launch a known-good shell so an unrelated host error cannot count as denial.
+    let blocked = sibling
+        .command("/bin/sh")
+        .args(["-c", r#"exec "$1" "$2""#, "probe"])
+        .arg(&reader)
+        .arg(&control)
+        .output()
+        .unwrap();
+    assert!(!blocked.status.success());
+    assert!(blocked.stdout.is_empty());
     let independent = || sibling.command("/bin/cat").arg(&file).output().unwrap();
     assert!(!independent().status.success());
 

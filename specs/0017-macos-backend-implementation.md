@@ -31,8 +31,8 @@ and descriptors independent.
 As in the baseline `sandboxing/src/seatbelt_base_policy.sbpl`, a shell and
 its children inherit the same profile. This includes children the shell
 starts after it waits for input. A [session grant](0025-dynamic-permission-escalation.md)
-changes the profile for future host commands only. Read access does not
-add an executable root. A launch grant applies to one command tree.
+changes the profile for future host commands only. A launch grant applies
+to one command tree.
 
 Keep each launchd service until its tree has finished. A waiting shell
 keeps the session busy. Close stops admission and waits for cleanup.
@@ -47,14 +47,16 @@ frameworks and the two conventional library locations. Skip optional
 symlinked roots. Minimal uses `/usr/bin`. It does not grant all of `/usr`.
 Standard also checks `/usr/local/lib` and `/opt/homebrew/lib`.
 Custom replaces the portable system paths. The fixed Seatbelt rules
-for system commands and the loader still apply.
+for system commands and the loader still apply. Keep `/bin` and `/usr/bin`
+distinct, as well as `/sbin` and `/usr/sbin`. A rule on one directory
+does not apply to the other.
 
 The platform defaults above grant directory reads under `/etc`. Limit
 the fixed policy to named files. Permit LibreSSL to read its system
 `openssl.cnf` and `cert.pem` without granting access to the TLS directory.
-Keep Homebrew, user directories, temporary directories and additional
-executable mapping rights out of the baseline. Apply the normal path
-checks and denials to each Standard read root.
+Keep user installations and temporary directories out of the fixed
+baseline. Apply the same path filters and denials to reads and code
+loading under each Standard root.
 
 ## Direct Rust use
 
@@ -138,14 +140,12 @@ This is an internal macOS compatibility rule, not a user filesystem,
 network, or approval capability; it is not configurable through TOML and is
 not included in `PermissionGrant`.
 
-The baseline deliberately does not infer user-installed runtime roots. Python,
-Node.js, Rust, Go, Java, and other toolchains may live under different
-per-user directories. Such roots must be declared through the ordinary
-filesystem read rules and, for non-system Mach-O runtimes, the explicit
-`runtime.executable_roots` capability in Specification 0024. A new runtime
-denial is added to the fixed baseline only when a native compatibility test
-demonstrates that it is common, read-only, and safe to grant to every
-restricted command.
+For a user-installed Python, Node.js or other toolchain, grant read
+access to the program and its libraries. Cageforge uses the same
+[Seatbelt path rules for loading code](0024-macos-program-loading.md)
+as for reading files. The upstream platform defaults list system frameworks
+and libraries explicitly. Cageforge also allows executable mappings under
+the exact paths the effective policy makes readable.
 
 Compared with Codex's restricted platform defaults, Cageforge intentionally
 does not grant write access to the conventional temporary directories and

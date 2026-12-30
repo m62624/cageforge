@@ -73,9 +73,9 @@ Use the [Unix reference](https://github.com/m62624/cageforge/blob/main/crates/ca
 ## macOS
 
 Start with the [macOS startup profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/smoke.toml).
-For a third-party executable, replace the sample directory in
-[runtime-executable.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml)
-in the program path, read rule and [runtime roots](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
+To [run an installed tool](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-programs),
+update both the program path and the read rule in
+[runtime-executable.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml).
 
 ## Windows
 

@@ -309,7 +309,6 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
         text.contains("Library/Application Support"),
         cfg!(target_os = "macos")
     );
-    assert_eq!(text.contains("executable_roots"), cfg!(target_os = "macos"));
     assert_eq!(text.contains("This build lacks"), !cfg!(feature = "config"));
 }
 
@@ -552,9 +551,6 @@ fn native_diagnostic_variants_are_snapshotted_with_source_context() {
 [profiles.tool.platforms.macos.command]
 program = "/opt/tool/bin/runner"
 args = ["--worker", "one"]
-
-[profiles.tool.platforms.macos.runtime]
-executable_roots = ["/opt/tool/runtime"]
 "#,
     )
     .expect("write diagnostic fixture");
@@ -579,36 +575,6 @@ executable_roots = ["/opt/tool/runtime"]
             "macos_program_requires_read",
             "macOS program requires a filesystem read rule: \"/opt/tool/bin/runner\"",
             Some("command.program"),
-        ),
-        (
-            "native_program_requires_executable_root",
-            "macos_program_requires_executable_root",
-            "macOS program requires runtime.executable_roots: \"/opt/tool/bin/runner\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_executable_root_missing",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is missing: \"/opt/tool/runtime\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_executable_root_not_directory",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is not a directory: \"/opt/tool/runtime\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_executable_root_not_readable",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is not readable: \"/opt/tool/runtime\"",
-            Some("runtime.executable_roots"),
-        ),
-        (
-            "native_invalid_executable_root",
-            "macos_invalid_executable_root",
-            "configured executable runtime root is not an absolute safe path: \"relative/runtime\"",
-            Some("runtime.executable_roots"),
         ),
     ] {
         let diagnostic = ConfigDiagnostic::for_runtime_failure(&source, code, message, field);

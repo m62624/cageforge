@@ -29,24 +29,14 @@ can reach.
 
 ### Read access and execution
 
-`Access::Read` (`--read` in the CLI) permits reads without granting writes.
-Whether a command can also run a native binary from that directory depends
-on the backend. Existing OS restrictions still apply.
+A command can run programs and load libraries from paths that it can read.
+This applies to both `Read` and `ReadWrite`, including access granted for
+one launch or through `Session::apply`. Existing OS restrictions still apply.
+For example, a Linux file needs execute permission for direct launch.
 
-| Backend | Read files with `--read` | Run native binaries with `--read` alone |
-| --- | --- | --- |
-| Linux | Yes | Yes, if the file has execute permission and the mount allows execution. A read-only mount does not imply `noexec`. |
-| Windows ACL | Yes | Yes. The ACL grants both read and execute permissions. |
-| Windows MXC | Yes | Yes, if the current user can execute the file. MXC preserves existing NTFS permissions. |
-| macOS | Yes | Only within the system runtime. Other binaries also need an [executable root](0024-macos-executable-runtime-roots.md#loading-programs). |
-
-For example, on macOS, `--read /opt/sdk --executable-root /opt/sdk` lets a
-command read the SDK and load native code from it. If the command already
-has read access, only the second flag is needed.
-
-An allowed interpreter can still run a script it can read. For example,
-`python3 script.py` reads the script as data. The interpreter and its
-children remain subject to the sandbox policy.
+Give a command access to just the data files it needs. A read-only project
+can contain programs and scripts. An interpreter can read a script as data.
+Child processes inherit the same sandbox restrictions.
 
 ## Public model
 

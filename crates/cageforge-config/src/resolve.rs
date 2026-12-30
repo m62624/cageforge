@@ -42,7 +42,6 @@ pub struct ResolvedProfile {
     ceilings: Vec<ceiling::OwnerLimits>,
     document_digest: [u8; 32],
     description: Option<Box<str>>,
-    executable_roots: Vec<PathBuf>,
     windows_backend: cageforge_policy::WindowsBackendMode,
     system: cageforge_policy::SystemPaths,
     temp: cageforge_policy::Temp,
@@ -317,17 +316,6 @@ impl Config {
                 .and_then(|network| network.gateway.as_ref()),
             name,
         )?;
-        let executable_roots = merged
-            .runtime
-            .as_ref()
-            .map(|runtime| {
-                runtime
-                    .executable_roots
-                    .iter()
-                    .map(PathBuf::from)
-                    .collect::<Vec<PathBuf>>()
-            })
-            .unwrap_or_default();
         let approval = build_approval(merged.approval.as_ref(), name)?;
         let source_context = self.source_context(name, platform, command.template());
         let ceilings = merged
@@ -339,7 +327,6 @@ impl Config {
             ceilings,
             document_digest: self.source.digest,
             description: merged.description.map(String::into_boxed_str),
-            executable_roots,
             system: merged
                 .filesystem
                 .as_ref()
@@ -494,7 +481,6 @@ impl Config {
             "command",
             "command.program",
             "approval",
-            "runtime.executable_roots",
             "filesystem.system",
             "filesystem.temp",
         ]
@@ -551,12 +537,6 @@ impl ResolvedProfile {
     /// Returns the selected profile's description, if configured.
     pub fn description(&self) -> Option<&str> {
         self.description.as_deref()
-    }
-
-    /// Returns absolute runtime roots whose executable files may be mapped by
-    /// a supporting native backend.
-    pub fn executable_roots(&self) -> &[PathBuf] {
-        &self.executable_roots
     }
 
     /// Returns the resolved sandbox policy.
@@ -634,7 +614,6 @@ impl PartialEq for ResolvedProfile {
             && self.system == other.system
             && self.windows_backend == other.windows_backend
             && self.temp == other.temp
-            && self.executable_roots == other.executable_roots
             && self.policy == other.policy
             && self.command == other.command
             && self.stdin_explicit == other.stdin_explicit

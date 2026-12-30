@@ -715,13 +715,6 @@ impl LaunchRequest {
             {
                 return Err(RunError::AccessConflict);
             }
-            for cap in original.filesystem() {
-                if cap.operation() == FilesystemOperation::MapExecutable
-                    && !subset.filesystem().contains(cap)
-                {
-                    return Err(RunError::AccessConflict);
-                }
-            }
             let mut review = (*self.review).clone();
             let current = &self.review.next.0;
             let policy =
@@ -735,7 +728,7 @@ impl LaunchRequest {
                 Fingerprint::read(&review.next, &review.changes, Some(self.command()))?;
             let narrowed = Self::from_review(self.plan.clone(), review)?;
             // Denies can never be removed. Reject any retained positive rule
-            // that the host did not choose, including executable mappings.
+            // that the host did not choose.
             let result = narrowed.request.capabilities();
             if result.filesystem().iter().any(|cap| {
                 cap.operation() != FilesystemOperation::Deny && !subset.filesystem().contains(cap)

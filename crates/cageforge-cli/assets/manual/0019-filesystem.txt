@@ -3,7 +3,8 @@ that directory first. This preview also blocks a private subtree.
 
 {cli} explain --read . --read-write out --deny private
 
-Repeat an option to grant another path. A deny covers descendants. Use
+Read access can also let the command run programs and load libraries. Repeat
+an option to grant another path. A deny covers descendants. Use
 --deny-glob PATTERN for exclusions and quote the pattern in the shell. A
 grant cannot cover a volume root. To keep out/cache read-only, give both
 paths relative to the same directory.

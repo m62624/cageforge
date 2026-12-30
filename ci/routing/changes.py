@@ -32,7 +32,7 @@ PLATFORM_INPUTS = {
     "specs/0015-bundled-bubblewrap.md": "linux",
     "specs/0016-windows-backend-implementation.md": "windows",
     "specs/0017-macos-backend-implementation.md": "macos",
-    "specs/0024-macos-executable-runtime-roots.md": "macos",
+    "specs/0024-macos-program-loading.md": "macos",
     "ci/cli/windows-file-audit-fixture.ps1": "windows",
     "ci/cli/windows-setup.py": "windows",
     "ci/native/macos-denial-probe.py": "macos",

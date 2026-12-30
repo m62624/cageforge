@@ -10,7 +10,7 @@ use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let project = support::Project::new()?;
-    let session = support::build(project.builder, &project.tool)?.start()?;
+    let session = project.builder.build()?.start()?;
     let read = || {
         session
             .command(&project.tool)

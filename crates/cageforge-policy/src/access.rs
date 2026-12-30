@@ -9,6 +9,10 @@
 
 /// Filesystem access requested or granted for a policy entry.
 ///
+/// Both [`Self::Read`] and [`Self::ReadWrite`] allow programs and libraries
+/// to load from the selected paths when the OS permits it. Grant access to
+/// an individual file to keep its siblings outside the grant.
+///
 /// This type intentionally does not implement [`Ord`]. Use
 /// [`Self::most_restrictive`] when combining access modes; declaration order
 /// is not an authorization rule.

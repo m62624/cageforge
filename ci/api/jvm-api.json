@@ -635,7 +635,6 @@
       "FilesystemCapability.hashCode",
       "FilesystemCapability.toString",
       "FilesystemOperation.DENY",
-      "FilesystemOperation.MAP_EXECUTABLE",
       "FilesystemOperation.READ",
       "FilesystemOperation.WRITE",
       "FilesystemOperation.getEntries",

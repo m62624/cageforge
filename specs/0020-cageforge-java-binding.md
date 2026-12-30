@@ -235,8 +235,8 @@ The binding must keep these invariants from the Rust facade:
    `CageforgeException.getDiagnosticJson()` exposes the complete report when
    supplied. All `CageforgeException` subclasses expose `getCode()` and
    `getCategory()`. Return the report values when present. Return `null`
-   for an unavailable value. A missing macOS executable root reports
-   `macos_executable_root_missing` and `configuration` through both interfaces.
+   for an unavailable value. On macOS a program outside the allowed paths reports
+   `macos_program_requires_read` and `policy_denied` through both interfaces.
    The report follows [Specification 0026](0026-structured-configuration-diagnostics.md).
    Rust model types and native backend internals do not cross the ABI.
 

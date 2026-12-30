@@ -5,6 +5,9 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+
 ## Install
 
 The JAR includes the native libraries and helpers for a desktop JVM.
@@ -44,6 +47,8 @@ Use `Search.java` for Java or `SearchLog.kt` for Kotlin. Run either program
 from the directory containing both files. The first search uses the profile
 command. The second searches for `done` in the same session. Both can read
 the whole directory and use the system search tool. Network access is off.
+A command can also [run binaries in a readable directory](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+when the operating system permits it.
 
 ## Run a profile from Java
 
@@ -296,7 +301,6 @@ usual approval flow. A null field requests unlimited use of that resource.
 
 - On Linux, use `cageforge-cli doctor` to check kernel support for
   [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
-- On macOS, reading a file and [running it](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-executable-runtime-roots.md#loading-programs) require separate permissions.
 - On Windows, MXC writes need `windowsOsSockets()`. Proxy needs both
   `windowsOsPipes()` and `windowsOsSockets()` in the policy and applicable limits.
   Use ACL for Proxy with private temp. Check [backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).

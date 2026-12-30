@@ -126,13 +126,7 @@ impl<'a> ProfileInputs<'a> {
         );
         // A relative path has a base, not an implicit read grant.
         let roots = [current_directory.to_owned()];
-        let context = runtime_context(
-            current_directory,
-            &roots,
-            minimal_path,
-            profile.executable_roots(),
-            profile.system(),
-        )?;
+        let context = runtime_context(current_directory, &roots, minimal_path, profile.system())?;
         let context = checked_context(
             profile.policy(),
             context.with_temp(profile.temp()),

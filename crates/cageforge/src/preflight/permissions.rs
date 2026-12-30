@@ -56,8 +56,7 @@ pub(crate) fn resolved_permissions(
         )?);
     }
     for cap in declared.filesystem() {
-        if cap.operation() == FilesystemOperation::MapExecutable
-            || cap.path().starts_with("selector:")
+        if cap.path().starts_with("selector:")
             || (cap.path() == "filesystem://unrestricted"
                 && effective.filesystem().requirements().mode() == FilesystemMode::Unrestricted)
         {

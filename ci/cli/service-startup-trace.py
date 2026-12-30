@@ -606,8 +606,6 @@ def main():
         (workspace / "settings.ini").write_text("secret-fixture-value", encoding="utf-8")
         base = ROOT / "crates/cageforge-config/examples/runnable" / OS / "smoke.toml"
         toml = base.read_text(encoding="utf-8")
-        if OS == "macos":
-            toml += "\n[profiles.smoke.platforms.macos.runtime]\nexecutable_roots = [" + json.dumps(str(runtime)) + "]\n"
         profile = workspace / "sandbox.toml"
         profile.write_text(toml, encoding="utf-8")
         check_missing_executable(workspace, profile, runtime)

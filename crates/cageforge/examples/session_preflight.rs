@@ -14,7 +14,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .builder
         .path(&project.data, Access::Read)
         .approval(PermissionMode::Preflight);
-    let session = support::build(builder, &project.tool)?.start()?;
+    let session = builder.build()?.start()?;
     let plan = session
         .command(&project.tool)
         .arg("read")

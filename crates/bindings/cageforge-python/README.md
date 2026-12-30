@@ -5,6 +5,9 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+
 ## Install
 
 The [wheel](https://pypi.org/project/cageforge/) includes the native extension and helpers for your system.
@@ -35,6 +38,8 @@ done
 Run this script from that directory. It searches the log twice in one session.
 `Access.READ` lets both commands read the whole directory.
 The system search tool is available by default. Network access is off.
+A command can also [run binaries in a readable directory](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+when the operating system permits it.
 
 ```python
 import os

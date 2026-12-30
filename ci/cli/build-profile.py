@@ -144,8 +144,6 @@ def profile(root, work, address, cert):
                 + ', access = "allow" }' + template[end:])
     rules = [f'{{ path = {json.dumps(str(p))}, access = "read" }}' for p in reads]
     template += f'\n[profiles.build.platforms.{OS}.filesystem]\npaths = [{", ".join(rules)}]\n'
-    if OS == "macos":
-        template += '\n[profiles.build.platforms.macos.runtime]\nexecutable_roots = ' + json.dumps(list(map(str, reads))) + '\n'
     scratch = work / "tmp"
     scratch.mkdir()
     settings = dict(RUSTC=str(rustc), HOME=str(work), TMPDIR=str(scratch), TEMP=str(scratch),

@@ -180,13 +180,16 @@ impl Fingerprint {
             context.workspace_roots(),
             context.root_paths(),
             context.minimal_paths(),
-            context.executable_roots(),
         ] {
             hash.update((group.len() as u64).to_le_bytes());
             for root in group {
                 name(&mut hash, root);
             }
         }
+        // Preserve the v2 fingerprint of existing Linux and Windows approvals.
+        // The fourth path group was always empty on those platforms.
+        #[cfg(not(target_os = "macos"))]
+        hash.update(0_u64.to_le_bytes());
         let mut resolved_program = false;
         if let Some(request) = command {
             let command = request.command();

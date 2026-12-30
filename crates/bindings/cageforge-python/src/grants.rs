@@ -78,7 +78,7 @@ impl PermissionRequest {
     }
 
     /// Returns filesystem capabilities as `(operation, path)` pairs. Operation
-    /// labels are `read`, `write`, `deny`, and `map-executable`.
+    /// labels are `read`, `write`, and `deny`.
     fn filesystem(&self) -> PyResult<Vec<(String, String)>> {
         Ok(request_inner(self)?
             .capabilities()

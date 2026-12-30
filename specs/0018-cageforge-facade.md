@@ -263,7 +263,7 @@ target-specific dependencies and guards.
 
 With `config`, call `ProfileInputs::resolve` with a resolved profile, the
 absolute host directory and an optional minimal root. Resolution includes
-workspace roots, runtime aliases, executable roots and the selected environment.
+workspace roots, runtime aliases and the selected environment.
 An invalid path or composition returns `RuntimeInputError`. Capture the
 context before consuming the inputs.
 

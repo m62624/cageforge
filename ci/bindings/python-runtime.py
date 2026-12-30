@@ -65,7 +65,7 @@ def settings(program: Path, backend: str) -> str:
         f"{key} = {value}" if value is not None else f'{key} = "unlimited"'
         for key, value in GATEWAY.items()
     )
-    profile = f"""
+    return f"""
 default_profile = "fixture"
 [profiles.fixture.approval]
 mode = "on-demand"
@@ -96,13 +96,6 @@ backend = "{backend}"
 [profiles.fixture.platforms.windows.local_ipc]
 windows_named_pipe_mode = "os_policy"
 """
-    # Each overlay uses its own path syntax even when another OS is selected.
-    if sys.platform == "darwin":
-        profile += f"""
-[profiles.fixture.platforms.macos.runtime]
-executable_roots = [{json.dumps(str(program.parent))}]
-"""
-    return profile
 
 
 def preflight_effective(base: Path) -> None:

@@ -317,7 +317,6 @@
     "DomainMode.RESTRICTED": "RESTRICTED = 'restricted'",
     "FilesystemOperation": "class FilesystemOperation(_StringOption)",
     "FilesystemOperation.DENY": "DENY = 'deny'",
-    "FilesystemOperation.MAP_EXECUTABLE": "MAP_EXECUTABLE = 'map-executable'",
     "FilesystemOperation.READ": "READ = 'read'",
     "FilesystemOperation.WRITE": "WRITE = 'write'",
     "LaunchRequest.current": "def current(self) -> PolicyReview",

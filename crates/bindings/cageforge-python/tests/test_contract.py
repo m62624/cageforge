@@ -16,7 +16,7 @@ import sys
 import tarfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from unittest.mock import Mock
 
 import cageforge
@@ -1001,15 +1001,24 @@ def test_discover_installed_examples(tmp_path: Path) -> None:
     assert {"approve", "decline", "permissions"} <= set(json.loads(manifest))
 
 
-def test_native_fixture_uses_macos_roots_only_on_macos(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("platform", "program"),
+    [
+        ("linux", PurePosixPath("/opt/app/probe")),
+        ("darwin", PurePosixPath("/opt/app/probe")),
+        ("win32", PureWindowsPath(r"C:\app\probe.exe")),
+    ],
+)
+def test_native_fixture_uses_only_app_read_access(
+    monkeypatch: pytest.MonkeyPatch, platform: str, program: PurePath
+) -> None:
     root = Path(__file__).resolve().parents[4]
     settings = runpy.run_path(str(root / "ci/bindings/python-runtime.py"))["settings"]
-    monkeypatch.setattr(sys, "platform", "win32")
-    windows = settings(PureWindowsPath(r"C:\app\probe.exe"), "acl")
-    assert "executable_roots" not in windows
-    monkeypatch.setattr(sys, "platform", "darwin")
-    macos = settings(PurePosixPath("/opt/app/probe"), "auto")
-    assert 'executable_roots = ["/opt/app"]' in macos
+    monkeypatch.setattr(sys, "platform", platform)
+    profile = settings(program, "auto")
+    assert f"program = {json.dumps(str(program))}" in profile
+    assert 'paths = [{ path = "app", access = "read" }]' in profile
+    assert "platforms.macos" not in profile
 
 
 def test_qemu_report_requires_exact_native_evidence(

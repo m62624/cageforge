@@ -64,7 +64,6 @@ pub(super) fn permission_set_from_arrays<'local>(
             "read" => cageforge::FilesystemOperation::Read,
             "write" => cageforge::FilesystemOperation::Write,
             "deny" => cageforge::FilesystemOperation::Deny,
-            "map-executable" => cageforge::FilesystemOperation::MapExecutable,
             _ => {
                 return Err(permission_model_binding_error(
                     cageforge::PermissionError::InvalidCapability {
@@ -260,7 +259,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestGra
 }
 
 /// Returns filesystem capabilities from an opaque permission request. Operation
-/// labels are `read`, `write`, `deny`, and `map-executable`.
+/// labels are `read`, `write`, and `deny`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestFilesystem<'caller>(
     mut unowned_env: EnvUnowned<'caller>,

@@ -124,8 +124,6 @@ fn help_output_is_snapshotted() {
             }
             let platform = if cfg!(windows) && (long || !matches!(name, "manual" | "profile")) {
                 "windows_"
-            } else if cfg!(target_os = "macos") && long && name == "run" {
-                "macos_"
             } else {
                 ""
             };

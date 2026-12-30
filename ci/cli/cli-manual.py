@@ -36,7 +36,7 @@ TOPICS = (
     (23, "Linux sockets", "LOCAL SOCKETS", "linux"),
     (23, "macOS sockets", "LOCAL SOCKETS", "macos"),
     (23, "Windows pipes", "NAMED PIPES", "windows"),
-    (24, "Loading programs", "EXECUTABLE ROOTS", "macos"),
+    (24, "Loading programs", "LOADING PROGRAMS", "macos"),
     (19, "Approval", "APPROVAL", None),
     (22, "CLI grants", "PERSISTENT GRANTS", None),
     (22, "Linux store", "FILES", "linux"),

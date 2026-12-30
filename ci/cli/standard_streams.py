@@ -59,10 +59,6 @@ class Suite:
             self.policy += ["--windows-os-pipes"]
             self.platform = ("[profiles.batch.platforms.windows.local_ipc]\n"
                              'windows_named_pipe_mode = "os_policy"\n')
-        elif sys.platform == "darwin":
-            self.policy += ["--executable-root", runtime]
-            self.platform = ("[profiles.batch.platforms.macos.runtime]\n"
-                             f"executable_roots = [{json.dumps(str(runtime))}]\n")
         self.engine = backend or sys.platform
         self.backend = ["--windows-backend", backend] if backend else []
 

@@ -223,41 +223,11 @@ use std::path::PathBuf;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
-#[cfg(not(target_os = "macos"))]
 fn sandbox(mode: PermissionMode) -> Result<Sandbox, Box<dyn std::error::Error>> {
     let builder = Sandbox::builder().path(".", cageforge::Access::Read);
     #[cfg(windows)]
     let builder = builder.windows_os_pipes();
     Ok(builder.approval(mode).env("DEBUG", "present").build()?)
-}
-
-#[cfg(target_os = "macos")]
-fn sandbox(mode: PermissionMode) -> Result<Sandbox, Box<dyn std::error::Error>> {
-    // The copied probe needs an explicit executable root on macOS.
-    let project = env::current_dir()?.canonicalize()?;
-    let mode = match mode {
-        PermissionMode::Disabled => "disabled",
-        PermissionMode::Preflight => "preflight",
-        PermissionMode::OnDemand => "on-demand",
-        _ => return Err("unexpected approval mode".into()),
-    };
-    let source = format!(
-        r#"
-default_profile = "probe"
-[profiles.probe.filesystem]
-paths = [{{ path = ".", access = "read" }}]
-[profiles.probe.command]
-program = "readme-probe"
-environment.set = {{ DEBUG = "present" }}
-[profiles.probe.approval]
-mode = "{mode}"
-[profiles.probe.platforms.macos.runtime]
-executable_roots = [{project:?}]
-"#
-    );
-    Ok(cageforge::Cageforge::from_toml(&source)?
-        .with_base(project)?
-        .default_profile()?)
 }
 
 fn tool() -> io::Result<PathBuf> {

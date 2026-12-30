@@ -5,10 +5,11 @@
 Run commands on Linux with the native backend for [Cageforge](https://github.com/m62624/cageforge).
 [Try the CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) to test a program with its actual files.
 
-Commands run directly on Linux without a virtual machine. The search examples
-use your installed `grep` and its libraries. They allow reads in the current
-directory and block network access. If you allow writes, changes persist
-after the command exits.
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+The examples use your installed `grep` and its libraries. They allow reads
+in the current directory and block network access. If you allow writes,
+changes persist after the command exits.
 
 Use this crate to prepare and start a [command directly](https://docs.rs/cageforge-linux/latest/cageforge_linux/#read-a-file).
 For [sessions](https://docs.rs/cageforge-linux/latest/cageforge_linux/#run-a-session), use the Rust facade.

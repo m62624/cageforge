@@ -12,8 +12,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    GrantId, PermissionGrant, PermissionRequest, PermissionScope, PermissionSet, PlatformId,
-    StoreError, canonical_digest, unix_timestamp,
+    FilesystemCapability, GrantId, NetworkCapability, PermissionGrant, PermissionRequest,
+    PermissionScope, PermissionSet, PlatformId, ProcessCapability, StoreError, canonical_digest,
+    unix_timestamp,
 };
 
 /// One bounded page of persistent grant metadata.
@@ -74,10 +75,32 @@ struct StoredGrant {
     config_digest: String,
     platform: PlatformId,
     architecture: String,
-    approved: PermissionSet,
+    approved: StoredApproval,
     scope: PermissionScope,
     expires_at: Option<u64>,
     issued_at: u64,
+}
+
+// Keep historical grants intact for listing and revocation. Only the
+// current capability set can be used to construct a PermissionGrant.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredApproval {
+    Current(PermissionSet),
+    Legacy {
+        filesystem: Vec<LegacyFile>,
+        network: Vec<NetworkCapability>,
+        child_processes: Vec<ProcessCapability>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "operation")]
+enum LegacyFile {
+    #[serde(rename = "map-executable")]
+    Mapping { path: String },
+    #[serde(untagged)]
+    Other(FilesystemCapability),
 }
 
 /// Result of removing one persistent grant.
@@ -194,6 +217,9 @@ impl PermissionStore {
             empty_document()
         };
         Ok(document.grants.get(&request.digest()).and_then(|stored| {
+            let StoredApproval::Current(approved) = &stored.approved else {
+                return None;
+            };
             let metadata_matches = stored.request_digest == request.digest()
                 && stored.tool_id == request.tool_id
                 && stored.tool_version == request.tool_version
@@ -203,7 +229,7 @@ impl PermissionStore {
                 && stored.architecture == request.architecture;
             let grant = PermissionGrant {
                 request_digest: stored.request_digest.clone(),
-                approved: stored.approved.clone(),
+                approved: approved.clone(),
                 scope: stored.scope,
                 expires_at: stored.expires_at,
                 issued_at: stored.issued_at,
@@ -244,7 +270,7 @@ impl PermissionStore {
                 config_digest: request.config_digest.clone(),
                 platform: request.platform,
                 architecture: request.architecture.clone(),
-                approved: grant.approved.clone(),
+                approved: StoredApproval::Current(grant.approved.clone()),
                 scope: grant.scope,
                 expires_at: grant.expires_at,
                 issued_at: grant.issued_at,

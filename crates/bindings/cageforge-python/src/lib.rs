@@ -869,7 +869,6 @@ fn permission_set_from_parts(
             "read" => cageforge::FilesystemOperation::Read,
             "write" => cageforge::FilesystemOperation::Write,
             "deny" => cageforge::FilesystemOperation::Deny,
-            "map-executable" => cageforge::FilesystemOperation::MapExecutable,
             _ => {
                 return Err(error::escalation_model_error(
                     cageforge::PermissionError::InvalidCapability {

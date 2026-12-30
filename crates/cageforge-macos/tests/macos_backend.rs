@@ -95,8 +95,6 @@ fn context(workspace: &Path) -> PathResolutionContext {
         .expect("bin")
         .with_minimal_path(PathBuf::from("/usr"))
         .expect("usr")
-        .with_minimal_path(PathBuf::from("/lib"))
-        .expect("lib")
         .with_minimal_path(PathBuf::from("/usr/lib"))
         .expect("usr lib")
         .with_tmpdir(PathBuf::from("/tmp"))
@@ -105,22 +103,6 @@ fn context(workspace: &Path) -> PathResolutionContext {
         .expect("slash tmp")
         .with_current_directory(workspace.to_path_buf())
         .expect("cwd")
-}
-
-fn context_for_command(workspace: &Path, program: &Path) -> PathResolutionContext {
-    let context = context(workspace);
-    let test_executable = std::env::current_exe().expect("test executable");
-    if program == test_executable {
-        return context
-            .with_executable_root(
-                test_executable
-                    .parent()
-                    .expect("test executable directory")
-                    .to_path_buf(),
-            )
-            .expect("test executable root");
-    }
-    context
 }
 
 fn policy_for_command(policy: &SandboxPolicy, program: &Path) -> SandboxPolicy {
@@ -138,7 +120,7 @@ fn policy_for_command(policy: &SandboxPolicy, program: &Path) -> SandboxPolicy {
         .filesystem()
         .clone()
         .with_rule(FilesystemRule::new(
-            PathSelector::absolute(root).expect("test executable root selector"),
+            PathSelector::absolute(root).expect("test binary directory"),
             Access::Read,
         ))
         .expect("restricted test policy");
@@ -192,49 +174,41 @@ fn runnable_macos_profile_launches_through_the_native_backend_api() {
     assert_eq!(stdout.trim(), "cageforge-macos-smoke");
 }
 
-fn launch_runtime_profile(source: &str, workspace: &Path) -> Result<RuntimeLaunchOutcome, String> {
-    let profile = Config::from_toml(source)
-        .map_err(|error| error.to_string())?
-        .resolve_default_for_platform(PlatformId::Macos)
-        .map_err(|error| error.to_string())?;
+fn launch_runtime_profile(
+    source: &str,
+    workspace: &Path,
+    owner: SandboxPolicy,
+) -> Result<RuntimeLaunchOutcome, Box<dyn std::error::Error>> {
+    let profile = Config::from_toml(source)?.resolve_default_for_platform(PlatformId::Macos)?;
     let command = profile
         .command()
         .cloned()
-        .ok_or_else(|| "runtime example must provide a command".to_owned())?
-        .with_working_directory(workspace.to_path_buf())
-        .map_err(|error| error.to_string())?;
+        .ok_or("runtime example must provide a command")?
+        .with_working_directory(workspace.to_path_buf())?;
     let environment = command.environment().clone();
-    let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), environment.clone());
+    let ceiling = PolicyCeiling::new(owner, environment.clone());
     let effective = compose(CompositionRequest::new(
         profile.policy(),
         &environment,
         &ceiling,
-    ))
-    .map_err(|error| error.to_string())?;
-    let mut runtime_context = context(workspace);
-    for root in profile.executable_roots() {
-        runtime_context = runtime_context
-            .with_executable_root(root.clone())
-            .map_err(|error| error.to_string())?;
-    }
+    ))?;
     let backend = backend();
-    let prepared = backend
-        .prepare(BackendRequest::new(&command, &effective), &runtime_context)
-        .map_err(|error| error.to_string())?;
-    let mut child = backend.spawn(prepared).map_err(|error| error.to_string())?;
-    let status = child.wait().map_err(|error| error.to_string())?;
+    let prepared = backend.prepare(
+        BackendRequest::new(&command, &effective),
+        &context(workspace),
+    )?;
+    let mut child = backend.spawn(prepared)?;
+    let status = child.wait()?;
     let mut stdout = String::new();
     child
         .stdout()
-        .ok_or_else(|| "runtime example did not provide stdout".to_owned())?
-        .read_to_string(&mut stdout)
-        .map_err(|error| error.to_string())?;
+        .ok_or("runtime example did not provide stdout")?
+        .read_to_string(&mut stdout)?;
     let mut stderr = String::new();
     child
         .stderr()
-        .ok_or_else(|| "runtime example did not provide stderr".to_owned())?
-        .read_to_string(&mut stderr)
-        .map_err(|error| error.to_string())?;
+        .ok_or("runtime example did not provide stderr")?
+        .read_to_string(&mut stderr)?;
     Ok(RuntimeLaunchOutcome {
         status,
         stdout,
@@ -243,14 +217,15 @@ fn launch_runtime_profile(source: &str, workspace: &Path) -> Result<RuntimeLaunc
 }
 
 #[test]
-fn custom_macos_runtime_requires_explicit_executable_mapping() {
-    const PLACEHOLDER: &str = "/tmp/cageforge-runtime-executable-root";
+fn native_program_library_and_mapping_follow_effective_reads() {
+    const PLACEHOLDER: &str = "/tmp/cageforge-macos-runtime";
     let template_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cageforge-config/examples/runnable/macos/runtime-executable.toml");
-    let template = fs::read_to_string(&template_path).expect("runtime-root example");
-    let temporary = TempDir::new().expect("runtime-root workspace");
-    let runtime_root = temporary.path().join("runtime");
-    let workspace = temporary.path().join("workspace");
+    let template = fs::read_to_string(&template_path).expect("runtime example");
+    let temporary = TempDir::new().expect("runtime workspace");
+    let root = temporary.path().canonicalize().expect("runtime path");
+    let runtime_root = root.join("runtime");
+    let workspace = root.join("workspace");
     fs::create_dir(&runtime_root).expect("runtime root");
     fs::create_dir(&workspace).expect("runtime workspace");
 
@@ -259,30 +234,80 @@ fn custom_macos_runtime_requires_explicit_executable_mapping() {
 
     let runtime_root_text = runtime_root.to_str().expect("UTF-8 runtime root");
     let source = template.replace(PLACEHOLDER, runtime_root_text);
-    let runtime_section = format!(
-        "\n[profiles.runtime.platforms.macos.runtime]\nexecutable_roots = [\"{runtime_root_text}\"]\n"
-    );
-    let without_mapping = source.replace(&runtime_section, "");
-
-    let denied = launch_runtime_profile(&without_mapping, &workspace);
-    match denied {
-        Ok(outcome) => assert!(
-            !outcome.status.success(),
-            "runtime launched without file-map-executable: stdout={:?} stderr={:?}",
-            outcome.stdout,
-            outcome.stderr
-        ),
-        Err(error) => assert!(!error.is_empty(), "empty failure without mapping: {error}"),
-    }
-
-    let allowed = launch_runtime_profile(&source, &workspace).expect("mapped runtime launch");
+    let run = |owner| launch_runtime_profile(&source, &workspace, owner).expect("run fixture");
+    let allowed = run(SandboxPolicy::full_access());
     assert!(
         allowed.status.success(),
-        "mapped runtime failed: stdout={:?} stderr={:?}",
-        allowed.stdout,
+        "runtime failed: {}",
         allowed.stderr
     );
     assert_eq!(allowed.stdout.trim(), "cageforge-runtime-root-smoke");
+
+    // The fixture opens its sibling payload only after loading its own dylib.
+    // Exit 73 proves the actual sandbox denied that open, not the launcher.
+    let rule =
+        |path: &Path, access| FilesystemRule::new(PathSelector::absolute(path).unwrap(), access);
+    let payload = runtime_root.join("cageforge_runtime_payload");
+    let library = runtime_root.join("libcageforge_runtime.dylib");
+    let owner = |rules: Vec<FilesystemRule>| {
+        SandboxPolicy::new(
+            FilesystemPolicy::restricted(
+                [
+                    FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                    rule(&workspace, Access::ReadWrite),
+                ]
+                .into_iter()
+                .chain(rules),
+            ),
+            NetworkPolicy::disabled(),
+        )
+    };
+    let exact = vec![
+        rule(&runtime_executable, Access::Read),
+        rule(&library, Access::Read),
+    ];
+    let mut all_files = exact.clone();
+    all_files.push(rule(&payload, Access::Read));
+    let allowed = run(owner(all_files));
+    assert!(
+        allowed.status.success(),
+        "file grants failed: {}",
+        allowed.stderr
+    );
+    assert_eq!(allowed.stdout.trim(), "cageforge-runtime-root-smoke");
+    let expect_denied = |ceiling| {
+        let denied = run(ceiling);
+        assert_eq!(
+            denied.status.code(),
+            Some(73),
+            "unexpected launch result: {}",
+            denied.stderr
+        );
+        assert!(denied.stdout.is_empty());
+    };
+    for rules in [
+        exact,
+        vec![
+            rule(&runtime_root, Access::Read),
+            rule(&payload, Access::Deny),
+        ],
+        vec![
+            rule(&runtime_root, Access::Read),
+            FilesystemRule::absolute_glob(
+                runtime_root.join("*_payload").to_str().unwrap(),
+                Access::Deny,
+            )
+            .unwrap(),
+        ],
+    ] {
+        expect_denied(owner(rules));
+    }
+
+    // A symlink inside the readable runtime cannot grant its target.
+    let outside = root.join("outside");
+    fs::rename(&payload, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &payload).unwrap();
+    expect_denied(SandboxPolicy::full_access());
 }
 
 fn compile_runtime_fixture(runtime_root: &Path, executable: &Path) {
@@ -299,7 +324,8 @@ fn compile_runtime_fixture(runtime_root: &Path, executable: &Path) {
     .expect("write runtime library source");
     fs::write(
         &program_source,
-        r#"#include <fcntl.h>
+        r#"#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -330,7 +356,7 @@ int main(int argc, char **argv) {
     memcpy(separator + 1, payload_name, strlen(payload_name) + 1);
     int descriptor = open(payload_path, O_RDONLY);
     if (descriptor < 0) {
-        return 73;
+        return errno == EPERM || errno == EACCES ? 73 : 76;
     }
     struct stat metadata;
     if (fstat(descriptor, &metadata) != 0 || metadata.st_size <= 0) {
@@ -469,20 +495,22 @@ fn managed_launch_accepts_independent_pins_and_a_read_only_source_then_rechecks_
 }
 
 #[test]
-fn absolute_custom_program_is_rejected_by_backend_without_executable_mapping() {
+fn absolute_program_requires_an_effective_read_before_launch() {
     let workspace = TempDir::new().expect("workspace");
-    let policy = SandboxPolicy::full_access();
-    let command = CommandSpec::new("/tmp/cageforge-custom-program").expect("program");
+    let outside = TempDir::new().expect("outside");
+    let program = outside.path().join("tool");
+    fs::write(&program, b"fixture").unwrap();
+    let policy = restricted_policy(workspace.path());
+    let command = CommandSpec::new(&program).expect("program");
     let (command, effective, context) = request_for(workspace.path(), &policy, command);
     let error = backend()
         .prepare(BackendRequest::new(&command, &effective), &context)
-        .expect_err("custom absolute program must require an executable root");
+        .expect_err("a command path cannot authorize itself");
 
     assert!(matches!(
         error,
-        MacosBackendError::Filesystem(MacosFilesystemError::ProgramRequiresExecutableRoot {
-            path
-        }) if path == Path::new("/tmp/cageforge-custom-program")
+        MacosBackendError::Filesystem(MacosFilesystemError::ProgramRequiresRead { path })
+            if path == program
     ));
 }
 
@@ -549,7 +577,7 @@ fn request_for_with_stdin(
                 .with_stderr(StdioMode::Pipe),
         )
         .with_environment(environment);
-    let context = context_for_command(workspace, Path::new(command.command().program()));
+    let context = context(workspace);
     (command, effective, context)
 }
 
@@ -588,8 +616,7 @@ fn network_request(
                 .with_stderr(StdioMode::Pipe),
         )
         .with_environment(environment);
-    let executable = std::env::current_exe().expect("test executable");
-    let context = context_for_command(workspace, &executable);
+    let context = context(workspace);
     (command, effective, context)
 }
 
@@ -726,8 +753,7 @@ fn unix_network_request(
                 .with_stderr(StdioMode::Pipe),
         )
         .with_environment(environment);
-    let executable = std::env::current_exe().expect("test executable");
-    let context = context_for_command(workspace, &executable);
+    let context = context(workspace);
     (command, effective, context)
 }
 
@@ -1117,6 +1143,40 @@ fn sandboxed_commands_cannot_delegate_execution_to_launchd() {
 }
 
 #[test]
+fn denials_under_bin_reach_the_named_system_command() {
+    File::open("/bin/echo").expect("host can read the denied command");
+    let workspace = TempDir::new().unwrap();
+    let cwd = workspace.path().canonicalize().unwrap();
+    let context = PathResolutionContext::new()
+        .with_current_directory(&cwd)
+        .unwrap()
+        .with_minimal_path("/bin")
+        .unwrap();
+    let backend = backend();
+    for deny in [
+        FilesystemRule::new(PathSelector::absolute("/bin/echo").unwrap(), Access::Deny),
+        FilesystemRule::absolute_glob("/bin/ech?", Access::Deny).unwrap(),
+    ] {
+        let policy = SandboxPolicy::new(
+            FilesystemPolicy::restricted([
+                FilesystemRule::new(PathSelector::absolute(&cwd).unwrap(), Access::Read),
+                FilesystemRule::new(PathSelector::runtime(), Access::Read),
+                deny,
+            ]),
+            NetworkPolicy::disabled(),
+        );
+        let script = "/bin/cat /bin/cat >/dev/null || exit 70
+                      /bin/cat /bin/echo >/dev/null";
+        let (command, effective, _) = request_for(&cwd, &policy, shell_command(script));
+        let prepared = backend
+            .prepare(BackendRequest::new(&command, &effective), &context)
+            .expect("keep the denial under /bin");
+        let mut child = backend.spawn(prepared).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[test]
 fn restricted_command_can_start_a_native_runtime_program() {
     let workspace = TempDir::new().expect("workspace");
     let policy = restricted_policy(workspace.path());
@@ -1204,7 +1264,7 @@ if __name__ == "__main__":
             ),
             FilesystemRule::new(PathSelector::runtime(), Access::Read),
             FilesystemRule::new(
-                PathSelector::absolute(python_root.clone()).expect("Python root selector"),
+                PathSelector::absolute(python_root).expect("Python root selector"),
                 Access::Read,
             ),
         ]),
@@ -1214,10 +1274,7 @@ if __name__ == "__main__":
         .expect("CI Python 3")
         .with_arg(script.as_os_str())
         .expect("Python fixture argument");
-    let (command, effective, mut context) = request_for(workspace.path(), &policy, command);
-    context = context
-        .with_executable_root(python_root)
-        .expect("Python executable root");
+    let (command, effective, context) = request_for(workspace.path(), &policy, command);
     let backend = backend();
     let prepared = backend
         .prepare(BackendRequest::new(&command, &effective), &context)
@@ -1263,7 +1320,6 @@ fn backend_is_send_sync_and_reusable_for_independent_instances() {
         BackendCapability::FilesystemRestricted,
         BackendCapability::FilesystemUnrestricted,
         BackendCapability::FilesystemScopes,
-        BackendCapability::FilesystemExecutableMapping,
         BackendCapability::FilesystemAbsoluteScopes,
         BackendCapability::FilesystemWorkspaceScopes,
         BackendCapability::FilesystemRootScopes,
@@ -2191,7 +2247,7 @@ fn successful_wait_terminates_descendants_that_change_group_or_session() {
         let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), environment.clone());
         let effective = compose(CompositionRequest::new(&policy, &environment, &ceiling))
             .expect("compose policy");
-        let context = context_for_command(&root, &executable)
+        let context = context(&root)
             .with_minimal_path(executable.clone())
             .expect("fixture runtime path");
         let command = CommandRequest::new(

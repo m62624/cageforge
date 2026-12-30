@@ -207,13 +207,6 @@ impl<'a> BackendRequest<'a> {
                 return Err(invalid());
             }
         }
-        if !path_context.executable_roots().is_empty()
-            && !capabilities.supports(BackendCapability::FilesystemExecutableMapping)
-        {
-            return Err(BackendContractError::UnsupportedCapability {
-                capability: BackendCapability::FilesystemExecutableMapping,
-            });
-        }
         let working_directory = match self.command.working_directory() {
             Some(path) if path.is_absolute() => normalize_lexical_path(path).into_owned(),
             Some(path) => {

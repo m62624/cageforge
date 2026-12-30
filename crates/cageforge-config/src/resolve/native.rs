@@ -109,7 +109,6 @@ impl NativePaths {
             self.profile(
                 profile.filesystem.as_mut(),
                 profile.command.as_mut(),
-                profile.runtime.as_mut(),
                 profile.network.as_mut(),
                 profile.local_ipc.as_mut(),
             );
@@ -117,7 +116,6 @@ impl NativePaths {
                 self.profile(
                     overlay.filesystem.as_mut(),
                     overlay.command.as_mut(),
-                    overlay.runtime.as_mut(),
                     overlay.network.as_mut(),
                     overlay.local_ipc.as_mut(),
                 );
@@ -143,7 +141,6 @@ impl NativePaths {
         &self,
         files: Option<&mut crate::model::RawFilesystem>,
         command: Option<&mut crate::model::RawCommand>,
-        runtime: Option<&mut crate::model::RawRuntime>,
         network: Option<&mut crate::model::RawNetwork>,
         ipc: Option<&mut crate::model::RawLocalIpc>,
     ) {
@@ -161,11 +158,6 @@ impl NativePaths {
                 .chain(&mut command.working_directory)
             {
                 self.replace(path);
-            }
-        }
-        if let Some(runtime) = runtime {
-            for root in &mut runtime.executable_roots {
-                self.replace(root);
             }
         }
         self.sockets(

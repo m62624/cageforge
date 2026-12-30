@@ -86,10 +86,6 @@ An array replaces the entire set. Use `[]` for no optional paths. Native require
 Use `temp = "private"` for private temporary storage. The default is `disabled`.
 A profile can have a one-line `description` with at most 160 Unicode scalar values. Control characters are invalid.
 
-macOS runtime mapping is an additional explicit `runtime.executable_roots`
-declaration described in [Specification 0024](0024-macos-executable-runtime-roots.md);
-it is not implied by a readable filesystem rule.
-
 The `external` mode for files or networking describes an existing external
 boundary. Composition requires a [matching external owner](0010-policy-composition.md).
 Its identity alone proves no isolation. A TOML file cannot provide this
@@ -231,9 +227,6 @@ separate from the optional reason supplied by the application.
 - Semantically duplicate filesystem targets, domains, protected paths, and
   local-IPC endpoints are rejected inside one profile. Parent-to-child canonical
   replacement remains the explicit inheritance override mechanism.
-- The resolver checks `runtime.executable_roots` in every platform section.
-  Use absolute paths in the syntax of the named system. A Windows path in
-  the macOS section can invalidate the document even on Windows.
 - Command argv replaces as a complete list when specified by the child.
 - Environment assignments/removals and stdio fields merge by key; a child
   value overrides the inherited value.
@@ -329,7 +322,6 @@ The crate exposes:
 - `ResolvedProfile::policy` and `ResolvedProfile::command`;
 - `ResolvedProfile::network_gateway`;
 - `ResolvedProfile::description` and `ResolvedProfile::system` and `ResolvedProfile::temp`;
-- `ResolvedProfile::executable_roots` for selected native runtime roots;
 - `config_schema_json` for editor and preflight tooling;
 - `ConfigError::diagnostic` for stable JSON-ready diagnostics with parser
   locations when available;

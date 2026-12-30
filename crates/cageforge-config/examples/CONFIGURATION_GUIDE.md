@@ -53,8 +53,6 @@ This also replaces a command in the file. The permissions and time limit still a
 For [multiple profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml), `inherits` selects parent profiles.
 Cageforge reads parents from left to right, then the child. For each profile,
 it applies common settings first and the selected system's settings next.
-It checks executable roots for every system in the file. Use absolute macOS
-paths in the macOS section even if you load the file on Windows.
 
 ## Owner limits
 
@@ -151,7 +149,7 @@ Repeat `--system-path PATH` for a custom set on the command line.
 To keep the defaults and add a dependency, give it a separate `read` rule.
 On Linux, `standard` adds the loader settings, time zone, OS release, `/sbin`, TLS certificates and available Nix system paths.
 On macOS, `standard` includes system tools, frameworks, and library directories under `/opt/homebrew` and `/usr/local`.
-The fixed Seatbelt rules for system commands and the loader also apply to `custom`. Set `executable_roots` separately.
+The fixed Seatbelt rules for system commands and the loader also apply to `custom`.
 Windows Standard includes System32, SysWOW64, .NET, fonts, WinSxS, globalization, system resources and both Program Files trees.
 In `[profiles.NAME.platforms.windows]` set `backend = "auto"`, `"mxc"` or `"acl"`.
 Auto selects MXC on a supported host. Only ACL supports filesystem glob rules.
@@ -168,14 +166,14 @@ Check the path on your distribution.
 The [Linux CLI example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#run-without-a-file) gives curl read access to one CA file.
 A network rule alone cannot make that file readable.
 
-### macOS executable runtime roots
+### macOS programs
 
-For a native program outside the system runtime, give the program read access to its files.
-Add the directory that contains native code to `runtime.executable_roots`.
-Seatbelt checks the right to map executable code separately.
-Use an existing absolute directory without symbolic links or parent traversal.
-See the [macOS runtime example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml)
-and the [runtime rules](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-executable-runtime-roots.md).
+Give the command read access to the executable and its libraries.
+For example, a read rule on `/opt/sdk` covers both `/opt/sdk/bin/tool`
+and its libraries in `/opt/sdk/lib`. If you allow only the executable,
+add separate read rules for any libraries outside the system runtime.
+See the [macOS profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/macos/runtime-executable.toml)
+and [how Seatbelt loads code](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-program-loading.md).
 
 ### Windows application directory
 

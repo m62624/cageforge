@@ -19,7 +19,7 @@ use std::path::Path;
 use crate::model::{
     RawAccessMode, RawApproval, RawCommand, RawEnvironment, RawFilesystem, RawFilesystemMode,
     RawFilesystemRule, RawGatewayConfig, RawLocalIpc, RawNetwork, RawNetworkLimits, RawNetworkMode,
-    RawPlatformProfile, RawProfile, RawRuntime, RawStdio, RawTimeout,
+    RawPlatformProfile, RawProfile, RawStdio, RawTimeout,
 };
 
 pub(crate) struct ProfileMerger {
@@ -31,7 +31,6 @@ pub(crate) struct ProfileMerger {
     domain_rules: HashMap<String, usize>,
     unix_sockets: HashMap<DeclarationKey, usize>,
     local_ipc_unix_sockets: HashMap<DeclarationKey, usize>,
-    executable_roots: HashMap<DeclarationKey, usize>,
     environment_filters: HashMap<EnvironmentFilterKey, String>,
     environment_overrides: BTreeMap<EnvironmentNameKey, (String, Option<String>)>,
 }
@@ -61,7 +60,6 @@ pub(crate) struct MergedProfile {
     pub(crate) local_ipc: Option<RawLocalIpc>,
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
-    pub(crate) runtime: Option<RawRuntime>,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -90,7 +88,6 @@ impl ProfileMerger {
             domain_rules: HashMap::new(),
             unix_sockets: HashMap::new(),
             local_ipc_unix_sockets: HashMap::new(),
-            executable_roots: HashMap::new(),
             environment_filters: HashMap::new(),
             environment_overrides: BTreeMap::new(),
         }
@@ -122,9 +119,6 @@ impl ProfileMerger {
         }
         if let Some(approval) = &profile.approval {
             self.merge_approval(approval);
-        }
-        if let Some(runtime) = &profile.runtime {
-            self.merge_runtime(runtime);
         }
         if let Some(platform) = platform
             && let Some(overlay) = profile.platforms.get(&platform)
@@ -160,23 +154,6 @@ impl ProfileMerger {
         }
         if let Some(approval) = &overlay.approval {
             self.merge_approval(approval);
-        }
-        if let Some(runtime) = &overlay.runtime {
-            self.merge_runtime(runtime);
-        }
-    }
-
-    fn merge_runtime(&mut self, child: &RawRuntime) {
-        let merged = self.merged.runtime.get_or_insert_with(RawRuntime::default);
-        for path in &child.executable_roots {
-            let key = DeclarationKey::new(path, self.dialect);
-            if let Some(&index) = self.executable_roots.get(&key) {
-                merged.executable_roots[index] = path.clone();
-            } else {
-                self.executable_roots
-                    .insert(key, merged.executable_roots.len());
-                merged.executable_roots.push(path.clone());
-            }
         }
     }
 

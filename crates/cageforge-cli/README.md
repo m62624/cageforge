@@ -5,10 +5,11 @@
 Run a program and its child processes in a sandbox on Linux, macOS or Windows.
 Choose which files the program can change and which servers it can contact.
 
-Each `cageforge-cli run` starts a separate `OneShot` sandbox on your computer
-without a virtual machine. The command can use installed tools and libraries
-within the permissions you grant. In the examples below, files written to
-`out` stay there after the command exits.
+Cageforge is an OS-level process sandbox. It runs programs directly on your
+computer without starting a virtual machine.
+Each `cageforge-cli run` starts a separate `OneShot` sandbox. The command
+can use installed tools and libraries within the permissions you grant.
+Files written to `out` in the examples stay there after the command exits.
 
 [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings) can slow the first launch when the policy covers a large directory tree.
 Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
@@ -90,9 +91,9 @@ Each flag takes one path. Relative paths start at the launch directory.
 Choose `--system minimal` for fewer system files. The default is `standard`.
 Repeat `--system-path PATH` to replace that set with absolute read-only paths.
 
-On Linux and Windows, `--read` can also let a command
-[run binaries from that directory](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution).
-On macOS, add `--executable-root` for binaries outside the system runtime.
+With `--read` or `--read-write`, a command can also
+[run programs and load libraries](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#read-access-and-execution)
+from the selected paths when the OS permits it.
 
 Use `--temp private` for a fresh directory per command. Cageforge sets `TEMP`, `TMP` and `TMPDIR`.
 For tools that ignore these variables, `--read-write /tmp` or PowerShell's `--read-write "$env:TEMP"`
@@ -145,8 +146,8 @@ cat out/app.json
 ```
 
 The first run checks the file. The second writes a JSON object with `Name` set to `Sample`.
-For a program outside the system runtime, check its
-[executable directories](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#macos-executable-runtime-roots).
+For a [tool installed under `/opt/sdk`](https://github.com/m62624/cageforge/blob/main/specs/0024-macos-program-loading.md#loading-programs),
+add `--read /opt/sdk`.
 See the [macOS requirements](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements).
 
 </details>

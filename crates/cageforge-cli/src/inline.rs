@@ -448,16 +448,6 @@ impl PolicyArgs {
             "command",
             self.command_table(program, native)?,
         );
-        #[cfg(target_os = "macos")]
-        if !self.files.executable_root.is_empty() {
-            let mut runtime = Table::new();
-            put(
-                &mut runtime,
-                "executable_roots",
-                paths(&self.files.executable_root, native),
-            );
-            section(&mut profile, "runtime", runtime);
-        }
         Ok(profile)
     }
 

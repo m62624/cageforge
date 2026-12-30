@@ -46,7 +46,7 @@ expected_markers=(
 
 case "$expected_target" in
     linux-*) expected_markers+=('linux-missing-command-report=ok') ;;
-    macos-*) expected_markers+=('macos-missing-runtime-root-report=ok') ;;
+    macos-*) expected_markers+=('macos-program-requires-read-report=ok') ;;
 esac
 
 if [[ ${CAGEFORGE_EXPECT_MISSING_WINDOWS_SETUP:-} == 1 ]]; then

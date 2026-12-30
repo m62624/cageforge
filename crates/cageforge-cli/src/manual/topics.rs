@@ -131,7 +131,7 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
     // 0024 - Loading programs
     #[cfg(target_os = "macos")]
     (
-        "EXECUTABLE ROOTS",
+        "LOADING PROGRAMS",
         include_str!("../../assets/manual/0024-loading-programs.txt"),
     ),
     // 0019 - Approval

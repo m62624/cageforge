@@ -266,8 +266,6 @@ final class RuntimeContract {
             }
             Files.writeString(app.resolve("job.log"), "application");
             Files.writeString(reports.resolve("job.log"), VERIFIED);
-            String mapping = Cageforge.nativeTarget().startsWith("macos-")
-                    ? "[profiles.fixture.platforms.macos.runtime]\nexecutable_roots = [" + quote(app) + "]\n" : "";
             Files.writeString(profile, """
                     default_profile = "fixture"
                     [profiles.fixture.network_limits]
@@ -297,8 +295,7 @@ final class RuntimeContract {
                     backend = "%s"
                     [profiles.fixture.platforms.windows.local_ipc]
                     windows_named_pipe_mode = "os_policy"
-                    %s
-                    """.formatted(quote(tool), backend, mapping));
+                    """.formatted(quote(tool), backend));
             try (var resource = RuntimeContract.class.getResourceAsStream("/permission-ceiling-shared.toml");
                  var review = Cageforge.permissionRequest(
                          new String(resource.readAllBytes(), StandardCharsets.UTF_8), "review", new RuntimeContext(root))) {

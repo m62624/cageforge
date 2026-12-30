@@ -176,7 +176,6 @@ const PROFILE: &[Mapping] = &[
         "strict os_policy",
         "windows-os-pipes",
     ),
-    ("runtime.executable_roots[]", "string", "executable-root"),
 ];
 
 const OWNER: &[Mapping] = &[
@@ -292,8 +291,7 @@ fn check_argument(arg: &clap::Arg, (field, values, _): Mapping, name: &str, owne
         (
             _,
             "read" | "read-write" | "deny" | "system-path" | "protect" | "cwd" | "missing-path"
-            | "read-only-subpath" | "allow-unix-socket" | "deny-unix-socket" | "ipc-unix-socket"
-            | "executable-root",
+            | "read-only-subpath" | "allow-unix-socket" | "deny-unix-socket" | "ipc-unix-socket",
         ) => TypeId::of::<PathBuf>(),
         ("uint64", _) => TypeId::of::<u64>(),
         ("uint32", _) => TypeId::of::<u32>(),
@@ -374,9 +372,8 @@ fn check(command: &clap::Command, mut fields: Fields) {
                 let arg = command
                     .get_arguments()
                     .find(|a| a.get_long() == Some(flag.as_str()));
-                let available = (cfg!(windows)
-                    || !matches!(name, "windows-os-pipes" | "windows-pipe-mode"))
-                    && (cfg!(target_os = "macos") || name != "executable-root");
+                let available =
+                    cfg!(windows) || !matches!(name, "windows-os-pipes" | "windows-pipe-mode");
                 assert_eq!(arg.is_some(), available, "--{flag}");
                 if let Some(arg) = arg {
                     assert!(!arg.is_hide_set(), "--{flag}");

@@ -107,15 +107,6 @@ pub struct FileArgs {
     /// Allow changes to .git under writable roots. Use only in trusted directories.
     #[arg(long, help_heading = "Filesystem", hide_short_help = true)]
     pub dangerously_allow_git_write: bool,
-    /// Allow code mapping under an absolute root on macOS. Grant reads separately.
-    #[cfg(target_os = "macos")]
-    #[arg(
-        long,
-        help_heading = "Filesystem",
-        hide_short_help = true,
-        value_name = "PATH"
-    )]
-    pub executable_root: Vec<PathBuf>,
 }
 
 /// IP access and launch budgets.

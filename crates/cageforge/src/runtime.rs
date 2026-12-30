@@ -48,7 +48,7 @@ pub(crate) fn resolve_limit(
     // the owner's set of trusted system files.
     Ok(limit.resolve_system(|system| {
         if let Some(cwd) = context.current_directory() {
-            return Ok(runtime_context(cwd, &[], None, &[], system)?
+            return Ok(runtime_context(cwd, &[], None, system)?
                 .minimal_paths()
                 .to_vec());
         }
@@ -59,7 +59,7 @@ pub(crate) fn resolve_limit(
             .ok_or_else(|| PolicyError::ExpectedAbsolute {
                 path: PathBuf::new(),
             })?;
-        Ok(runtime_context(root, &[], None, &[], system)?
+        Ok(runtime_context(root, &[], None, system)?
             .minimal_paths()
             .to_vec())
     })?)
@@ -201,7 +201,6 @@ pub(crate) fn runtime_context(
     current_directory: &Path,
     workspace_roots: &[PathBuf],
     minimal_path: Option<&Path>,
-    executable_roots: &[PathBuf],
     system: &crate::SystemPaths,
 ) -> Result<PathResolutionContext, PolicyError> {
     let mut context = PathResolutionContext::new()
@@ -234,9 +233,6 @@ pub(crate) fn runtime_context(
     }
     for root in workspace_roots {
         context = context.with_workspace_root(root)?;
-    }
-    for root in executable_roots {
-        context = context.with_executable_root(root)?;
     }
     Ok(context)
 }

@@ -530,21 +530,6 @@ windows_named_pipe_mode="os_policy"
     );
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn code_mapping_does_not_add_a_read_rule() {
-    let baseline = equivalent(&[], "[profiles.test]");
-    let profile = equivalent(
-        &["--executable-root", "/opt/sdk"],
-        "[profiles.test.runtime]\nexecutable_roots=['/opt/sdk']",
-    );
-    assert_eq!(profile.executable_roots(), &[PathBuf::from("/opt/sdk")]);
-    assert_eq!(
-        profile.policy().filesystem(),
-        baseline.policy().filesystem()
-    );
-}
-
 #[cfg(any(windows, unix))]
 #[test]
 fn native_literals_survive_resolution_and_are_part_of_the_document_identity() {
