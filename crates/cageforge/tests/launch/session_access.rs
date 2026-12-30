@@ -120,16 +120,23 @@ pub(super) fn check() {
     let output = session.command(&reader).arg(&file).output().unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"approved");
-    // Launch a known-good shell so an unrelated host error cannot count as denial.
-    let blocked = sibling
-        .command("/bin/sh")
-        .args(["-c", r#"exec "$1" "$2""#, "probe"])
-        .arg(&reader)
-        .arg(&control)
-        .output()
-        .unwrap();
-    assert!(!blocked.status.success());
-    assert!(blocked.stdout.is_empty());
+    // Both shells must reach exec. Only the granted session can start the
+    // reader, even though both sessions can read its input.
+    let via_shell = |scope: &cageforge::Session| {
+        scope
+            .command("/bin/sh")
+            .args(["-c", r#"printf ready && exec "$1" "$2""#, "probe"])
+            .arg(&reader)
+            .arg(&control)
+            .output()
+            .unwrap()
+    };
+    let allowed = via_shell(&session);
+    assert!(allowed.status.success(), "{allowed:?}");
+    assert_eq!(allowed.stdout, b"readycontrol");
+    let blocked = via_shell(&sibling);
+    assert!(!blocked.status.success(), "{blocked:?}");
+    assert_eq!(blocked.stdout, b"ready");
     let independent = || sibling.command("/bin/cat").arg(&file).output().unwrap();
     assert!(!independent().status.success());
 

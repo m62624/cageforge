@@ -93,6 +93,7 @@ fn main() -> ExitCode {
         Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
         Some(argument) if argument == "--tree-reader" => tree_reader(),
         Some(argument) if argument == "--tree-child" => check_trees(),
+        Some(argument) if argument == "--tree-exec" => tree_exec(),
         Some(argument) if argument == "--parallel-file-grants" => parallel_file_grants(),
         Some(argument) if argument == "--project-access" => project_access(),
         Some(argument) if argument == "--file-root-probe" => file_root_probe(),
@@ -108,6 +109,24 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+// Start a second executable through the sandboxed parent, outside the
+// host's initial program check. A child failure is not an access denial.
+fn tree_exec() -> Result<(), String> {
+    let mut args = std::env::args_os().skip(2);
+    let program = args.next().ok_or("missing tree executable")?;
+    let result = std::process::Command::new(program)
+        .arg("--tree-child")
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .status();
+    match result {
+        Ok(status) if status.success() => println!("started"),
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => println!("denied"),
+        other => return Err(format!("tree executable: {other:?}")),
+    }
+    Ok(())
 }
 
 fn check_trees() -> Result<(), String> {

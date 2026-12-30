@@ -15,7 +15,9 @@ no access.
 
 Follow the shared [read access policy](0006-policy-model.md#read-access-and-execution).
 The [macOS backend](0017-macos-backend-implementation.md#host-and-policy)
-allows `file-map-executable` with the same path filters as content reads.
+uses the same path filters for content reads, program launches
+(`process-exec`) and code mappings (`file-map-executable`).
+Seatbelt checks program launches separately from code mappings.
 This covers read-only and writable paths, including private temporary
 storage. An exact file grant does not cover siblings. Metadata access to
 an ancestor never grants permission to load code from it.
@@ -35,3 +37,5 @@ as executable. Check access to the directory and to the individual files.
 Deny the payload by path and by glob. A sibling or a link to an inaccessible
 file must not let the program load it. Verify that an approved read applies
 only to the selected launch or future commands in the selected session.
+Run the same shell in two sessions. Only the session with read access
+to a copied program may start it, even if both can read its input.

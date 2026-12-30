@@ -53,9 +53,10 @@ for system commands and the loader still apply.
 The system command directories are `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`
 and `/usr/libexec`. On macOS, `/bin` and `/usr/bin` are distinct, as are
 `/sbin` and `/usr/sbin`. A rule on one directory does not apply to the other.
-Exclude denied files, directories and glob matches from the fixed read
-rules as well as from user grants. Block execution of those commands
-even when a shell starts them.
+The upstream base profile allows `process-exec` globally. Cageforge
+limits it to the system command directories and readable paths in the
+effective policy. Exclude denied files, directories and glob matches
+from both sets of rules, even when a shell starts the program.
 
 The platform defaults above grant directory reads under `/etc`. Limit
 the fixed policy to named files. Permit LibreSSL to read its system

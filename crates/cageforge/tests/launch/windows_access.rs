@@ -44,6 +44,8 @@ pub(super) fn check(mode: WindowsBackendMode) {
         &tool,
     )
     .unwrap();
+    let child_tool = dirs[1].join("child.exe");
+    fs::copy(&tool, &child_tool).unwrap();
     let profile = Config::from_toml(&format!(
         r#"
         default_profile = "review"
@@ -146,6 +148,25 @@ pub(super) fn check(mode: WindowsBackendMode) {
     assert!(matches!(single.check(), Err(RunError::StaleRequest)));
     verify(&session, "2");
     verify(&sibling, "1");
+    // Both sessions can start reader.exe. Only the grant on extra lets
+    // that reader start child.exe, regardless of who supplied its path.
+    let check_exec = |scope: &Session, expected: &str| {
+        let output = scope
+            .command(&tool)
+            .arg("--tree-exec")
+            .arg(&child_tool)
+            .arg("2")
+            .args(&files)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            std::str::from_utf8(&output.stdout).unwrap().trim(),
+            expected
+        );
+    };
+    check_exec(&session, "started");
+    check_exec(&sibling, "denied");
     if mode == WindowsBackendMode::Acl {
         // Both offline sessions can read project and extra. Only the sibling
         // revokes extra. Its live reader and later descendants keep both roots.

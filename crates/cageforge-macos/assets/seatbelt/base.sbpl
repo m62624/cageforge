@@ -1,5 +1,4 @@
-; Process descendants inherit the same closed-by-default profile.
-(allow process-exec)
+; Descendants inherit this profile. The filesystem rules grant process-exec.
 (allow process-fork)
 (allow signal (target same-sandbox))
 (allow process-info* (target same-sandbox))

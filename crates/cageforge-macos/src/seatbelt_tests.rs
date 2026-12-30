@@ -36,16 +36,19 @@ fn fixed_runtime_baseline_covers_system_commands() {
     .expect("profile");
     let policy = profile.policy();
 
+    assert!(!policy.contains("(allow process-exec)"));
     for root in SYSTEM_COMMAND_DIRS {
         assert!(
-            policy.contains(&format!("(subpath \"{root}\")")),
-            "fixed macOS baseline does not mention {root}"
+            policy.contains(&format!(
+                "(allow file-read-data file-read-metadata process-exec (require-all (subpath \"{root}\")"
+            )),
+            "missing scoped execution grant for {root}"
         );
     }
 }
 
 #[test]
-fn system_command_reads_exclude_exact_paths_globs_and_denied_parents() {
+fn system_commands_exclude_exact_paths_globs_and_denied_parents() {
     let network = MacosNetworkPlan::Disabled {
         unix: Default::default(),
     };
@@ -63,6 +66,7 @@ fn system_command_reads_exclude_exact_paths_globs_and_denied_parents() {
             .lines()
             .find(|line| line.contains(&format!("(subpath \"{root}\")")))
             .expect("system command directory");
+        assert!(rule.contains("process-exec"), "{rule}");
         assert!(
             rule.contains(r#"(require-not (literal (param "DENIED_PATH_0")))"#),
             "{rule}"
@@ -247,9 +251,11 @@ fn base_profile_does_not_widen_restricted_filesystem_scopes() {
     assert!(policy.contains("(subpath \"/usr/lib\")"));
     assert!(policy.contains("(subpath \"/System/Library/Frameworks\")"));
     assert!(policy.contains(
-        "(allow file-read* file-map-executable\n  (require-all (subpath (param \"READ_ROOT_0\"))"
+        "(allow file-read* file-map-executable process-exec\n  (require-all (subpath (param \"READ_ROOT_0\"))"
     ));
-    assert!(!policy.contains("(allow file-read* file-map-executable (require-all (subpath \"/\")"));
+    assert!(!policy.contains(
+        "(allow file-read* file-map-executable process-exec (require-all (subpath \"/\")"
+    ));
     assert!(!policy.contains("user-preference-read"));
 }
 
@@ -300,11 +306,9 @@ fn unrestricted_profile_is_the_only_profile_that_reads_user_preferences() {
     )
     .expect("unrestricted profile");
     assert!(unrestricted.policy().contains("user-preference-read"));
-    assert!(
-        unrestricted
-            .policy()
-            .contains(r#"(allow file-read* file-map-executable (require-all (subpath "/")))"#)
-    );
+    assert!(unrestricted.policy().contains(
+        r#"(allow file-read* file-map-executable process-exec (require-all (subpath "/")))"#
+    ));
 }
 
 #[test]
@@ -345,7 +349,7 @@ fn file_roots_use_literal_rules() {
     let policy = profile.policy();
 
     assert!(policy.contains(
-        "(allow file-read* file-map-executable\n  (require-all (literal (param \"READ_ROOT_0\"))"
+        "(allow file-read* file-map-executable process-exec\n  (require-all (literal (param \"READ_ROOT_0\"))"
     ));
     assert!(!policy.contains("(subpath (param \"READ_ROOT_0\"))"));
 }

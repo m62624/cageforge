@@ -24,9 +24,9 @@ const SEATBELT_NETWORK_SERVICE_POLICY: &str = concat!(
 const SEATBELT_PREFERENCES_POLICY: &str =
     concat!("\n", include_str!("../assets/seatbelt/preferences.sbpl"));
 
-// Use the same native predicates for reading and mapping code. Fixed startup
-// rules and metadata-only traversal remain separate.
-const READ_OPERATIONS: &str = "file-read* file-map-executable";
+// Seatbelt checks exec separately from mapping code. A shell can start a
+// program the host never saw, so bind both operations to the read filters.
+const READ_GRANT: &str = "file-read* file-map-executable process-exec";
 
 /// Complete policy text and safe path definitions for one launch.
 #[derive(Debug)]
@@ -130,8 +130,8 @@ impl ProfileBuilder {
     }
 
     fn add_system_commands(&mut self, denied: &Exclusions<'_>, globs: &GlobExpressions<'_>) {
-        // These concrete read operations have their own grants. Exclude
-        // forbidden commands here too, even without a runtime read root.
+        // System commands remain available without a runtime read root.
+        // Apply the same exclusions to reads and execution.
         for &root in SYSTEM_COMMAND_DIRS {
             let path = Path::new(root);
             if denied.paths.iter().any(|parent| is_within(path, parent)) {
@@ -140,7 +140,7 @@ impl ProfileBuilder {
             let mut filters = vec![format!("(subpath \"{root}\")")];
             self.add_exclusions(&mut filters, path, denied, globs);
             self.policy.push_str(&format!(
-                "(allow file-read-data file-read-metadata (require-all {}))\n",
+                "(allow file-read-data file-read-metadata process-exec (require-all {}))\n",
                 filters.join(" ")
             ));
         }
@@ -162,7 +162,7 @@ impl ProfileBuilder {
         }
         self.add_system_commands(&denied, &expressions);
         if plan.unrestricted() {
-            self.add_full_root(READ_OPERATIONS, plan.denied_paths(), &[])?;
+            self.add_full_root(READ_GRANT, plan.denied_paths(), &[])?;
             self.add_full_root(
                 "file-write*",
                 plan.denied_paths(),
@@ -170,7 +170,7 @@ impl ProfileBuilder {
             )?;
         } else {
             self.add_roots(
-                READ_OPERATIONS,
+                READ_GRANT,
                 "READ_ROOT",
                 plan.read_roots(),
                 &denied,
@@ -195,7 +195,9 @@ impl ProfileBuilder {
             self.deny(&format!(
                 "process-exec (literal (param \"{name}\")) (subpath (param \"{name}\"))"
             ));
-            self.deny(&format!("{READ_OPERATIONS} (subpath (param \"{name}\"))"));
+            self.deny(&format!(
+                "file-read* file-map-executable (subpath (param \"{name}\"))"
+            ));
             self.deny(&format!("file-write* (subpath (param \"{name}\"))"));
             self.deny(&format!("file-write-unlink (subpath (param \"{name}\"))"));
         }
@@ -236,7 +238,9 @@ impl ProfileBuilder {
         let mut ancestors = BTreeSet::new();
         for (pattern, regex) in &expressions.patterns {
             self.deny(&format!("process-exec (regex #\"{regex}\")"));
-            self.deny(&format!("{READ_OPERATIONS} (regex #\"{regex}\")"));
+            self.deny(&format!(
+                "file-read* file-map-executable (regex #\"{regex}\")"
+            ));
             self.deny(&format!("file-write* (regex #\"{regex}\")"));
             self.deny(&format!("file-write-create (regex #\"{regex}\")"));
             self.deny(&format!("file-write-unlink (regex #\"{regex}\")"));
