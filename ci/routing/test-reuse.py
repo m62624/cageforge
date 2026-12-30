@@ -171,7 +171,20 @@ class Gate(unittest.TestCase):
         needs["changes"]["outputs"] = {
             key: value if isinstance(value, str) else json.dumps(value) for key, value in outputs.items()
         }
+        needs["changes"]["outputs"]["boundaries"] = "success"
         return needs
+
+    def test_crate_boundaries_required_even_on_light_routes(self):
+        for path in ("AGENTS.md", "crates/cageforge-cli/src/main.rs", "Cargo.toml"):
+            needs = self.completed(changes.pull_request({path}))
+            outputs = needs["changes"]["outputs"]
+            del outputs["boundaries"]
+            for outcome in (None, "skipped", "cancelled", "failure"):
+                with self.subTest(path=path, outcome=outcome), patch.dict(
+                    outputs, {} if outcome is None else {"boundaries": outcome}
+                ):
+                    with self.assertRaisesRegex(ValueError, "crate boundary"):
+                        gate.check_jobs(list(needs), needs)
 
     def test_complete_matrices_and_metadata_routes_pass(self):
         for path in ("README.md", "AGENTS.md", "crates/cageforge-linux/src/lib.rs",

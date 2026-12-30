@@ -284,6 +284,9 @@ profiles. Scratch grants remain explicit in Cageforge.
 
 ## Native helper distribution
 
+The macOS crate declares one Cargo binary, `cageforge-macos-helper`, for
+the [release and custom layouts](0027-native-helper-distribution.md#host-contract).
+
 Retain the trusted `/usr/bin/sandbox-exec` boundary used by Codex.
 Cageforge also registers a helper with launchd. For a managed set,
 verify the Mach-O image against the [selected manifest](0027-native-helper-distribution.md)

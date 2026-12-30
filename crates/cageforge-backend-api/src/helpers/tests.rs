@@ -19,26 +19,30 @@ pub(super) fn private_directory() -> tempfile::TempDir {
 pub(super) fn release_manager(cache: &Path) -> HelperManager {
     static PINS: OnceLock<Vec<u8>> = OnceLock::new();
     static RELEASE: OnceLock<Manifest> = OnceLock::new();
-    static BINARIES: OnceLock<Vec<&str>> = OnceLock::new();
     let pins = PINS.get_or_init(|| {
         let archive = PathBuf::from(std::env::var_os("CAGEFORGE_TEST_ARCHIVE").unwrap());
         fs::read(archive.with_file_name(RECORD)).unwrap()
     });
     let release = RELEASE.get_or_init(|| serde_json::from_slice(pins).unwrap());
-    let binaries = BINARIES.get_or_init(|| {
-        release
-            .files
-            .iter()
-            .map(|file| file.name.as_str())
-            .filter(|name| name.starts_with("cageforge-"))
-            .collect()
-    });
-    HelperManager::new(
+    // Independent expectations for the real archives supplied by packaging CI.
+    #[cfg(target_os = "linux")]
+    let resources = vec![
+        HelperResource::cargo_binary("cageforge-linux-helper", None),
+        HelperResource::executable("bwrap", None),
+        HelperResource::sha256("bwrap.sha256", "bwrap", None),
+    ];
+    #[cfg(target_os = "macos")]
+    let resources = vec![HelperResource::cargo_binary("cageforge-macos-helper", None)];
+    #[cfg(windows)]
+    let resources = vec![
+        HelperResource::cargo_binary("cageforge-windows-setup.exe", None),
+        HelperResource::cargo_binary("cageforge-windows-command-runner.exe", None),
+    ];
+    HelperManager::for_platform(
         env!("CARGO_PKG_VERSION"),
         env!("CARGO_PKG_REPOSITORY"),
         &release.target,
-        binaries,
-        vec![],
+        resources,
         Some(pins),
     )
     .directory(cache)
@@ -58,32 +62,32 @@ fn manager(root: &Path) -> HelperManager {
             .unwrap();
         header
     });
-    let mut m = HelperManager::new(
+    let mut m = HelperManager::for_platform(
         "1.0.0",
         "https://example.org",
         target,
-        &["cageforge-fixture"],
-        vec![bytes],
+        vec![
+            HelperResource::cargo_binary("cageforge-fixture", Some(bytes)),
+            HelperResource::executable("launcher", Some(bytes)),
+            HelperResource::sha256(
+                "launcher.digest",
+                "launcher",
+                Some(DIGEST.get_or_init(|| digest(bytes)).as_bytes()),
+            ),
+        ],
         None,
     )
     .directory(root.join("cache"));
-    if cfg!(target_os = "linux") {
-        m.resources.extend([
-            bytes.as_slice(),
-            DIGEST.get_or_init(|| digest(bytes)).as_bytes(),
-        ]);
-    }
     let manifest = Manifest {
         schema: 1,
         target: target.into(),
         version: m.version.into(),
         files: m
-            .names()
-            .into_iter()
-            .zip(&m.resources)
-            .map(|(name, data)| HelperFile {
-                name: name.into(),
-                sha256: digest(data),
+            .resources
+            .iter()
+            .map(|resource| HelperFile {
+                name: resource.name.into(),
+                sha256: digest(resource.embedded.unwrap()),
             })
             .collect(),
         archive_sha256: None,
@@ -136,7 +140,7 @@ fn source_build_checks_identity_and_reuses_the_verified_installation() {
         ),
     )
     .unwrap();
-    for binary in manager.binaries {
+    for binary in manager.binaries() {
         fs::write(
             bin.join(format!("{}.rs", binary.trim_end_matches(".exe"))),
             "fn main() {}",
@@ -177,7 +181,7 @@ fn source_build_checks_identity_and_reuses_the_verified_installation() {
     fs::write(
         bin.join(format!(
             "{}.rs",
-            manager.binaries[0].trim_end_matches(".exe")
+            manager.binaries().next().unwrap().trim_end_matches(".exe")
         )),
         "fn main() { std::process::exit(1) }",
     )
@@ -188,8 +192,53 @@ fn source_build_checks_identity_and_reuses_the_verified_installation() {
     ));
     build::forget(&cache);
     assert!(manager.resolve().is_err());
-    let pinned = manager.trusted_manifest(&built.manifest().unwrap());
+    let manifest = built.manifest().unwrap();
+    let pinned = manager.clone().trusted_manifest(&manifest);
     assert_eq!(pinned.resolve().unwrap(), built);
+    assert!(
+        built
+            .files()
+            .iter()
+            .map(HelperFile::name)
+            .eq(manager.binaries())
+    );
+
+    // The explicit build still compiles only the declared Rust binaries
+    // when the host can also supply release assets.
+    let mut embedded = manager.directory(root.join("with-assets"));
+    let archive = PathBuf::from(std::env::var_os("CAGEFORGE_TEST_ARCHIVE").unwrap());
+    for resource in &mut embedded.resources {
+        resource.embedded = Some(
+            fs::read(archive.with_file_name(resource.name))
+                .unwrap()
+                .leak(),
+        );
+    }
+    let full = embedded.build_from_source().unwrap();
+    assert!(
+        full.files()
+            .iter()
+            .map(HelperFile::name)
+            .eq(embedded.resources.iter().map(|r| r.name))
+    );
+    full.verify().unwrap();
+    assert_eq!(embedded.resolve().unwrap(), full);
+    // Explicit pins outrank the in-process build cache.
+    assert!(
+        embedded
+            .clone()
+            .trusted_manifest(&manifest)
+            .resolve()
+            .is_err()
+    );
+    build::forget(full.directory());
+    assert_eq!(
+        embedded
+            .trusted_manifest(&full.manifest().unwrap())
+            .resolve()
+            .unwrap(),
+        full
+    );
 }
 
 #[cfg(windows)]
@@ -247,7 +296,9 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
     let root = temp.path().canonicalize().unwrap();
     let m = manager(&root);
     let mut thin = m.clone();
-    thin.resources.clear();
+    for resource in &mut thin.resources {
+        resource.embedded = None;
+    }
     assert!(thin.automatic().unwrap().is_none());
     assert!(matches!(thin.prepare(), Err(HelperError::Missing(..))));
     assert!(!root.join("cache").exists());
@@ -277,7 +328,7 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
     let file = &explicit.files()[0];
     assert_eq!(
         explicit.verified_bytes(file.name()).unwrap(),
-        m.resources[0]
+        m.resources[0].embedded.unwrap()
     );
     explicit.check_digest(file.name(), file.sha256()).unwrap();
     assert!(explicit.check_digest(file.name(), "other").is_err());
@@ -288,6 +339,203 @@ fn bootstrapping_and_thin_consumers_require_an_independent_pin() {
     fs::remove_file(installed.directory().join(RECORD)).unwrap();
     assert_eq!(m.resolve().unwrap().source(), HelperSource::Custom);
     assert!(m.remove().is_err());
+}
+
+#[test]
+fn official_layout_requires_exact_order_and_count_before_writing() {
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let m = manager(&root);
+    let release = m.release().unwrap();
+    let mut missing = release.clone();
+    missing.files.pop();
+    let mut extra = release.clone();
+    extra.files.push(HelperFile {
+        name: "extra".into(),
+        sha256: digest(b"more"),
+    });
+    let mut duplicate = release.clone();
+    duplicate.files.push(release.files[0].clone());
+    let mut unsafe_name = release.clone();
+    unsafe_name.files[0].name = "../cageforge-other".into();
+    let mut invalid = vec![missing, extra, duplicate, unsafe_name];
+    if release.files.len() > 1 {
+        let mut reordered = release.clone();
+        reordered.files.swap(0, 1);
+        invalid.push(reordered);
+    }
+    for bad in invalid {
+        let mut bad_release = m.clone();
+        bad_release.official = Some(serde_json::to_vec(&bad).unwrap().leak());
+        assert!(matches!(
+            bad_release.embedded(),
+            Err(HelperError::InvalidManifest)
+        ));
+        assert!(!root.join("cache").exists());
+    }
+}
+
+#[test]
+fn independent_pins_cannot_change_the_checksum_file_format() {
+    let temp = private_directory();
+    let m = manager(&temp.path().canonicalize().unwrap());
+    let set = m.embedded().unwrap();
+    let mut pins = set.manifest.clone();
+    fs::remove_file(set.directory().join(RECORD)).unwrap();
+    let executable_hash = pins.files[1].sha256.clone();
+    let checksum = set.directory().join(&pins.files[2].name);
+    for bad in [
+        format!("{executable_hash}\n"),
+        "0".repeat(64),
+        executable_hash.to_uppercase(),
+    ] {
+        fs::write(&checksum, &bad).unwrap();
+        pins.files[2].sha256 = digest(bad.as_bytes());
+        assert!(
+            m.clone()
+                .trusted_manifest(&serde_json::to_vec(&pins).unwrap())
+                .resolve()
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn adapter_declarations_reject_ambiguous_names_and_payloads_before_creation() {
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let manager = manager(&root);
+    let mut invalid = vec![
+        "",
+        ".",
+        "..",
+        ".cageforge.lock",
+        RECORD,
+        "sub/file",
+        r"a\b",
+        "C:file",
+        "name.",
+        "cageforge-fixture",
+    ];
+    if cfg!(any(windows, target_os = "macos")) {
+        invalid.extend(["MANIFEST.JSON", "Cageforge-fixture"]);
+    }
+    if cfg!(windows) {
+        invalid.extend(["com1.exe", "NUL", "CON.txt"]);
+    }
+    for name in invalid {
+        let mut bad = manager.clone();
+        bad.resources[1].name = name;
+        bad.resources[2].kind = Kind::Sha256(name);
+        assert!(
+            matches!(bad.status(), Err(HelperError::InvalidManifest)),
+            "{name}"
+        );
+    }
+    let mut partial = manager.clone();
+    partial.resources[1].embedded = None;
+    assert!(matches!(
+        partial.embedded(),
+        Err(HelperError::InvalidManifest)
+    ));
+    let mut unknown = manager.clone();
+    unknown.resources[2].kind = Kind::Sha256("absent");
+    assert!(matches!(
+        unknown.status(),
+        Err(HelperError::InvalidManifest)
+    ));
+    for (names, bytes) in [
+        (&["cageforge-a"][..], vec![&b"a"[..], &b"b"[..]]),
+        (&["cageforge-a", "cageforge-a"][..], vec![]),
+        (&["launcher"][..], vec![]),
+    ] {
+        let bad = HelperManager::new(
+            "1.0.0",
+            "https://example.org",
+            "fixture",
+            names,
+            bytes,
+            None,
+        )
+        .directory(root.join("cache"));
+        assert!(matches!(bad.status(), Err(HelperError::InvalidManifest)));
+    }
+    assert!(!root.join("cache").exists());
+}
+
+#[test]
+fn independently_pinned_cargo_only_layout_cannot_replace_the_official_release() {
+    let temp = private_directory();
+    let root = temp.path().canonicalize().unwrap();
+    let manager = manager(&root);
+    let set = manager.embedded().unwrap();
+    let dir = set.directory();
+    fs::remove_file(dir.join(RECORD)).unwrap();
+    for file in &set.files()[1..] {
+        fs::remove_file(dir.join(file.name())).unwrap();
+    }
+    let mut custom = set.manifest.clone();
+    custom.files.truncate(1);
+    custom.source = HelperSource::Custom;
+    let helper = dir.join(custom.files[0].name());
+    let mut changed = fs::read(&helper).unwrap();
+    changed.push(1);
+    fs::write(&helper, &changed).unwrap();
+    custom.files[0].sha256 = digest(&changed);
+    let pins = serde_json::to_vec_pretty(&custom).unwrap();
+    fs::write(dir.join(RECORD), &pins).unwrap();
+    assert!(matches!(manager.resolve(), Err(HelperError::Untrusted)));
+    let selected = manager.clone().trusted_manifest(&pins).resolve().unwrap();
+    assert_eq!(selected.manifest().unwrap(), pins);
+    manager.validate(&selected).unwrap();
+    fs::write(&helper, b"wrong format").unwrap();
+    custom.files[0].sha256 = digest(b"wrong format");
+    fs::remove_file(dir.join(RECORD)).unwrap();
+    assert!(matches!(
+        manager
+            .trusted_manifest(&serde_json::to_vec(&custom).unwrap())
+            .resolve(),
+        Err(HelperError::Target(_))
+    ));
+}
+
+#[test]
+fn roles_come_from_the_receiving_backend_and_all_selected_files_are_rechecked() {
+    let temp = private_directory();
+    let m = manager(&temp.path().canonicalize().unwrap());
+    let set = m.embedded().unwrap();
+    let mut other = m.clone();
+    other.resources[2].kind = Kind::Executable;
+    assert!(matches!(
+        other.validate(&set),
+        Err(HelperError::InvalidManifest)
+    ));
+    for file in set.files() {
+        let path = set.directory().join(file.name());
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"changed").unwrap();
+        for result in [
+            set.verify(),
+            set.verified_bytes(file.name()).map(drop),
+            m.validate(&set),
+        ] {
+            assert!(matches!(result, Err(HelperError::Checksum(name)) if name == file.name()));
+        }
+        fs::write(&path, original).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = path.metadata().unwrap().permissions();
+            let executable = file.name() != "launcher.digest";
+            assert_eq!(perms.mode() & 0o100 != 0, executable);
+            if executable {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+                assert!(matches!(set.verify(), Err(HelperError::Unsafe(_))));
+                fs::set_permissions(&path, perms).unwrap();
+            }
+        }
+        set.verify().unwrap();
+    }
 }
 
 #[test]

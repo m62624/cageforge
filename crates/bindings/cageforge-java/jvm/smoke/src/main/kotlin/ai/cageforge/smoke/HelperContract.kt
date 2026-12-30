@@ -46,7 +46,15 @@ object HelperContract {
         val manager = Cageforge.helpers().directory(directory)
         val set = manager.trustedManifest(checkNotNull(manager.releaseManifest())).resolve()
         check(set.source == HelperSource.CUSTOM)
-        check(set.files.map { it.name }.toSet() == names.toSet())
+        check(set.files.map { it.name } == names)
+        if (target.startsWith("linux-")) {
+            val expected = set.files.single { it.name == "bwrap" }.sha256.toByteArray(Charsets.US_ASCII)
+            check(expected.size == 64 && set.verifiedBytes("bwrap.sha256").contentEquals(expected))
+        }
+        manager.trustedManifest(set.manifest()).resolve().use { reopened ->
+            check(reopened.files == set.files)
+            manager.validate(reopened)
+        }
         if (!windows) {
             unsupported { WindowsSetup.install(helpers = set) }
             unsupported { WindowsSetup.status(helpers = set) }
@@ -62,6 +70,12 @@ object HelperContract {
             val length = Files.size(path)
             Files.write(path, byteArrayOf(1), StandardOpenOption.APPEND)
             try {
+                try {
+                    set.verifiedBytes(name)
+                    error("Read ignored the changed $name")
+                } catch (failure: CageforgeInitializationException) {
+                    check(failure.code == "helper_checksum_mismatch") { failure }
+                }
                 if (windows) {
                     try {
                         WindowsSetup.status(helpers = set)

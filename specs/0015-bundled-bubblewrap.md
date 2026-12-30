@@ -152,7 +152,9 @@ include both assets and their manifests before a crate containing the
 ## Native helper distribution
 
 Keep one copy of each pinned Bubblewrap asset in `cageforge-bwrap`.
-The managed set includes the executable and digest file. Probe a managed
+The Linux crate declares both files in the official set. Check the digest
+file as written at discovery and again against the open executable. Reject
+whitespace, uppercase hex and any extra bytes. Probe a managed
 fallback only after authenticating the sealed executable. Preserve the
 system-first policy and explicit Bubblewrap selection.
 See the [resource lifecycle](0027-native-helper-distribution.md).

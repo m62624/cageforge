@@ -371,6 +371,7 @@ public final class Main {
                     throw new CageforgeException("ACL setup did not become ready");
                 }
                 if (WindowsSetup.status().getSelectedBackend() == WindowsBackendMode.MXC) {
+                    ReviewContract.checkMxcCeiling(context);
                     var proxy = WindowsSetup.status(WindowsBackendMode.MXC, true);
                     boolean installed = ready.getInstalledBackends().contains(WindowsBackendMode.MXC);
                     if (proxy.getInstallTarget() != (installed ? null : WindowsSetupTarget.MXC)) {
@@ -470,6 +471,19 @@ public final class Main {
             }
             if (windows) {
                 var stats = WindowsSetup.stats(helpers);
+                try {
+                    WindowsSetup.prune("not-registered", true, helpers);
+                    throw new AssertionError("unknown project accepted");
+                } catch (CageforgeWindowsSetupException failure) {
+                    var report = failure.getDiagnostic();
+                    if (report == null || !"windows_setup_project_cleanup".equals(report.getCode())
+                            || report.getCauses().size() != 1
+                            || !"windows_project_unknown".equals(report.getCauses().get(0).getCode())
+                            || report.getHint() == null || !report.getHint().contains("WindowsSetup.stats(helpers)")
+                            || failure.getDiagnosticJson() == null || failure.getDiagnosticJson().contains("cageforge-cli")) {
+                        throw new AssertionError("missing project diagnostic", failure);
+                    }
+                }
                 var preview = WindowsSetup.pruneAll(true, helpers);
                 var archived = WindowsSetup.pruneRecovery(false, true);
                 if (stats.getProjects().isEmpty() || preview.getRestored() != stats.getObjects()

@@ -7,10 +7,13 @@
 mod build;
 #[cfg(feature = "download-helpers")]
 mod download;
+mod resource;
 mod storage;
 #[cfg(windows)]
 mod windows;
 
+pub use resource::HelperResource;
+use resource::{Kind, Payload, Roles};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -36,6 +39,7 @@ pub enum HelperStatus {
 pub struct NativeHelpers {
     directory: PathBuf,
     manifest: Manifest,
+    roles: Roles,
     layout: Layout,
 }
 
@@ -88,8 +92,7 @@ pub struct HelperManager {
     version: &'static str,
     repository: &'static str,
     target: &'static str,
-    binaries: &'static [&'static str],
-    resources: Vec<&'static [u8]>,
+    resources: Vec<HelperResource>,
     official: Option<&'static [u8]>,
     trusted: Option<Vec<u8>>,
     directory: Option<PathBuf>,
@@ -163,13 +166,17 @@ impl NativeHelpers {
 
     fn read_component(&self, file: &HelperFile) -> Result<Vec<u8>, HelperError> {
         let path = self.directory.join(&file.name);
-        let data = storage::read_component(&path, MAX_FILE, self.layout)?;
-        file.check(&data)?;
-        #[cfg(unix)]
-        if file.name != "bwrap.sha256" {
-            storage::executable(&path)?;
-        }
+        let kind = self.role(file)?;
+        let data = storage::read_component(&path, MAX_FILE, self.layout, kind.executable())?;
+        file.check(&data, kind)?;
         Ok(data)
+    }
+
+    fn role(&self, file: &HelperFile) -> Result<Kind, HelperError> {
+        self.roles
+            .get(file.name.as_str())
+            .copied()
+            .ok_or(HelperError::InvalidManifest)
     }
 
     /// Verify the digest of an already pinned executable at the native handoff.
@@ -197,11 +204,11 @@ impl HelperFile {
         &self.sha256
     }
 
-    fn check(&self, bytes: &[u8]) -> Result<(), HelperError> {
+    fn check(&self, bytes: &[u8], kind: Kind) -> Result<(), HelperError> {
         if digest(bytes) != self.sha256 {
             return Err(HelperError::Checksum(self.name.clone()));
         }
-        if self.name != "bwrap.sha256" && !storage::native_binary(bytes) {
+        if kind.executable() && !storage::native_binary(bytes) {
             return Err(HelperError::Target(self.name.clone()));
         }
         Ok(())
@@ -209,7 +216,7 @@ impl HelperFile {
 }
 
 impl HelperManager {
-    /// Constructs a platform adapter using build-time resources.
+    /// Compatibility constructor for adapters that provide only Cargo binaries.
     #[doc(hidden)]
     pub fn new(
         version: &'static str,
@@ -219,11 +226,36 @@ impl HelperManager {
         resources: Vec<&'static [u8]>,
         official: Option<&'static [u8]>,
     ) -> Self {
+        // The legacy signature has no roles for external files. Reject an
+        // ambiguous pairing instead of ignoring unmatched names or payloads.
+        let resources = if resources.is_empty() || resources.len() == binaries.len() {
+            binaries
+                .iter()
+                .enumerate()
+                .map(|(i, name)| HelperResource::cargo_binary(name, resources.get(i).copied()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self::for_platform(version, repository, target, resources, official)
+    }
+
+    /// Describe a native backend's required files in release order.
+    ///
+    /// Use only trusted build-time declarations. Applications should obtain
+    /// their manager from the native crate or facade. A backend validates each
+    /// incoming selection against its own declaration before using any file.
+    pub fn for_platform(
+        version: &'static str,
+        repository: &'static str,
+        target: &'static str,
+        resources: Vec<HelperResource>,
+        official: Option<&'static [u8]>,
+    ) -> Self {
         Self {
             version,
             repository,
             target,
-            binaries,
             resources,
             official,
             trusted: None,
@@ -310,7 +342,12 @@ impl HelperManager {
 
     /// Validate a selection before applying it to this target.
     pub fn validate(&self, helpers: &NativeHelpers) -> Result<(), HelperError> {
-        self.parse(&helpers.manifest()?)?;
+        if helpers.layout == Layout::Package && self.release()?.files != helpers.manifest.files {
+            return Err(HelperError::Untrusted);
+        }
+        if self.roles(&helpers.manifest)? != helpers.roles {
+            return Err(HelperError::InvalidManifest);
+        }
         helpers.verify()
     }
 
@@ -327,11 +364,8 @@ impl HelperManager {
         }
         let mut manifest = self.release()?;
         manifest.source = HelperSource::Custom;
-        let set = NativeHelpers {
-            directory: self.directory(directory).location()?,
-            manifest,
-            layout: Layout::Package,
-        };
+        let manager = self.directory(directory);
+        let set = manager.selection(manager.location()?, manifest, Layout::Package)?;
         set.verify()?;
         Ok(set)
     }
@@ -352,7 +386,7 @@ impl HelperManager {
 
     /// Whether this build contains a native payload.
     pub fn has_embedded(&self) -> bool {
-        !self.resources.is_empty()
+        self.resources.iter().any(|r| r.embedded.is_some())
     }
 
     /// The compile-time release pins, if available, even for a thin build.
@@ -409,8 +443,8 @@ impl HelperManager {
         }
         let mut expected = self.release()?;
         expected.source = HelperSource::Embedded;
-        self.install(expected, || {
-            Ok(self.resources.iter().map(|b| b.to_vec()).collect())
+        self.install(expected, |_| {
+            self.resources.iter().map(HelperResource::payload).collect()
         })
     }
 
@@ -478,16 +512,10 @@ impl HelperManager {
             || self.version.starts_with('.')
             || self.target.is_empty()
             || self.version.is_empty()
-            || self.binaries.is_empty()
-            || self.binaries.iter().any(|s| {
-                !s.starts_with("cageforge-")
-                    || !s
-                        .bytes()
-                        .all(|c| c.is_ascii_alphanumeric() || b"-.".contains(&c))
-            })
         {
             return Err(HelperError::InvalidManifest);
         }
+        self.check_resources()?;
         let dir = match &self.directory {
             Some(dir) => dir.clone(),
             None => storage::root()?.join(self.version).join(self.target),
@@ -496,34 +524,12 @@ impl HelperManager {
         Ok(dir)
     }
 
-    fn names(&self) -> Vec<&'static str> {
-        let mut names = self.binaries.to_vec();
-        if cfg!(target_os = "linux") {
-            names.extend(["bwrap", "bwrap.sha256"])
-        }
-        names
-    }
-
     fn parse(&self, data: &[u8]) -> Result<Manifest, HelperError> {
         if data.len() as u64 > MAX_RECORD {
             return Err(HelperError::InvalidManifest);
         }
         let m: Manifest = serde_json::from_slice(data)?;
-        if m.version != self.version {
-            return Err(HelperError::Version(m.version));
-        }
-        if m.target != self.target {
-            return Err(HelperError::Target(m.target));
-        }
-        let names: Vec<_> = m.files.iter().map(|f| f.name.as_str()).collect();
-        if m.schema != 1
-            || (names != self.names() && names != self.binaries)
-            || m.files
-                .iter()
-                .any(|f| f.sha256.len() != 64 || !f.sha256.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            return Err(HelperError::InvalidManifest);
-        }
+        self.roles(&m)?;
         Ok(m)
     }
 
@@ -532,19 +538,33 @@ impl HelperManager {
             self.official
                 .ok_or_else(|| HelperError::Unavailable(self.release_url()))?,
         )?;
-        if m.files.len() != self.names().len() {
+        if m.files.len() != self.resources.len() {
             return Err(HelperError::InvalidManifest);
         }
         Ok(m)
     }
 
     fn present(&self, dir: &Path) -> Result<bool, HelperError> {
-        for name in self.names().into_iter().chain([RECORD, NEXT]) {
+        for name in self.resources.iter().map(|r| r.name).chain([RECORD, NEXT]) {
             if storage::exists(&dir.join(name))? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn selection(
+        &self,
+        directory: PathBuf,
+        manifest: Manifest,
+        layout: Layout,
+    ) -> Result<NativeHelpers, HelperError> {
+        Ok(NativeHelpers {
+            directory,
+            roles: self.roles(&manifest)?,
+            manifest,
+            layout,
+        })
     }
 
     fn resolve_at(&self, dir: &Path) -> Result<NativeHelpers, HelperError> {
@@ -558,11 +578,7 @@ impl HelperManager {
                 None => self.release()?,
             },
         };
-        let mut set = NativeHelpers {
-            directory: dir.into(),
-            manifest: expected,
-            layout: Layout::Managed,
-        };
+        let mut set = self.selection(dir.into(), expected, Layout::Managed)?;
         if storage::exists(&dir.join(RECORD))? {
             let recorded = self.parse(&storage::read(&dir.join(RECORD), MAX_RECORD)?)?;
             if set.manifest.files != recorded.files
@@ -582,7 +598,7 @@ impl HelperManager {
     fn install(
         &self,
         expected: Manifest,
-        produce: impl FnOnce() -> Result<Vec<Vec<u8>>, HelperError>,
+        produce: impl FnOnce(&NativeHelpers) -> Result<Vec<Payload>, HelperError>,
     ) -> Result<NativeHelpers, HelperError> {
         let dir = self.location()?;
         storage::directory(&dir, true)?;
@@ -594,7 +610,9 @@ impl HelperManager {
             }
             return Ok(set);
         }
-        let set = storage::publish(dir, expected, produce()?, self.replace)?;
+        let set = self.selection(dir, expected, Layout::Managed)?;
+        let content = produce(&set)?;
+        storage::publish(&set, content, self.replace)?;
         build::forget(set.directory());
         Ok(set)
     }

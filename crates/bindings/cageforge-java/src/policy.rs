@@ -86,14 +86,16 @@ pub(super) fn limit_fields(limits: NetworkLimits) -> Result<[String; 2], Binding
 }
 
 pub(super) fn profile_base(
+    config: &cageforge::Config,
     profile: &ResolvedProfile,
     base: Option<PathBuf>,
 ) -> Result<PathBuf, BindingError> {
-    match base {
-        Some(path) => Ok(path),
-        None if profile.requires_base() => Err(runtime_error(RunError::MissingBase)),
-        None => std::env::current_dir().map_err(|_| invalid("Current directory unavailable")),
-    }
+    cageforge_bindings_core::profile_base(config, profile, base.as_deref()).map_err(|error| {
+        match error {
+            RunError::Io(_) => invalid("Current directory unavailable"),
+            _ => runtime_error(error),
+        }
+    })
 }
 
 pub(super) fn ceiling_ref(id: jlong) -> Result<Option<Arc<PolicyCeiling>>, BindingError> {

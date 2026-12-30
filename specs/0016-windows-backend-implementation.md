@@ -12,8 +12,22 @@ Select the engine once, before checking the policy.
 
 The default `auto` selects MXC on a supported Windows host with the required
 ProcessContainer APIs and path denials. An unsupported host selects ACL.
-An explicit choice requires that engine. A failed probe or policy check
-stops the launch. Never retry a command on another engine.
+An explicit choice requires that engine. A failed probe stops Auto and
+explicit MXC. Explicit ACL requires no MXC probe. A policy error stops
+the launch. Never retry a command on another engine.
+
+Use one probe result for each selection. The Windows backend checks
+the [composed filesystem](0010-policy-composition.md) and optional final
+streams against that engine. Include the profile, inherited rules, Windows
+overrides and every applicable owner limit. A glob in any layer rejects
+MXC with `windows_mxc_glob_unsupported` before scanning or checking IPC.
+Apply the same checks to direct backend requests and after access changes.
+
+[CLI inspection](0019-cageforge-cli.md#inspecting-a-launch) can report
+the selected engine and profile compatibility without creating a session.
+The frozen MXC implementation snapshots deny globs for inspection.
+Cageforge requires exact paths on MXC because the snapshot cannot cover
+future matches. ACL retains its own [glob handling](#filesystem-transaction).
 
 [MXC](https://github.com/m62624/cageforge/blob/main/crates/cageforge-windows/src/mxc.rs) uses the Microsoft SDK and
 the current user. Each command gets its own ProcessContainer. Check the
@@ -111,8 +125,6 @@ If Windows must block Unix sockets, use Offline. For writes, select ACL.
 | Let Windows check named pipes | ✅ | ✅ |
 | Require strict pipe isolation or select individual pipes | ❌ | ❌ |
 | Allow only selected Unix socket paths | ❌ | ❌ |
-| Inherit all three streams, or use any combination of `Pipe` and `Null` | ✅ | ✅ |
-| Close stdin and inherit terminal output | ❌ | ✅ |
 | Use a Session or OneShot | ✅ | ✅ |
 | Give a child process the same restricted proxy route | ❌ | ✅ |
 
@@ -888,6 +900,14 @@ runner channels and standard streams retain their transport-specific controls.
 
 ## Environment and standard streams
 
+Use the [standard stream compatibility table](0008-command-model.md#standard-stream-compatibility)
+for every command. ACL supports all 27 combinations. MXC uses the SDK's
+inherited mode for three inherited streams and pipe mode for the eight
+combinations of null and piped streams. Check the same rule before
+approval in the CLI and again when preparing the SDK request. The native
+policy error remains `windows_mxc_policy`. The CLI reports
+`windows_mxc_streams_unsupported` for this specific conflict.
+
 Windows can set TEMP and TMP to the AppContainer directory on entry.
 For private Temp, the facade creates a directory for each Session or OneShot.
 It pins the embedded `cageforge-temp.exe` in that directory until cleanup.
@@ -998,6 +1018,9 @@ restricted tokens, filesystem permissions, and OS-enforced network controls—
 not a source-code dependency or a license for copying implementation text.
 
 ## Native helper distribution
+
+The Windows crate declares the [ordered helper pair](0027-native-helper-distribution.md#host-contract).
+Both files are required for release and independently built sets.
 
 Keep the Codex-style separate setup and command runner processes and explicit
 `runas` elevation. Sibling and packaged paths locate candidates. Before install

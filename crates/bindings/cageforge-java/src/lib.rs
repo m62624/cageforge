@@ -170,10 +170,7 @@ fn runtime_from_config(
     let native_directory = path(native_directory, "native resource directory")?;
     let ceiling = policy::ceiling_ref(ceiling)?;
     let profile = resolve_profile(&config, profile_name.as_deref())?;
-    let current_directory = policy::profile_base(
-        &profile,
-        current_directory.or_else(|| config.base_directory().map(Path::to_owned)),
-    )?;
+    let current_directory = policy::profile_base(&config, &profile, current_directory)?;
     let helpers = if helpers == 0 {
         None
     } else {
@@ -213,7 +210,7 @@ fn permission_request_from_toml(
 ) -> Result<cageforge::PermissionRequest, BindingError> {
     let config = config_from_toml(toml)?;
     let profile = resolve_profile(&config, profile_name)?;
-    let current_directory = policy::profile_base(&profile, current_directory)?;
+    let current_directory = policy::profile_base(&config, &profile, current_directory)?;
     let inputs = checked_inputs(&profile, &current_directory, minimal_directory, ceiling)?;
     let plan = inputs.preflight(identity).map_err(|error| {
         BindingError::with_report(BindingErrorKind::Configuration, error.diagnostic_report())
@@ -238,13 +235,8 @@ fn resolve_profile(
     config: &cageforge::Config,
     profile_name: Option<&str>,
 ) -> Result<cageforge::ResolvedProfile, BindingError> {
-    let platform = cageforge::PlatformId::current()
-        .map_err(|error| BindingError::new(BindingErrorKind::Configuration, error.to_string()))?;
-    let resolved = match profile_name {
-        Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
-        _ => config.resolve_default_for_platform(platform),
-    }
-    .map_err(|error| BindingError::configuration(config.report_error(error)))?;
+    let resolved = cageforge_bindings_core::resolve_profile(config, profile_name)
+        .map_err(BindingError::configuration)?;
     policy::check_limits(resolved.policy().network().network_limits())?;
     policy::gateway_fields(resolved.network_gateway())?;
     Ok(resolved)
@@ -450,9 +442,9 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeCheckToml<'caller>(
         let config = config_source(&java_string(env, toml, "TOML")?, file)?;
         let profile = resolve_profile(&config, optional_profile(env, profile)?.as_deref())?;
         let current_directory = policy::profile_base(
+            &config,
             &profile,
-            optional_path(env, current_directory, "current directory")?
-                .or_else(|| config.base_directory().map(Path::to_owned)),
+            optional_path(env, current_directory, "current directory")?,
         )?;
         let ceiling = policy::ceiling_ref(ceiling)?;
         let minimal_directory = optional_path(env, minimal_directory, "minimal directory")?;

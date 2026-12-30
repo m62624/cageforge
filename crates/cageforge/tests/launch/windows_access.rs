@@ -220,3 +220,57 @@ pub(super) fn check(mode: WindowsBackendMode) {
 fn acl_session_access() {
     check(WindowsBackendMode::Acl);
 }
+
+#[test]
+#[ignore = "requires Windows with completed ACL setup"]
+fn acl_backend_honors_an_inherited_limit_and_a_glob_in_the_second_ceiling() {
+    use cageforge::{BackendCapability, SandboxBackend, WindowsBackend, WindowsBackendConfig};
+    use std::io::Read;
+
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("app/nested");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("open.txt"), "match public\n").unwrap();
+    fs::write(directory.join("hidden.key"), "match private\n").unwrap();
+    let config = Config::from_toml(include_str!("windows_glob.toml")).unwrap();
+    let backend =
+        WindowsBackend::new(WindowsBackendConfig::new().with_backend(WindowsBackendMode::Acl))
+            .unwrap();
+    assert_eq!(backend.mode(), WindowsBackendMode::Acl);
+    let capabilities = backend.capabilities();
+    assert!(capabilities.supports(BackendCapability::FilesystemGlobs));
+    assert!(capabilities.supports(BackendCapability::FilesystemGlobScanDepth));
+    for (name, file, expected) in [
+        ("exact", "hidden.key", "match private"),
+        ("restricted", "open.txt", "match public"),
+        ("restricted", "hidden.key", ""),
+    ] {
+        let profile = config
+            .resolve_for_platform(name, PlatformId::Windows)
+            .unwrap()
+            .with_windows_backend(WindowsBackendMode::Acl);
+        let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
+        let launch = sandbox
+            .command(cageforge::windows_runtime_roots()[0].join("findstr.exe"))
+            .args(["match", file])
+            .plan()
+            .unwrap()
+            .into_authorized()
+            .unwrap();
+        let prepared = backend.prepare(launch.request(), launch.context()).unwrap();
+        let mut child = backend.spawn(prepared).unwrap();
+        let mut body = String::new();
+        child
+            .take_stdout()
+            .unwrap()
+            .read_to_string(&mut body)
+            .unwrap();
+        let status = child.wait().unwrap();
+        assert_eq!(body.trim(), expected, "{name}/{file}");
+        if expected.is_empty() {
+            assert!(matches!(status.code(), Some(1 | 2)), "{status:?}");
+        } else {
+            assert!(status.success(), "{name}/{file}: {status:?}");
+        }
+    }
+}

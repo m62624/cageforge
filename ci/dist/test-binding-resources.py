@@ -150,8 +150,9 @@ class BubblewrapResources(unittest.TestCase):
         write_package(jar, members)
         audit["check"](jar, helpers, target)
 
-        for bad in (expected[:-1], expected + b"\n", expected + b"\r\n",
-                    expected + b" ", b"\xef\xbb\xbf" + expected, b"0" * 64):
+        for bad in (expected[:-1], expected + b"0", expected + b"\n", expected + b"\r\n",
+                    expected + b" ", b"A" + expected[1:], b"g" + expected[1:],
+                    b"\xef\xbb\xbf" + expected, b"0" * 64):
             with self.subTest(bad=bad):
                 checksum.write_bytes(bad)
                 with self.assertRaisesRegex(SystemExit, "bwrap.sha256"):

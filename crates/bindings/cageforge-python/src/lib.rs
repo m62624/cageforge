@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
 use cageforge::ProcessAccessError;
-use cageforge_bindings_core::Runtime as RuntimeState;
+use cageforge_bindings_core::{Runtime as RuntimeState, profile_base, resolve_profile};
 use command::Command;
 use helpers::{HelperManager, NativeHelpers};
 use policy::{PolicyCeiling, SandboxBuilder};
@@ -1027,14 +1027,22 @@ fn bind_profile(
     let profile = py
         .detach(|| resolve_profile(config, name))
         .map_err(configuration_diagnostic_error)?;
-    let context = match (context, config.base_directory()) {
-        (Some(context), _) => context.clone(),
-        (None, Some(base)) => RuntimeContext::new(Some(base.to_owned()), None)?,
-        (None, None) if profile.requires_base() => {
-            return Err(access::runtime_error(cageforge::RunError::MissingBase));
-        }
-        (None, None) => RuntimeContext::new(None, None)?,
-    };
+    let base = py
+        .detach(|| {
+            profile_base(
+                config,
+                &profile,
+                context.map(|value| value.current_directory.as_path()),
+            )
+        })
+        .map_err(|error| match error {
+            cageforge::RunError::Io(_) => configuration_error("cannot determine current directory"),
+            _ => access::runtime_error(error),
+        })?;
+    let context = RuntimeContext::new(
+        Some(base),
+        context.and_then(|value| value.minimal_path.clone()),
+    )?;
     Ok((profile, context))
 }
 
@@ -1053,24 +1061,6 @@ fn checked_inputs<'a>(
         )
     })
     .map_err(runtime_input_error)
-}
-
-fn resolve_profile(
-    config: &cageforge::Config,
-    profile_name: Option<&str>,
-) -> Result<cageforge::ResolvedProfile, cageforge::ReportedConfigError> {
-    let platform =
-        cageforge::PlatformId::current().map_err(|error| cageforge::ConfigError::InvalidValue {
-            profile: profile_name.unwrap_or("default").to_owned(),
-            field: "platform".to_owned(),
-            value: error.to_string(),
-            context: None,
-        })?;
-    match profile_name {
-        Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
-        _ => config.resolve_default_for_platform(platform),
-    }
-    .map_err(|error| config.report_error(error))
 }
 
 /// Check an absolute native directory path at the time of the call.

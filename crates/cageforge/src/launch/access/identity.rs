@@ -13,6 +13,8 @@ pub(super) struct Fingerprint {
     pub(super) host: String,
     pub(super) digest: String,
     pub(super) resolved_program: bool,
+    #[cfg(target_os = "windows")]
+    pub(super) selected: crate::WindowsBackendMode,
 }
 
 fn field(hash: &mut Sha256, bytes: &[u8]) {
@@ -159,12 +161,13 @@ impl Fingerprint {
         field(&mut hash, format!("{:?}", state.approval).as_bytes());
         field(&mut hash, format!("{:?}", state.temp).as_bytes());
         field(&mut hash, format!("{:?}", sandbox.gateway()).as_bytes());
-        #[cfg(windows)]
-        {
+        #[cfg(target_os = "windows")]
+        let selected = {
             let selected = cageforge_windows::WindowsBackend::select_mode(state.config.backend())
                 .map_err(|err| crate::RuntimeInputError::Windows(Box::new(err)))?;
             field(&mut hash, format!("{selected:?}").as_bytes());
-        }
+            selected
+        };
         field(&mut hash, format!("{:?}", state.system).as_bytes());
         field(&mut hash, format!("{:?}", state.ceiling).as_bytes());
         let layers = state.ceiling.layers();
@@ -228,6 +231,8 @@ impl Fingerprint {
             host: digest(host),
             digest: digest(hash),
             resolved_program,
+            #[cfg(target_os = "windows")]
+            selected,
         })
     }
 }

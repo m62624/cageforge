@@ -1,9 +1,21 @@
-# Windows backend
+# cageforge-windows
+
+## Ownership
 
 Read the root instructions and Specification 0016. Use its compatibility table for each
 effective policy. Apply the shared native review rule to the affected engine. Consult
 the matching upstream implementation and the shared backend and child contracts before
 changing behavior.
+
+Keep engine selection and compatibility in `src/backend.rs` and `src/mxc.rs`.
+Own the helper pair, setup, ACL coordination and recovery, PSEC and typed Windows
+failure classification. Use the shared helper manager for trust and storage.
+
+## Boundaries
+
+The composer supplies requirements across every ceiling. Check these when preparing
+a profile and again at native handoff, including for callers using this crate directly.
+Leave TOML profile selection, grants and CLI recovery commands to their callers.
 
 ## Select and verify the engine
 
@@ -78,7 +90,11 @@ changing behavior.
   address check. Reject ambiguous or stale routes. Join the last listener outside the
   ownership lock. Test concurrent policies and cleanup.
 
-## Evidence
+## Verification
+
+- Check a glob only in a ceiling, combined glob and IPC errors, each stream triple,
+  and setup with each engine. Distinguish an unknown project from a busy journal
+  or failed restore. Verify that failed recovery preserves the necessary records.
 
 - Run the affected public tests on an ACL host and an MXC-capable host as applicable.
   Verify the actual selected engine. Include allowed and denied actions, setup
@@ -88,3 +104,5 @@ changing behavior.
   explicit MXC check before ACL setup.
 - Update Specification 0016 and its regression coverage when behavior changes. A
   successful build or installation alone does not demonstrate enforcement.
+
+Related specifications [0016](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md) · [0026](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md) · [0027](https://github.com/m62624/cageforge/blob/main/specs/0027-native-helper-distribution.md).

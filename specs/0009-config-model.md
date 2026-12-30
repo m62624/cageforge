@@ -22,6 +22,21 @@
 
 See [Windows backend compatibility](0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network modes and IPC.
 
+## Library profile selection
+
+Library callers supply a document directly. An explicit name selects that
+profile even when the document declares another default. With no name,
+resolution requires `default_profile`. An unknown name, invalid inheritance
+or invalid platform section fails with the available source context.
+The libraries never search for a file or choose the first profile.
+Python and the JVM also treat an empty name as omitted. Rust keeps an
+explicit name separate from default selection.
+
+For example, a rule for `app` in `/work/config.toml` refers to `/work/app`.
+Reading the same TOML as a string requires an absolute base for that rule.
+A host override of `/project` resolves it to `/project/app` for either
+input. See [profile binding](0018-cageforge-facade.md#resolve-a-profile).
+
 ## Choosing a profile
 
 By default the CLI allows standard system files and blocks IP access.

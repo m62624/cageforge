@@ -29,6 +29,7 @@
       "Cageforge.from_file",
       "ProfileFile.profile",
       "ProfileFile.default_profile",
+      "ProfileFile.resolve_base",
       "ProfileFile.with_base",
       "ProfileFile",
       "ProfileFile.config",
@@ -502,6 +503,11 @@
     "rust": [
       "LaunchRequest.check",
       "SessionRequest.check",
+      "LaunchPlan.selected_windows_backend",
+      "LaunchPlan.check_windows_compatibility",
+      "ProfileInputs.inspect_windows",
+      "cageforge_windows::WindowsBackend.check_compatibility",
+      "cageforge_windows::WindowsBackend.select_from_probe",
       "LaunchPlan.check"
     ],
     "inputs": "bound plan, launch request or session update",
@@ -745,6 +751,10 @@
   "diagnostics.errors": {
     "kind": "runtime",
     "rust": [
+      "cageforge_backend_api::BackendDiagnostic.find_in_chain",
+      "cageforge_linux::LinuxBackendError.diagnostic_for",
+      "cageforge_macos::MacosBackendError.diagnostic_for",
+      "cageforge_windows::WindowsBackendError.diagnostic_for",
       "RunError.approval_diagnostic",
       "DiagnosticReport",
       "RunError.CeilingExceeded",
@@ -797,6 +807,11 @@
   "helpers.prepare": {
     "kind": "runtime",
     "rust": [
+      "cageforge_backend_api::HelperResource",
+      "cageforge_backend_api::HelperResource.cargo_binary",
+      "cageforge_backend_api::HelperResource.executable",
+      "cageforge_backend_api::HelperResource.sha256",
+      "cageforge_backend_api::HelperManager.for_platform",
       "cageforge_backend_api::HelperManager.embedded",
       "cageforge_backend_api::HelperManager.download",
       "cageforge_backend_api::HelperManager.prepare",

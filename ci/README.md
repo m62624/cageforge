@@ -33,6 +33,35 @@ Repeat this step after changes to a helper or the workspace version.
 For a path dependency, point Cargo at `crates/cageforge` after this step.
 For published packages, follow the [installation guide](https://github.com/m62624/cageforge/blob/main/INSTALL.md).
 
+## Check crate boundaries
+
+The `changes` job checks every workspace package before it selects jobs or
+reuses a PR result. Run the same checks offline from the repository root.
+
+```sh
+bash ci/checks/check-workspace-metadata.sh
+python3 ci/checks/test-crate-boundaries.py
+python3 ci/checks/test-cli-targets.py
+```
+
+For a rejected dependency, check the named manifest, target and dependency
+kind against the [allowed edges](https://github.com/m62624/cageforge/blob/main/ci/checks/crate_boundaries.py).
+Keep test exceptions in dev-dependencies. Each package needs a local
+`AGENTS.md` with its name, ownership, boundaries and verification steps.
+Review [contract owners](https://github.com/m62624/cageforge/blob/main/specs/0003-crate-api-audit.md#contract-owners)
+before changing a rule and cover the change with a failing example.
+
+After Cargo has fetched the dependencies, inspect which backend the CLI
+build selects. Add `--target` and a Rust target triple for a cross-build.
+
+```sh
+python3 ci/checks/crate_boundaries.py --cli default none all
+```
+
+This runs offline on the build host. The active graph must include only
+the target's backend. A separate check covers platform module guards.
+Native tests check the behavior of the resulting commands and diagnostics.
+
 ## Check a change locally
 
 Run these commands from the repository root.
@@ -166,7 +195,7 @@ Rerunning only **CI passed** checks the previous results again.
 | Shared crate README, root README, installation guide, CI README or shared API specification | All systems, including binding consumers |
 | API inventory, shared binding fixtures, configuration schema or examples | All systems, including binding consumers |
 | Native, CLI or binding README and examples | Same checks as their crate |
-| Only `AGENTS.md`, project charter, provenance or upstream review notes | Repository links and the offline manual |
+| Only `AGENTS.md`, project charter, provenance or upstream review notes | Crate boundaries, repository links and the offline manual |
 | [Download catalog](https://github.com/m62624/cageforge/blob/main/ci/artifacts.toml) only | Changed pins with the reader from `main` |
 | Distribution inputs | Additional checks for installers, helper archives and Rust consumers |
 

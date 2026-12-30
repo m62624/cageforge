@@ -15,6 +15,7 @@ tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8" }
 sourceSets.main {
     java.srcDir("../../examples")
     kotlin.srcDir("../../examples")
+    resources.srcDir("../../../cageforge-bindings-core/tests/fixtures")
 }
 
 fun workspaceVersion(manifest: File): String {

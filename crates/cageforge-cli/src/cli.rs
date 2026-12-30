@@ -3,7 +3,12 @@
 //! Clap definitions for the CLI and its grouped launch options.
 
 mod policy;
+#[cfg(target_os = "windows")]
+mod windows;
+
 pub use policy::*;
+#[cfg(target_os = "windows")]
+pub use windows::{AclWarning, MaintenanceArgs, SetupCommand};
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -273,18 +278,6 @@ pub enum ColorMode {
     Never,
 }
 
-/// Controls the performance advisory for the legacy Windows backend.
-#[cfg(target_os = "windows")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum AclWarning {
-    /// Report once per session in a terminal or a structured diagnostic stream.
-    Auto,
-    /// Show the advisory for each legacy launch.
-    Always,
-    /// Suppress this performance advisory only.
-    Never,
-}
-
 /// Arguments for one persistent-grant page.
 #[derive(Debug, clap::Args)]
 pub struct PermissionsListArgs {
@@ -319,125 +312,6 @@ pub struct PermissionsRevokeAllArgs {
     /// Required confirmation for removing every saved approval.
     #[arg(long)]
     pub yes: bool,
-}
-
-/// Windows-native setup operations.
-#[cfg(target_os = "windows")]
-#[derive(Debug, Eq, PartialEq, Subcommand)]
-pub enum SetupCommand {
-    /// Install MXC if available, or ACL otherwise. May request UAC.
-    #[command(after_help = format!("Check with {CLI_NAME} setup status. Stop sandboxes before upgrading. No prior uninstall is needed."))]
-    Install {
-        /// Add a backend or both. ACL creates two users and can start more slowly than MXC.
-        #[arg(long, value_name = "BACKEND", value_parser = ["mxc", "acl", "both"])]
-        windows_backend: Option<String>,
-        /// Select host-owned native files.
-        #[command(flatten)]
-        helpers: HelperArgs,
-    },
-    /// Check setup without elevation or recovery. Read the state even on success.
-    #[command(after_help = format!("For ACL settings, use {CLI_NAME} setup maintenance."))]
-    Status {
-        /// Use the absolute parent of the owner's setup directory.
-        #[arg(long, value_name = "PATH")]
-        state_dir: Option<PathBuf>,
-        /// Select host-owned native files.
-        #[command(flatten)]
-        helpers: HelperArgs,
-    },
-    /// Show project IDs, database size and automatic ACL cleanup status.
-    Stats {
-        /// Use the absolute parent of the owner's setup directory.
-        #[arg(long, value_name = "PATH")]
-        state_dir: Option<PathBuf>,
-        /// Select host-owned native files.
-        #[command(flatten)]
-        helpers: HelperArgs,
-    },
-    /// Show or change automatic ACL cleanup for all projects in this installation.
-    #[command(after_help = format!("Omit the settings to read the current values.\nExample: {CLI_NAME} setup maintenance --unused-days 14"))]
-    Maintenance {
-        /// Use the absolute parent of the owner's setup directory.
-        #[arg(long, value_name = "PATH")]
-        state_dir: Option<PathBuf>,
-        /// Select host-owned native files.
-        #[command(flatten)]
-        helpers: HelperArgs,
-        /// Change only the settings supplied by the user.
-        #[command(flatten)]
-        edits: MaintenanceArgs,
-    },
-    /// Clean up project permissions or saved recovery records. Keep the current setup.
-    #[command(group(clap::ArgGroup::new("selection")
-        .args(["project", "all", "recovery", "discard_recovery"]).required(true)),
-        after_help = "Stop all sandboxes first. Recovery works even after setup removal.")]
-    Prune {
-        /// Use a project ID from setup stats.
-        #[arg(long, value_name = "ID")]
-        project: Option<String>,
-        /// Restore all projects, including imported state.
-        #[arg(long)]
-        all: bool,
-        /// Retry pending cleanup from earlier installations.
-        #[arg(long, conflicts_with_all = ["helpers_dir", "trusted_manifest"])]
-        recovery: bool,
-        /// Permanently delete recovery records without restoring permissions.
-        #[arg(long, conflicts_with_all = ["helpers_dir", "trusted_manifest"])]
-        discard_recovery: bool,
-        /// Count the selected records without making changes.
-        #[arg(long)]
-        dry_run: bool,
-        /// Select host-owned native files.
-        #[command(flatten)]
-        helpers: HelperArgs,
-    },
-    /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.
-    #[command(after_help = format!("Run before removing the CLI. Retry pending cleanup with {CLI_NAME} setup prune --recovery. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
-    Uninstall {
-        /// Select host-owned native files.
-        #[command(flatten)]
-        helpers: HelperArgs,
-    },
-}
-
-#[cfg(target_os = "windows")]
-impl SetupCommand {
-    pub(crate) fn helpers(&self) -> &HelperArgs {
-        match self {
-            Self::Install { helpers, .. }
-            | Self::Status { helpers, .. }
-            | Self::Stats { helpers, .. }
-            | Self::Maintenance { helpers, .. }
-            | Self::Prune { helpers, .. }
-            | Self::Uninstall { helpers } => helpers,
-        }
-    }
-}
-
-/// Changes to the current user's Windows ACL maintenance settings.
-///
-/// With no changes, read the settings without writing the file.
-#[cfg(target_os = "windows")]
-#[derive(Debug, Default, Eq, PartialEq, clap::Args)]
-pub struct MaintenanceArgs {
-    /// Turn automatic cleanup on or off. Manual pruning stays available.
-    #[arg(long, action = clap::ArgAction::Set, value_name = "BOOL")]
-    pub enabled: Option<bool>,
-    /// Hours between checks for unused permissions.
-    #[arg(long, value_name = "HOURS")]
-    pub check_interval_hours: Option<u32>,
-    /// Days to keep unused permissions.
-    #[arg(long, value_name = "DAYS")]
-    pub unused_days: Option<u32>,
-    /// Start size-based cleanup above this soft limit.
-    #[arg(long, value_name = "MIB")]
-    pub max_database_mib: Option<u32>,
-    /// Aim for this size below the database limit.
-    #[arg(long, value_name = "MIB")]
-    pub target_database_mib: Option<u32>,
-    /// Prefer cleanup after this many idle seconds.
-    #[arg(long, value_name = "SECONDS")]
-    pub idle_seconds: Option<u32>,
 }
 
 /// Arguments for one sandbox instance.

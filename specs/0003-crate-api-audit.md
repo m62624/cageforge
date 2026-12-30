@@ -36,11 +36,20 @@ requests belong to the backend instance that checked them.
 
 ## Contract owners
 
-- [Policy](0006-policy-model.md) owns path patterns, normalized domains and access decisions.
-- [Configuration](0009-config-model.md) resolves profiles and keeps source locations.
-- [Composition](0010-policy-composition.md) intersects filesystem, environment and network constraints.
-- [Backend preparation](0011-backend-api-contract.md) checks capabilities against both layers.
-- [Native enforcement](0012-native-backend-safety-contract.md) checks the actual filesystem object or socket address.
+The host decides what to grant. The backend checks that decision again
+when it opens an object, starts a process or connects a socket. Interfaces
+explain the result in the caller's language.
+
+| Question | Owner |
+| --- | --- |
+| What did the caller ask for? | [Configuration](0009-config-model.md) resolves profiles and tracks locations. [Commands](0008-command-model.md) validate inputs. [Policy](0006-policy-model.md) defines access rules. |
+| What can the host grant? | [Composition](0010-policy-composition.md) applies every ceiling. The [facade](0018-cageforge-facade.md) checks the [approval](0025-dynamic-permission-escalation.md), its scope and the session state. |
+| Can the selected system enforce it? | The [backend contract](0011-backend-api-contract.md) carries typed decisions. Each [native backend](0012-native-backend-safety-contract.md) checks the effective request, including limits. [Windows](0016-windows-backend-implementation.md) owns ACL and MXC compatibility. |
+| What needs checking again? | Native code verifies the object and launch context at use. The [proxy](0013-network-proxy.md) verifies the address before connecting. Each backend names its [helpers](0027-native-helper-distribution.md), and the shared verifier checks the selected files. |
+| What does the caller see? | Preserve the [typed diagnostic](0026-structured-configuration-diagnostics.md). The [CLI](0019-cageforge-cli.md) owns flags and suggested commands. [Python](0021-cageforge-python-binding.md) and the [JVM](0020-cageforge-java-binding.md) share the Rust adapter and expose native language types. |
+
+See [CI boundary checks](https://github.com/m62624/cageforge/blob/main/ci/README.md#check-crate-boundaries)
+for dependency rules, target checks and local tests.
 
 Public accessors can have downstream callers outside this workspace.
 When changing a constructor, review every builder, adapter and deserialization
@@ -74,7 +83,6 @@ relevant Codex areas are:
 - `codex-rs/protocol/src/shell_environment.rs`.
 - `codex-rs/network-proxy/src/policy.rs` for host normalization behavior.
 
-This is a behavioral and boundary specification. Neither current Cageforge
-crate contains copied or source-derived Codex implementation. The commit is
-frozen in `upstream-review.toml`; future upstream changes are review candidates
-for these two crates and are not pulled or merged automatically.
+The policy and command crates contain no copied or source-derived Codex
+implementation. Review upstream changes against the pinned commit in
+`upstream-review.toml` before adapting a behavior.

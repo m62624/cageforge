@@ -3,7 +3,7 @@
 //! Authenticate a bounded archive before parsing. Entries are consumed as bytes,
 //! never unpacked using attacker-selected filesystem paths.
 
-use super::{HelperError, HelperManager, HelperSource, MAX_FILE, Manifest, NativeHelpers, digest};
+use super::{HelperError, HelperManager, HelperSource, MAX_FILE, NativeHelpers, Payload, digest};
 use std::{
     io::{Cursor, Read},
     time::Duration,
@@ -15,8 +15,8 @@ pub(super) fn install(
 ) -> Result<NativeHelpers, HelperError> {
     let mut expected = manager.release()?;
     expected.source = HelperSource::Downloaded;
-    manager.install(expected.clone(), || {
-        extract(&fetch(&manager.release_url())?, &expected)
+    manager.install(expected, |set| {
+        extract(&fetch(&manager.release_url())?, set)
     })
 }
 
@@ -39,7 +39,8 @@ pub(super) fn fetch(url: &str) -> Result<Vec<u8>, HelperError> {
     Ok(bytes)
 }
 
-fn extract(bytes: &[u8], manifest: &Manifest) -> Result<Vec<Vec<u8>>, HelperError> {
+fn extract(bytes: &[u8], set: &NativeHelpers) -> Result<Vec<Payload>, HelperError> {
+    let manifest = &set.manifest;
     if manifest.archive_sha256.as_deref() != Some(&digest(bytes)) {
         return Err(HelperError::Checksum("release archive".into()));
     }
@@ -57,8 +58,11 @@ fn extract(bytes: &[u8], manifest: &Manifest) -> Result<Vec<Vec<u8>>, HelperErro
         if data.len() as u64 > MAX_FILE {
             return Err(HelperError::Archive);
         }
-        expected.check(&data)?;
-        result.push(data);
+        expected.check(&data, set.role(expected)?)?;
+        result.push(Payload {
+            name: expected.name.clone(),
+            bytes: data,
+        });
         Ok(())
     };
     if cfg!(windows) {
@@ -101,8 +105,6 @@ mod tests {
     fn release_archive_round_trip() {
         let path = PathBuf::from(std::env::var_os("CAGEFORGE_TEST_ARCHIVE").unwrap());
         let dir = path.parent().unwrap();
-        let mut manifest: Manifest =
-            serde_json::from_slice(&fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         let mut bytes = fs::read(&path).unwrap();
         let home = private_directory();
         let cache = home.path().canonicalize().unwrap().join("cache");
@@ -141,32 +143,25 @@ mod tests {
             installed
         );
         assert_eq!(manager.download().unwrap(), installed);
-        let files = extract(&bytes, &manifest).unwrap();
-        for (file, data) in manifest.files.iter().zip(&files) {
-            if file.name.starts_with("cageforge-") {
-                assert_eq!(*data, fs::read(dir.join(&file.name)).unwrap());
-            }
+        let mut set = installed.clone();
+        let files = extract(&bytes, &set).unwrap();
+        for payload in files {
+            assert_eq!(payload.bytes, fs::read(dir.join(payload.name)).unwrap());
         }
         bytes[0] ^= 1;
         assert!(matches!(
-            extract(&bytes, &manifest),
+            extract(&bytes, &set),
             Err(HelperError::Checksum(_))
         ));
         bytes[0] ^= 1;
-        manifest.files[0].sha256 = "0".repeat(64);
+        set.manifest.files[0].sha256 = "0".repeat(64);
         assert!(matches!(
-            extract(&bytes, &manifest),
+            extract(&bytes, &set),
             Err(HelperError::Checksum(_))
         ));
-        manifest.files[0].name = "../unexpected".into();
-        assert!(matches!(
-            extract(&bytes, &manifest),
-            Err(HelperError::Archive)
-        ));
-        manifest.files.clear();
-        assert!(matches!(
-            extract(&bytes, &manifest),
-            Err(HelperError::Archive)
-        ));
+        set.manifest.files[0].name = "../unexpected".into();
+        assert!(matches!(extract(&bytes, &set), Err(HelperError::Archive)));
+        set.manifest.files.clear();
+        assert!(matches!(extract(&bytes, &set), Err(HelperError::Archive)));
     }
 }

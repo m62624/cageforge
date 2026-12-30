@@ -35,7 +35,7 @@ impl BackendDiagnostic for WindowsSetupError {
                 Category::Setup,
                 Stage::Prepare,
                 "verify_native_helpers",
-                "Verify the native helper set and reinstall the matching pair using setup install.",
+                "Verify that the installed native helpers match this version.",
             ),
             Self::ProgramDataUnavailable { code } => windows_report(
                 "windows_setup_program_data_unavailable",
@@ -338,7 +338,7 @@ impl BackendDiagnostic for WindowsSetupError {
                 Category::Cleanup,
                 Stage::Cleanup,
                 "manage_projects",
-                "Check the project ID with cageforge-cli setup stats. Keep the permissions journal.",
+                "Windows could not complete the project operation. Keep the permissions journal.",
             ),
             Self::UninstallFilesystemCleanup { .. } => windows_report(
                 "windows_setup_uninstall_filesystem_cleanup",
@@ -374,6 +374,19 @@ impl BackendDiagnostic for WindowsSetupError {
     fn diagnostic_report(&self) -> DiagnosticReport {
         let mut report = windows_with_io_fact(self.diagnostic_metadata().diagnostic_report(), self);
         let cause = match self {
+            Self::ProjectCleanup { source }
+            | Self::Verification(crate::WindowsSetupVerificationError::CapabilityStateInvalid {
+                source,
+                ..
+            }) => project_cause(source.as_ref()),
+            Self::Verification(crate::WindowsSetupVerificationError::VolumeSync(_)) => {
+                Some(DiagnosticReport::new(
+                    Category::Setup,
+                    "windows_volume_sync_unavailable",
+                    Stage::Prepare,
+                    "The Windows volume synchronization rule is unavailable.",
+                ))
+            }
             Self::AccountLookup { source, .. } => Some(source.diagnostic_report()),
             Self::AccountVerification(source) => Some(source.diagnostic_report()),
             Self::HelperLaunch { source, .. } => Some(source.diagnostic_report()),
@@ -396,6 +409,72 @@ impl BackendDiagnostic for WindowsSetupError {
         }
         report
     }
+}
+
+// Only report facts established by the boxed journal or ACL error. Its
+// Display may contain host paths or identifiers that do not belong in JSON.
+fn project_cause(source: &(dyn std::error::Error + 'static)) -> Option<DiagnosticReport> {
+    use crate::capability::state::database::DatabaseError;
+    use crate::capability::store::CapabilityStateStoreError as Store;
+    use crate::filesystem::acl::FilesystemAclError as Acl;
+
+    let (code, message) = match source.downcast_ref::<Acl>() {
+        Some(Acl::UnknownProject) => (
+            "windows_project_unknown",
+            "The selected project does not exist.",
+        ),
+        Some(Acl::UnassignedProject) => (
+            "windows_project_unassigned",
+            "Windows cannot attribute all permissions to a single project.",
+        ),
+        Some(
+            Acl::AclRestoreDependency { .. }
+            | Acl::AclApply { .. }
+            | Acl::ProtectionMismatch { .. }
+            | Acl::DescriptorSnapshotMismatch { .. },
+        ) => (
+            "windows_project_restore_failed",
+            "Windows could not safely restore the recorded permissions.",
+        ),
+        Some(Acl::CapabilityState(store)) => return project_cause(store),
+        _ => match source.downcast_ref::<Store>()? {
+            Store::Lock(_) | Store::UninstallInProgress | Store::ActiveChildren => (
+                "windows_project_journal_locked",
+                "The permissions journal could not be locked.",
+            ),
+            Store::Database(DatabaseError::Engine(error))
+                if matches!(
+                    error.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+                ) =>
+            {
+                (
+                    "windows_project_journal_locked",
+                    "The permissions journal is busy.",
+                )
+            }
+            Store::Database(DatabaseError::Io(_) | DatabaseError::Engine(_))
+            | Store::ProtectedHandleClone { .. } => (
+                "windows_project_journal_io",
+                "Windows could not access the permissions journal.",
+            ),
+            Store::ReadBackMismatch | Store::Database(_) | Store::Model(_) => (
+                "windows_project_journal_invalid",
+                "The permissions journal could not be read or verified.",
+            ),
+            Store::Write { .. } => (
+                "windows_project_journal_write_failed",
+                "The permissions journal could not be updated.",
+            ),
+            _ => return None,
+        },
+    };
+    Some(DiagnosticReport::new(
+        Category::Cleanup,
+        code,
+        Stage::Cleanup,
+        message,
+    ))
 }
 
 impl BackendDiagnostic for WindowsElevationError {
@@ -639,5 +718,98 @@ impl BackendDiagnostic for WindowsAccountVerificationError {
             report = report.with_cause(&cause);
         }
         report
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capability::store::CapabilityStateStoreError as Store;
+    use crate::filesystem::acl::FilesystemAclError as Acl;
+
+    #[test]
+    fn verification_preserves_the_journal_cause_before_cleanup() {
+        use crate::capability::state::database::DatabaseError;
+        for (source, code) in [
+            (Store::UninstallInProgress, "windows_project_journal_locked"),
+            (
+                Store::Database(DatabaseError::Io(std::io::Error::other(
+                    "private-fixture-value",
+                ))),
+                "windows_project_journal_io",
+            ),
+            (
+                Store::Database(DatabaseError::Engine(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                    None,
+                ))),
+                "windows_project_journal_locked",
+            ),
+        ] {
+            let error = WindowsSetupError::Verification(
+                crate::WindowsSetupVerificationError::CapabilityStateInvalid {
+                    path: "private-fixture-value".into(),
+                    source: Box::new(source),
+                },
+            );
+            let report = error.diagnostic_report();
+            assert_eq!(report.code, "windows_setup_verification");
+            assert_eq!(report.causes[0].code, code);
+            assert!(!report.to_json().unwrap().contains("private-fixture-value"));
+        }
+    }
+
+    #[test]
+    fn project_failures_keep_the_actual_cause_and_protect_the_journal() {
+        type Source = Box<dyn std::error::Error + Send + Sync>;
+        let cases: [(Source, Option<&str>); 7] = [
+            (
+                Box::new(Acl::UnknownProject),
+                Some("windows_project_unknown"),
+            ),
+            (
+                Box::new(Acl::UnassignedProject),
+                Some("windows_project_unassigned"),
+            ),
+            (
+                Box::new(Store::UninstallInProgress),
+                Some("windows_project_journal_locked"),
+            ),
+            (
+                Box::new(Store::ReadBackMismatch),
+                Some("windows_project_journal_invalid"),
+            ),
+            (
+                Box::new(Acl::CapabilityState(Store::ReadBackMismatch)),
+                Some("windows_project_journal_invalid"),
+            ),
+            (
+                Box::new(Acl::AclApply {
+                    path: "private-fixture-value".into(),
+                    code: 5,
+                }),
+                Some("windows_project_restore_failed"),
+            ),
+            (
+                Box::new(std::io::Error::other("private-fixture-value")),
+                None,
+            ),
+        ];
+        for (source, expected) in cases {
+            let error = WindowsSetupError::ProjectCleanup { source };
+            let report = error.diagnostic_report();
+            assert_eq!(report.code, "windows_setup_project_cleanup");
+            assert!(report.message.contains("Keep the permissions journal"));
+            assert_eq!(
+                report.causes.first().map(|cause| cause.code.as_str()),
+                expected
+            );
+            let json = report.to_json().unwrap();
+            assert!(!json.contains("private-fixture-value"));
+            for text in [error.to_string(), report.render_human(), json] {
+                assert!(!text.contains("cageforge-cli"));
+                assert!(!text.contains("setup stats"));
+            }
+        }
     }
 }

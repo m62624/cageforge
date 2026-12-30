@@ -612,6 +612,17 @@ impl LaunchPlan {
         self.check_policy(&self.runtime, Some(packaged))
     }
 
+    #[cfg(any(
+        target_os = "windows",
+        all(feature = "config", any(target_os = "linux", target_os = "macos"))
+    ))]
+    fn check_request_target(&self, request: &LaunchRequest) -> Result<(), RunError> {
+        if !std::ptr::eq(self.policy(), request.policy()) || self.command() != request.command() {
+            return Err(RunError::ForeignGrant);
+        }
+        Ok(())
+    }
+
     /// CLI-only native check for a standalone command with explicit host files.
     /// Keep the resolved profile's gateway and Windows engine on both paths.
     #[cfg(all(
@@ -627,10 +638,8 @@ impl LaunchPlan {
         if self.session.is_some() {
             return Err(RunError::LockedProfile);
         }
-        if request.is_some_and(|request| {
-            !std::ptr::eq(self.policy(), request.policy()) || self.command() != request.command()
-        }) {
-            return Err(RunError::ForeignGrant);
+        if let Some(request) = request {
+            self.check_request_target(request)?;
         }
         let config = self.runtime.0.config.clone().with_helpers(helpers)?;
         let backend = crate::native_sandbox_with(config)?;

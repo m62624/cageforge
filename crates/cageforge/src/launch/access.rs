@@ -238,6 +238,40 @@ impl Command {
 }
 
 impl LaunchPlan {
+    /// Resolve the plan's engine preference for a preview. When a request
+    /// exists, report the exact engine bound to its review. A foreign request
+    /// is rejected. Grant consumption still verifies the current host.
+    #[cfg(target_os = "windows")]
+    pub fn selected_windows_backend(
+        &self,
+        request: Option<&LaunchRequest>,
+    ) -> Result<crate::WindowsBackendMode, RunError> {
+        if let Some(request) = request {
+            self.check_request_target(request)?;
+            return Ok(request.review.objects.selected);
+        }
+        crate::WindowsBackend::select_mode(self.windows_backend())
+            .map_err(|error| crate::RuntimeInputError::Windows(Box::new(error)).into())
+    }
+
+    /// Check final streams and filesystem requirements before asking for
+    /// approval. A proposed request must belong to this plan. Native checks
+    /// still apply at launch. No helper, session or permission store is opened.
+    #[cfg(target_os = "windows")]
+    pub fn check_windows_compatibility(
+        &self,
+        request: Option<&LaunchRequest>,
+    ) -> Result<(), RunError> {
+        let selected = self.selected_windows_backend(request)?;
+        let policy = request.map_or(&self.runtime, |req| &req.review.next);
+        crate::WindowsBackend::check_compatibility(
+            selected,
+            policy.0.effective.filesystem().requirements(),
+            Some(self.command().stdio()),
+        )
+        .map_err(|error| crate::RuntimeInputError::Windows(Box::new(error)).into())
+    }
+
     /// Request access for the exact command selected by this plan.
     pub fn request(self) -> RequestBuilder<Self> {
         RequestBuilder::new(self)

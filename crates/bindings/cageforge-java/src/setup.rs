@@ -13,6 +13,14 @@ use crate::error::{BindingError, BindingErrorKind, ffi_call_kind};
 #[cfg(target_os = "windows")]
 fn windows_setup_error(error: impl cageforge::BackendDiagnostic, explicit: bool) -> BindingError {
     let mut report = error.diagnostic_report();
+    if cageforge_bindings_core::BindingWindowsSetupStatus::unknown_project(&report) {
+        let stats = if explicit {
+            "WindowsSetup.stats(helpers)"
+        } else {
+            "WindowsSetup.stats()"
+        };
+        report.hint = Some(format!("Use {stats} to list registered projects."));
+    }
     if report.operation.as_deref() == Some("verify_native_helpers") {
         report.message = if explicit {
             "The selected Windows helpers could not be verified."

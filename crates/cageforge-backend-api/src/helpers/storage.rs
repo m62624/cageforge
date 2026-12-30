@@ -3,7 +3,7 @@
 //! Cache transactions commit the validated file list last. An interrupted
 //! transaction leaves a pending record which prevents mixed generations.
 
-use super::{HelperError, Layout, MAX_RECORD, Manifest, NEXT, NativeHelpers, RECORD};
+use super::{HelperError, Layout, MAX_RECORD, Manifest, NEXT, NativeHelpers, Payload, RECORD};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::{
@@ -234,31 +234,28 @@ pub(super) fn lock(dir: &Path) -> Result<File, HelperError> {
 }
 
 pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>, HelperError> {
-    read_component(path, limit, Layout::Managed)
+    read_component(path, limit, Layout::Managed, false)
 }
 
 pub(super) fn read_component(
     path: &Path,
     limit: u64,
     layout: Layout,
+    executable: bool,
 ) -> Result<Vec<u8>, HelperError> {
+    let file = open(path, Access::Read(layout))?;
+    #[cfg(unix)]
+    if executable && file.metadata()?.mode() & 0o6100 != 0o100 {
+        return Err(HelperError::Unsafe(path.into()));
+    }
+    #[cfg(not(unix))]
+    let _ = executable;
     let mut bytes = Vec::new();
-    open(path, Access::Read(layout))?
-        .take(limit + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > limit {
         return Err(HelperError::Unsafe(path.into()));
     }
     Ok(bytes)
-}
-
-#[cfg(unix)]
-pub(super) fn executable(path: &Path) -> Result<(), HelperError> {
-    let mode = fs::symlink_metadata(path)?.mode();
-    if mode & 0o6100 != 0o100 {
-        return Err(HelperError::Unsafe(path.into()));
-    }
-    Ok(())
 }
 
 fn stage(
@@ -285,19 +282,20 @@ fn stage(
 }
 
 pub(super) fn publish(
-    dir: PathBuf,
-    manifest: Manifest,
-    content: Vec<Vec<u8>>,
+    set: &NativeHelpers,
+    content: Vec<Payload>,
     replace: bool,
-) -> Result<NativeHelpers, HelperError> {
-    if content.len() != manifest.files.len() {
+) -> Result<(), HelperError> {
+    if content.len() != set.files().len() {
         return Err(HelperError::InvalidManifest);
     }
-    let set = NativeHelpers {
-        directory: dir.clone(),
-        manifest,
-        layout: Layout::Managed,
-    };
+    for (file, payload) in set.files().iter().zip(&content) {
+        if payload.name != file.name || payload.bytes.len() as u64 > super::MAX_FILE {
+            return Err(HelperError::InvalidManifest);
+        }
+        file.check(&payload.bytes, set.role(file)?)?;
+    }
+    let dir = set.directory();
     let record = set.manifest()?;
     let pending = dir.join(NEXT);
     let committed = dir.join(RECORD);
@@ -318,28 +316,27 @@ pub(super) fn publish(
                 .map(|f| &f.name)
                 .ne(set.files().iter().map(|f| &f.name))
         {
-            return Err(HelperError::Conflict(dir));
+            return Err(HelperError::Conflict(dir.to_owned()));
         }
     }
     let mut staged = Vec::new();
-    for (file, bytes) in set.files().iter().zip(content) {
-        file.check(&bytes)?;
+    for (file, payload) in set.files().iter().zip(content) {
         let path = dir.join(&file.name);
         let occupied = exists(&path)?;
         if occupied {
             // Windows exposes the link count and ownership checks through the open handle.
             open(&path, Access::Read(Layout::Managed))?;
             if !existing {
-                return Err(HelperError::Conflict(dir));
+                return Err(HelperError::Conflict(dir.to_owned()));
             }
         }
         staged.push((
-            stage(&dir, &bytes, file.name != "bwrap.sha256")?,
+            stage(dir, &payload.bytes, set.role(file)?.executable())?,
             path,
             occupied,
         ));
     }
-    stage(&dir, &record, false)?
+    stage(dir, &record, false)?
         .persist(&pending)
         .map_err(|e| e.error)?;
     for (temp, path, occupied) in staged {
@@ -352,7 +349,7 @@ pub(super) fn publish(
     }
     set.verify()?;
     fs::rename(&pending, &committed)?;
-    Ok(set)
+    Ok(())
 }
 
 pub(super) fn remove(set: &NativeHelpers) -> Result<(), HelperError> {

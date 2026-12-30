@@ -3,6 +3,21 @@
 Read the [CI guide](https://github.com/m62624/cageforge/blob/main/ci/README.md)
 before changing job selection, cache keys or package handoffs.
 
+## Crate boundaries
+
+- Keep the direct dependency rules and test exceptions in
+  [crate_boundaries.py](https://github.com/m62624/cageforge/blob/main/ci/checks/crate_boundaries.py).
+  Document why an edge belongs there. Change the rule and a negative fixture in
+  `ci/checks/test-crate-boundaries.py` together. Never infer permission from the graph.
+- Run the offline metadata and instruction checks in `changes` before routing,
+  including instructions-only and reused trees. Require the step outcome at the
+  gate. Inspect the active CLI dependency graph on the selected target with the
+  build's features after dependencies are available. Test platform code separately.
+- A change to `AGENTS.md` alone needs only the lightweight checks. When moving
+  files, verify both sides of the rename, mixed routes and the `PACKAGING` patterns.
+  Keep selection, workflow conditions and gate tests in sync. Show that missing
+  evidence or a skipped required step fails before accepting a new route.
+
 ## Routing and evidence
 
 - Keep job selection in `ci/routing/changes.py` and host mappings in

@@ -6,16 +6,13 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-#[cfg(target_os = "windows")]
 use cageforge::{
     WindowsMaintenanceStatus, WindowsSetup, WindowsSetupConfig, WindowsSetupError,
     WindowsSetupTarget,
 };
 
-#[cfg(target_os = "windows")]
 use crate::{CliError, MaintenanceArgs};
 
-#[cfg(target_os = "windows")]
 pub(crate) fn setup_config(
     state_dir: Option<&Path>,
     helpers: Option<&cageforge::NativeHelpers>,
@@ -31,7 +28,6 @@ pub(crate) fn setup_config(
     })
 }
 
-#[cfg(target_os = "windows")]
 pub(crate) fn installed(
     out: &mut impl Write,
     setup: &WindowsSetup,
@@ -46,7 +42,6 @@ pub(crate) fn installed(
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 pub(crate) fn configure(
     out: &mut impl Write,
     setup: &WindowsSetup,
@@ -88,7 +83,6 @@ pub(crate) fn configure(
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 pub(crate) fn stats(out: &mut impl Write, setup: &WindowsSetup) -> Result<(), CliError> {
     let stats = setup.stats()?;
     inventory(
@@ -121,7 +115,6 @@ pub(crate) fn stats(out: &mut impl Write, setup: &WindowsSetup) -> Result<(), Cl
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 fn summary(out: &mut impl Write, status: &WindowsMaintenanceStatus) -> io::Result<()> {
     header(
         out,
@@ -132,7 +125,6 @@ fn summary(out: &mut impl Write, status: &WindowsMaintenanceStatus) -> io::Resul
     )
 }
 
-#[cfg(target_os = "windows")]
 fn details(out: &mut impl Write, status: &WindowsMaintenanceStatus) -> io::Result<()> {
     summary(out, status)?;
     if status.issue().is_none() {
@@ -216,7 +208,6 @@ fn count(value: impl ToString) -> String {
     digits
 }
 
-#[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
 fn cleanup_time(seconds: u64) -> String {
     use windows_sys::Win32::{
@@ -287,7 +278,6 @@ mod tests {
         insta::assert_snapshot!("initial", String::from_utf8(out).unwrap());
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
     fn last_cleanup_uses_utc_and_never_wraps_an_invalid_date() {
         assert_eq!(cleanup_time(0), "1970-01-01 00:00 UTC");

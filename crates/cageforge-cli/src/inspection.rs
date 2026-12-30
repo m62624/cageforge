@@ -4,331 +4,15 @@
 //! opens a permission store or asks for approval.
 
 mod ceilings;
-
 #[cfg(target_os = "linux")]
-mod host {
-    use super::{CliError, MessageStyle, probe_program};
-    use cageforge::{
-        Backend, BackendRequest, BubblewrapOrigin, Config, LinuxBackend, ResourceDirectorySource,
-        Sandbox,
-    };
-    use std::io::Write;
-
-    pub(super) fn diagnose(
-        out: &mut impl Write,
-        helpers: Option<cageforge::NativeHelpers>,
-    ) -> Result<(), CliError> {
-        // The version is useful even before the user prepares the helpers.
-        write_abi(out, landlock_abi())?;
-        let backend = LinuxBackend::new(super::inspect_config(out, helpers)?)?;
-        writeln!(
-            out,
-            "Bubblewrap and user namespaces: {}",
-            MessageStyle::Success.paint("OK"),
-        )?;
-        let selected = backend.bubblewrap_path();
-        match backend.bubblewrap_origin() {
-            BubblewrapOrigin::System => {
-                writeln!(out, "  System bwrap: selected ({selected:?})")?;
-                if let ResourceDirectorySource::Explicit(dir) =
-                    backend.config().resource_directory_source()
-                {
-                    writeln!(
-                        out,
-                        "  Embedded bwrap: SHA-256 verified ({:?})",
-                        dir.join("bwrap")
-                    )?;
-                }
-            }
-            BubblewrapOrigin::Bundled => {
-                if let Some(path) = backend.rejected_system_bubblewrap_path() {
-                    writeln!(out, "  System bwrap: compatibility check failed ({path:?})")?;
-                } else {
-                    writeln!(out, "  System bwrap: no usable executable on PATH")?;
-                }
-                writeln!(out, "  Embedded bwrap: selected ({selected:?})")?;
-            }
-            BubblewrapOrigin::Explicit => writeln!(out, "  Custom bwrap: selected ({selected:?})")?,
-        }
-        writeln!(
-            out,
-            "Native helper: {} ({:?})",
-            MessageStyle::Success.paint("OK"),
-            backend.hardening_helper_path()
-        )?;
-        let actions = std::fs::read_to_string("/proc/sys/kernel/seccomp/actions_avail")?;
-        writeln!(out, "Seccomp actions: {}", actions.trim())?;
-        // Test both policies through the backend. A version number cannot
-        // establish support for a specific right, including on backports.
-        let config = Config::from_toml(include_str!("../assets/linux-doctor.toml"))?;
-        let cwd = std::env::current_dir()?;
-        // Probe the very helper paths printed above, even for a custom installation.
-        let check = |name| -> Result<_, CliError> {
-            let profile = config.resolve_for_platform(name, cageforge::PlatformId::Linux)?;
-            let plan = Sandbox::from_profile(&profile, &cwd, None)?
-                .command(probe_program()?)
-                .plan()?;
-            let policy = plan.effective_policy()?;
-            Ok(backend
-                .check_session_policy(BackendRequest::new(plan.command(), &policy), plan.context()))
-        };
-        check("offline")??;
-        offline_report(out, check("probe")?)
-    }
-
-    // Linux UAPI on the two supported LP64 targets (asm-generic and x86-64).
-    // The CLI only reads the version. All enforcement stays in cageforge-linux.
-    #[cfg(all(
-        target_pointer_width = "64",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    ))]
-    #[allow(unsafe_code)]
-    fn landlock_abi() -> Option<u32> {
-        use std::ffi::c_long;
-        const SYS_LANDLOCK_CREATE_RULESET: c_long = 444;
-        const LANDLOCK_CREATE_RULESET_VERSION: c_long = 1;
-        unsafe extern "C" {
-            fn syscall(number: c_long, ...) -> c_long;
-        }
-        // SAFETY: the version query takes a null attribute and size zero. The kernel
-        // returns the ABI number or an error, never a ruleset descriptor.
-        let result = unsafe {
-            syscall(
-                SYS_LANDLOCK_CREATE_RULESET,
-                std::ptr::null::<u8>(),
-                0_usize,
-                LANDLOCK_CREATE_RULESET_VERSION,
-            )
-        };
-        u32::try_from(result).ok().filter(|abi| *abi > 0)
-    }
-
-    #[cfg(not(all(
-        target_pointer_width = "64",
-        any(target_arch = "x86_64", target_arch = "aarch64")
-    )))]
-    fn landlock_abi() -> Option<u32> {
-        None
-    }
-
-    fn write_abi(out: &mut impl Write, abi: Option<u32>) -> std::io::Result<()> {
-        match abi {
-            Some(version) => writeln!(out, "Landlock ABI: {version}"),
-            None => writeln!(out, "Landlock ABI: unavailable"),
-        }
-    }
-
-    fn offline_report(
-        out: &mut impl Write,
-        sockets: Result<(), cageforge::SandboxExecutionError>,
-    ) -> Result<(), CliError> {
-        let available = MessageStyle::Success.paint("available");
-        writeln!(out, "Offline networking (IP blocked): {available}")?;
-        if let Err(error) = sockets {
-            if !matches!(&error, cageforge::SandboxExecutionError::Prepare { source }
-                if matches!(source.downcast_ref::<cageforge::LinuxBackendError>(),
-                    Some(cageforge::LinuxBackendError::OfflineUnixSocketUnavailable { .. })))
-            {
-                return Err(error.into());
-            }
-            let report = cageforge::native_diagnostic_report(&error);
-            writeln!(
-                out,
-                "Offline Unix sockets (optional): {}",
-                MessageStyle::Attention.paint("unavailable")
-            )?;
-            writeln!(out, "  {}", report.message)?;
-        } else {
-            writeln!(out, "Offline Unix sockets (optional): {available}")?;
-            writeln!(out, "  Socket enforcement: Landlock (RESOLVE_UNIX)")?;
-        }
-        Ok(())
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use cageforge::{LinuxBackendError, SandboxExecutionError};
-        use std::io;
-
-        #[test]
-        fn offline_capabilities() {
-            let mut text = Vec::new();
-            for (abi, supported) in [
-                (Some(6), false),
-                (Some(9), true),
-                (None, false),
-                (Some(6), true),
-                (Some(11), false),
-            ] {
-                let result = if supported {
-                    Ok(())
-                } else {
-                    Err(SandboxExecutionError::Prepare {
-                        source: Box::new(LinuxBackendError::OfflineUnixSocketUnavailable {
-                            source: io::ErrorKind::Unsupported.into(),
-                        }),
-                    })
-                };
-                write_abi(&mut text, abi).unwrap();
-                offline_report(&mut anstream::StripStream::new(&mut text), result).unwrap();
-                text.push(b'\n');
-            }
-            insta::assert_snapshot!(String::from_utf8(text).unwrap());
-        }
-
-        #[test]
-        fn unrelated_prepare_errors_fail_doctor() {
-            let error = SandboxExecutionError::Prepare {
-                source: Box::new(io::Error::other("unexpected prepare failure")),
-            };
-            assert!(offline_report(&mut io::sink(), Err(error)).is_err());
-        }
-    }
-}
-
+mod linux;
 #[cfg(target_os = "macos")]
-mod host {
-    use super::{CliError, MessageStyle};
-    use cageforge::MacosBackend;
-    use std::io::Write;
-
-    pub(super) fn diagnose(
-        out: &mut impl Write,
-        helpers: Option<cageforge::NativeHelpers>,
-    ) -> Result<(), CliError> {
-        MacosBackend::new(super::inspect_config(out, helpers)?)?;
-        writeln!(
-            out,
-            "Seatbelt and process identity: {}",
-            MessageStyle::Success.paint("OK")
-        )?;
-        Ok(())
-    }
-}
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[cfg(target_os = "windows")]
-mod host {
-    use super::{CliError, MessageStyle};
-    use cageforge::{Cageforge, HelperStatus, WindowsBackend, WindowsSetup, WindowsSetupDetails};
-    use std::io::Write;
-
-    pub(super) fn diagnose(
-        out: &mut impl Write,
-        human: bool,
-        mode: cageforge::WindowsBackendMode,
-        has_globs: bool,
-        state_dir: Option<&std::path::Path>,
-        helpers: Option<cageforge::NativeHelpers>,
-    ) -> Result<(), CliError> {
-        writeln!(out, "Requested backend: {mode:?}")?;
-        let support = WindowsBackend::probe_mxc_support();
-        match &support {
-            Ok(status) => writeln!(
-                out,
-                "MXC: {}",
-                status.legacy_reason().unwrap_or("available")
-            )?,
-            Err(_) => writeln!(out, "MXC: capability check failed")?,
-        }
-        let selected = if mode == cageforge::WindowsBackendMode::Acl {
-            Ok(mode)
-        } else {
-            support.and_then(|s| s.select(mode))
-        };
-        if let Ok(selected) = &selected {
-            writeln!(out, "Selected backend: {selected:?}")?;
-        }
-        // An installed pair can work without a local cache. Inspect both,
-        // without opening a launch backend or running journal recovery.
-        let installation = WindowsSetup::new(crate::maintenance::setup_config(
-            state_dir,
-            helpers.as_ref(),
-        )?);
-        let setup = installation
-            .status()
-            .and_then(WindowsSetupDetails::try_from);
-        let offer_mxc = matches!(selected, Ok(cageforge::WindowsBackendMode::Mxc)) && !has_globs;
-        if let Err(cageforge::WindowsSetupError::LegacyAcl) = &setup {
-            writeln!(out, "Windows setup: legacy ACL installation")?;
-            if human && state_dir.is_none() && helpers.is_none() {
-                writeln!(
-                    out,
-                    "{}",
-                    crate::helper_advice::legacy_setup_hint(offer_mxc)
-                )?;
-            }
-        }
-        let cache = match helpers {
-            Some(set) => Ok(HelperStatus::Verified(set)),
-            None => Cageforge::helpers().status(),
-        };
-        match &cache {
-            Ok(HelperStatus::Verified(set)) => crate::helpers::show_verified(out, set)?,
-            Ok(HelperStatus::Missing(_)) => {
-                writeln!(out, "Optional helper cache: missing")?;
-                if human {
-                    writeln!(
-                        out,
-                        "{}",
-                        crate::helper_advice::missing_hint(
-                            false,
-                            crate::helper_advice::preparation_command().as_deref()
-                        )
-                    )?;
-                }
-            }
-            Err(_) => writeln!(out, "Helper cache: verification failed")?,
-        }
-        use cageforge::WindowsSetupError;
-        match &setup {
-            Ok(details) => {
-                crate::maintenance::installed(out, &installation, details.backends())?;
-                writeln!(
-                    out,
-                    "Windows setup and pinned runner resources: {}",
-                    MessageStyle::Success.paint("OK")
-                )?;
-            }
-            Err(WindowsSetupError::LegacyAcl) => {} // Already explained above.
-            Err(WindowsSetupError::Missing { .. }) => writeln!(out, "Windows setup: missing")?,
-            Err(_) => writeln!(out, "Windows setup: verification failed")?,
-        }
-        // Finish the report before propagating a helper or installation error.
-        out.flush()?;
-        cache?;
-        if selected? == cageforge::WindowsBackendMode::Acl {
-            if !setup?.backends().includes_acl() {
-                return Err(WindowsSetupError::BackendMissing { backend: "acl" }.into());
-            }
-        } else {
-            if let Err(error) = setup
-                && !matches!(
-                    error,
-                    WindowsSetupError::Missing { .. } | WindowsSetupError::LegacyAcl
-                )
-            {
-                return Err(error.into());
-            }
-            if has_globs {
-                return Err(cageforge::WindowsBackendError::MxcGlobUnsupported.into());
-            }
-        }
-        match WindowsBackend::probe_proxy_support() {
-            Ok(()) => writeln!(
-                out,
-                "PSEC proxy support (optional): {}",
-                MessageStyle::Success.paint("available")
-            )?,
-            Err(e) => writeln!(
-                out,
-                "PSEC proxy support (optional): {}\n  {e}",
-                MessageStyle::Attention.paint("unavailable")
-            )?,
-        }
-        Ok(())
-    }
-}
+pub(crate) use windows::{check_compatibility, with_backend};
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -411,9 +95,17 @@ pub(crate) fn select(
     resolved.map_err(|error| config.report_error(error).into())
 }
 
-#[cfg(target_os = "windows")]
-pub(crate) fn backend_mode(value: &str) -> Result<cageforge::WindowsBackendMode, CliError> {
-    cageforge::WindowsBackendMode::named(value).ok_or(CliError::InvalidOptions)
+pub(crate) fn select_with_base(
+    config: &cageforge::Config,
+    name: Option<&str>,
+    platform: cageforge::PlatformId,
+) -> Result<(cageforge::ResolvedProfile, std::path::PathBuf), CliError> {
+    let profile = select(config, name, platform)?;
+    let base = match config.base_directory() {
+        Some(path) => path.to_owned(),
+        None => std::env::current_dir()?,
+    };
+    Ok((profile, base))
 }
 
 pub(crate) fn probe_program() -> Result<OsString, CliError> {
@@ -426,9 +118,16 @@ pub(crate) fn probe_program() -> Result<OsString, CliError> {
             .join("cmd.exe")
             .into_os_string())
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         Ok("/bin/echo".into())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err(cageforge::NativeSandboxError::UnsupportedPlatform {
+            target_os: std::env::consts::OS,
+        }
+        .into())
     }
 }
 
@@ -497,7 +196,7 @@ pub(crate) fn explain(
     writeln!(
         out,
         "Windows backend  {:?} ({:?})",
-        cageforge::WindowsBackend::select_mode(plan.windows_backend())?,
+        plan.selected_windows_backend(request)?,
         plan.windows_backend()
     )?;
     if plan.ceiling_sources().next().is_some() {
@@ -764,12 +463,16 @@ pub(crate) fn doctor(
         .config
         .as_deref()
         .or_else(|| from_env.as_deref().map(std::path::Path::new));
-    let profile = if file.is_some() || args.profile.is_some() {
+    let (profile, base) = if file.is_some() || args.profile.is_some() {
         let config = document(file, args.profile.as_deref())?;
         let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
-        select(&config, args.profile.as_deref(), platform)?
+        let (profile, base) = select_with_base(&config, args.profile.as_deref(), platform)?;
+        (profile, Some(base))
     } else {
-        cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?
+        (
+            cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?,
+            None,
+        )
     };
     let helpers = args.helpers.selected()?;
     let mut out = presentation.terminal_stdout().lock();
@@ -782,22 +485,17 @@ pub(crate) fn doctor(
     writeln!(out, "System files: {:?}", profile.system())?;
     writeln!(out, "Temp: {:?}", profile.temp())?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    host::diagnose(&mut out, helpers)?;
+    let _ = base;
+    #[cfg(target_os = "linux")]
+    linux::diagnose(&mut out, helpers)?;
+    #[cfg(target_os = "macos")]
+    macos::diagnose(&mut out, helpers)?;
     #[cfg(target_os = "windows")]
-    host::diagnose(
+    windows::diagnose(
         &mut out,
         presentation.is_human(),
-        args.windows_backend
-            .as_deref()
-            .map(backend_mode)
-            .transpose()?
-            .unwrap_or(profile.windows_backend()),
-        profile
-            .policy()
-            .filesystem()
-            .entries()
-            .iter()
-            .any(|rule| matches!(rule.target(), FilesystemTarget::Glob(_))),
+        &with_backend(profile, args.windows_backend.as_deref())?,
+        base.as_deref(),
         args.state_dir.as_deref(),
         helpers,
     )?;
@@ -851,7 +549,6 @@ mod tests {
         let base = std::env::current_dir().unwrap();
         let modes = [("inherit", Inherit), ("pipe", Pipe), ("null", Null)];
         let mut total = 0;
-        let mut mxc = 0;
         for (input, stdin) in modes {
             for (out, stdout) in modes {
                 for (err, stderr) in modes {
@@ -905,23 +602,10 @@ mod tests {
                             }
                         }
                     }
-                    let inherited = [stdin, stdout, stderr]
-                        .into_iter()
-                        .filter(|m| *m == Inherit)
-                        .count();
-                    let result = crate::streams::check_mxc(expected);
                     total += 1;
-                    if matches!(inherited, 0 | 3) {
-                        result.unwrap();
-                        mxc += 1;
-                    } else {
-                        let report = result.unwrap_err().diagnostic_report();
-                        assert_eq!(report.code, "windows_mxc_streams_unsupported");
-                        assert!(report.message.contains(&format!("{input} / {out} / {err}")));
-                    }
                 }
             }
         }
-        assert_eq!((total, mxc, total - mxc), (27, 9, 18));
+        assert_eq!(total, 27);
     }
 }

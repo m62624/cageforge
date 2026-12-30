@@ -122,6 +122,16 @@ format, including profile inheritance, filesystem rules, network rules,
 environment transformations, explicit filesystem paths, commands, and
 timeouts.
 
+Java and Kotlin share [profile selection](0009-config-model.md#choosing-a-profile)
+with Python. An omitted, null or empty name requires `default_profile`.
+An explicit name takes precedence. For example, Java can validate a file
+with `Cageforge.checkTomlFile(file, "reader")`. Kotlin can check the same
+source with `Cageforge.checkToml(text, "reader", RuntimeContext(base))`.
+An explicit context overrides the document directory. Without either,
+only a profile that needs no base can use the current directory.
+Validation and permission review do not start a session. The JVM rejects
+limits outside the range of its public numeric types before launch.
+
 The thin public surface covers every launch and security operation needed by a
 host:
 

@@ -128,17 +128,6 @@ fn read_answer(stop: host::Stop) -> io::Result<bool> {
     Ok(false)
 }
 
-#[cfg(any(target_os = "windows", test))]
-pub(crate) fn check_mxc(modes: StdioSpec) -> Result<(), CliError> {
-    if modes == StdioSpec::inherited()
-        || ![modes.stdin(), modes.stdout(), modes.stderr()].contains(&StdioMode::Inherit)
-    {
-        Ok(())
-    } else {
-        Err(CliError::MxcStreams(modes))
-    }
-}
-
 pub(crate) fn wait(
     child: &mut Child,
     modes: StdioSpec,

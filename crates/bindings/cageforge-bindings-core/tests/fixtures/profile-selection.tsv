@@ -1,0 +1,5 @@
+name	description	connections	dns_timeout_ms
+<omitted>	Default reader	4	750
+<empty>	Default reader	4	750
+reader	Default reader	4	750
+alternate	Named child	2	500

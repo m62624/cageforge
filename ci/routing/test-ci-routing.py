@@ -236,6 +236,35 @@ class Selection(unittest.TestCase):
                      "crates/cageforge-windows/build.rs"):
             self.assertIn("cli-packages", changes.pull_request({path}).outputs()["required"])
 
+    def test_instructions_preserve_the_source_and_delivery_routes(self):
+        guides = {"AGENTS.md", "crates/bindings/AGENTS.md", "ci/AGENTS.md",
+                  "crates/cageforge-linux/AGENTS.md", CLI + "AGENTS.md"}
+        self.assertEqual(changes.pull_request(guides).outputs()["required"], ["changes"])
+        for paths in (
+            {CLI + "src/main.rs"},
+            {CLI + "src/main.rs", "crates/cageforge-windows/src/backend.rs"},
+            {"crates/bindings/cageforge-bindings-core/src/profile.rs"},
+            {"crates/cageforge-policy-compose/src/compose.rs"},
+            {"ci/checks/crate_boundaries.py"},
+            {"ci/dist/prepare-native-helpers.py"},
+        ):
+            with self.subTest(paths=paths):
+                self.assertEqual(changes.pull_request(guides | paths).outputs(),
+                                 changes.pull_request(paths).outputs())
+
+    def test_helper_modules_keep_package_checks_after_moves(self):
+        for owner in ("linux", "macos", "windows", "backend-api", "cli"):
+            crate = f"crates/cageforge-{owner}/src/"
+            for name in ("helpers.rs", "helpers/mod.rs", "helpers/layout.rs"):
+                path = crate + name
+                with self.subTest(path=path):
+                    plan = changes.pull_request({path})
+                    self.assertIn("cli-packages", plan.outputs()["required"])
+                    if owner in changes.ALL:
+                        self.assertEqual(plan.native, {owner})
+                    if owner == "backend-api":
+                        self.assertEqual(plan.native, changes.ALL)
+
     def test_cross_language_changes_select_every_native_consumer(self):
         for path in (
             "ci/api/operations.json", "ci/api/verify.py", "ci/bindings/python-runtime.py",
@@ -337,6 +366,17 @@ class Selection(unittest.TestCase):
                 paths = changes.changed_paths("HEAD^", "HEAD", True)
                 self.assertEqual(paths, {adapter, python})
                 self.assertEqual(changes.pull_request(paths).java, changes.ALL)
+                old = "crates/cageforge-linux/src/helpers/layout.rs"
+                new = CLI + "src/layout.rs"
+                check_route(repo, [old], {"common_components", "linux_sandbox", "cli_build",
+                                          "cli_packages"} | BINDINGS)
+                (repo / new).parent.mkdir(parents=True)
+                git(repo, "mv", old, new)
+                git(repo, "commit", "-qm", "move helper module")
+                paths = changes.changed_paths("HEAD^", "HEAD", True)
+                self.assertEqual(paths, {old, new})
+                jobs = changes.pull_request(paths).outputs()["required"]
+                self.assertTrue({"cli-packages", "native-linux", "cli-hosted"} <= set(jobs))
             finally:
                 os.chdir(cwd)
 

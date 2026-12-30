@@ -114,6 +114,51 @@ def check_workspace_access(cli, work, path):
             assert b"cageforge-cli:" not in result.stderr, result
 
 
+def check_windows_glob_ceiling(cli, root, *, mxc):
+    # Keep IPC, the selected reader and the policy base identical. Only the
+    # second ceiling introduces a glob, and only the backend is overridden.
+    base = root / "ceiling-glob"
+    files = base / "app" / "nested"
+    files.mkdir(parents=True)
+    reader = Path(os.environ["SystemRoot"]) / "System32/findstr.exe"
+    protected = files / "hidden.key"
+    protected.write_text("match private\n", encoding="ascii")
+    (files / "open.txt").write_text("match public\n", encoding="ascii")
+    config = base / "profile.toml"
+    fixture = Path(__file__).resolve().parents[2] / "crates/cageforge/tests/launch/windows_glob.toml"
+    config.write_text(fixture.read_text(encoding="utf-8").replace(
+        r"C:\Windows\System32\findstr.exe", str(reader)), encoding="utf-8")
+    for backend in ([None, "mxc", "acl"] if mxc else [None, "acl"]):
+        selected = "Mxc" if mxc and backend != "acl" else "Acl"
+        options = ["--windows-backend", backend] if backend else []
+
+        def invoke(*args, action="run"):
+            return subprocess.run(
+                [cli, "--color", "never", "--diagnostic-format", "json", "--acl-warning", "never",
+                 action, "--config", config, *options, *args],
+                cwd=root, capture_output=True, text=True, errors="replace",
+                stdin=subprocess.DEVNULL, timeout=90,
+            )
+
+        control = invoke("--profile", "exact", "--", reader, "match", protected)
+        assert control.returncode == 0 and control.stdout.strip() == "match private", control
+        for action in ("doctor", "explain", "check", "run"):
+            result = invoke(action=action)
+            if action == "doctor":
+                assert f"Selected backend: {selected}" in result.stdout, result
+                assert "Windows setup and pinned runner resources:" in result.stdout, result
+                assert "helper" in result.stdout.lower(), result
+            if selected == "Mxc":
+                assert result.returncode == 2, result
+                assert json.loads(result.stderr)["code"] == "windows_mxc_glob_unsupported", result
+                assert action == "doctor" or not result.stdout.strip(), result
+            else:
+                assert result.returncode == 0, result
+                if action == "run":
+                    assert result.stdout.strip() == "match public", result
+                    expect_child_denial(invoke, "acl", reader, "match", protected)
+
+
 def check_windows_temp(cli, work, backend):
     cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
     options = ["--temp", "private", "--windows-backend", backend, "--windows-os-pipes"]
@@ -291,6 +336,7 @@ def offline(cli, root, work):
     check_policy_examples(cli, root)
     check_platform_examples(cli, root)
     if WINDOWS:
+        check_windows_glob_ceiling(cli, root, mxc=False)
         check_windows_temp(cli, work, "acl")
         with local_origin() as origin:
             check_windows_profiles(cli, root, work, origin, offline_only=True)
@@ -599,6 +645,8 @@ def network(cli, root, work):
         doctor = subprocess.run([cli, "--color", "never", "doctor"], cwd=work,
                                 capture_output=True, text=True, check=True, timeout=90)
         mxc = "Selected backend: Mxc" in doctor.stdout.splitlines()
+        if mxc:
+            check_windows_glob_ceiling(cli, root, mxc=True)
     check_network_denials(cli, work)
     with local_origin() as origin:
         check_network_limits(cli, work, origin)

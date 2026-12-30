@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cageforge::{Config, PlatformId};
+use std::path::{Path, PathBuf};
+
+use cageforge::{Config, PlatformId, ReportedConfigError, ResolvedProfile};
 
 /// Shared serializer for the Python and JVM binding adapters.
 pub struct BindingProfile {
@@ -22,7 +24,7 @@ pub struct BindingProfile {
 
 impl BindingProfile {
     /// Encode values as TOML and apply the same validation as a trusted file.
-    pub fn into_toml(self) -> Result<String, cageforge::ReportedConfigError> {
+    pub fn into_toml(self) -> Result<String, ReportedConfigError> {
         use toml::{Table, Value};
         let invalid = |field: &str, message: &str| cageforge::ConfigError::InvalidValue {
             profile: "default".into(),
@@ -193,4 +195,31 @@ impl BindingProfile {
             .map_err(|e| config.report_error(e))?;
         Ok(source)
     }
+}
+
+/// Empty adapter names select the configured default, just like omitted names.
+pub fn resolve_profile(
+    config: &Config,
+    profile_name: Option<&str>,
+) -> Result<ResolvedProfile, ReportedConfigError> {
+    let platform = PlatformId::current().map_err(|error| cageforge::ConfigError::InvalidValue {
+        profile: profile_name.unwrap_or("default").to_owned(),
+        field: "platform".to_owned(),
+        value: error.to_string(),
+        context: None,
+    })?;
+    match profile_name {
+        Some(name) if !name.is_empty() => config.resolve_for_platform(name, platform),
+        _ => config.resolve_default_for_platform(platform),
+    }
+    .map_err(|error| config.report_error(error))
+}
+
+/// An explicit host directory takes precedence over the source document.
+pub fn profile_base(
+    config: &Config,
+    profile: &ResolvedProfile,
+    base: Option<&Path>,
+) -> Result<PathBuf, cageforge::RunError> {
+    cageforge::ProfileFile::resolve_base(profile, base.or_else(|| config.base_directory()))
 }

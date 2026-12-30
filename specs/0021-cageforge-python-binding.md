@@ -325,10 +325,19 @@ Timeouts are in milliseconds. A `relay_byte_limit` of `None` leaves each
 HTTP exchange or tunnel unlimited by that setting. To change gateway
 settings, open a new sandbox with the updated profile.
 
-A file uses its absolute parent as its path base. A supplied `RuntimeContext`
-sets a base for just that input. Supply a context for relative rules in a
-TOML string. A builder captures its base once. Command arguments, environment
-variables and working directories do not grant access.
+For [profile selection](0009-config-model.md#choosing-a-profile), an omitted
+name, `None` or `""` selects `default_profile`. An explicit name takes
+precedence. For example, `Cageforge.check_toml_file(file, "reader")` uses
+the file's absolute parent. The equivalent string call is
+`Cageforge.check_toml(text, "reader", RuntimeContext(file.absolute().parent))`.
+Neither validation nor permission review starts a session.
+
+A supplied context overrides the document directory for just that input.
+`RuntimeContext()` captures the working directory when created. Without
+context, a string with relative rules raises `CageforgeConfigurationError`
+with code `config_missing_base`. A self-contained profile may use the
+current directory. A builder captures its base once. The base, command
+arguments, environment variables and working directories grant no access.
 
 ### Shared proxy limits
 

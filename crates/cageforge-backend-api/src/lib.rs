@@ -29,7 +29,9 @@ mod streams;
 mod trace;
 
 pub use error::{BackendContractError, HelperError, ProcessAccessError, SandboxExecutionError};
-pub use helpers::{HelperFile, HelperManager, HelperSource, HelperStatus, NativeHelpers};
+pub use helpers::{
+    HelperFile, HelperManager, HelperResource, HelperSource, HelperStatus, NativeHelpers,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;

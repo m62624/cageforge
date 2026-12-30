@@ -82,10 +82,11 @@ pub enum RunError {
     #[error(transparent)]
     Config(#[from] crate::ConfigError),
     /// Backend resources are unavailable.
-    #[error(transparent)]
+    // Preserve the typed operation in source(), including related failures.
+    #[error("{0}")]
     Native(#[from] NativeSandboxError),
     /// The native command could not be started or supervised.
-    #[error(transparent)]
+    #[error("{0}")]
     Execution(#[from] crate::SandboxExecutionError),
     /// A directory or pipe operation failed.
     #[error(transparent)]
@@ -117,8 +118,8 @@ pub enum RunError {
 pub enum RuntimeInputError {
     /// The selected Windows engine cannot enforce the resolved profile.
     #[cfg(target_os = "windows")]
-    #[error(transparent)]
-    Windows(Box<crate::WindowsBackendError>),
+    #[error("{0}")]
+    Windows(#[source] Box<crate::WindowsBackendError>),
     /// An owner reference could not be resolved.
     #[cfg(feature = "config")]
     #[error(transparent)]

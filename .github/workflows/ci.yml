@@ -65,6 +65,7 @@ jobs:
       pull-requests: read
     runs-on: ubuntu-latest
     outputs:
+      boundaries: ${{ steps.boundaries.outcome }}
       required: ${{ steps.classify.outputs.required }}
       matrix_digest: ${{ steps.classify.outputs.matrix_digest }}
       common_matrix: ${{ steps.classify.outputs.common_matrix }}
@@ -88,6 +89,12 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
+      - id: boundaries
+        name: Check crate boundaries and CLI target guards
+        run: |
+          bash ci/checks/check-workspace-metadata.sh
+          python3 ci/checks/test-crate-boundaries.py
+          python3 ci/checks/test-cli-targets.py
       - name: Check local links and the embedded CLI manual
         run: |
           python3 ci/checks/check-links.py
@@ -239,8 +246,6 @@ jobs:
           python3 ci/api/rust_api.py
           python3 ci/api/contract.py
           python3 -m unittest discover -s ci/api
-      - name: Check workspace publication metadata
-        run: ci/checks/check-workspace-metadata.sh
       - name: Install the release planner
         run: python3 ci/dist/install_dist.py
       - name: Check release workflow contracts
@@ -344,6 +349,8 @@ jobs:
           cargo test -p cageforge-network-proxy --all-features --all-targets
           cargo test -p cageforge-cli --no-default-features --lib --test cli
           cargo test -p cageforge-cli --no-default-features --features config --all-targets
+      - name: Verify active CLI backends for host feature sets
+        run: python3 ci/checks/crate_boundaries.py --cli default none all
       - name: Share tested helpers with binding and CLI checks
         if: matrix.share
         uses: actions/upload-artifact@v7
@@ -885,6 +892,8 @@ jobs:
             build=(cargo zigbuild --locked --release -p cageforge-cli --target "${{ matrix.target }}" --no-default-features --features "${{ matrix.feature }}")
           fi
           "${build[@]}"
+      - name: Verify the active CLI backend for the selected target
+        run: python3 ci/checks/crate_boundaries.py --target "${{ matrix.target }}" --cli "${{ matrix.feature }}"
 
   cli-packages:
     name: CLI packages

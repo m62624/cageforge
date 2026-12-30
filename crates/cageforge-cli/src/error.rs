@@ -2,6 +2,9 @@
 
 //! Typed failures at the CLI adapter boundary.
 
+#[cfg(target_os = "windows")]
+mod windows;
+
 use std::io;
 use std::path::PathBuf;
 
@@ -127,7 +130,7 @@ pub enum CliError {
     #[error("standard stream transfer: {0}")]
     Stream(#[source] io::Error),
     /// MXC cannot mix inherited streams with closed or piped streams.
-    #[cfg(any(test, target_os = "windows"))]
+    #[cfg(target_os = "windows")]
     #[error("MXC cannot use {0:?} for this command")]
     MxcStreams(cageforge::StdioSpec),
     /// The configuration schema could not be serialized.
@@ -203,7 +206,7 @@ impl CliError {
         if let Some(hint) = hint {
             report.hint = Some(hint.to_owned());
         }
-        windows_advice(&mut report);
+        platform_advice(&mut report);
         report
     }
 
@@ -218,7 +221,7 @@ impl CliError {
             Self::ReportedConfig(error) => return error.report().clone(),
             #[cfg(feature = "config")]
             Self::NativeDiagnostic { diagnostic, source } => {
-                let mut report = source.diagnostic_report();
+                let mut report = source.source_report();
                 report.profile = diagnostic.profile().map(str::to_owned);
                 report.platform = diagnostic.platform().map(|value| value.as_str().to_owned());
                 report.config_path = diagnostic
@@ -359,7 +362,7 @@ impl CliError {
                 Stage::Run,
                 "The CLI could not forward a standard stream.",
             ),
-            #[cfg(any(test, target_os = "windows"))]
+            #[cfg(target_os = "windows")]
             Self::MxcStreams(modes) => {
                 let selected = format!(
                     "{:?} / {:?} / {:?}",
@@ -438,20 +441,13 @@ impl CliError {
         report
     }
 
-    pub(crate) fn render(&self) -> String {
+    pub(crate) fn render(&self, report: &DiagnosticReport) -> String {
         match self {
-            Self::Preflight(cageforge::PreflightError::UnsupportedMode(_)) => format!(
-                "{}\n  Use explain to inspect the policy. On-demand approval needs a host application.",
-                self.diagnostic_report().render_human()
-            ),
             #[cfg(feature = "config")]
             Self::Config(_) | Self::ReportedConfig(_) => {
-                format!(
-                    "configuration error:\n{}",
-                    self.diagnostic_report().render_human()
-                )
+                format!("configuration error:\n{}", report.render_human())
             }
-            _ => self.diagnostic_report().render_human(),
+            _ => report.render_human(),
         }
     }
 }
@@ -474,39 +470,6 @@ impl From<cageforge::RunError> for CliError {
             other => Self::Run(Box::new(other)),
         }
     }
-}
-
-// Keep command-line switches out of native errors and the language bindings.
-fn windows_advice(report: &mut DiagnosticReport) {
-    let configured = report.profile.is_some() || report.config_path.is_some();
-    let hint = match (report.code.as_str(), configured) {
-        ("windows_mxc_streams_unsupported", true) => {
-            "In command.stdio, inherit all three streams or use only null and pipe. For closed input and visible output, use null / pipe / pipe. With ACL installed, --windows-backend acl keeps the selected modes."
-        }
-        ("windows_mxc_streams_unsupported", false) => {
-            "Inherit all three streams or use only null and pipe. For closed input and visible output, use --stdin null --stdout pipe --stderr pipe. With ACL installed, --windows-backend acl keeps the selected modes."
-        }
-        ("windows_setup_acl_missing", _) => {
-            "Stop active sandboxes and run cageforge-cli setup install --windows-backend acl"
-        }
-        ("windows_setup_mxc_missing", _) => {
-            "Stop active sandboxes and run cageforge-cli setup install --windows-backend mxc"
-        }
-        ("windows_mxc_private_temp_proxy", false) => {
-            "Use --windows-backend acl (slower) to keep both. Or use --temp disabled or remove --net for offline use."
-        }
-        ("windows_mxc_private_temp_proxy", true) => {
-            "Use --windows-backend acl (slower) to keep both. Or set temp = \"disabled\" or disable networking in the profile."
-        }
-        ("windows_mxc_private_temp_sockets", false) => {
-            "Use --windows-backend acl (slower) for offline use. Or allow OS socket access with --windows-os-sockets. To keep MXC and block sockets, use --temp disabled and remove all writable paths."
-        }
-        ("windows_mxc_private_temp_sockets", true) => {
-            "Use --windows-backend acl (slower) for offline use. Or set unix_socket_mode = \"enabled\" to allow OS socket access. To keep MXC and block sockets, disable private temp and remove all writable paths."
-        }
-        _ => return,
-    };
-    report.hint = Some(hint.to_owned());
 }
 
 /// Classifies the parser's typed error kind without displaying arbitrary
@@ -550,7 +513,58 @@ pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
     report
 }
 
+fn platform_advice(report: &mut DiagnosticReport) {
+    #[cfg(target_os = "windows")]
+    windows::advise(report);
+    #[cfg(target_os = "linux")]
+    if report.code == "linux_bubblewrap_incompatible" {
+        report.hint =
+            Some("Check the selected Bubblewrap version and its supported options.".into());
+    }
+    #[cfg(target_os = "macos")]
+    if report.code == "macos_seatbelt_executable" {
+        report.hint =
+            Some("Check that the system sandbox-exec launcher is available on this Mac.".into());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    let _ = report;
+}
+
 #[cfg(test)]
+mod platform_tests {
+    use super::*;
+
+    #[test]
+    fn advice_is_built_only_for_the_target_launcher() {
+        for (os, code, expected) in [
+            ("linux", "linux_bubblewrap_incompatible", "Bubblewrap"),
+            ("macos", "macos_seatbelt_executable", "sandbox-exec"),
+            (
+                "windows",
+                "windows_setup_acl_missing",
+                "--windows-backend acl",
+            ),
+        ] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Setup,
+                code,
+                DiagnosticStage::Prepare,
+                "Unavailable",
+            );
+            report.hint = Some("general".into());
+            platform_advice(&mut report);
+            let hint = report.hint.unwrap();
+            if std::env::consts::OS == os {
+                assert!(hint.contains(expected));
+                assert!(!hint.contains("helpers embedded"));
+            } else {
+                assert_eq!(hint, "general");
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
 
@@ -566,7 +580,7 @@ mod tests {
         for source in ["inline", "profile"] {
             if source == "profile" {
                 report.profile = Some("batch".to_owned());
-                windows_advice(&mut report);
+                platform_advice(&mut report);
             }
             let rendered = format!("{}\n\n{}", report.render_human(), report.to_json().unwrap());
             insta::assert_snapshot!(format!("mxc_streams_{source}"), rendered);
@@ -587,7 +601,7 @@ mod tests {
                 "Missing component.",
             );
             report.hint = Some("WindowsSetupTarget::Acl".into());
-            windows_advice(&mut report);
+            platform_advice(&mut report);
             let hint = report.hint.as_deref().unwrap();
             assert!(hint.ends_with(&format!("--windows-backend {mode}")));
             assert!(
@@ -626,7 +640,7 @@ mod tests {
                 if configured {
                     report.profile = Some("build".into());
                 }
-                windows_advice(&mut report);
+                platform_advice(&mut report);
                 let hint = report.hint.as_deref().unwrap();
                 assert!(!hint.contains("::"));
                 assert!(hint.contains("--windows-backend acl (slower)"));

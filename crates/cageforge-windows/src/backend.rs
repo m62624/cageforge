@@ -162,9 +162,11 @@ impl WindowsBackend {
         context: &cageforge_policy::PathResolutionContext,
         inspect: bool,
     ) -> Result<PreparedBackendRequest<'a, Self>, WindowsBackendError> {
-        if self.acl.is_none() && request.sandbox().filesystem().requirements().globs() {
-            return Err(WindowsBackendError::MxcGlobUnsupported);
-        }
+        Self::check_compatibility(
+            self.mode(),
+            request.sandbox().filesystem().requirements(),
+            Some(request.command().stdio()),
+        )?;
         let prepared = request
             .prepare_for(self, context)
             .map_err(|error| match error {
@@ -510,7 +512,7 @@ impl SandboxBackend for WindowsBackend {
 
     fn capabilities(&self) -> BackendCapabilities {
         let all = windows_capabilities();
-        if self.acl.is_some() {
+        if crate::mxc::supports_globs(self.mode()) {
             return all;
         }
         all.iter()

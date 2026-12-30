@@ -20,6 +20,15 @@ pub struct BindingWindowsSetupStatus {
 }
 
 impl BindingWindowsSetupStatus {
+    /// Only a confirmed lookup miss warrants suggesting a different ID.
+    pub fn unknown_project(report: &cageforge::DiagnosticReport) -> bool {
+        report.code == "windows_setup_project_cleanup"
+            && report
+                .causes
+                .first()
+                .is_some_and(|cause| cause.code == "windows_project_unknown")
+    }
+
     const LEGACY_HINT: &str = "Stop active sandboxes. Call WindowsSetup.install() to keep ACL and migrate the permissions journal.";
     #[cfg(target_os = "windows")]
     const SWITCH_HINT: &str = "Stop active sandboxes. Call WindowsSetup.install() to keep ACL and migrate the journal. For MXC alone, call WindowsSetup.uninstall() first. Only after it succeeds, install the MXC target. Keep ACL for glob rules.";

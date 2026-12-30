@@ -44,7 +44,7 @@ macro_rules! report_case {
             let wrapped = $wrap(error);
             assert_eq!(wrapped.diagnostic_report(), owner);
             assert_eq!(cageforge::native_diagnostic_report(&wrapped), owner);
-            assert_eq!($cli(wrapped).diagnostic_report(), owner);
+            $crate::platform_extended::assert_cli_report($cli(wrapped), &owner);
             assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
             assert!(!owner.render_human().contains("private-fixture-value"));
         }
@@ -62,7 +62,7 @@ macro_rules! report_case {
             let owner = error.diagnostic_report();
             assert_eq!(owner, expected, "{}", $name);
             assert_eq!(cageforge::native_diagnostic_report(&error), owner);
-            assert_eq!($cli(error).diagnostic_report(), owner);
+            $crate::platform_extended::assert_cli_report($cli(error), &owner);
             assert!(!owner.to_json().unwrap().contains("private-fixture-value"));
             assert!(!owner.render_human().contains("private-fixture-value"));
         }
@@ -245,4 +245,13 @@ fn check_registry(report: &DiagnosticReport) {
             .any(|entry| entry == row || variable_row.as_deref() == Some(entry)),
         "Missing registry row: {row}"
     );
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn assert_cli_report(error: cageforge_cli::CliError, owner: &cageforge::DiagnosticReport) {
+    let mut cli = error.diagnostic_report();
+    if owner.code == "macos_seatbelt_executable" {
+        assert!(cli.hint.take().unwrap().contains("sandbox-exec"));
+    }
+    assert_eq!(&cli, owner);
 }

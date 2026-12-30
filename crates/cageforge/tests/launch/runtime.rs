@@ -43,6 +43,41 @@ fn terminal_inherits_implicit_input_but_keeps_explicit_null() {
 
 #[cfg(feature = "config")]
 #[test]
+fn inherited_ceilings_resolve_globs_against_the_policy_base() {
+    use cageforge::{Config, PlatformId, WindowsBackendMode};
+
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("app/nested");
+    fs::create_dir_all(&directory).unwrap();
+    let config = Config::from_toml(include_str!("windows_glob.toml")).unwrap();
+    for (name, protected) in [("exact", false), ("restricted", true)] {
+        let profile = config
+            .resolve_for_platform(name, PlatformId::Windows)
+            .unwrap()
+            .with_windows_backend(WindowsBackendMode::Acl);
+        let sandbox = Sandbox::from_profile(&profile, root.path(), None).unwrap();
+        let plan = sandbox.template_command().unwrap().plan().unwrap();
+        let effective = plan.effective_policy().unwrap();
+        let context = effective.path_context(plan.context()).unwrap();
+        let fs = effective.filesystem();
+        assert_eq!(fs.requirements().globs(), protected);
+        for file in ["open.txt", "hidden.key"] {
+            let expected = if protected && file == "hidden.key" {
+                FilesystemDecision::Deny
+            } else {
+                FilesystemDecision::Read
+            };
+            assert_eq!(
+                fs.access_for_path(&directory.join(file), &context).unwrap(),
+                expected,
+                "{name}/{file}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
 fn template_command_selects_the_profile_and_overrides_only_this_invocation() {
     let root = tempfile::tempdir().unwrap();
     let profile = cageforge::Config::from_toml(

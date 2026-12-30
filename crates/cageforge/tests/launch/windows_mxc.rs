@@ -186,6 +186,103 @@ inherits = ["base"]
 }
 
 #[test]
+#[ignore = "runs with the native Windows engine selection tests"]
+fn static_profile_checks_use_every_resolved_layer_without_opening_a_backend() {
+    use WindowsBackendMode::{Acl, Mxc};
+    let project = Project::new();
+    let config = Config::from_toml(
+        r#"
+        [profiles.exact]
+        filesystem.paths = [{ path = ".", access = "read" }]
+        [profiles.direct]
+        filesystem.paths = [{ glob = "app/**/*.key", access = "deny" }]
+        [profiles.inherited]
+        inherits = ["direct"]
+        [profiles.overlay]
+        platforms.windows.filesystem.paths = [{ glob = "app/**/*.key", access = "deny" }]
+        [profiles.owner]
+        inherits = ["exact"]
+        ceiling = "limit"
+        [ceilings.limit.filesystem]
+        system = "standard"
+        paths = [
+            { path = "app", access = "read" },
+            { glob = "app/**/*.key", access = "deny" },
+        ]
+    "#,
+    )
+    .unwrap();
+    for name in ["exact", "direct", "inherited", "overlay", "owner"] {
+        let profile = config
+            .resolve_for_platform(name, PlatformId::Windows)
+            .unwrap();
+        ProfileInputs::inspect_windows(&profile, &project.root, Acl).unwrap();
+        let result = ProfileInputs::inspect_windows(&profile, &project.root, Mxc);
+        if name == "exact" {
+            result.unwrap();
+        } else {
+            assert!(
+                matches!(result, Err(RuntimeInputError::Windows(error))
+                if matches!(*error, WindowsBackendError::MxcGlobUnsupported)),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC"]
+fn ceiling_globs_are_checked_at_profile_and_backend_boundaries() {
+    use cageforge::WindowsBackendMode::{Acl, Auto, Mxc};
+    use cageforge::{BackendCapability, SandboxBackend};
+    let project = Project::new();
+    let directory = project.root.join("app/nested");
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("open.txt"), "public").unwrap();
+    fs::write(directory.join("hidden.key"), "private").unwrap();
+    let source = include_str!("windows_glob.toml");
+    for source in [
+        source.to_owned(),
+        // Even with strict IPC the filesystem conflict has priority.
+        source.replace("os_policy", "strict"),
+    ] {
+        let config = Config::from_toml(&source).unwrap();
+        let resolve = |mode| {
+            config
+                .resolve_default_for_platform(PlatformId::Windows)
+                .unwrap()
+                .with_windows_backend(mode)
+        };
+        // Materialize the composed policy without opening the ACL backend.
+        let sandbox = Sandbox::from_profile(&resolve(Acl), &project.root, None).unwrap();
+        let plan = sandbox
+            .command(system_tool("sort.exe"))
+            .arg(directory.join("open.txt"))
+            .plan()
+            .unwrap()
+            .into_authorized()
+            .unwrap();
+        assert!(plan.request().sandbox().filesystem().requirements().globs());
+        for mode in [Auto, Mxc] {
+            let backend =
+                WindowsBackend::new(WindowsBackendConfig::new().with_backend(mode)).unwrap();
+            assert_eq!(backend.mode(), Mxc);
+            let capabilities = backend.capabilities();
+            assert!(!capabilities.supports(BackendCapability::FilesystemGlobs));
+            assert!(!capabilities.supports(BackendCapability::FilesystemGlobScanDepth));
+            assert!(matches!(
+                backend.prepare(plan.request(), plan.context()),
+                Err(WindowsBackendError::MxcGlobUnsupported)
+            ));
+            assert!(matches!(
+                ProfileInputs::resolve(&resolve(mode), &project.root, None),
+                Err(RuntimeInputError::Windows(error)) if matches!(*error, WindowsBackendError::MxcGlobUnsupported)
+            ));
+        }
+    }
+}
+
+#[test]
 #[ignore = "requires Windows 11 with MXC"]
 fn minimal_starts_without_exposing_the_project() {
     let project = Project::new();
@@ -328,6 +425,10 @@ fn mixed_terminal_streams_are_rejected_before_launch() {
         .plan()
         .unwrap()
         .terminal();
+    let RunError::Inputs(error) = plan.check_windows_compatibility(None).unwrap_err() else {
+        panic!("expected a Windows policy error")
+    };
+    assert_eq!(error.diagnostic_report().code, "windows_mxc_policy");
     assert_mxc_refusal(
         plan,
         "MXC requires all three standard streams to inherit together.",

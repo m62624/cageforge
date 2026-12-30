@@ -34,6 +34,16 @@ const START_BOUNDARY: &str = "start_boundary";
 const VERIFY_LAUNCHER: &str = "verify_launcher";
 const WAIT_PROCESS: &str = "wait_process";
 
+impl LinuxBackendError {
+    /// Select the diagnostic for the outer operation before its nested causes.
+    /// Metadata and full reports borrow the same original error.
+    pub fn diagnostic_for<'a>(
+        error: &'a (dyn std::error::Error + 'static),
+    ) -> Option<&'a dyn BackendDiagnostic> {
+        Self::find_in_chain(error).or_else(|| crate::LinuxBackendConfigError::find_in_chain(error))
+    }
+}
+
 impl BackendDiagnostic for LinuxBackendError {
     fn diagnostic_metadata(&self) -> BackendDiagnosticMetadata {
         match self {

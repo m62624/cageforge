@@ -407,12 +407,7 @@ impl PolicyCeiling {
         let config = py
             .detach(|| Config::from_toml_reported(&toml))
             .map_err(configuration_diagnostic_error)?;
-        Self::resolve(
-            py,
-            &config,
-            &name,
-            context.map(|ctx| ctx.current_directory.as_path()),
-        )
+        Self::resolve(py, &config, &name, context)
     }
 
     /// Use the owner's file directory unless a trusted host context overrides it.
@@ -425,15 +420,18 @@ impl PolicyCeiling {
         context: Option<&RuntimeContext>,
     ) -> PyResult<Self> {
         let config = crate::config_from_file(py, file)?;
-        let base = context
-            .map(|ctx| ctx.current_directory.as_path())
-            .or_else(|| config.base_directory());
-        Self::resolve(py, &config, &name, base)
+        Self::resolve(py, &config, &name, context)
     }
 }
 
 impl PolicyCeiling {
-    fn resolve(py: Python<'_>, config: &Config, name: &str, base: Option<&Path>) -> PyResult<Self> {
+    fn resolve(
+        py: Python<'_>,
+        config: &Config,
+        name: &str,
+        context: Option<&RuntimeContext>,
+    ) -> PyResult<Self> {
+        let base = context.map(|ctx| ctx.current_directory.as_path());
         let inner = py
             .detach(|| config.resolve_ceiling(name, base))
             .map_err(|e| configuration_diagnostic_error(config.report_error(e)))?;

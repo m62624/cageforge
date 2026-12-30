@@ -39,6 +39,7 @@ struct Network<'a> {
     socket_mode: Option<&'a str>,
     sockets: [&'a [PathBuf]; 2],
     ipc: &'a [PathBuf],
+    #[cfg(target_os = "windows")]
     pipes: Option<&'a str>,
     bytes: Option<u64>,
     connections: Option<u32>,
@@ -237,6 +238,7 @@ impl Network<'_> {
         if !self.ipc.is_empty() {
             put(&mut ipc, "unix_sockets", paths(self.ipc, native));
         }
+        #[cfg(target_os = "windows")]
         set(&mut ipc, "windows_named_pipe_mode", self.pipes);
         section(profile, "local_ipc", ipc);
         let mut limits = Table::new();
@@ -402,26 +404,19 @@ impl PolicyArgs {
             git: self.files.dangerously_allow_git_write.then_some(true),
         };
         section(&mut profile, "filesystem", files.table(base, native)?);
-        #[cfg(target_os = "windows")]
-        let pipes = self.ipc.windows_os_pipes.then_some("os_policy");
-        #[cfg(not(target_os = "windows"))]
-        let pipes = None;
-        let socket_mode = self.ipc.unix_socket_mode.as_deref();
-        #[cfg(target_os = "windows")]
-        let socket_mode = match (self.ipc.windows_os_sockets, socket_mode) {
-            (true, Some(_)) => return Err(CliError::InvalidOptions),
-            (true, None) => Some("enabled"),
-            (false, mode) => mode,
-        };
         Network {
             mode: self.network.network_mode.as_deref(),
             domains: self.network.domain_mode.as_deref(),
             local: self.network.local_network_access.as_deref(),
             hosts: [&self.network.net, &self.network.deny_net],
-            socket_mode,
+            #[cfg(not(target_os = "windows"))]
+            socket_mode: self.ipc.unix_socket_mode.as_deref(),
+            #[cfg(target_os = "windows")]
+            socket_mode: self.ipc.socket_mode()?,
             sockets: [&self.ipc.allow_unix_socket, &self.ipc.deny_unix_socket],
             ipc: &self.ipc.ipc_unix_socket,
-            pipes,
+            #[cfg(target_os = "windows")]
+            pipes: self.ipc.windows_os_pipes.then_some("os_policy"),
             bytes: self.network.network_bytes,
             connections: self.network.network_connections,
         }
@@ -471,15 +466,6 @@ impl PolicyArgs {
             git: self.owner_files.ceiling_dangerously_allow_git_write,
         };
         section(&mut owner, "filesystem", files.table(base, native)?);
-        #[cfg(target_os = "windows")]
-        let pipes = match self.owner_ipc.ceiling_windows_pipe_mode.as_deref() {
-            Some("os-policy") => Some("os_policy"),
-            Some("strict") => Some("strict"),
-            None => None,
-            _ => return Err(CliError::InvalidOptions),
-        };
-        #[cfg(not(target_os = "windows"))]
-        let pipes = None;
         Network {
             mode: self.owner_network.ceiling_network_mode.as_deref(),
             domains: self.owner_network.ceiling_domain_mode.as_deref(),
@@ -494,7 +480,8 @@ impl PolicyArgs {
                 &self.owner_ipc.ceiling_deny_unix_socket,
             ],
             ipc: &self.owner_ipc.ceiling_ipc_unix_socket,
-            pipes,
+            #[cfg(target_os = "windows")]
+            pipes: self.owner_ipc.pipe_mode()?,
             bytes: self.owner_network.ceiling_network_bytes,
             connections: self.owner_network.ceiling_network_connections,
         }

@@ -42,7 +42,8 @@ PLATFORM_INPUTS = {
 }
 PACKAGING = (
     ".github/workflows/bin-release.yml", ".github/workflows/cli-packages.yml",
-    "ci/dist/*", "crates/cageforge-backend-api/src/helpers*", "crates/cageforge-*/src/helpers.rs",
+    "ci/dist/*", "crates/cageforge-backend-api/src/helpers*",
+    "crates/cageforge-*/src/helpers.rs", "crates/cageforge-*/src/helpers/*",
     "crates/cageforge-*/build.rs", CLI_MANIFEST, "crates/cageforge-cli/wix/*",
     "dist-workspace.toml", "Cargo.toml", "crates/cageforge-bwrap/assets/*",
     "crates/cageforge-*/src/bin/cageforge-*.rs", "crates/cageforge-*/Cargo.toml",

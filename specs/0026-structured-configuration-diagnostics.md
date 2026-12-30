@@ -239,8 +239,18 @@ adapters. Each native backend implements that trait for its own public typed
 errors and owns the mapping of platform-specific variants to stable codes and
 portable fields. A caller using a native backend crate directly can inspect
 the complete OS-specific error and optionally call the trait method; the
-facade adds only source-chain dispatch for callers whose errors are already
-wrapped behind `dyn Error`.
+facade delegates to the selected backend's `diagnostic_for`. The backend
+searches the whole source chain in operation order. For example, if account
+verification failed during a group lookup, the report names verification
+first and keeps the lookup as its cause. The facade handles shared contract
+and resource errors and adds any available profile context.
+
+The short metadata code can describe a family such as `windows_native_error`
+while the full report identifies the operation. Calling `diagnostic_report`
+on the selected error preserves details such as OS status and nested causes.
+Wrapping a native error in a runtime input or launch error preserves its
+typed cause. A report for the wrapper retains the helper failure or the
+primary execution error and any related failures in their original order.
 
 ## Portable report and typed causes
 
@@ -309,6 +319,13 @@ retain their meaning. Bindings accept unknown detailed codes and future optional
   failure is primary and retains the known child outcome. Concurrent or
   subsequent cleanup failures are related to the existing primary failure.
   Collector failure alone does not convert child success into policy denial.
+
+An interface chooses a recovery action from the typed failure and the
+user's selected source. The native report can stand alone in a library.
+For example, `windows_setup_project_cleanup` identifies an operation.
+Only the `windows_project_unknown` cause justifies suggesting a lookup
+with `WindowsSetup.stats()` or `cageforge-cli setup stats`. If the journal
+is busy, keep it and retry after the active operation finishes.
 
 ## CLI rendering
 
@@ -492,7 +509,9 @@ diagnostic semantics across the Rust API, CLI and bindings.
 
 Use stable `helper_*` diagnostic codes for missing components, unsafe paths,
 untrusted sets, integrity errors, incompatible versions and targets, interrupted
-updates and acquisition failures. Report the preparation stage. Human hints
-may include the matching release URL or an explicit repair command.
-Machine-readable diagnostics retain the typed failure.
+updates and acquisition failures. Report the preparation stage. Human and
+JSON output share the same `message` and `hint`. A CLI hint may include a
+repair command for a managed cache if this build supports that source.
+For an explicit directory, check its files and trusted manifest instead.
+A diagnostic never downloads, replaces or executes a helper.
 See the [resource lifecycle](0027-native-helper-distribution.md).
