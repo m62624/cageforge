@@ -77,7 +77,7 @@ def check_setup_helper_pins(work):
         argv = [] if action == "doctor" else ["--windows-os-pipes", "--", "cmd.exe", "/d", "/c", "exit"]
         result = command("--diagnostic-format", "json", action, "--windows-backend", "acl",
                          *selected, *argv, success=False)
-        report = json.loads(result.stderr)
+        report = EXAMPLES["failure_report"](action, result.stderr)
         assert result.returncode == 2 and report["code"] == "windows_setup_missing", result
         assert report["hint"].count("setup install") == 1, report
         assert "setup install --windows-backend acl" in report["hint"], report
@@ -376,7 +376,9 @@ def check_legacy_upgrade(accounts):
         assert (explicit.stdout + explicit.stderr).count("cageforge-cli setup install") == 1, explicit
         structured = command("--diagnostic-format", "json", "doctor", "--windows-backend", "acl",
                              success=False)
-        hint = json.loads(structured.stderr)["hint"]
+        report = EXAMPLES["failure_report"]("doctor", structured.stderr)
+        assert report["code"] == "windows_setup_legacy_acl", structured
+        hint = report["hint"]
         assert "cageforge-cli setup install" in hint and explicit.stderr.count(hint) == 1, explicit
         assert "setup uninstall" not in explicit.stdout + explicit.stderr
         assert marker.read_bytes() == old and database.read_bytes() == before

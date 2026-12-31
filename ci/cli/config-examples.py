@@ -20,6 +20,21 @@ WINDOWS = sys.platform == "win32"
 RESULTS = []
 
 
+def failure_report(action, stderr):
+    """Only doctor can precede these failures with CLI installation warnings."""
+    reports = [json.loads(line) for line in stderr.splitlines()]
+    assert reports, (action, stderr)
+    *warnings, failure = reports
+    assert not warnings or action == "doctor", (action, reports)
+    for warning in warnings:
+        assert warning.get("severity") == "warning" and warning.get("code") in {
+            "cli_scan_incomplete", "cli_stale_path", "cli_ownership_conflict", "cli_duplicate", "cli_shadowed",
+        }, warning
+        assert isinstance(warning.get("message"), str) and warning["message"], warning
+    assert failure.get("severity") == "error", failure
+    return failure
+
+
 def stage(work, name):
     target = work / Path(name).name
     shutil.copyfile(EXAMPLES / name, target)
@@ -150,7 +165,7 @@ def check_windows_glob_ceiling(cli, root, *, mxc):
                 assert "helper" in result.stdout.lower(), result
             if selected == "Mxc":
                 assert result.returncode == 2, result
-                assert json.loads(result.stderr)["code"] == "windows_mxc_glob_unsupported", result
+                assert failure_report(action, result.stderr)["code"] == "windows_mxc_glob_unsupported", result
                 assert action == "doctor" or not result.stdout.strip(), result
             else:
                 assert result.returncode == 0, result
