@@ -1,43 +1,89 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run the generated installer and installed CLI in disposable user profiles."""
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
+import errno
+import faulthandler
 import filecmp
 import hashlib
 import json
 import os
 from pathlib import Path
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
-import termios
 import unittest
 
 APP = "cageforge-cli"
 SYSTEM = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 
-def run(args, home, env, *, answer=None, body=None, umask=-1):
-    # Keep installer source (curl | sh) and confirmation input independent.
-    # Even on a developer's machine no test may read from the real terminal.
-    def invoke(**options):
-        return subprocess.run(args, cwd=home, env=env, timeout=30, text=True,
-                              capture_output=True, input=body or "", umask=umask, **options)
+# Attach a controlling terminal after exec, outside Python's fork window.
+# The installer must still receive the piped shell script on stdin.
+ATTACH_TERMINAL = """
+import fcntl, os, sys, termios
+fd = int(sys.argv[1])
+fcntl.ioctl(fd, termios.TIOCSCTTY, 0)
+os.close(fd)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
 
+
+def drain_terminal(master, answer):
+    # Darwin can wait for pending terminal output when the session leader
+    # exits. Keep consuming it through exit, even after answering the prompt.
+    tail = b""
+    while select.select([master], [], [], 35)[0]:
+        try:
+            chunk = os.read(master, 8192)
+        except OSError as error:
+            if error.errno == errno.EIO:  # Linux PTY hangup
+                return
+            raise
+        if not chunk:
+            return
+        tail = (tail + chunk)[-6:]
+        if answer is not None and tail in (b"[Y/n] ", b"[y/N] "):
+            os.write(master, b"\x04" if answer == "\x04" else (answer + "\n").encode())
+            answer = None
+    raise TimeoutError("Installer terminal did not close")
+
+
+def run_interactive(args, slave, body, options):
+    child = subprocess.Popen(
+        [sys.executable, "-I", "-S", "-c", ATTACH_TERMINAL, str(slave), *args],
+        pass_fds=(slave,), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, **options)
+    try:
+        stdout, stderr = child.communicate(body, timeout=30)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait(timeout=5)
+        raise
+    return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)
+
+
+def run(args, home, env, *, answer=None, body=None, umask=-1):
+    options = dict(cwd=home, env=env, start_new_session=True, text=True, umask=umask)
     if answer is None:
-        return invoke(start_new_session=True)
+        return subprocess.run(args, input=body or "", capture_output=True, timeout=30, **options)
     master, slave = os.openpty()
     try:
-        def attach_terminal():
-            os.setsid()
-            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-
-        os.write(master, (answer + "\n").encode())
-        return invoke(pass_fds=(slave,), preexec_fn=attach_terminal)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                reader = pool.submit(drain_terminal, master, answer)
+                result = run_interactive(args, slave, body or "", options)
+            finally:
+                os.close(slave)
+            reader.result()
+            return result
     finally:
-        os.close(slave)
         os.close(master)
 
 
@@ -65,7 +111,24 @@ def download_previous(directory):
 
 class Installer(unittest.TestCase):
     def setUp(self):
+        faulthandler.dump_traceback_later(25)
+        self.addCleanup(faulthandler.cancel_dump_traceback_later)
         self.new_home()
+
+    def test_terminal_drains_output_before_and_after_confirmation(self):
+        # Fill more than a PTY buffer in both directions of the dialogue.
+        script = """
+with open('/dev/tty', 'wb') as tty:
+    tty.write(b'x' * 131072 + b'[Y/n] ')
+    tty.flush()
+    with open('/dev/tty', 'rb') as reply:
+        print(reply.readline().decode().strip())
+    tty.write(b'y' * 131072)
+print(input())
+"""
+        result = self.invoke(sys.executable, "-I", "-S", "-c", script,
+                             answer="yes", body="piped input\n")
+        self.assertEqual(result.stdout, "yes\npiped input\n")
 
     def new_home(self):
         directory = TemporaryDirectory()

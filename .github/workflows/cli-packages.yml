@@ -358,6 +358,7 @@ jobs:
           merge-multiple: true
       - name: Install and run the generated Unix package
         if: runner.os != 'Windows'
+        timeout-minutes: 6
         run: bash ci/dist/test-unix-installer.sh "${{ matrix.targets[0] }}"
       - id: verify
         name: Run a standalone Rust app with embedded helpers
