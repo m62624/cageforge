@@ -43,5 +43,6 @@ Diagnostics:
 
           [default: auto]
 
-Try: cageforge-cli doctor
+Check which CLI is running and look for other installations on PATH.
+If an older copy starts, run the new executable by its full path with doctor.
 Optional features matter only when a profile requests them.

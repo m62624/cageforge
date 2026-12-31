@@ -184,14 +184,20 @@ impl Presentation {
                 crate::AclWarning::Always => {}
             }
         }
+        self.warning(warning.code, warning.message);
+    }
+
+    #[cfg(any(
+        target_os = "windows",
+        all(feature = "config", any(target_os = "linux", target_os = "macos"))
+    ))]
+    pub(crate) fn warning(&mut self, code: &str, message: &str) {
         let text = match self.options.format {
-            DiagnosticFormat::Human => format!(
-                "{} {}",
-                MessageStyle::Warning.paint("warning:"),
-                warning.message
-            ),
+            DiagnosticFormat::Human => {
+                format!("{} {}", MessageStyle::Warning.paint("warning:"), message)
+            }
             DiagnosticFormat::Json => serde_json::json!({
-                "severity": "warning", "code": warning.code, "message": warning.message
+                "severity": "warning", "code": code, "message": message
             })
             .to_string(),
         };

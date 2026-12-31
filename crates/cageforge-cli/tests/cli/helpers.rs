@@ -179,8 +179,46 @@ fn damaged_cache_requires_explicit_replacement() {
         assert!(text.trim_end().ends_with(repair), "{text}");
         assert_eq!(fs::read(&file).unwrap(), b"changed");
     }
-    let json = run(&["--diagnostic-format=json", "--diagnostic-trace", "doctor"]);
-    let report: Value = serde_json::from_slice(&json.stderr).unwrap();
+    // Force an installation warning independently of the runner's PATH.
+    let json = isolated_cli(&path)
+        .env("CAGEFORGE_CLI_INSTALL_DIR", "relative-ci-install")
+        .args(["--diagnostic-format=json", "--diagnostic-trace", "doctor"])
+        .output()
+        .unwrap();
+    let reports = std::str::from_utf8(&json.stderr)
+        .unwrap()
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let (report, warnings) = reports.split_last().expect("missing doctor error");
+    for warning in warnings {
+        assert_eq!(warning["severity"], "warning", "{warning}");
+        assert!(
+            matches!(
+                warning["code"].as_str(),
+                Some(
+                    "cli_scan_incomplete"
+                        | "cli_stale_path"
+                        | "cli_ownership_conflict"
+                        | "cli_duplicate"
+                        | "cli_shadowed"
+                )
+            ),
+            "{warning}"
+        );
+    }
+    assert!(
+        warnings.iter().any(|warning| {
+            warning["code"] == "cli_scan_incomplete"
+                && warning["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("relative-ci-install")
+        }),
+        "{reports:?}"
+    );
+    assert_eq!(report["severity"], "error");
     assert_eq!(report["code"], "helper_checksum_mismatch");
     let repair = "cageforge-cli helpers embedded --replace";
     assert_eq!(json.status.code(), Some(2));

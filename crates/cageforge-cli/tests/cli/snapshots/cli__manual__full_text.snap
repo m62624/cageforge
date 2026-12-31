@@ -10,6 +10,11 @@ cageforge-cli - run a command and its descendants in a native sandbox
 SYNOPSIS
 cageforge-cli [OPTIONS] COMMAND [ARGS]
 
+CLI INSTALLATIONS
+Run cageforge-cli doctor to check the running executable and other copies on PATH. If an older copy starts, run doctor with the full path to the new executable. Keep shared directories when you remove a copy.
+New shell installs use ~/.local/bin. Existing installations may still use ~/.cargo/bin. Check command -v cageforge-cli in a new terminal. For a Cargo or Homebrew install, use the same package manager to uninstall it.
+Run cageforge-cli helpers remove --yes to remove just the helper cache for this version and target.
+
 EXAMPLES
   cageforge-cli run -- echo hello
       Start with the default standard policy.
@@ -516,6 +521,10 @@ itself can also return 2. Use a separate diagnostic file to distinguish a
 Cageforge report from child output. If no exit code is available, the CLI
 returns 1. Use --diagnostic-trace=full to see whether the program exited on
 a signal or stopped without a reported status.
+
+doctor shows installation warnings before it checks the profile, helpers and
+backend. It returns 0 if those checks pass, even when it finds several
+copies of the CLI. A failed check returns 2.
 
 TRACE COVERAGE
 Linux: launch stages and exit status. Supervised commands can report file opens and socket calls with their results.

@@ -40,6 +40,26 @@ class EvidenceChecks(unittest.TestCase):
         evidence.validate(report, binary, group)
         return report
 
+    def test_doctor_warnings_do_not_hide_the_only_failure(self):
+        failure_report = runpy.run_path(str(Path(__file__).with_name("config-examples.py")))["failure_report"]
+        warning = {"code": "cli_stale_path", "severity": "warning", "message": "Open a new terminal."}
+        failure = {"code": "windows_setup_missing", "severity": "error", "hint": "Run setup install."}
+
+        def read(*reports, action="doctor"):
+            return failure_report(action, "".join(json.dumps(report) + "\n" for report in reports))
+
+        self.assertEqual(read(failure), failure)
+        self.assertEqual(read(warning, dict(warning, code="cli_duplicate"), failure), failure)
+        for reports in [(), (warning,), (failure, warning), (failure, failure),
+                        (dict(warning, code="unexpected"), failure), (dict(warning, message=""), failure)]:
+            with self.subTest(reports=reports), self.assertRaises(AssertionError):
+                read(*reports)
+        for action in ("run", "check", "explain"):
+            with self.subTest(action=action), self.assertRaises(AssertionError):
+                read(warning, failure, action=action)
+        with self.assertRaises(json.JSONDecodeError):
+            failure_report("doctor", "unexpected output\n" + json.dumps(failure))
+
     def test_child_denial_is_distinct_from_cli_warnings_and_errors(self):
         denied = runpy.run_path(str(Path(__file__).with_name("config-examples.py")))["expect_child_denial"]
         warning = {"code": "windows_legacy_acl", "severity": "warning", "message": "ACL notice"}

@@ -85,7 +85,7 @@ pub enum SetupCommand {
         helpers: HelperArgs,
     },
     /// Remove protected resources after stopping sandboxes. Keeps the CLI and cache.
-    #[command(after_help = format!("Run before removing the CLI. Retry pending cleanup with {CLI_NAME} setup prune --recovery. To clear the cache separately, use {CLI_NAME} helpers remove --yes."))]
+    #[command(after_help = format!("Run before removing the CLI. Retry pending cleanup with {CLI_NAME} setup prune --recovery.\nRun {CLI_NAME} doctor to check which copy you are using. To clear this version's cache separately, use {CLI_NAME} helpers remove --yes."))]
     Uninstall {
         /// Select host-owned native files.
         #[command(flatten)]

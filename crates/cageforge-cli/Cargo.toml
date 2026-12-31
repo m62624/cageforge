@@ -31,14 +31,18 @@ all-features = true
 [features]
 default = ["config", "download-helpers"]
 download-helpers = ["cageforge/download-helpers"]
-config = ["cageforge/config", "dep:rustix", "dep:toml"]
+config = ["cageforge/config", "dep:rustix", "dep:same-file", "dep:semver", "dep:sha2", "dep:tempfile", "dep:toml"]
 linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
 
 [dependencies]
 anstream = "1.0.1"
 cageforge = { workspace = true, features = ["embedded-helpers"] }
 clap.workspace = true
+same-file = { version = "1.0.6", optional = true }
+semver = { version = "1.0.28", optional = true }
 serde_json.workspace = true
+sha2 = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 terminal_size = "0.4.4"
 thiserror.workspace = true
@@ -46,12 +50,26 @@ thiserror.workspace = true
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1.1.7", optional = true, features = ["event"] }
 
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource.workspace = true
+
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Threading", "Win32_System_Time"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_Environment",
+    "Win32_System_IO",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
-tempfile.workspace = true
 insta.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 cageforge-network-proxy = { workspace = true, features = ["runtime"] }

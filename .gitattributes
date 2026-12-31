@@ -13,6 +13,8 @@ crates/cageforge-bwrap/assets/config.h.in text eol=lf
 crates/cageforge-bwrap/assets/linux-*/bwrap binary
 crates/cageforge-bwrap/assets/linux-*/bwrap.sha256 -text
 crates/cageforge-cli/assets/**/*.txt text eol=lf
+crates/cageforge-cli/src/installation/legacy/*.txt text eol=lf
+ci/dist/install-from-archive.* text eol=lf
 crates/cageforge-macos/assets/seatbelt/*.sbpl text eol=lf
 
 # Match the Python stub generator on every host.

@@ -382,12 +382,16 @@ dependencies = [
  "getrandom 0.4.4",
  "insta",
  "rustix",
+ "same-file",
+ "semver",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "terminal_size",
  "thiserror",
  "toml",
  "windows-sys 0.61.2",
+ "winresource",
 ]
 
 [[package]]
@@ -592,6 +596,7 @@ dependencies = [
  "toml_edit",
  "windows",
  "windows-sys 0.61.2",
+ "winresource",
  "zeroize",
 ]
 

@@ -5,8 +5,10 @@ set -euo pipefail
 target=$1
 artifacts="$PWD/artifacts"
 work=$(cd "$(mktemp -d)" && pwd -P)
+tar -xJf "$artifacts/cageforge-cli-$target.tar.xz" -C "$work"
+archive_cli="$work/cageforge-cli-$target/cageforge-cli"
+python3 ci/dist/test-unix-installations.py "$target" "$artifacts" "$archive_cli"
 if [[ "$(uname -s)" == Darwin ]]; then
-    tar -xJf "$artifacts/cageforge-cli-$target.tar.xz" -C "$work"
     HOMEBREW_DEVELOPER=1 HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 \
         brew ruby ci/dist/check-homebrew-manual.rb "$work/cageforge-cli-$target/cageforge-cli" "$artifacts/cageforge-cli.rb"
 fi
@@ -19,8 +21,6 @@ export HOME="$work/home"
 mkdir -p "$HOME"
 sh "$artifacts/cageforge-cli-installer.sh"
 cli="$CAGEFORGE_CLI_INSTALL_DIR/bin/cageforge-cli"
-tar -xJf "$artifacts/cageforge-cli-$target.tar.xz" -C "$work"
-archive_cli="$work/cageforge-cli-$target/cageforge-cli"
 cmp "$cli" "$archive_cli"
 "$cli" manual --format man > "$work/cageforge-cli.1"
 test -s "$work/cageforge-cli.1"
@@ -43,6 +43,7 @@ fi
 test ! -e "$cache"
 "$cli" check -- /bin/echo checked
 "$cli" helpers verify
+# Removing and restoring a helper cache must preserve unrelated files.
 printf 'preserve' > "$cache/unrelated"
 identity=$(ls -i "$cache/manifest.json")
 test "$("$cli" run -- /bin/echo installed)" = installed

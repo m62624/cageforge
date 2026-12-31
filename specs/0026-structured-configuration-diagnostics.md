@@ -358,9 +358,31 @@ and never disables it. JSON, schema, diagnostic files and tabular permission
 lists are uncolored. The CLI styles its own messages and preserves the
 child's stream routing. Without a dedicated sink, a merged transcript
 can contain child stderr.
+
 Existing helper and elevated-setup wire protocols retain their structured
 channels and framing. Human/JSON rendering belongs to the user-facing
-boundary; structured facts are not recovered from a helper's console.
+boundary. Never recover structured facts from a helper's console.
+
+### Installation warnings
+
+[CLI installation checks](0019-cageforge-cli.md#cli-installations) use the
+same diagnostic destination and color rules as other CLI warnings. In JSON
+each warning carries `severity`, `code` and `message`. Keep the usual output
+of `doctor` on stdout. Report independent backend failures even when the
+installation check has already issued a warning.
+
+| Code | Meaning |
+| --- | --- |
+| `cli_shadowed` | The first CLI in the current `PATH` has a confirmed older version than another copy. |
+| `cli_duplicate` | Multiple copies or names exist. A repeated path alone is insufficient. |
+| `cli_ownership_conflict` | File identity or version disagrees with installer records, or ownership is disputed. |
+| `cli_stale_path` | An installation record points to a missing file or the terminal has an outdated `PATH`. |
+| `cli_scan_incomplete` | An inaccessible or unsafe location prevents a complete local check. |
+
+Use full paths for the relevant files and escape control characters.
+Use `Unknown` for unverified versions. Omit unrelated search paths,
+environment values, credentials and receipt contents. The Windows ACL
+warning setting does not suppress these diagnostics.
 
 ## Binding contract
 

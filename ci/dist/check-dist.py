@@ -9,6 +9,7 @@ import shutil
 import tarfile
 from zipfile import ZipFile
 
+import installers
 import native
 from targets import TARGETS, WINDOWS_EXES, archive_name, bundle_name
 
@@ -115,6 +116,29 @@ def check_windows(directory, manifest):
                 raise ValueError(f"Wrong archive or binaries in PowerShell installer for {target}")
 
 
+def check_final(manifest, published):
+    """Match dist host's public metadata to the verified build, ignoring runner paths."""
+    release, = manifest["releases"]
+    final, = published["releases"]
+    if (published["announcement_tag"] != manifest["announcement_tag"]
+            or final["app_name"] != release["app_name"]
+            or final["app_version"] != release["app_version"]):
+        raise ValueError("Final dist manifest differs from the tested release")
+    names = sorted(release["artifacts"])
+    if sorted(published["artifacts"]) != names or sorted(final["artifacts"]) != names:
+        raise ValueError("Final dist manifest differs from the tested artifact set")
+    for name in names:
+        tested = manifest["artifacts"][name]
+        artifact = published["artifacts"][name]
+        if (artifact["name"] != tested["name"]
+                or sorted(artifact.get("target_triples", [])) != sorted(tested.get("target_triples", []))
+                or artifact.get("checksum") != tested.get("checksum")):
+            raise ValueError(f"Final dist artifact mismatch: {name}")
+        # The two installer scripts carry SHA-256 in the manifest without a sidecar.
+        if artifact.get("checksums", {}).get("sha256") != tested.get("checksums", {}).get("sha256"):
+            raise ValueError(f"Final dist checksum mismatch: {name}")
+
+
 def check(directory, manifest, simulated, source=None, final=False):
     # After Actions merges outputs, producer paths may refer to another runner.
     uploads = [Path(p).name for p in manifest["upload_files"]]
@@ -143,6 +167,7 @@ def check(directory, manifest, simulated, source=None, final=False):
     if sorted((directory / "sha256.sum").read_text().strip().splitlines()) != sorted(sums):
         raise ValueError("sha256.sum does not match the release artifacts")
     check_windows(directory, manifest)
+    installers.verify(directory, manifest)
     if not simulated and not source:
         # Actions merges the per-target and global uploads into one directory.
         expected = planned | {"plan-dist-manifest.json", "global-dist-manifest.json"}
@@ -152,8 +177,7 @@ def check(directory, manifest, simulated, source=None, final=False):
         if final:
             expected.add("dist-manifest.json")
             published = json.loads((directory / "dist-manifest.json").read_bytes())
-            if set(published["artifacts"]) != planned:
-                raise ValueError("Final dist manifest differs from the tested artifact set")
+            check_final(manifest, published)
         found = {p.name for p in directory.iterdir()}
         if found != expected:
             raise ValueError(f"Unexpected merged release files: {found ^ expected}")

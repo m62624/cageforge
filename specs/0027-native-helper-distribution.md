@@ -226,6 +226,13 @@ selection expect the official hashes.
 
 ## Installed packages
 
+On Windows, the MSI and PowerShell installer deliver the same three executables as
+the CLI ZIP. Cargo and binstall can install the CLI alone. In either
+layout the CLI can use the embedded pair. Files found beside the CLI or
+on `PATH` cannot override an explicit selection or establish trust.
+An [installation warning](0019-cageforge-cli.md#cli-installations)
+about a mixed directory does not identify the pair used for a launch.
+
 The Python wheel and JVM package use release hashes embedded in the
 native library. Creating a backend verifies its selection even if the
 caller never requested a separate integrity check. A configuration review
@@ -298,8 +305,10 @@ files, the lock, other versions and unrelated directories.
 | Windows | Setup verifies both source executables before elevation. The elevated helper checks them again. Launches that need setup check the protected copies against the selected hashes. |
 
 Only explicit setup can change the owner's Windows installation. Removing
-a cache must preserve an independently trusted path to uninstall. MSI owns
-its application files separately.
+a cache must preserve an independently trusted path to uninstall.
+`helpers remove --yes` removes the verified cache files for one version
+and target. It keeps CLI installations, other versions and protected
+Windows files. See the [uninstall guide](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall).
 
 See [Linux](0014-linux-backend-implementation.md),
 [Bubblewrap](0015-bundled-bubblewrap.md),

@@ -102,11 +102,17 @@ pub(super) fn report(
     restored: u64,
     unresolved: u64,
     human: bool,
+    hint: Option<&str>,
 ) -> io::Result<()> {
     let mut text = MessageStyle::Success.paint("Windows Cageforge setup was removed");
     if restored != 0 || unresolved != 0 {
         text.push('\n');
         text.push_str(&cleanup_counts(restored, unresolved, human));
+    }
+
+    if human && let Some(hint) = hint {
+        text.push('\n');
+        text.push_str(hint);
     }
 
     // A reader can disappear during a long cleanup. Only a broken pipe
@@ -169,6 +175,7 @@ mod tests {
                 restored,
                 unresolved,
                 human,
+                None,
             )
             .unwrap();
             String::from_utf8(out).unwrap()
@@ -216,6 +223,7 @@ mod tests {
                 1,
                 pending,
                 true,
+                Some("CLI remains installed."),
             )
             .unwrap();
             let error = report(
@@ -223,6 +231,7 @@ mod tests {
                 1,
                 pending,
                 true,
+                Some("CLI remains installed."),
             )
             .unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);

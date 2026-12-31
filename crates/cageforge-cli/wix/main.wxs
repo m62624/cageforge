@@ -79,8 +79,28 @@
             />
 
         <MajorUpgrade
+            AllowSameVersionUpgrades='yes'
             Schedule='afterInstallInitialize'
             DowngradeErrorMessage='A newer version of [ProductName] is already installed. Setup will now exit.'/>
+
+        <!-- Both probes are immediate, impersonating, read-only actions.
+             Recheck the selected target after the dialog has finalized it,
+             before the major upgrade can remove an older installation. -->
+        <Binary Id='CageforgeInspection' SourceFile='$(var.Inspect)'/>
+        <CustomAction Id='FindUserCopies' BinaryKey='CageforgeInspection'
+                      DllEntry='FindUserCopies' Execute='immediate' Return='check'/>
+        <CustomAction Id='CheckDestination' BinaryKey='CageforgeInspection'
+                      DllEntry='CheckDestination' Execute='immediate' Return='check'/>
+        <CustomAction Id='ProtectExistingFile'
+                      Error='Setup cannot safely replace [CageforgeConflict]. Choose an empty installation folder or update the existing copy with its installer.'/>
+        <InstallUISequence>
+            <Custom Action='FindUserCopies' After='CostFinalize'>NOT Installed</Custom>
+        </InstallUISequence>
+        <InstallExecuteSequence>
+            <Custom Action='FindUserCopies' After='CostFinalize'>NOT Installed</Custom>
+            <Custom Action='CheckDestination' Before='ProtectExistingFile'>NOT Installed</Custom>
+            <Custom Action='ProtectExistingFile' Before='InstallValidate'>CageforgeConflict</Custom>
+        </InstallExecuteSequence>
 
         <Media Id='1' Cabinet='media1.cab' EmbedCab='yes' DiskPrompt='CD-ROM #1'/>
         <Property Id='DiskPrompt' Value='cageforge-cli Installation'/>
@@ -120,7 +140,9 @@
                                 Action='set'
                                 System='yes'/>
                         </Component>
-                        <Component Id='binary0' Guid='*'>
+                        <!-- Preserve the WiX key-path IDs generated for earlier releases.
+                             ProductCode remains unique to each MSI. -->
+                        <Component Id='binary0' Guid='4D924F5D-7E8F-5853-A2A1-CCF593BD98E8'>
                             <File
                                 Id='exe0'
                                 Name='cageforge-cli.exe'
@@ -128,11 +150,11 @@
                                 Source='$(var.CargoTargetBinDir)\cageforge-cli.exe'
                                 KeyPath='yes'/>
                         </Component>
-                        <Component Id='WindowsSetup' Guid='*'>
+                        <Component Id='WindowsSetup' Guid='EB510666-9872-51E9-BEFE-461B0EAB80F7'>
                             <File Id='WindowsSetupExe' Name='cageforge-windows-setup.exe'
                                 Source='$(var.CargoTargetBinDir)\cageforge-windows-setup.exe' KeyPath='yes'/>
                         </Component>
-                        <Component Id='WindowsRunner' Guid='*'>
+                        <Component Id='WindowsRunner' Guid='2CB99314-0771-5DC3-B9EF-575BF78F9A2D'>
                             <File Id='WindowsRunnerExe' Name='cageforge-windows-command-runner.exe'
                                 Source='$(var.CargoTargetBinDir)\cageforge-windows-command-runner.exe' KeyPath='yes'/>
                         </Component>
@@ -201,6 +223,33 @@
             <Publish Dialog='WelcomeDlg' Control='Next' Event='NewDialog' Value='CustomizeDlg' Order='99'>1</Publish>
             <Publish Dialog='CustomizeDlg' Control='Back' Event='NewDialog' Value='WelcomeDlg' Order='99'>1</Publish>
 
+
+            <Publish Dialog='CustomizeDlg' Control='Next' Event='NewDialog'
+                     Value='CageforgeCopiesDlg' Order='99'>NOT Installed AND CageforgeCopies</Publish>
+            <Dialog Id='CageforgeCopiesDlg' Width='370' Height='270' Title='[ProductName] Setup'>
+                <Control Id='Title' Type='Text' X='15' Y='10' Width='340' Height='17'
+                         Text='{\WixUI_Font_Title}Cageforge CLI is already on this computer'/>
+                <Control Id='Other' Type='Text' X='15' Y='34' Width='340' Height='14'
+                         Text='Setup will keep these files:'/>
+                <Control Id='Copies' Type='Text' X='15' Y='49' Width='340' Height='73'
+                         NoPrefix='yes' Text='[CageforgeCopies]'/>
+                <Control Id='Install' Type='Text' X='15' Y='125' Width='340' Height='14'
+                         Text='Windows Installer will install version [ProductVersion] at:'/>
+                <Control Id='Target' Type='Text' X='15' Y='140' Width='340' Height='34'
+                         NoPrefix='yes' Text='[Bin]cageforge-cli.exe'/>
+                <Control Id='PathHint' Type='Text' X='15' Y='176' Width='340' Height='44'
+                         Text='If you add this folder to the system PATH, Windows will check it before your user PATH. To keep your current command, go back and deselect PATH Environment Variable.'/>
+                <Control Id='BottomLine' Type='Line' X='0' Y='234' Width='370' Height='0'/>
+                <Control Id='Back' Type='PushButton' X='180' Y='243' Width='56' Height='17' Text='Back'>
+                    <Publish Event='NewDialog' Value='CustomizeDlg'>1</Publish>
+                </Control>
+                <Control Id='Next' Type='PushButton' X='236' Y='243' Width='56' Height='17' Default='yes' Text='Continue'>
+                    <Publish Event='NewDialog' Value='VerifyReadyDlg'>1</Publish>
+                </Control>
+                <Control Id='Cancel' Type='PushButton' X='304' Y='243' Width='56' Height='17' Cancel='yes' Text='Cancel'>
+                    <Publish Event='SpawnDialog' Value='CancelDlg'>1</Publish>
+                </Control>
+            </Dialog>
         </UI>
 
         

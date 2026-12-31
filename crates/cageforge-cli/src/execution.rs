@@ -75,7 +75,11 @@ pub(crate) fn execute_inner(
             launch::execute(args, Action::Check, trace.as_deref_mut(), presentation)
         }
         #[cfg(feature = "config")]
-        Command::Doctor(args) => crate::inspection::doctor(presentation, &args),
+        Command::Doctor(args) => {
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            crate::installation::diagnose(presentation)?;
+            crate::inspection::doctor(presentation, &args)
+        }
         #[cfg(feature = "config")]
         Command::Profile { command } => crate::inspection::profile(command, presentation),
         #[cfg(not(feature = "config"))]

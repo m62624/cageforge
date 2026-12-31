@@ -61,6 +61,9 @@ done
     mkdir -p "$CARGO_TARGET_DIR/distrib"
     printf '%s\n' "$plan" > "$CARGO_TARGET_DIR/distrib/plan-dist-manifest.json"
     dist build --artifacts=lies --output-format=json > "$CARGO_TARGET_DIR/dist-manifest.json"
+    python3 ci/dist/test-installers.py "$CARGO_TARGET_DIR/dist-manifest.json"
+    python3 ci/dist/installers.py "$CARGO_TARGET_DIR/dist-manifest.json"
+    grep -Fq 'python3 ci/dist/installers.py dist-manifest.json' .github/workflows/cli-packages.yml
     verify_dist=(python3 ci/dist/check-dist.py "$CARGO_TARGET_DIR/distrib" "$CARGO_TARGET_DIR/dist-manifest.json" --simulated)
     "${verify_dist[@]}"
 

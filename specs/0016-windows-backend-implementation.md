@@ -233,11 +233,9 @@ use `cageforge-cli setup prune --discard-recovery`. Discarding records leaves
 permissions unchanged and prevents further retries. Add `--dry-run` to either
 command to count records first. On error, keep the CLI and permissions journal.
 
-To clear the current cache, run `cageforge-cli helpers remove --yes`.
-Finally uninstall the MSI to remove its three executables, delete the
-three files installed by PowerShell or ZIP, or use
-`cargo uninstall cageforge-cli` for a Cargo installation.
-Removing the program files alone leaves the protected installation intact.
+`setup uninstall` keeps the CLI and the user cache. To clear the cache for
+this version, run `cageforge-cli helpers remove --yes`. If you have several
+copies of the CLI, run `cageforge-cli doctor` before removing one.
 
 With ACL, Direct and Proxy require a compatible process security environment
 (PSEC). If the host reports `windows_psec_unavailable`, choose a compatible
@@ -265,6 +263,9 @@ Install the other backend to add it. A repeat keeps installed components and
 reuses both ACL users. Each receiver has one owner-specific firewall rule.
 Use `setup status` to see the installed set. Use `doctor` to see the selected
 execution backend. Only setup accepts `both`. A command uses one backend.
+
+Changing the CLI leaves accounts, ACLs, recovery records and the MXC proxy
+in place. See [removal by installation method](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall).
 
 ### Upgrade an older ACL installation
 

@@ -207,6 +207,13 @@ pub(crate) fn write(
     page.section("SYNOPSIS")?;
     page.paragraph(&format!("{CLI_NAME} [OPTIONS] COMMAND [ARGS]"))?;
     if cfg!(feature = "config") {
+        page.section("CLI INSTALLATIONS")?;
+        page.paragraph("Run cageforge-cli doctor to check the running executable and other copies on PATH. If an older copy starts, run doctor with the full path to the new executable. Keep shared directories when you remove a copy.")?;
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        page.paragraph("New shell installs use ~/.local/bin. Existing installations may still use ~/.cargo/bin. Check command -v cageforge-cli in a new terminal. For a Cargo or Homebrew install, use the same package manager to uninstall it.")?;
+        #[cfg(target_os = "windows")]
+        page.paragraph("New PowerShell installs use %LOCALAPPDATA%\\Programs\\Cageforge\\bin. Check Get-Command cageforge-cli -All in a new terminal. Use Installed apps for MSI. The setup uninstall command removes the Windows sandbox setup and keeps the CLI and helper cache.")?;
+        page.paragraph("Run cageforge-cli helpers remove --yes to remove just the helper cache for this version and target.")?;
         page.section("EXAMPLES")?;
         #[cfg(target_os = "windows")]
         page.entry(

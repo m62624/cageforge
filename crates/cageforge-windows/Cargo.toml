@@ -32,6 +32,9 @@ test = false
 bench = false
 doc = false
 
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource.workspace = true
+
 [target.'cfg(target_os = "windows")'.dependencies]
 flatbuffers = "=25.12.19"
 cageforge-backend-api.workspace = true

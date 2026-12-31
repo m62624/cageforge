@@ -86,7 +86,7 @@ pub enum Command {
     Explain(RunArgs),
     /// Check the native backend and host prerequisites.
     #[command(
-        after_help = format!("Try: {CLI_NAME} doctor\nOptional features matter only when a profile requests them.")
+        after_help = format!("Check which CLI is running and look for other installations on PATH.\nIf an older copy starts, run the new executable by its full path with doctor.\nOptional features matter only when a profile requests them.")
     )]
     Doctor(DoctorArgs),
     /// List, inspect or export TOML templates.

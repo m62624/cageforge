@@ -15,7 +15,9 @@ Files written to `out` in the examples stay there after the command exits.
 Use a [Cageforge library](https://github.com/m62624/cageforge#use-a-library) to run commands with the same permissions in one `Session`.
 
 [Install the CLI](https://github.com/m62624/cageforge/blob/main/INSTALL.md) first.
-On Windows, run `cageforge-cli doctor`. The default `auto` selects MXC when available and ACL otherwise.
+Run `cageforge-cli doctor` to check the program path, version and backend.
+If your shell still finds an older version, [check which copy runs](https://github.com/m62624/cageforge/blob/main/INSTALL.md#which-copy-of-cageforge-is-running).
+On Windows, the default `auto` selects MXC when available and ACL otherwise.
 ACL and the MXC proxy require [setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md#windows-setup).
 See [Windows setup and cleanup](https://docs.rs/cageforge-cli/latest/cageforge_cli/#windows-setup-and-cleanup) to select an engine or remove prepared permissions.
 
@@ -375,7 +377,8 @@ ACL requires at least Windows 10 or Windows Server 2016.
 MXC requires build 26100.9278 or later on Windows 11 24H2.
 Check the [minimum build for your Windows release](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
 
-Windows requires administrator approval to install, update or remove components.
+Windows requires administrator approval for sandbox setup and the system-wide MSI.
+The PowerShell installer can install the CLI for your user without elevation.
 You can check status and run commands as a regular user.
 
 Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
@@ -401,6 +404,8 @@ Remove `--dry-run` to apply the changes. Use `--all` in place of `--project ID` 
 The installation and user files stay in place.
 
 To remove all installed backends, run `cageforge-cli setup uninstall`.
+This keeps the CLI and its user cache. See [uninstall instructions](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall)
+to remove either one.
 For ACL, the terminal shows progress as Cageforge checks permissions.
 If cleanup is pending, use the same account to retry with
 `cageforge-cli setup prune --recovery` when the originals are available.
