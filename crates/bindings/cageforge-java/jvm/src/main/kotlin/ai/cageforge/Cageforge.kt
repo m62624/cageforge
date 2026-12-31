@@ -115,11 +115,21 @@ class Cageforge private constructor(
         fun builder(): SandboxBuilder = SandboxBuilder()
 
         /**
+         * Lists the bundled TOML examples in catalog order without starting a sandbox.
+         * Pass any name in the immutable list to [templateToml] to read the example.
+         */
+        @JvmStatic
+        fun templateNames(): List<String> {
+            NativeLoader.load()
+            return java.util.List.copyOf(NativeBridge.nativeTemplateNames().asList())
+        }
+
+        /**
          * Returns a complete TOML example without starting a sandbox.
          * The default profile has the same name as the example.
          * Use [checkToml] with a [RuntimeContext] to resolve relative paths.
          *
-         * @param name One of `read-only`, `read-write`, `network`, `on-demand`, `preflight`, `ceiling` or `gateway`.
+         * @param name A case-sensitive name from [templateNames].
          * @throws CageforgeConfigurationException if the example name is unknown.
          */
         @JvmStatic

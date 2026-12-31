@@ -131,16 +131,14 @@ can slow the first launch on large trees.
 
 ## Start from a TOML example
 
-In Java or Kotlin, `Cageforge.templateToml("read-only")` returns a complete
-TOML document from the JAR without starting a sandbox. Use
-`Cageforge.profileDescription(text)` to inspect it. For relative paths,
-pass a `RuntimeContext` to `checkToml` or save the text beside your files
-and call `checkTomlFile`.
+In Java or Kotlin, `Cageforge.templateNames()` lists the [TOML examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+in the installed JAR. Use `Cageforge.templateToml("read-only")` to get a complete
+document. Both calls work offline without starting a sandbox. Unknown example
+names raise `CageforgeConfigurationException`.
 
-The [shared examples](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/templates)
-are `read-only`, `read-write`, `network`, `on-demand`, `preflight`, `ceiling`
-and `gateway`. Each defines one default profile with the same name.
-Unknown example names raise `CageforgeConfigurationException`.
+Use `Cageforge.profileNames(text)` to list the profiles in a particular
+document. For relative paths, pass a `RuntimeContext` to `checkToml` or
+save the text beside your files and call `checkTomlFile`.
 
 ## Configure one command
 

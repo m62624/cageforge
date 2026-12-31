@@ -161,6 +161,7 @@ class JavaApiTest {
 
     @Test
     void javaSeesTheCompleteKotlinFacade() {
+        Supplier<List<String>> templateNames = Cageforge::templateNames;
         Function<String, List<String>> profileNames = Cageforge::profileNames;
         TriFunction<String, String, RuntimeContext, Cageforge> fromToml = Cageforge::fromToml;
         TriConsumer<String, String, RuntimeContext> checkToml = Cageforge::checkToml;
@@ -212,6 +213,7 @@ class JavaApiTest {
         Function<WindowsMaintenanceSettings, WindowsMaintenanceStatus> save = WindowsSetup::updateMaintenance;
         Supplier<WindowsUninstallReport> uninstall = WindowsSetup::uninstall;
 
+        assertNotNull(templateNames);
         assertNotNull(profileNames);
         assertNotNull(fromToml);
         assertNotNull(checkToml);

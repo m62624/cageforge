@@ -163,7 +163,9 @@ private fun checkReview(context: RuntimeContext) {
 private fun checkTemplateFiles(context: RuntimeContext) {
     val file = context.currentDirectory.resolve("example.toml")
     try {
-        for (name in ReviewContract.TEMPLATE_NAMES) {
+        val names: List<String> = Cageforge.templateNames()
+        check(names == ReviewContract.TEMPLATE_NAMES) { "Unexpected TOML catalog order $names" }
+        for (name in names) {
             Files.writeString(file, Cageforge.templateToml(name))
             Cageforge.checkTomlFile(file, name)
         }

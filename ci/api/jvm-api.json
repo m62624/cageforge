@@ -35,10 +35,12 @@
     "exports": [
       "Cageforge.Companion.profileDescription",
       "Cageforge.Companion.profileNames",
+      "Cageforge.Companion.templateNames",
       "Cageforge.Companion.templateToml",
       "Cageforge.explain",
       "Cageforge.profileDescription",
       "Cageforge.profileNames",
+      "Cageforge.templateNames",
       "Cageforge.templateToml",
       "SandboxBuilder.toToml",
       "Session.explain"

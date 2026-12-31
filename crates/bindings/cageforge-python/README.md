@@ -103,13 +103,11 @@ When building a sandbox in Python, use `builder.current_dir(path)` and
 `builder.env(name, value)` to set defaults for its commands.
 Use `Cageforge.config_toml` to export an offline policy.
 
-For a starting point, call `Cageforge.template_toml("read-only")`. It returns
-a complete TOML string that you can inspect with `Cageforge.profile_description`
-or pass to `Cageforge.from_toml`. The wheel includes the same
-[examples](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/templates)
-as Rust, the CLI and the JVM. Choose `read-only`, `read-write`, `network`,
-`on-demand`, `preflight`, `ceiling` or `gateway`. Unknown names raise
-`CageforgeConfigurationError`.
+Call `Cageforge.template_names()` to list the [TOML examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+in the installed wheel. Use `Cageforge.template_toml("read-only")` to get a
+complete document. Both calls work offline without starting a sandbox.
+Use `Cageforge.profile_names(text)` to list the profiles in a particular
+document. Unknown example names raise `CageforgeConfigurationError`.
 
 ## Approve a read
 

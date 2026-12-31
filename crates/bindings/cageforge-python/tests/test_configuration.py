@@ -113,9 +113,7 @@ def test_preflight_identity_report_is_preserved() -> None:
     }
 
 
-@pytest.mark.parametrize(
-    "name", ["read-only", "read-write", "network", "on-demand", "preflight", "ceiling", "gateway"]
-)
+@pytest.mark.parametrize("name", Cageforge.template_names())
 def test_template_export(name: str, tmp_path: Path) -> None:
     source = Cageforge.template_toml(name)
     assert source.encode("utf-8") == (CONFIG_CRATE / "templates" / f"{name}.toml").read_bytes()

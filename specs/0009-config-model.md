@@ -76,14 +76,15 @@ cover `read-only`, `read-write`, `network`, `on-demand`, `preflight`,
 `ceiling` and `gateway`. Each document has a single profile. Its name and
 `default_profile` match the exact, case-sensitive key.
 
-| Consumer | Get the `read-only` document |
-| --- | --- |
-| Rust | Find `read-only` in `cageforge_config::CONFIG_TEMPLATES` or `cageforge::CONFIG_TEMPLATES` and use the second element of the pair. |
-| CLI | `cageforge-cli manual examples read-only` |
-| Python | `Cageforge.template_toml("read-only")` |
-| Java / Kotlin | `Cageforge.templateToml("read-only")` |
+| Consumer | List examples | Get the `read-only` document |
+| --- | --- | --- |
+| Rust | Iterate over `cageforge_config::CONFIG_TEMPLATES` or `cageforge::CONFIG_TEMPLATES` | Use the second element of the pair named `read-only`. |
+| CLI | `cageforge-cli manual examples` | `cageforge-cli manual examples read-only` |
+| Python | `Cageforge.template_names()` | `Cageforge.template_toml("read-only")` |
+| Java / Kotlin | `Cageforge.templateNames()` | `Cageforge.templateToml("read-only")` |
 
-All return the same UTF-8 bytes with LF endings and one final newline.
+All consumers list the names in the order defined by `CONFIG_TEMPLATES`.
+Each returns the same UTF-8 document with LF endings and one final newline.
 Retrieval is offline and starts no sandbox. Load the text with a base for
 relative paths or save it and select the file. A failed lookup never
 falls back to another example. User-defined profiles have their own names.

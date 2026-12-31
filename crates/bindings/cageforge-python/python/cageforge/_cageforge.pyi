@@ -158,11 +158,17 @@ class Cageforge:
         Get the selected description. Omit the name to use default_profile.
         """
     @staticmethod
+    def template_names() -> builtins.list[builtins.str]:
+        r"""
+        List the built-in TOML examples in catalog order without starting a sandbox.
+        Pass any returned name to template_toml() to read that example.
+        """
+    @staticmethod
     def template_toml(name: builtins.str) -> builtins.str:
         r"""
         Return a complete TOML example without starting a sandbox.
 
-        Choose read-only, read-write, network, on-demand, preflight, ceiling or gateway.
+        Call template_names() for the available names.
         Names are case-sensitive. Unknown names raise CageforgeConfigurationError.
         """
     @staticmethod

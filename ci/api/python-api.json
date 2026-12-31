@@ -22,6 +22,7 @@
     "Cageforge.explain": "def explain(self) -> builtins.str",
     "Cageforge.profile_description": "@staticmethod def profile_description(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None) -> typing.Optional[builtins.str]",
     "Cageforge.profile_names": "@staticmethod def profile_names(toml: builtins.str) -> builtins.list[builtins.str]",
+    "Cageforge.template_names": "@staticmethod def template_names() -> builtins.list[builtins.str]",
     "Cageforge.template_toml": "@staticmethod def template_toml(name: builtins.str) -> builtins.str",
     "Session.explain": "def explain(self) -> builtins.str"
   },

@@ -40,7 +40,17 @@ final class ReviewContract {
     private ReviewContract() {}
 
     static void checkTemplates(RuntimeContext context) throws IOException {
-        for (String name : TEMPLATE_NAMES) {
+        List<String> names = Cageforge.templateNames();
+        if (!names.equals(TEMPLATE_NAMES)) {
+            throw new AssertionError("Unexpected TOML catalog order " + names);
+        }
+        try {
+            names.clear();
+            throw new AssertionError("Mutable TOML catalog");
+        } catch (UnsupportedOperationException expected) {
+            // Java callers receive an immutable list.
+        }
+        for (String name : names) {
             String source = Cageforge.templateToml(name);
             try (var expected = ReviewContract.class.getResourceAsStream("/templates/" + name + ".toml")) {
                 if (expected == null || !Arrays.equals(expected.readAllBytes(), source.getBytes(StandardCharsets.UTF_8))) {
