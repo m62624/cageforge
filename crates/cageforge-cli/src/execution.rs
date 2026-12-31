@@ -97,11 +97,6 @@ pub(crate) fn execute_inner(
         ),
         Command::Schema => execute_schema(),
         Command::Manual { topic, format } => {
-            if format == crate::ManualFormat::Man
-                && matches!(topic, Some(crate::ManualTopic::Examples { name: Some(_) }))
-            {
-                return Err(CliError::ManualExampleFormat);
-            }
             crate::manual::write(std::io::stdout().lock(), format, topic)?;
             Ok(0)
         }

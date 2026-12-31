@@ -62,7 +62,10 @@ affect unrelated processes.
 ### TOML examples
 
 `cageforge-cli manual examples` lists the [shared TOML examples](0009-config-model.md#shared-toml-examples)
-in the order below. Both minimal and full builds read `cageforge::CONFIG_TEMPLATES`.
+in the order below. Both minimal and full builds use `cageforge::CONFIG_TEMPLATES`
+for accepted names, `manual examples -h`, `manual examples --help` and the manual
+in text and man formats. Adding a document to the catalog makes it available
+in all of them at the next build.
 `cageforge-cli manual examples NAME` prints one complete document. Each
 file declares a default profile with the same name as the example. All
 use standard system paths. Supply the program after `--`.
@@ -624,7 +627,9 @@ registered machine component. Keep other user installations in place.
 
 In `Command::Manual { topic, format }`, use `None` for the full guide or
 `Some(ManualTopic::Examples { name })` for the catalog (`name: None`)
-or one document (`name: Some(ManualExample::ReadOnly)`).
+or one document (`name: Some("read-only".into())`). Names are exact and
+case-sensitive. A caller that bypasses Clap and supplies an unknown name
+receives `CliError::UnknownManualExample` before the CLI writes any output.
 Use `RunArgs::config` for the file and `RunArgs::profile` for the profile name.
 When constructing a `RunArgs` literal, move inline settings into
 `policy: Box<PolicyArgs>`. For example, set `args.policy.files.read`,

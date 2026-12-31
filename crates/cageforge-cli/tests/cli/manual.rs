@@ -9,8 +9,8 @@ use std::process::Command;
 
 #[cfg(feature = "config")]
 use cageforge::{Config, PlatformId, ResolvedProfile};
-use cageforge_cli::{Cli, ManualExample};
-use clap::{CommandFactory, Parser, ValueEnum};
+use cageforge_cli::Cli;
+use clap::{CommandFactory, Parser};
 
 fn manual() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cageforge-cli"));
@@ -131,8 +131,35 @@ fn manual_examples_export_toml_offline() {
     let catalog =
         String::from_utf8(stdout(manual().current_dir(home.path()).arg("examples"))).unwrap();
     let help = String::from_utf8(stdout(manual().args(["examples", "--help"]))).unwrap();
-    assert_eq!(examples.len(), 7);
-    assert_eq!(ManualExample::value_variants().len(), examples.len());
+    let short = String::from_utf8(stdout(manual().args(["examples", "-h"]))).unwrap();
+    assert!(!examples.is_empty());
+    let mut cli = Cli::command();
+    cli.build();
+    let command = cli
+        .find_subcommand("manual")
+        .unwrap()
+        .find_subcommand("examples")
+        .unwrap();
+    let names = command
+        .get_positionals()
+        .next()
+        .unwrap()
+        .get_possible_values();
+    assert!(
+        names
+            .iter()
+            .map(|value| value.get_name())
+            .eq(examples.iter().map(|&(name, _)| name))
+    );
+    let compact = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let choices = examples
+        .iter()
+        .map(|&(name, _)| name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(compact(&short).contains(&choices), "{short}");
+    let catalog_text = compact(&catalog);
+    let help_text = compact(&help);
     #[cfg(target_os = "windows")]
     {
         assert!(catalog.contains("requires Windows ACL setup"));
@@ -146,13 +173,19 @@ fn manual_examples_export_toml_offline() {
     assert!(catalog.contains("\n  cageforge-cli manual examples read-only > sandbox.toml\n"));
     #[cfg(not(feature = "config"))]
     assert!(catalog.contains("config feature") && !catalog.contains(" explain "));
-    let mut rows = catalog.lines().filter_map(|line| line.strip_prefix("  "));
-    for (sample, &(key, document)) in ManualExample::value_variants().iter().zip(examples) {
-        let value = sample.to_possible_value().unwrap();
-        let name = value.get_name();
-        assert_eq!(rows.next().unwrap().split_whitespace().next(), Some(name));
-        assert!(help.contains(&format!("- {name}:")), "{help}");
-        assert_eq!(name, key);
+    let mut remaining = catalog_text.as_str();
+    for (value, &(name, document)) in names.iter().zip(examples) {
+        let summary = document
+            .lines()
+            .find_map(|line| line.strip_prefix("# "))
+            .unwrap();
+        let label = summary.trim_end_matches('.');
+        assert_eq!(value.get_help().unwrap().to_string(), label);
+        assert!(help_text.contains(&format!("- {name}: {label}")), "{help}");
+        remaining = remaining
+            .split_once(&format!("{name} {summary}"))
+            .unwrap_or_else(|| panic!("missing or misplaced {name} in {catalog}"))
+            .1;
         let bytes = document.as_bytes();
         assert!(document.starts_with(&format!("default_profile = \"{name}\"\n")));
         assert!(document.ends_with('\n') && !document.ends_with("\n\n"));
@@ -282,9 +315,7 @@ fn exported_profiles_resolve_by_default_or_name_from_the_document_directory() {
         fs::create_dir_all(base.join(path)).unwrap();
     }
     let file = base.join("sandbox.toml");
-    for &sample in ManualExample::value_variants() {
-        let value = sample.to_possible_value().unwrap();
-        let name = value.get_name();
+    for &(name, _) in cageforge::CONFIG_TEMPLATES {
         let redirected = stdout(
             manual()
                 .current_dir(dir.path())
@@ -303,8 +334,8 @@ fn exported_profiles_resolve_by_default_or_name_from_the_document_directory() {
                 profile,
                 config.resolve_for_platform(name, platform).unwrap()
             );
-            check_file_policy(sample, &profile, &base);
-            check_network_policy(sample, &profile, platform);
+            check_file_policy(name, &profile, &base);
+            check_network_policy(name, &profile, platform);
         }
 
         // The caller is outside the project and the source path contains a space.
@@ -335,8 +366,7 @@ fn exported_profiles_resolve_by_default_or_name_from_the_document_directory() {
 }
 
 #[cfg(feature = "config")]
-fn check_file_policy(example: ManualExample, profile: &ResolvedProfile, base: &Path) {
-    use ManualExample::*;
+fn check_file_policy(example: &str, profile: &ResolvedProfile, base: &Path) {
     use cageforge::FilesystemDecision::{Deny, Read, Write};
     use cageforge::{
         ApprovalPersistence, FilesystemPolicy, PathResolutionContext, PermissionMode, SystemPaths,
@@ -351,19 +381,20 @@ fn check_file_policy(example: ManualExample, profile: &ResolvedProfile, base: &P
             .map(|path| files.access_for_path(&base.join(path), &paths).unwrap())
     };
     let (rights, directory, mode) = match example {
-        ReadOnly => ([Read; 4], Some("."), PermissionMode::Disabled),
-        Preflight => ([Read; 4], Some("."), PermissionMode::Preflight),
-        ReadWrite => (
+        "read-only" => ([Read; 4], Some("."), PermissionMode::Disabled),
+        "preflight" => ([Read; 4], Some("."), PermissionMode::Preflight),
+        "read-write" => (
             [Read, Write, Read, Read],
             Some("."),
             PermissionMode::Disabled,
         ),
-        Network | Gateway => ([Deny; 4], None, PermissionMode::Disabled),
-        OnDemand | Ceiling => (
+        "network" | "gateway" => ([Deny; 4], None, PermissionMode::Disabled),
+        "on-demand" | "ceiling" => (
             [Deny, Deny, Read, Deny],
             Some("src"),
             PermissionMode::OnDemand,
         ),
+        _ => panic!("missing policy expectations for {example}"),
     };
     assert_eq!(
         decisions(profile.policy().filesystem()),
@@ -379,7 +410,7 @@ fn check_file_policy(example: ManualExample, profile: &ResolvedProfile, base: &P
         );
     }
     let ceiling = profile.ceiling(base).unwrap();
-    if example == Ceiling {
+    if example == "ceiling" {
         let ceiling = ceiling.unwrap();
         let owner = ceiling
             .layers()
@@ -400,14 +431,14 @@ fn check_file_policy(example: ManualExample, profile: &ResolvedProfile, base: &P
 }
 
 #[cfg(feature = "config")]
-fn check_network_policy(example: ManualExample, profile: &ResolvedProfile, platform: PlatformId) {
+fn check_network_policy(example: &str, profile: &ResolvedProfile, platform: PlatformId) {
     use std::time::Duration;
 
     use cageforge::{
         LocalNetworkAccess, NetworkDecision, NetworkMode, UnixSocketMode, WindowsBackendMode,
         WindowsNamedPipeMode,
     };
-    let online = matches!(example, ManualExample::Network | ManualExample::Gateway);
+    let online = matches!(example, "network" | "gateway");
     let network = profile.policy().network();
     assert_eq!(
         network.mode(),
@@ -446,7 +477,7 @@ fn check_network_policy(example: ManualExample, profile: &ResolvedProfile, platf
     } else {
         UnixSocketMode::Disabled
     };
-    let backend = if windows && example == ManualExample::ReadWrite {
+    let backend = if windows && example == "read-write" {
         WindowsBackendMode::Acl
     } else {
         WindowsBackendMode::Auto
@@ -455,7 +486,7 @@ fn check_network_policy(example: ManualExample, profile: &ResolvedProfile, platf
     assert_eq!(network.unix_socket_mode(), sockets);
     assert_eq!(profile.windows_backend(), backend);
     let gateway = profile.network_gateway();
-    if example == ManualExample::Gateway {
+    if example == "gateway" {
         assert_eq!(gateway.dns_timeout(), Duration::from_secs(2));
         assert_eq!(gateway.connect_timeout(), Duration::from_secs(5));
         assert_eq!(gateway.relay_byte_limit().unwrap().get(), 1_048_576);

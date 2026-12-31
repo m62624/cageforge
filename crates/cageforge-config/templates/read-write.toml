@@ -1,6 +1,7 @@
 default_profile = "read-write"
 
-# Create out/ first. Keep the TOML outside that writable directory.
+# Read this directory and write only to out/. Create out/ first.
+# Keep the TOML outside the writable directory.
 [profiles.read-write]
 description = "Read this directory and write only inside out/."
 filesystem.system = "standard"

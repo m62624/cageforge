@@ -68,7 +68,7 @@ def _approve(command, cwd):
 
 def check_standalone(cli, root):
     """Copy the executable before starting concurrent processes, outside the source tree."""
-    from config_evidence import ROOT
+    from config_evidence import manual_sources
 
     install = root / "standalone CLI"
     install.mkdir()
@@ -84,10 +84,8 @@ def check_standalone(cli, root):
 
     for args in (("--format", "text"), ("--format", "man"), ("examples",)):
         assert output(binary, *args) == output(cli, *args), args
-    examples = list((ROOT / "crates/cageforge-config/templates").glob("*.toml"))
-    assert len(examples) == 7
-    for source in examples:
-        assert output(binary, "examples", source.stem) == source.read_bytes(), source
+    for name, source in manual_sources().items():
+        assert output(binary, "examples", name) == source, name
     assert list(install.iterdir()) == [binary]
 
 

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from runpy import run_path
 import subprocess
+import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -28,6 +29,30 @@ def write_package(path, files):
 
 
 class CargoPackages(unittest.TestCase):
+    def test_config_package_must_match_every_template(self):
+        with TemporaryDirectory() as folder, patch.object(native, "ROOT", Path(folder)):
+            check = run_path(str(Path(__file__).with_name("check-helper-packages.py")))["check_config_templates"]
+            root = Path(folder)
+            templates = root / "crates/cageforge-config/templates"
+            templates.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "No TOML examples"):
+                check("1.0", root)
+            with tarfile.open(root / "cageforge-cli-1.0.crate", "w"):
+                pass
+            source = templates / "first.toml"
+            source.write_bytes(b"first")
+            with tarfile.open(root / "cageforge-config-1.0.crate", "w") as archive:
+                archive.add(source, "cageforge-config-1.0/templates/first.toml")
+            check("1.0", root)
+            extra = templates / "second.toml"
+            extra.write_bytes(b"second")
+            with self.assertRaisesRegex(ValueError, "Wrong template inventory"):
+                check("1.0", root)
+            extra.unlink()
+            source.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Changed template"):
+                check("1.0", root)
+
     def test_private_binding_dependencies_stay_out_of_the_registry(self):
         packages = run_path(str(Path(__file__).with_name("check-helper-packages.py")))
         with TemporaryDirectory() as folder:

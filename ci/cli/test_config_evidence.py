@@ -59,6 +59,30 @@ class EvidenceChecks(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "manual examples"):
                         evidence.validate(report, Path(__file__), suite)
 
+    def test_new_manual_example_requires_native_evidence_on_each_backend(self):
+        sources = evidence.manual_sources()
+        report = self.report()
+        with TemporaryDirectory() as directory, patch.object(evidence, "ROOT", Path(directory)):
+            templates = Path(directory) / "crates/cageforge-config/templates"
+            templates.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "No manual examples"):
+                evidence.manual_sources()
+            for name, data in sources.items():
+                (templates / f"{name}.toml").write_bytes(data)
+            (templates / "extra.toml").write_bytes(sources["read-only"])
+            with self.assertRaisesRegex(ValueError, "manual examples"):
+                evidence.validate_report(report, "offline", report["build"])
+            for system, backend in (("linux", "linux"), ("macos", "seatbelt"), ("windows", "acl")):
+                offline = evidence.expected_manual(system, "offline")
+                network = evidence.expected_manual(system, "network")
+                compact = evidence.expected_manual(system, "manual")
+                self.assertEqual(compact, offline + [r for r in network if r["backend"] == backend])
+                engines = {r["backend"] for r in offline + network if r["name"] == "extra"}
+                self.assertEqual(engines, {"acl", "mxc"} if system == "windows" else {backend})
+            (templates / "gateway.toml").unlink()
+            with self.assertRaisesRegex(ValueError, "gateway"):
+                evidence.expected_manual("windows", "manual")
+
     def test_doctor_warnings_do_not_hide_the_only_failure(self):
         failure_report = runpy.run_path(str(Path(__file__).with_name("config-examples.py")))["failure_report"]
         warning = {"code": "cli_stale_path", "severity": "warning", "message": "Open a new terminal."}

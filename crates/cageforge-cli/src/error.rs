@@ -49,6 +49,9 @@ pub enum CliError {
     /// The caller selected a named profile without selecting its document.
     #[error("--profile requires a TOML file")]
     ProfileRequiresConfig,
+    /// An embedded caller selected a name outside the bundled catalog.
+    #[error("unknown TOML example")]
+    UnknownManualExample,
     /// A single TOML document cannot be formatted as a man page.
     #[error("cannot print a TOML example in man format")]
     ManualExampleFormat,
@@ -286,6 +289,12 @@ impl CliError {
                     Some(
                         "Select a file with --config PATH or CAGEFORGE_CONFIG. For a sample, run 'cageforge-cli manual examples'.",
                     ),
+                );
+            }
+            Self::UnknownManualExample => {
+                return usage_failure(
+                    "Unknown TOML example.",
+                    Some("Run 'cageforge-cli manual examples' to list available names."),
                 );
             }
             Self::ManualExampleFormat => {

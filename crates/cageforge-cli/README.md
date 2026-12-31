@@ -40,7 +40,8 @@ after `--` while keeping the profile's rules.
 
 In a new directory, save one line, `ready`, in `job.log`. Run
 `cageforge-cli manual examples` to list the [sample policies](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#toml-examples).
-The CLI prints the same [documents as Rust, Python and Java/Kotlin](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples).
+`cageforge-cli manual examples --help` shows the same names and summaries.
+Choose a name to print the same [TOML available in Rust, Python and Java/Kotlin](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples).
 Use a new filename when saving one. The shell overwrites an existing file.
 
 **Linux and macOS**
@@ -261,9 +262,12 @@ For Rust callers embedding the CLI, replace `cageforge_cli::ProfileCommand`
 and `Command::Profile` with `Command::Manual { topic, format }`.
 `ManualTopic` now implements Clap's `Subcommand`. Use
 `ManualTopic::Examples { name: None }` for the catalog or pass
-`Some(ManualExample::ReadOnly)` as the name. In matches on `CliError`,
-remove `UnknownTemplate` and handle `ProfileRequiresConfig` and
-`ManualExampleFormat`. Both report `cli_usage_error`. The CLI no longer
+`Some("read-only".into())` as the name. Select names from
+`cageforge::CONFIG_TEMPLATES`. The topic owns its name, so use `clone()`
+when you need to reuse it. In matches on `CliError`, replace
+`UnknownTemplate` with `UnknownManualExample` and handle
+`ProfileRequiresConfig` and `ManualExampleFormat`.
+All three report `cli_usage_error`. The CLI no longer
 emits `cli_unknown_template`. The [shared catalog](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
 accepts the same names in all languages.
 

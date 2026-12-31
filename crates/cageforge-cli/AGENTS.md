@@ -25,7 +25,8 @@ the Windows compatibility contract in 0016 for Windows-specific options.
 - Keep configuration selection explicit. Honor `--config`, the documented environment
   option, `--profile` and `default_profile`. Select profiles only in the chosen file.
   Never select the first profile by accident or infer a grant from the command.
-  Use `cageforge::CONFIG_TEMPLATES` for `manual examples` in every build.
+  Derive Clap choices, help, manual entries and raw TOML exports from
+  `cageforge::CONFIG_TEMPLATES` in every build. Never duplicate the list in an enum.
   Keep example lookup independent of policy selection and the `config` feature.
 - Keep `check` free of target execution. Use `explain` to show profile selection, path
   base and effective restrictions. Use `run` for one approved command. Never turn a

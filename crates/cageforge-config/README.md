@@ -8,9 +8,11 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 To run the selected command, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#load-a-log-profile)
 or follow the [CLI log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 [`CONFIG_TEMPLATES`](https://docs.rs/cageforge-config/latest/cageforge_config/constant.CONFIG_TEMPLATES.html)
-contains the same seven [offline examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
-as the CLI, Python and Java/Kotlin. Each entry pairs a default profile name with
-a complete TOML string. Use `Config::from_toml` to read it or save it beside
+lists the [offline examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+in the same order as the CLI, Python and Java/Kotlin. Each entry pairs a
+default profile name with a complete TOML string. The first comment describes
+the example in `cageforge-cli manual examples --help`.
+Use `Config::from_toml` to read the document or save it beside
 the files it names. Keep the default `parser` feature to resolve profiles.
 Disable default features to embed just the catalog.
 

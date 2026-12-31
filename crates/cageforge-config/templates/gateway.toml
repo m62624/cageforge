@@ -1,6 +1,6 @@
 default_profile = "gateway"
 
-# These settings keep the same destination as the network example.
+# Set proxy timeouts and a 1 MiB limit per exchange or tunnel.
 [profiles.gateway]
 description = "Limit proxy timeouts and data per exchange or tunnel."
 filesystem.system = "standard"

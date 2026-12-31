@@ -1,6 +1,7 @@
 default_profile = "ceiling"
 
-# Create src/ and reports/. The ceiling limits what the owner can approve.
+# Limit requests to reading reports/. Create src/ and reports/.
+# Start with read access to src/. The owner keeps IP access off.
 [profiles.ceiling]
 description = "Allow requests to read reports/ and keep IP access off."
 filesystem.system = "standard"

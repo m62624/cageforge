@@ -8,6 +8,9 @@ profile names, inheritance and platform overlays in `src/resolve.rs` and
 
 Keep the shared `CONFIG_TEMPLATES` documents in `templates/`. Every consumer
 uses these bytes. Keep the catalog available without the `parser` feature.
+Give each template a one-line summary in its first `# ` comment before the
+first table. When adding a template, register it once in `CONFIG_TEMPLATES`,
+then update policy tests, consumer checks, documentation and snapshots.
 
 ## Boundaries
 

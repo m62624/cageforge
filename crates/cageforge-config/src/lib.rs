@@ -3,7 +3,7 @@
 //! Strict TOML profile resolution for Cageforge.
 //!
 //! The default `parser` feature resolves trusted profiles. Disable default
-//! features to embed just the seven documents in [`CONFIG_TEMPLATES`].
+//! features to embed just the documents in [`CONFIG_TEMPLATES`].
 
 #![cfg_attr(
     feature = "parser",
@@ -94,6 +94,8 @@ pub const MAX_DESCRIPTION_CHARS: usize = 160;
 ///
 /// Each pair contains a name and the corresponding source. Load the source
 /// explicitly to use a policy. The names do not participate in profile lookup.
+/// The first comment before the first table summarizes the example for
+/// offline help. The catalog order determines the display order.
 /// This catalog is available even when the `parser` feature is disabled.
 /// See the [names and prerequisites](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#toml-examples).
 ///

@@ -7,9 +7,10 @@ mod topics;
 
 use std::io::{self, Write};
 
-use clap::{CommandFactory, ValueEnum};
+use clap::CommandFactory;
+use clap::builder::{PossibleValue, PossibleValuesParser};
 
-use crate::{CLI_NAME, Cli, ManualFormat, ManualTopic};
+use crate::{CLI_NAME, Cli, CliError, ManualFormat, ManualTopic};
 
 const DEFAULT_COLUMNS: usize = 76;
 
@@ -29,25 +30,6 @@ struct Manual<W> {
     out: W,
     format: ManualFormat,
     columns: usize,
-}
-
-/// Standalone TOML documents printed by `manual examples NAME`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum ManualExample {
-    /// Read files here without network access.
-    ReadOnly,
-    /// Read files here and write to out/. Create out/ first.
-    ReadWrite,
-    /// Allow example.org:443 through the proxy.
-    Network,
-    /// Read src/ and ask for extra access. Create src/ and reports/.
-    OnDemand,
-    /// Ask before each launch. Keep permissions fixed.
-    Preflight,
-    /// Read src/ and ask to read reports/. Create both folders.
-    Ceiling,
-    /// Set proxy timeouts and a byte limit for example.org:443.
-    Gateway,
 }
 
 impl<W: Write> Manual<W> {
@@ -135,18 +117,19 @@ impl<W: Write> Manual<W> {
         if self.format == ManualFormat::Text {
             self.paragraph_break()?;
         }
-        for example in ManualExample::value_variants() {
-            // Use the same names, order and descriptions as Clap's help.
-            let value = example.to_possible_value().expect("visible example");
-            let name = value.get_name();
-            let description = format!("{}.", value.get_help().expect("example description"));
+        let width = cageforge::CONFIG_TEMPLATES
+            .iter()
+            .map(|(name, _)| name.len())
+            .max()
+            .unwrap_or_default();
+        for (name, description) in examples() {
             match self.format {
-                ManualFormat::Text if self.columns >= 40 => {
-                    let label = format!("  {name:<10}  ");
+                ManualFormat::Text if self.columns >= 40 && width + 4 <= self.columns / 2 => {
+                    let label = format!("  {name:<width$}  ");
                     let indent = " ".repeat(label.len());
-                    write_wrapped(&mut self.out, &description, self.columns, &label, &indent)?;
+                    write_wrapped(&mut self.out, description, self.columns, &label, &indent)?;
                 }
-                _ => self.entry(name, &description)?,
+                _ => self.entry(name, description)?,
             }
         }
         self.paragraph_break()?;
@@ -248,31 +231,48 @@ impl<W: Write> Manual<W> {
     }
 }
 
-impl ManualExample {
-    fn toml(self) -> io::Result<&'static str> {
-        self.to_possible_value()
-            .and_then(|value| {
-                cageforge::CONFIG_TEMPLATES
-                    .iter()
-                    .find(|(name, _)| *name == value.get_name())
-                    .map(|(_, source)| *source)
-            })
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Missing TOML example"))
-    }
+// Only bundled documents use this header convention. Even a CLI built
+// without the TOML parser can display the same summaries.
+fn examples() -> impl Iterator<Item = (&'static str, &'static str)> {
+    cageforge::CONFIG_TEMPLATES.iter().map(|&(name, source)| {
+        let summary = source
+            .lines()
+            .take_while(|line| !line.starts_with('['))
+            .find_map(|line| line.strip_prefix("# "))
+            .unwrap_or("Print the TOML document.");
+        (name, summary)
+    })
+}
+
+pub(crate) fn example_parser() -> PossibleValuesParser {
+    PossibleValuesParser::new(
+        examples()
+            .map(|(name, summary)| PossibleValue::new(name).help(summary.trim_end_matches('.'))),
+    )
 }
 
 pub(crate) fn write(
     mut out: impl Write,
     format: ManualFormat,
     topic: Option<ManualTopic>,
-) -> io::Result<()> {
-    if let Some(ManualTopic::Examples {
-        name: Some(example),
-    }) = topic
-    {
-        out.write_all(example.toml()?.as_bytes())?;
-        return out.flush();
+) -> Result<(), CliError> {
+    if let Some(ManualTopic::Examples { name: Some(name) }) = topic {
+        if format == ManualFormat::Man {
+            return Err(CliError::ManualExampleFormat);
+        }
+        let (_, document) = cageforge::CONFIG_TEMPLATES
+            .iter()
+            .find(|(key, _)| *key == name)
+            .ok_or(CliError::UnknownManualExample)?;
+        out.write_all(document.as_bytes())?;
+        out.flush()?;
+    } else {
+        write_page(out, format, topic)?;
     }
+    Ok(())
+}
+
+fn write_page(out: impl Write, format: ManualFormat, topic: Option<ManualTopic>) -> io::Result<()> {
     let columns = terminal_size::terminal_size_of(io::stdout())
         .map_or(DEFAULT_COLUMNS, |(terminal_size::Width(width), _)| {
             usize::from(width)
@@ -451,10 +451,25 @@ mod tests {
     fn raw_toml_does_not_report_success_after_a_short_write() {
         let mut buffer = [0; 4];
         let topic = super::ManualTopic::Examples {
-            name: Some(super::ManualExample::ReadOnly),
+            name: Some("read-only".into()),
         };
         let error = super::write(&mut buffer[..], ManualFormat::Text, Some(topic)).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+        assert!(
+            matches!(error, super::CliError::Io(ref e) if e.kind() == std::io::ErrorKind::WriteZero)
+        );
+    }
+
+    #[test]
+    fn unknown_example_from_an_embedded_caller_is_a_usage_error() {
+        let topic = super::ManualTopic::Examples {
+            name: Some("private-input".into()),
+        };
+        let mut out = Vec::new();
+        let error = super::write(&mut out, ManualFormat::Text, Some(topic)).unwrap_err();
+        assert!(matches!(error, super::CliError::UnknownManualExample));
+        assert_eq!(error.exit_code(), 2);
+        assert_eq!(error.diagnostic_report().code, "cli_usage_error");
+        assert!(out.is_empty());
     }
 
     #[test]

@@ -51,7 +51,6 @@ pub use cli::{
 pub use error::CliError;
 pub use execution::{execute, execute_with_trace};
 pub use helpers::HelpersCommand;
-pub use manual::ManualExample;
 
 use presentation::{Presentation, PresentationOptions};
 
@@ -171,6 +170,7 @@ fn run_outcome() -> i32 {
                     match error {
                         CliError::MissingCommand
                         | CliError::ProfileRequiresConfig
+                        | CliError::UnknownManualExample
                         | CliError::ManualExampleFormat
                         | CliError::InvalidOptions
                         | CliError::PermissionStoreConfirmationRequired => {

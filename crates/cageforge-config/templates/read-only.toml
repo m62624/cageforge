@@ -1,6 +1,6 @@
 default_profile = "read-only"
 
-# Read a file here. Try writing to it and expect a denial.
+# Read files in this directory offline.
 [profiles.read-only]
 description = "Read files in this directory offline."
 filesystem.system = "standard"

@@ -242,16 +242,27 @@ def manual_results(documents, backend, scenario, *, denied=()):
     ]
 
 
+def manual_sources():
+    directory = ROOT / "crates/cageforge-config/templates"
+    sources = {path.stem: path.read_bytes() for path in directory.glob("*.toml")}
+    if not sources:
+        raise ValueError(f"No manual examples in {directory}")
+    return sources
+
+
 def expected_manual(system, suite):
     if suite == "build":
         return []
-    directory = ROOT / "crates/cageforge-config/templates"
-    sources = {path.stem: path.read_bytes() for path in directory.glob("*.toml")}
-    if len(sources) != 7:
-        raise ValueError(f"Unexpected manual examples: {sorted(sources)}")
-    network = {name: sources[name] for name in ("network", "gateway", "read-only")}
-    files = {name: data for name, data in sources.items() if name not in ("network", "gateway")}
+    sources = manual_sources()
+    # Every new template needs native coverage. The read-only control runs in both suites.
+    network_names = {"network", "gateway", "read-only"}
+    if missing := network_names - sources.keys():
+        raise ValueError(f"Missing manual examples for network checks: {sorted(missing)}")
+    network = {name: sources[name] for name in network_names}
+    files = {name: data for name, data in sources.items() if name not in network or name == "read-only"}
     backend = {"windows": "acl", "linux": "linux", "macos": "seatbelt"}[system]
+    if suite == "manual":
+        return manual_results(files, backend, "files") + manual_results(network, backend, "network")
     if suite == "offline":
         return manual_results(files, backend, "files")
     # Windows runs the offline suite on Server and the network suite on Windows 11.

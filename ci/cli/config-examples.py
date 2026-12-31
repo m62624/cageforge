@@ -15,7 +15,7 @@ from threading import Thread
 
 import manual_examples
 import readme_examples
-from config_evidence import EXAMPLES, PLATFORM, manual_results, preview, record, save
+from config_evidence import EXAMPLES, PLATFORM, expected_manual, manual_results, preview, record, save
 
 WINDOWS = sys.platform == "win32"
 RESULTS = []
@@ -845,7 +845,8 @@ if __name__ == "__main__":
                 files = manual_examples.check_filesystem(cli, root, expect_child_denial, backend=backend)
                 with local_origin() as origin:
                     proxy = check_manual_network(cli, work, origin, backend)
-                assert len(files) == 5 and len(proxy) == 3
+                if files + proxy != expected_manual(PLATFORM, suite):
+                    raise ValueError(f"Missing, stale or failed manual examples for {PLATFORM}")
                 continue
             RESULTS.clear()
             documentation, manual = {"offline": offline, "network": network}[suite](cli, root, work)

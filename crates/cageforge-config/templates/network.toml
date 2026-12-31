@@ -1,5 +1,6 @@
 default_profile = "network"
 
+# Allow only example.org:443 through the proxy.
 # The rule matches the host and port. It does not filter URL paths.
 [profiles.network]
 description = "Allow only example.org on port 443 through the proxy."

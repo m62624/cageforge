@@ -1,6 +1,7 @@
 default_profile = "on-demand"
 
-# Create src/ and reports/. Request read access to reports/ for one launch.
+# Read src/ and request extra access. Create src/ and reports/.
+# Try requesting read access to reports/ for one launch.
 [profiles.on-demand]
 description = "Read src/ and ask before adding access."
 filesystem.system = "standard"

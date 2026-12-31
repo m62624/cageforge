@@ -84,6 +84,11 @@ cover `read-only`, `read-write`, `network`, `on-demand`, `preflight`,
 | Java / Kotlin | `Cageforge.templateNames()` | `Cageforge.templateToml("read-only")` |
 
 All consumers list the names in the order defined by `CONFIG_TEMPLATES`.
+Each bundled file has a one-line summary in its first `# ` comment before
+the first table. The CLI uses it in the catalog, help and man page even
+without the TOML parser. This convention applies only to bundled examples.
+The profile's `description` remains available when resolving a saved file.
+
 Each returns the same UTF-8 document with LF endings and one final newline.
 Retrieval is offline and starts no sandbox. Load the text with a base for
 relative paths or save it and select the file. A failed lookup never

@@ -1,6 +1,6 @@
 default_profile = "preflight"
 
-# Approve each command before launch. Extra permissions are disabled.
+# Approve each command before launch with fixed permissions.
 [profiles.preflight]
 description = "Ask before each launch with fixed permissions."
 filesystem.system = "standard"

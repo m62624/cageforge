@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand};
 
-use crate::{CLI_NAME, ManualExample};
+use crate::CLI_NAME;
 
 /// Cageforge command-line sandbox launcher.
 #[derive(Debug, Parser)]
@@ -207,14 +207,14 @@ pub enum ManualFormat {
 }
 
 /// Standalone sections of the offline reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum ManualTopic {
     /// List the TOML examples or print one complete document.
     #[command(after_help = format!("Save an example in a new file\n  {}", crate::manual::SAVE_EXAMPLE))]
     Examples {
         /// Omit the name to list the examples.
-        #[arg(value_enum)]
-        name: Option<ManualExample>,
+        #[arg(value_parser = crate::manual::example_parser())]
+        name: Option<String>,
     },
     /// Choose the destinations a program can reach.
     Network,
