@@ -2,7 +2,7 @@ name: Labeler
 
 on:
   pull_request:
-    types: [ready_for_review]
+    types: [opened, edited, reopened, synchronize]
   # Fork PRs have a read-only token. Label them after merge from the base repo.
   push:
     branches: [main]

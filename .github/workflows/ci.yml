@@ -4,7 +4,7 @@ on:
   # Keep the required status for normal PR activity and rerun it when a
   # maintainer manually adds or removes a sandbox label.
   pull_request:
-    types: [ready_for_review]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches:
       - main
