@@ -79,11 +79,13 @@ use standard system paths. Supply the program after `--`.
 | `preflight` | Read the directory offline. Review each command with fixed permissions. |
 | `ceiling` | Create `src/` and `reports/`. Start as in `on-demand`. The owner permits reads of both directories, blocks writes and keeps IP access off. |
 | `gateway` | Use the same destination as `network`. Allow 2 seconds for DNS, 5 seconds to connect and 1 MiB per exchange or tunnel. |
+| `network-cidr` | Allow port 443 across `192.168.0.0/24` except at `192.168.0.42`. No project access. |
 
-The proxy rules match host and port. They leave local network access off
-and do not filter URL paths. On Windows, each document delegates named pipe
+The proxy checks destinations and ports and leaves URL paths to the client.
+The [subnet example](0009-config-model.md#subnets-in-toml) grants access
+by IP only. The other examples keep local access off. On Windows, each document delegates named pipe
 access to the Windows token and pipe ACL. The ceiling includes this choice.
-Both proxy examples also let Windows control Unix sockets. Check the
+All proxy examples also let Windows control Unix sockets. Check the
 [Windows backend requirements](0016-windows-backend-implementation.md#windows-backend-compatibility)
 and PSEC support. On MXC, start the client directly without private temp.
 Approving a destination cannot enable missing platform settings.
@@ -159,6 +161,21 @@ Use `--local-network-access allow` only if local destinations are intended.
 An exact local IP rule can grant that address. An exact localhost rule
 permits loopback.
 
+A CIDR prefix groups IP addresses. For example, `192.168.0.0/24` covers
+`192.168.0.0` through `192.168.0.255`. Allow port 443 except at one host.
+
+`cageforge-cli explain --net 192.168.0.0/24:443 --deny-net 192.168.0.42/32:443`
+
+For one IP use `192.168.0.104`. Use an aligned network such as
+`192.168.0.0/24` for a subnet. Quote an IPv6 prefix with ports, as in
+`--net '[fd12:3456::/48]:8000-8099'`. Both endpoints of a port range count.
+
+An explicit subnet inside a private IPv4 or IPv6 block can permit local
+IPs with local access set to deny. Neither `192.168.0.*` nor `0.0.0.0/0`
+grants that exception. A CIDR allow grants no DNS names. A CIDR deny blocks
+even an allowed name if any DNS answer matches it on that port. See
+`cageforge-cli manual examples network-cidr` for the complete profile.
+
 Offline has no IP access. Proxy checks destinations and requires a client
 that uses the proxy. Direct allows unrestricted IP, including private
 networks. Check the effective route with `explain` and use `check` for
@@ -221,6 +238,12 @@ A ceiling on paths alone leaves network requests open for review.
 An empty restricted list permits no destinations. A profile can inherit
 multiple ceilings. The command must satisfy all of them.
 
+`cageforge-cli explain --approval-mode on-demand --ceiling-net 192.168.0.0/24:443 --request-net 192.168.0.16/28:443`
+
+The /28 fits within the /24. A request for `192.168.0.0/16:443`, a
+different port or a range containing an IP blocked by `--ceiling-deny-net`
+fails before approval.
+
 ### Inspecting a launch
 
 Use `doctor` alone to check the host and CLI installations. This ignores
@@ -255,8 +278,10 @@ If a profile or ceiling sets `network_limits`, look for `Proxy bytes` and
 
 Pass `-- PROGRAM ARGS` to preview a command. Check the program, directories,
 environment mode, stdin, stdout, stderr, approval and access rules.
-Argument and environment values stay hidden. Paths, domains and the program
+Argument and environment values stay hidden. Paths, network rules and the program
 name remain visible. A policy preview cannot predict every native denial.
+For CIDR ranges, inspect the allowed subnets and exclusions in each layer.
+The preview checks individual destinations only for concrete targets.
 
 Use `check` to attempt native preparation for the final command, including
 any proposed changes and their limits. A policy without a program uses
@@ -308,7 +333,10 @@ requires a verified program and an explicit `--permission-store PATH`.
 A matching saved decision can replace a prompt.
 
 Use `--request-read PATH`, `--request-read-write PATH` or
-`--request-net HOST` for additional access. Include an optional
+`--request-net DEST` for additional access. Request a concrete host, IP or
+CIDR prefix, optionally with a port or range. A wildcard is not a valid
+request. Review the whole request and the permissions it adds for this
+command. Include an optional
 `--reason TEXT` of up to 160 characters on one line. A request outside
 an owner ceiling or against an explicit deny fails before any prompt.
 Review with `check` or `explain`. Neither issues a grant.

@@ -342,6 +342,40 @@ bytes=3000
 }
 
 #[test]
+fn cidr_flags_preserve_ports_and_keep_ceiling_exceptions_separate() {
+    equivalent(
+        &[
+            "--net",
+            "192.168.0.0/24:443",
+            "--deny-net",
+            "192.168.0.42/32:443",
+            "--net",
+            "[FD12:3456:0::/48]:8000-8099",
+            "--ceiling-net",
+            "192.168.0.0/16",
+            "--ceiling-deny-net",
+            "192.168.0.128/25",
+        ],
+        r#"
+[profiles.test]
+ceiling="owner"
+[profiles.test.network]
+mode="enabled"
+domain_mode="restricted"
+domains=[
+    {pattern="192.168.0.0/24:443",access="allow"},
+    {pattern="[fd12:3456::/48]:8000-8099",access="allow"},
+    {pattern="192.168.0.42/32:443",access="deny"},
+]
+[ceilings.owner.network]
+mode="enabled"
+domain_mode="restricted"
+domains=[{pattern="192.168.0.0/16",access="allow"},{pattern="192.168.0.128/25",access="deny"}]
+"#,
+    );
+}
+
+#[test]
 fn owner_is_an_upper_bound_not_a_grant() {
     let base = std::env::current_dir().unwrap();
     for (flags, expected) in [

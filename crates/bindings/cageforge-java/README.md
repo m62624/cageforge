@@ -264,6 +264,16 @@ revokes session access, then removes the logs. The last line should be
 `java-session-policy=ok` or `kotlin-session-policy=ok`. The private log
 stays blocked throughout.
 
+The same programs review a [CIDR rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+without connecting to the example network. Start with
+`net("192.168.0.0/24:443", DomainAccess.ALLOW)` and exclude one host with
+`net("192.168.0.42/32:443", DomainAccess.DENY)`.
+See `Cageforge.templateToml("network-cidr")` and the prefix notation for
+[IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
+[IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
+The session starts offline with a /24 ceiling, opens a /28, closes it
+and reopens it. A /16 request fails before approval.
+
 ## Select paths
 
 This Java snippet lets a tool edit the current directory except for

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use globset::GlobMatcher;
@@ -8,6 +8,9 @@ use globset::GlobMatcher;
 use crate::LocalIpcEndpoint;
 
 /// Network restrictions passed to a platform backend or network proxy.
+/// Use [`NetworkPolicy::with_domain`] to select a name, IP or
+/// [CIDR prefix](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+/// with an optional destination port or inclusive port range.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkPolicy {
     pub(super) limits: NetworkLimits,
@@ -15,7 +18,7 @@ pub struct NetworkPolicy {
     pub(super) domain_mode: DomainMode,
     pub(super) unix_socket_mode: UnixSocketMode,
     pub(super) local_network_access: LocalNetworkAccess,
-    pub(super) domains: Vec<DomainRule>,
+    pub(super) domains: super::index::DomainRules,
     pub(super) unix_sockets: Vec<UnixSocketRule>,
     pub(super) windows_named_pipe_mode: WindowsNamedPipeMode,
     pub(super) local_ipc: Vec<LocalIpcRule>,
@@ -35,7 +38,7 @@ pub struct NetworkLimits {
 /// A normalized domain pattern and its access decision.
 #[derive(Clone)]
 pub struct DomainRule {
-    pub(super) pattern: Box<str>,
+    pub(super) pattern: std::sync::Arc<str>,
     pub(super) access: DomainAccess,
     pub(super) matcher: DomainMatcher,
     pub(super) ports: Option<std::ops::RangeInclusive<u16>>,
@@ -83,6 +86,9 @@ pub struct AuthorizedSocketAddr(pub(super) SocketAddr);
 #[derive(Debug, Clone)]
 pub(super) enum DomainMatcher {
     Any,
+    Prefix(IpAddr, u8),
+    Literal(IpAddr),
+    Host,
     Full(GlobMatcher),
     Suffix {
         labels: Vec<GlobMatcher>,

@@ -25,6 +25,12 @@ version, manifest/config digest, target, architecture, or capability set
 therefore selects a different grant. Random and sequential identifiers are not
 used.
 
+For a [network change](0025-dynamic-permission-escalation.md#requesting-a-network-range)
+the facade binds the original and current network rules, the owner limits
+and the exact change to the request. Prefixes and port intervals use their
+canonical spelling. A saved decision without this context requires fresh
+approval for the change. Building a lookup index leaves the identity unchanged.
+
 `GrantSummary` exposes only the safe audit metadata needed to identify a grant:
 ID, tool identity, platform, architecture, scope, issuance, and expiration. It
 does not expose approved capabilities, credentials, tokens, or authentication

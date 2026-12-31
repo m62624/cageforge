@@ -117,6 +117,45 @@ keep a profile with `ceiling = "owner"` offline. See the
 for a profile that starts offline and can request one destination.
 [Multiple ceilings](0010-policy-composition.md#independent-ceilings) all apply.
 
+### Requesting a network range
+
+Use the [network rule syntax](0006-policy-model.md#cidr-network-rules) with
+`net`. Omit the port to select all ports or use an inclusive interval, for example
+`[fd12:3456::/48]:8000-8099`. Keep wildcard patterns in the initial
+policy or a ceiling. The CLI asks for one launch with `--request-net`.
+
+Each request below starts offline with on-demand approval unless the row
+specifies a previous change. All addresses use port 443 unless shown.
+
+| Current limit or previous change | Request | Result at build |
+| --- | --- | --- |
+| No ceiling or a ceiling on paths only | Allow `192.168.0.0/28` | Ready for review |
+| Offline ceiling | Allow `192.168.0.0/28` | Reject |
+| Owner allows `192.168.0.0/24` | Allow `192.168.0.16/28` | Ready for review |
+| Same owner | Allow `192.168.0.0/16` or `192.168.0.0/28:442-443` | Reject the whole request |
+| One owner layer allows both halves of `192.168.0.0/24` | Allow that /24 | Ready for review |
+| Two layers each allow a different half | Allow that /24 | Reject |
+| Initial policy denies one /32 in that /24 | Allow that /24 | Reject |
+| A session grant closed `192.168.0.0/28` | Reopen the /28 | Requires fresh approval |
+| A session grant closed `192.168.0.0/24` | Reopen `192.168.0.16` | Only that address reopens |
+
+Check the whole address and port range in every owner layer. Rules in one
+layer can jointly cover the request. A single forbidden port or address
+prevents approval. A broad prefix still respects the local network guard.
+With local access disabled, each layer must explicitly allow `localhost`
+on the requested ports. A wildcard alone cannot open loopback.
+If a text pattern could affect part of a prefix and the overlap cannot be
+proved, choose a concrete address or use CIDR rules instead.
+
+A reduction must reach at least one currently allowed destination.
+Repeated identical changes count once. Reject conflicting changes on
+any overlap. Review `changes()`, `additional()` and `revoked()` for the
+parts that actually change. The review JSON also lists the requested
+selectors under `network_request`. When reopening part of a temporary
+CIDR denial, `dns_reopened` lists addresses that an already permitted
+name may reach again. Approval performs no DNS lookup. The proxy checks
+all addresses returned for each connection.
+
 ## Session network limits
 
 Set `NetworkLimits` to cap total proxy payload and simultaneous connections
@@ -240,7 +279,7 @@ The [CLI](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals) 
 ## Capability scope
 
 Use `path` for one file or directory, `paths` for a collection and `net`
-for one permitted domain in a compatible network mode. Relative paths use
+for one host, IP address or CIDR prefix in a compatible network mode. Relative paths use
 the fixed sandbox base. Show the resolved paths. Duplicate rules coalesce.
 Reject conflicting access, volume roots and any new rule that violates the
 host ceiling. Preserve denies, protected paths, IPC limits and system rules.

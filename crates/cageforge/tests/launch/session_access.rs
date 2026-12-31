@@ -23,6 +23,7 @@ test "$signal" = go
 "#;
 
 pub(super) fn check() {
+    super::cidr::check();
     review_pending_commands();
     reuse_complete_command();
     system_command_access();

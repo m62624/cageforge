@@ -32,13 +32,17 @@ EXAMPLES
 
 TOML EXAMPLES
 
-  read-only   Read files in this directory offline.
-  read-write  Read this directory and write only to out/. Create out/ first.
-  network     Allow only example.org:443 through the proxy.
-  on-demand   Read src/ and request extra access. Create src/ and reports/.
-  preflight   Approve each command before launch with fixed permissions.
-  ceiling     Limit requests to reading reports/. Create src/ and reports/.
-  gateway     Set proxy timeouts and a 1 MiB limit per exchange or tunnel.
+  read-only     Read files in this directory offline.
+  read-write    Read this directory and write only to out/. Create out/
+                first.
+  network       Allow only example.org:443 through the proxy.
+  on-demand     Read src/ and request extra access. Create src/ and
+                reports/.
+  preflight     Approve each command before launch with fixed permissions.
+  ceiling       Limit requests to reading reports/. Create src/ and
+                reports/.
+  gateway       Set proxy timeouts and a 1 MiB limit per exchange or tunnel.
+  network-cidr  Allow port 443 on a private subnet except for one host.
 
 Save an example in a new file
   cageforge-cli manual examples read-only > sandbox.toml
@@ -129,6 +133,21 @@ public hosts except for a blocked destination, set both
 exact local IP rule can grant that address. An exact localhost rule permits
 loopback.
 
+A CIDR prefix groups IP addresses. For example, 192.168.0.0/24 covers
+192.168.0.0 through 192.168.0.255. Allow port 443 except at one host.
+
+cageforge-cli explain --net 192.168.0.0/24:443 --deny-net 192.168.0.42/32:443
+
+For one IP use 192.168.0.104. Use an aligned network such as 192.168.0.0/24
+for a subnet. Quote an IPv6 prefix with ports, as in
+--net '[fd12:3456::/48]:8000-8099'. Both endpoints of a port range count.
+
+An explicit subnet inside a private IPv4 or IPv6 block can permit local IPs
+with local access set to deny. Neither 192.168.0.* nor 0.0.0.0/0 grants that
+exception. A CIDR allow grants no DNS names. A CIDR deny blocks even an
+allowed name if any DNS answer matches it on that port. See
+cageforge-cli manual examples network-cidr for the complete profile.
+
 Offline has no IP access. Proxy checks destinations and requires a client
 that uses the proxy. Direct allows unrestricted IP, including private
 networks. Check the effective route with explain and use check for native
@@ -188,6 +207,12 @@ A ceiling on paths alone leaves network requests open for review.
 --ceiling-net index.crates.io:443 limits requests to that destination. An
 empty restricted list permits no destinations. A profile can inherit
 multiple ceilings. The command must satisfy all of them.
+
+cageforge-cli explain --approval-mode on-demand --ceiling-net 192.168.0.0/24:443 --request-net 192.168.0.16/28:443
+
+The /28 fits within the /24. A request for 192.168.0.0/16:443, a different
+port or a range containing an IP blocked by --ceiling-deny-net fails before
+approval.
 
 NATIVE HELPERS
 If you installed the CLI, start with cageforge-cli helpers. A missing cache
@@ -318,8 +343,10 @@ Connections. The effective policy shows the lowest limit on each.
 
 Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
 environment mode, stdin, stdout, stderr, approval and access rules. Argument
-and environment values stay hidden. Paths, domains and the program name
-remain visible. A policy preview cannot predict every native denial.
+and environment values stay hidden. Paths, network rules and the program
+name remain visible. A policy preview cannot predict every native denial.
+For CIDR ranges, inspect the allowed subnets and exclusions in each layer.
+The preview checks individual destinations only for concrete targets.
 
 Use check to attempt native preparation for the final command, including any
 proposed changes and their limits. A policy without a program uses a system
@@ -433,11 +460,13 @@ command. For persistent approval, saving a new decision requires a verified
 program and an explicit --permission-store PATH. A matching saved decision
 can replace a prompt.
 
-Use --request-read PATH, --request-read-write PATH or --request-net HOST for
-additional access. Include an optional --reason TEXT of up to 160 characters
-on one line. A request outside an owner ceiling or against an explicit deny
-fails before any prompt. Review with check or explain. Neither issues a
-grant.
+Use --request-read PATH, --request-read-write PATH or --request-net DEST for
+additional access. Request a concrete host, IP or CIDR prefix, optionally
+with a port or range. A wildcard is not a valid request. Review the whole
+request and the permissions it adds for this command. Include an optional
+--reason TEXT of up to 160 characters on one line. A request outside an
+owner ceiling or against an explicit deny fails before any prompt. Review
+with check or explain. Neither issues a grant.
 
 For run, --approve covers only the original preflight. An addition needs its
 own decision. Interactive confirmation requires a terminal on stdin and
@@ -582,10 +611,11 @@ run - Run a program in a sandbox
   --domain-mode <MODE>
       Choose how to apply domain rules. Use restricted for an allowlist
       [disabled, restricted, enabled]
-  --net <HOST[:PORT]>
-      Allow a destination through the gateway. Repeat for more hosts
-  --deny-net <HOST[:PORT]>
-      Block a destination. This alone does not enable IP access
+  --net <DEST[:PORT]>
+      Allow a host, IP or CIDR through the proxy. Repeat for more
+      destinations
+  --deny-net <DEST[:PORT]>
+      Block a host, IP or CIDR. Deny alone keeps IP access off
   --local-network-access <MODE>
       Control access to local network addresses (default deny) [deny, allow]
   --network-bytes <N>
@@ -687,10 +717,10 @@ run - Run a program in a sandbox
       enabled [disabled, enabled]
   --ceiling-domain-mode <MODE>
       Limit domain access [disabled, restricted, enabled]
-  --ceiling-net <HOST[:PORT]>
-      Limit allowed destinations. Include a port to restrict it
-  --ceiling-deny-net <HOST[:PORT]>
-      Forbid this destination even after approval
+  --ceiling-net <DEST[:PORT]>
+      Limit access to a host, IP or CIDR and an optional port or port range
+  --ceiling-deny-net <DEST[:PORT]>
+      Forbid a host, IP or CIDR even after approval
   --ceiling-local-network-access <MODE>
       Limit access to local addresses [deny, allow]
   --ceiling-network-bytes <N>
@@ -724,8 +754,9 @@ run - Run a program in a sandbox
       paths
   --request-read-write <PATH>
       Ask to read and write one additional path for this command
-  --request-net <HOST[:PORT]>
-      Ask for one additional domain. Repeat for more domains
+  --request-net <DEST[:PORT]>
+      Ask for a host, IP or CIDR with an optional port or range for this
+      command
   --reason <TEXT>
       Explain a request in one line of up to 160 characters
   --approve
@@ -777,10 +808,11 @@ check - Check sandbox support for a policy without launching
   --domain-mode <MODE>
       Choose how to apply domain rules. Use restricted for an allowlist
       [disabled, restricted, enabled]
-  --net <HOST[:PORT]>
-      Allow a destination through the gateway. Repeat for more hosts
-  --deny-net <HOST[:PORT]>
-      Block a destination. This alone does not enable IP access
+  --net <DEST[:PORT]>
+      Allow a host, IP or CIDR through the proxy. Repeat for more
+      destinations
+  --deny-net <DEST[:PORT]>
+      Block a host, IP or CIDR. Deny alone keeps IP access off
   --local-network-access <MODE>
       Control access to local network addresses (default deny) [deny, allow]
   --network-bytes <N>
@@ -882,10 +914,10 @@ check - Check sandbox support for a policy without launching
       enabled [disabled, enabled]
   --ceiling-domain-mode <MODE>
       Limit domain access [disabled, restricted, enabled]
-  --ceiling-net <HOST[:PORT]>
-      Limit allowed destinations. Include a port to restrict it
-  --ceiling-deny-net <HOST[:PORT]>
-      Forbid this destination even after approval
+  --ceiling-net <DEST[:PORT]>
+      Limit access to a host, IP or CIDR and an optional port or port range
+  --ceiling-deny-net <DEST[:PORT]>
+      Forbid a host, IP or CIDR even after approval
   --ceiling-local-network-access <MODE>
       Limit access to local addresses [deny, allow]
   --ceiling-network-bytes <N>
@@ -919,8 +951,9 @@ check - Check sandbox support for a policy without launching
       paths
   --request-read-write <PATH>
       Ask to read and write one additional path for this command
-  --request-net <HOST[:PORT]>
-      Ask for one additional domain. Repeat for more domains
+  --request-net <DEST[:PORT]>
+      Ask for a host, IP or CIDR with an optional port or range for this
+      command
   --reason <TEXT>
       Explain a request in one line of up to 160 characters
   [PROGRAM [ARGS...]]...
@@ -968,10 +1001,11 @@ explain - Show effective permissions and limits. Omit --profile to list file
   --domain-mode <MODE>
       Choose how to apply domain rules. Use restricted for an allowlist
       [disabled, restricted, enabled]
-  --net <HOST[:PORT]>
-      Allow a destination through the gateway. Repeat for more hosts
-  --deny-net <HOST[:PORT]>
-      Block a destination. This alone does not enable IP access
+  --net <DEST[:PORT]>
+      Allow a host, IP or CIDR through the proxy. Repeat for more
+      destinations
+  --deny-net <DEST[:PORT]>
+      Block a host, IP or CIDR. Deny alone keeps IP access off
   --local-network-access <MODE>
       Control access to local network addresses (default deny) [deny, allow]
   --network-bytes <N>
@@ -1073,10 +1107,10 @@ explain - Show effective permissions and limits. Omit --profile to list file
       enabled [disabled, enabled]
   --ceiling-domain-mode <MODE>
       Limit domain access [disabled, restricted, enabled]
-  --ceiling-net <HOST[:PORT]>
-      Limit allowed destinations. Include a port to restrict it
-  --ceiling-deny-net <HOST[:PORT]>
-      Forbid this destination even after approval
+  --ceiling-net <DEST[:PORT]>
+      Limit access to a host, IP or CIDR and an optional port or port range
+  --ceiling-deny-net <DEST[:PORT]>
+      Forbid a host, IP or CIDR even after approval
   --ceiling-local-network-access <MODE>
       Limit access to local addresses [deny, allow]
   --ceiling-network-bytes <N>
@@ -1104,8 +1138,9 @@ explain - Show effective permissions and limits. Omit --profile to list file
       paths
   --request-read-write <PATH>
       Ask to read and write one additional path for this command
-  --request-net <HOST[:PORT]>
-      Ask for one additional domain. Repeat for more domains
+  --request-net <DEST[:PORT]>
+      Ask for a host, IP or CIDR with an optional port or range for this
+      command
   --reason <TEXT>
       Explain a request in one line of up to 160 characters
   [PROGRAM [ARGS...]]...
@@ -1133,7 +1168,7 @@ manual - Read the offline guide or print a TOML example
 manual examples - List the TOML examples or print one complete document
   [NAME]
       Omit the name to list the examples [read-only, read-write, network,
-      on-demand, preflight, ceiling, gateway]
+      on-demand, preflight, ceiling, gateway, network-cidr]
 
 manual network - Choose the destinations a program can reach
 

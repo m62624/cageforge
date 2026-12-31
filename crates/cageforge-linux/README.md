@@ -197,6 +197,8 @@ Delete the temporary directory after the check.
 [Bubblewrap](https://github.com/containers/bubblewrap) uses namespaces and mounts to control [which files the command sees](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#filesystem).
 The [launcher](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#helper-and-hardening) limits system calls with seccomp.
 When you restrict destinations, a [gateway](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#network-and-local-ipc) checks each connection.
+To allow a subnet on one port, use a [CIDR rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules) such as
+`192.168.0.0/24:443`. The client must use the HTTP or SOCKS5 proxy.
 
 ## Linux requirements
 

@@ -240,6 +240,11 @@ impl ConfigError {
             }
             Self::InvalidValue { profile, field, .. } => (Some(profile), Some(field)),
             Self::MissingCommandProgram { profile, .. } => (Some(profile), Some("command.program")),
+            Self::Policy {
+                profile,
+                source: PolicyError::CidrHostBits,
+                ..
+            } => (Some(profile), Some("network.domains")),
             Self::Policy { profile, .. } => (Some(profile), Some("filesystem")),
             Self::Command { profile, .. } => (Some(profile), Some("command")),
             Self::NetworkGateway { profile, .. } => (Some(profile), Some("network.gateway")),

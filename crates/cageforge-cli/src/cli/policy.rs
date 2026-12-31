@@ -119,11 +119,11 @@ pub struct NetworkArgs {
     /// Choose how to apply domain rules. Use restricted for an allowlist.
     #[arg(long, help_heading = "Network", hide_short_help = true, value_name = "MODE", value_parser = ["disabled","restricted","enabled"])]
     pub domain_mode: Option<String>,
-    /// Allow a destination through the gateway. Repeat for more hosts.
-    #[arg(long, help_heading = "Network", value_name = "HOST[:PORT]")]
+    /// Allow a host, IP or CIDR through the proxy. Repeat for more destinations.
+    #[arg(long, help_heading = "Network", value_name = "DEST[:PORT]")]
     pub net: Vec<String>,
-    /// Block a destination. This alone does not enable IP access.
-    #[arg(long, help_heading = "Network", value_name = "HOST[:PORT]")]
+    /// Block a host, IP or CIDR. Deny alone keeps IP access off.
+    #[arg(long, help_heading = "Network", value_name = "DEST[:PORT]")]
     pub deny_net: Vec<String>,
     /// Control access to local network addresses (default deny).
     #[arg(long, help_heading = "Network", hide_short_help = true, value_name = "MODE", value_parser = ["deny","allow"])]
@@ -446,20 +446,20 @@ pub struct OwnerNetworkArgs {
     /// Limit domain access.
     #[arg(long, help_heading = "Owner limits", hide_short_help = true, value_name = "MODE", value_parser = ["disabled","restricted","enabled"])]
     pub ceiling_domain_mode: Option<String>,
-    /// Limit allowed destinations. Include a port to restrict it.
+    /// Limit access to a host, IP or CIDR and an optional port or port range.
     #[arg(
         long,
         help_heading = "Owner limits",
         hide_short_help = true,
-        value_name = "HOST[:PORT]"
+        value_name = "DEST[:PORT]"
     )]
     pub ceiling_net: Vec<String>,
-    /// Forbid this destination even after approval.
+    /// Forbid a host, IP or CIDR even after approval.
     #[arg(
         long,
         help_heading = "Owner limits",
         hide_short_help = true,
-        value_name = "HOST[:PORT]"
+        value_name = "DEST[:PORT]"
     )]
     pub ceiling_deny_net: Vec<String>,
     /// Limit access to local addresses.

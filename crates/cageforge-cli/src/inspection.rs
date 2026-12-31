@@ -97,6 +97,7 @@ pub(crate) fn profile_overview(
 pub(crate) fn explain(
     plan: &LaunchPlan,
     request: Option<&cageforge::LaunchRequest>,
+    requested_network: &[String],
     policy_only: bool,
     source: Option<&cageforge::ResolvedProfile>,
     presentation: &Presentation,
@@ -134,7 +135,7 @@ pub(crate) fn explain(
         "Policy preview only. Native checks and approval still apply."
     )?;
     if let Some(request) = request {
-        describe_request(&mut out, request)?;
+        describe_request(&mut out, request, requested_network)?;
     }
     Ok(0)
 }
@@ -142,6 +143,7 @@ pub(crate) fn explain(
 pub(crate) fn describe_request(
     mut out: impl Write,
     request: &cageforge::LaunchRequest,
+    requested_network: &[String],
 ) -> io::Result<()> {
     writeln!(out, "Approval required for this command.")?;
     if let Some(reason) = request.reason() {
@@ -151,6 +153,17 @@ pub(crate) fn describe_request(
     let after = request.proposed_route();
     if before != after {
         writeln!(out, "Route         {before:?} -> {after:?}")?;
+    }
+    // Show the original selectors when the effective delta was split or normalized.
+    if !requested_network.iter().map(String::as_str).eq(request
+        .additional()
+        .network()
+        .iter()
+        .map(|cap| cap.endpoint()))
+    {
+        for rule in requested_network {
+            writeln!(out, "Request flag  --request-net {rule:?}")?;
+        }
     }
     for change in request.changes() {
         use cageforge::PermissionChange;
@@ -181,6 +194,38 @@ pub(crate) fn describe_request(
     }
     for cap in request.additional().network() {
         writeln!(out, "Requested     Network {:?}", cap.endpoint())?;
+    }
+    Ok(())
+}
+
+fn describe_rules(
+    out: &mut impl Write,
+    indent: &str,
+    rules: &[cageforge::DomainRule],
+    local: cageforge::LocalNetworkAccess,
+) -> io::Result<()> {
+    let mut prefixes = false;
+    for rule in rules {
+        let prefix = rule.ip_prefix().is_some();
+        prefixes |= prefix;
+        let note =
+            if prefix && local == cageforge::LocalNetworkAccess::Deny && rule.allows_local_ip() {
+                " (explicit local IP exception)"
+            } else {
+                ""
+            };
+        writeln!(
+            out,
+            "{indent}{:?} {:?}{note}",
+            rule.access(),
+            rule.pattern()
+        )?;
+    }
+    if prefixes {
+        writeln!(
+            out,
+            "{indent}CIDR allows IPs only. CIDR denies also block matching DNS answers."
+        )?;
     }
     Ok(())
 }
@@ -231,9 +276,7 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
         net.domain_mode(),
         net.local_network_access()
     )?;
-    for d in net.domains() {
-        writeln!(out, "  {:?} {:?}", d.access(), d.pattern())?;
-    }
+    describe_rules(&mut out, "  ", net.domains(), net.local_network_access())?;
     describe_limits(&mut out, net.network_limits())?;
     let label = MessageStyle::Info.paint("Unix sockets");
     writeln!(out, "{label}  {:?}", net.unix_socket_mode())?;
@@ -337,6 +380,7 @@ pub(crate) fn native_config(
 pub(crate) fn check(
     plan: &LaunchPlan,
     request: Option<&cageforge::LaunchRequest>,
+    requested_network: &[String],
     helpers: Option<&cageforge::NativeHelpers>,
     policy_only: bool,
     presentation: &Presentation,
@@ -353,7 +397,11 @@ pub(crate) fn check(
         }
     }
     if let Some(request) = request {
-        describe_request(presentation.terminal_stdout().lock(), request)?;
+        describe_request(
+            presentation.terminal_stdout().lock(),
+            request,
+            requested_network,
+        )?;
     }
     let scope = if policy_only {
         "policy (system program probe)"
@@ -442,6 +490,7 @@ pub(crate) fn doctor(
 pub(crate) fn check(
     _: &LaunchPlan,
     _: Option<&cageforge::LaunchRequest>,
+    _: &[String],
     _: Option<&cageforge::NativeHelpers>,
     _: bool,
     presentation: &Presentation,

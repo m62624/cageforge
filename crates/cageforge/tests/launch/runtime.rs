@@ -378,7 +378,7 @@ fn only_effective_port_intersections_can_be_revoked_by_host() {
             }]
         ));
         assert!(request.additional().network().is_empty());
-        assert_eq!(request.revoked().network()[0].endpoint(), name);
+        assert_eq!(request.revoked().network()[0].endpoint(), endpoint);
         assert_eq!(
             request
                 .proposed_policy()

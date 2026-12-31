@@ -213,6 +213,11 @@ the error once. The helper writes its own error to stderr if delivery fails.
   Unix/TCP bridge and the [gateway](0013-network-proxy.md). Direct child traffic cannot reach
   host destinations outside the gateway.
 
+[CIDR restrictions](0006-policy-model.md#cidr-network-rules) in the
+request or an owner limit require Proxy for enabled IP access.
+The command and its children must use HTTP, CONNECT or SOCKS5 through the
+bridge. A subnet grant never opens direct sockets to the host network.
+
 Each command keeps its own bridge. Its gateway counts traffic against
 the [session limits](0013-network-proxy.md#session-limits).
 

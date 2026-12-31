@@ -67,18 +67,27 @@ rules with another list could grant access by mistake.
 
 - Filesystem decisions are evaluated against all policies. `Deny` is stronger
   than `Read`, and `Read` is stronger than `Write`.
-- Network decisions are evaluated independently. A domain or Unix socket is
-  allowed only when all policies allow it.
+- Network decisions are evaluated independently. A domain, IP address or
+  Unix socket is allowed only when every applicable layer allows it.
+  Within a layer, combine matching allows and subtract all matching denies.
+  Across layers, intersect the results for the same address and port.
+  For example, a `192.168.0.0/24:443` request and a `192.168.0.16/28:443`
+  ceiling leave `192.168.0.16` through `192.168.0.31` on port 443.
+  Check the [local exception](0006-policy-model.md#local-addresses) in
+  each layer. A private prefix in one layer cannot grant an exception
+  in another. For changes during a session,
+  [check the entire request](0025-dynamic-permission-escalation.md#requesting-a-network-range)
+  before approval.
 - For [session limits](0013-network-proxy.md#session-limits), take the
   lowest byte limit and the lowest connection limit across all layers.
   Omitted values add no limit. Check the route after applying every layer.
   A finite limit on a Direct route returns
   `CompositionError::NetworkLimitsRequireProxy` before launch.
-- Resolved domain decisions are evaluated independently with the same complete
-  address set on all sides through the typed
-  `EffectiveNetworkPolicy::authorize_connection` flow. The composer
-  performs no DNS lookup; an empty target snapshot represents failed
-  resolution and the default local-network denial remains monotonic.
+- Evaluate each layer against the same complete set of addresses in
+  `EffectiveNetworkPolicy`. The composer performs no DNS lookup. An empty
+  hostname snapshot represents failed resolution.
+  A [CIDR deny](0006-policy-model.md#names-and-denied-addresses) in any
+  layer rules out the entire target if one DNS answer matches.
 - For a given boundary, `External` ownership requires the request and
   every layer to delegate enforcement and carry the same opaque
   `ExternalOwner` token. A local/external mismatch, missing owner proof, or
@@ -157,11 +166,11 @@ appropriate.
 ## Backend safety contracts
 
 Backends must use `ResolvedNetworkTarget` and the resolved connection flow from
-`EffectiveNetworkPolicy`. A hostname is not authorized merely because its rule
-matched; the exact connected `SocketAddr` must belong to the checked resolution
-snapshot. `EffectiveNetworkPolicy::authorize_connection` returns the checked
-address as a typed value; hostname-only decisions are inspection results and
-are not connection permissions.
+`EffectiveNetworkPolicy`. Use `authorize_connection` to check one exact
+`SocketAddr`. To try several addresses, `authorize_candidates` checks the
+whole snapshot once per layer. It yields a separate decision for each
+address in resolver order. Mixed ports fail the entire sequence. Connect
+only with an `AuthorizedSocketAddr` from the corresponding decision.
 
 `ExternalOwner` is only an opaque caller identity token. It does not prove
 that an external sandbox exists or that it is enforcing anything.

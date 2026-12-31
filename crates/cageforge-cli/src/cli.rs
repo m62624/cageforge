@@ -341,12 +341,12 @@ pub struct RunArgs {
     )]
     pub request_read_write: Vec<PathBuf>,
 
-    /// Ask for one additional domain. Repeat for more domains.
+    /// Ask for a host, IP or CIDR with an optional port or range for this command.
     #[arg(
         long,
         hide_short_help = true,
         help_heading = "Permission requests",
-        value_name = "HOST[:PORT]"
+        value_name = "DEST[:PORT]"
     )]
     pub request_net: Vec<String>,
 

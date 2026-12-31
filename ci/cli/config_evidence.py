@@ -255,7 +255,7 @@ def expected_manual(system, suite):
         return []
     sources = manual_sources()
     # Every new template needs native coverage. The read-only control runs in both suites.
-    network_names = {"network", "gateway", "read-only"}
+    network_names = {"network", "gateway", "network-cidr", "read-only"}
     if missing := network_names - sources.keys():
         raise ValueError(f"Missing manual examples for network checks: {sorted(missing)}")
     network = {name: sources[name] for name in network_names}

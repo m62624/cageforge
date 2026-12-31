@@ -5,6 +5,7 @@
 
 mod changes;
 mod identity;
+mod network;
 mod policy;
 mod store;
 
@@ -143,8 +144,11 @@ impl<T> RequestBuilder<T> {
         self
     }
 
-    /// Set access to a concrete host, such as `api.example.org:443`.
-    /// Omit the port to select every port.
+    /// Request access to a concrete host, IP address or CIDR prefix.
+    /// Use `api.example.org:443`, `192.168.0.0/24:443` or
+    /// `[fd12:3456::/48]:8000-8099`. Omit the port for all ports.
+    /// Each owner must allow the full request. Keep wildcards in the
+    /// initial policy. See [requesting a network range](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#requesting-a-network-range).
     ///
     /// With on-demand approval, an offline session can request one destination.
     /// An explicit deny in the initial policy blocks the request before approval.
@@ -342,6 +346,13 @@ impl RequestBuilder<LaunchPlan> {
 }
 
 impl Review {
+    fn allows_changes(mode: PermissionMode) -> bool {
+        matches!(
+            mode,
+            PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand
+        )
+    }
+
     fn new(
         owner: Option<Weak<BackendSession>>,
         base: Sandbox,
@@ -364,10 +375,7 @@ impl Review {
             }
             base.clone()
         } else {
-            if !matches!(
-                mode,
-                PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand
-            ) {
+            if !Self::allows_changes(mode) {
                 return Err(PreflightAccessError::EscalationDisabled.into());
             }
             base.with_changes(&changes)?
@@ -407,9 +415,9 @@ impl Review {
     fn check(&self, command: Option<&CommandRequest>) -> Result<(), RunError> {
         self.check_current()?;
         // A missing program at this point was present at the initial review.
-        match Fingerprint::read(&self.next, &self.changes, command) {
-            Ok(current) if current == self.objects => self.check_current(),
-            Ok(_) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
+        match self.objects.matches(&self.next, &self.changes, command) {
+            Ok(true) => self.check_current(),
+            Ok(false) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
             Err(error) => Err(error),
         }
     }
@@ -766,11 +774,12 @@ impl LaunchRequest {
             let result = narrowed.request.capabilities();
             if result.filesystem().iter().any(|cap| {
                 cap.operation() != FilesystemOperation::Deny && !subset.filesystem().contains(cap)
-            }) || result
-                .network()
-                .iter()
-                .any(|cap| !subset.network().contains(cap))
-            {
+            }) || result.network().iter().any(|cap| {
+                subset
+                    .network()
+                    .binary_search_by(|entry| entry.endpoint().cmp(cap.endpoint()))
+                    .is_err()
+            }) {
                 return Err(RunError::AccessConflict);
             }
             narrowed

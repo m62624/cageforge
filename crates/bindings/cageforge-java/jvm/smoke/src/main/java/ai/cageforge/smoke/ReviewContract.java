@@ -6,6 +6,7 @@ import ai.cageforge.Access;
 import ai.cageforge.Cageforge;
 import ai.cageforge.CageforgeConfigurationException;
 import ai.cageforge.CageforgeInitializationException;
+import ai.cageforge.CageforgePermissionException;
 import ai.cageforge.CommandRequest;
 import ai.cageforge.DomainAccess;
 import ai.cageforge.DomainMode;
@@ -32,14 +33,43 @@ import java.util.List;
 /** Review the composed policy through the packaged JNI library without launching a process. */
 final class ReviewContract {
     static final List<String> TEMPLATE_NAMES = List.of(
-            "read-only", "read-write", "network", "on-demand", "preflight", "ceiling", "gateway");
+            "read-only", "read-write", "network", "on-demand", "preflight", "ceiling", "gateway", "network-cidr");
     private static final String HOST = "api.example.org:443";
     private static final String NAME = "CAGEFORGE_VAR";
     private static final String VALUE = "private-value";
 
     private ReviewContract() {}
 
+    static void checkSubnet(RuntimeContext context) {
+        String subnet = "192.168.0.0/24:443";
+        String v6 = "[fd12:3456::/48]:8000-8099";
+        var allow = DomainAccess.ALLOW;
+        try (var owner = PolicyCeiling.builder().net(subnet, allow).net(v6, allow).build(context);
+             var sandbox = Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+                     .net("192.168.0.0/25:443", allow).ceiling(owner).build(context)) {
+            try (var request = sandbox.command(List.of("client")).request().net(subnet, allow).build();
+                 var ipv6 = sandbox.command(List.of("client")).request().net("[FD12:3456:0::/48]:8000-8099", allow).build()) {
+                if (!request.getAdditional().getNetwork().equals(List.of("192.168.0.128/25:443"))
+                        || !request.getReviewJson().contains("\"network_request\"")
+                        || !ipv6.getAdditional().getNetwork().equals(List.of(v6))) {
+                    throw new AssertionError("Incorrect CIDR review or coverage");
+                }
+            }
+            try (var ignored = sandbox.command(List.of("client")).request().net("192.168.0.0/16:443", allow).build()) {
+                throw new AssertionError("Request exceeded the owner's subnet");
+            } catch (CageforgePermissionException expected) {
+                if (!"approval_ceiling_exceeded".equals(expected.getCode())) throw expected;
+            }
+            try (var ignored = sandbox.command(List.of("client")).request().net("192.168.0.17/28:443", allow).build()) {
+                throw new AssertionError("Host bits were silently rounded");
+            } catch (CageforgeConfigurationException expected) {
+                if (!"policy_cidr_host_bits".equals(expected.getCode())) throw expected;
+            }
+        }
+    }
+
     static void checkTemplates(RuntimeContext context) throws IOException {
+        checkSubnet(context);
         List<String> names = Cageforge.templateNames();
         if (!names.equals(TEMPLATE_NAMES)) {
             throw new AssertionError("Unexpected TOML catalog order " + names);

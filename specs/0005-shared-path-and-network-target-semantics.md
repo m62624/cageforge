@@ -100,7 +100,7 @@ public `path()` accessor continues to expose the original spelling.
 Domain rules alone cannot prevent a hostname from resolving to loopback,
 private, link-local, multicast, or other non-public addresses. The portable
 network model therefore exposes `LocalNetworkAccess` and the resolved-target
-API (`ResolvedNetworkTarget` plus `authorize_connection`). The older
+API (`ResolvedNetworkTarget` with `authorize_connection` or `authorize_candidates`). The older
 slice-based query remains available for inspection, but it does not bind the
 result to the exact socket connection performed by a native backend.
 
@@ -115,22 +115,24 @@ For IPv4, `192.0.0.9` and `192.0.0.10` remain globally reachable exceptions
 inside the otherwise non-global `192.0.0.0/24` protocol-assignment block, while
 the deprecated `192.88.99.0/24` 6to4 relay block remains non-public.
 
-The policy crate does not perform DNS or network I/O. A consuming backend must
-resolve the hostname and pass every result to the target. It passes an empty
-address snapshot when resolution fails or times out. With the default
-`LocalNetworkAccess::Deny`:
+The policy crate does not perform DNS or network I/O. A consuming backend
+resolves each name once and passes every result to the target. Failed or
+timed-out resolution yields an empty snapshot and a denial.
+The default `LocalNetworkAccess::Deny` adds these checks.
 
-- a hostname resolving to any non-public address is denied, even when its
-  hostname rule is explicitly allowlisted;
-- a hostname with no resolved addresses is denied;
-- the `localhost` hostname requires an exact rule before a loopback address is
-  accepted;
-- a literal IP is denied when it is non-public unless an exact literal allow
-  rule exists;
-- public results remain subject to ordinary domain rules, and an exact
-  `localhost` allow applies only to loopback among non-public addresses;
-- `LocalNetworkAccess::Allow` is an explicit opt-in after the ordinary domain
-  policy has allowed the destination.
+- Deny an ordinary name if any answer is non-public, even with an explicit
+  allow for that name.
+- An exact `localhost` allow permits loopback as the only non-public answer.
+- A non-public IP literal needs an exact allow or a
+  [qualifying private prefix](0006-policy-model.md#local-addresses) for
+  that port. This exception applies only to literal destinations.
+
+`LocalNetworkAccess::Allow` leaves ordinary destination rules in force.
+Check IPv4-mapped IPv6 addresses against the embedded IPv4 address for
+denials and locality. Preserve the original address family for grants
+and for the socket. A [CIDR deny](0006-policy-model.md#names-and-denied-addresses)
+on any DNS answer blocks the whole request on that port even with
+`LocalNetworkAccess::Allow`.
 
 [Policy composition](0010-policy-composition.md) checks the request and every
 owner limit against the same complete address set. A denial in any layer
@@ -159,10 +161,11 @@ native and explicitly selected target path identity and containment, so it
 remains reusable by projects that do not use policy globs.
 
 `cageforge-policy` exposes `ResolvedNetworkTarget` for a normalized host and
-one exact resolution snapshot. A native backend must call
-`authorize_connection` immediately before connecting and connect only to the
-returned `AuthorizedSocketAddr`. A second DNS lookup or an address outside the
-snapshot is denied.
+one exact resolution snapshot. Use `authorize_connection` for a single
+candidate or `authorize_candidates` for an ordered sequence on one port.
+The latter checks every result before yielding the first authorization.
+Connect only to the returned `AuthorizedSocketAddr` for the current attempt.
+Never resolve the name again or substitute a different address.
 
 ## Prepared path lookups
 

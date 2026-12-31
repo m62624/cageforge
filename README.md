@@ -57,13 +57,15 @@ The command prints `2:ready` and exits with code 0. The `2` is the line number.
 Each `run` starts a separate `OneShot` sandbox.
 Run `cageforge-cli manual examples` to choose a [TOML example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example)
 you can save and edit. Rust, Python and Java/Kotlin expose the same
-[seven documents](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples).
+[TOML documents](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples).
 Use `--profile NAME` to select a profile in a file.
-Use `cageforge-cli manual network` to check how to allow a destination.
 
 **Block access to one file.** Copy `job.log` to `private.log` and search the copy.
 Once you see `2:ready`, repeat the search with `--deny private.log` before `--`.
 The same search now fails because the command cannot read the file.
+
+**Limit network access.** Run `cageforge-cli manual examples network-cidr` to print
+a policy that allows port 443 on a [subnet with one exception](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules).
 
 ## Use a library
 

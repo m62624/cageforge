@@ -81,6 +81,8 @@ class SandboxBuilder {
     fun ceiling(limits: PolicyCeiling) = apply { this.limits.add(limits) }
 
     /**
+     * Allow or deny a host, IP or CIDR with an optional port or range, such as `192.168.0.0/24:443`.
+     * A CIDR allow covers IP literals only. A CIDR deny also checks DNS answers.
      * An explicit DENY here blocks future approval. To let the session
      * request a host later, leave it off the allowlist and use [PermissionMode.ON_DEMAND].
      */

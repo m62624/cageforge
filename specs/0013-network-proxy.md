@@ -111,21 +111,31 @@ use the resolver; IPv4 and IPv6 literals create an exact one-address snapshot.
 
 ## Exact-address invariant
 
-For every outbound connection:
+1. Parse one normalized host and port.
+2. Resolve the name once or use one literal address.
+3. Reject empty results and mismatched ports.
+4. Build one `ResolvedNetworkTarget` containing every result.
+5. Call `EffectiveNetworkPolicy::authorize_candidates` with the requested
+   port. Check the complete snapshot in every layer before connecting.
+6. Take the next exact authorization immediately before each attempt.
+   Consume only its `AuthorizedSocketAddr` in the socket operation.
+7. On a connection failure, try the next authorized address under the same
+   deadline. Never resolve again inside the connector.
 
-1. parse one normalized host and port;
-2. resolve once, or construct one literal address;
-3. reject an empty result;
-4. build one `ResolvedNetworkTarget` containing every result;
-5. call `EffectiveNetworkPolicy::authorize_connection` for the exact candidate
-   immediately before connecting;
-6. consume `AuthorizedSocketAddr` into the socket operation; and
-7. never resolve the hostname again inside the connector.
+If any address violates private, loopback, link-local or domain policy,
+reject the whole target.
 
-If any address in the captured result violates private, loopback, link-local,
-or domain policy, the effective policy fails closed for the target. A failed
-connect may try another address from the same snapshot, but every attempt
-requires a fresh exact authorization.
+The [CIDR rules](0006-policy-model.md#cidr-network-rules) apply to HTTP,
+CONNECT and SOCKS5 CONNECT. A prefix grants access by IP. An allowed name
+still needs its own authorization, and its answers need not fall inside an
+allowed prefix. A CIDR deny in any layer rejects the entire DNS snapshot on
+the matching port, even if the first address would work. A mapped IPv6
+address also undergoes the IPv4 deny check. Preserve the original socket
+address when connecting.
+
+Reuse the prefix index with its immutable policy. Resolve and check each
+new request independently, including on a persistent HTTP connection.
+A policy denial returns HTTP 403 or SOCKS5 reply `0x02`.
 
 ## Resource and lifecycle contract
 

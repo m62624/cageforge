@@ -128,6 +128,7 @@ pub(super) fn execute(
         return crate::inspection::explain(
             &launch,
             request.as_ref(),
+            &args.request_net,
             missing,
             source.as_ref(),
             presentation,
@@ -146,6 +147,7 @@ pub(super) fn execute(
         return crate::inspection::check(
             &launch,
             request.as_ref(),
+            &args.request_net,
             helpers.as_ref(),
             missing,
             presentation,
@@ -164,7 +166,9 @@ pub(super) fn execute(
             settings,
             args.approve,
             args.permission_store.as_deref(),
-            |request, scope, timeout| prompt_for_approval(request, scope, timeout, presentation),
+            |request, scope, timeout| {
+                prompt_for_approval(request, &args.request_net, scope, timeout, presentation)
+            },
         )?
     } else {
         launch.into_authorized()?
@@ -254,6 +258,7 @@ fn authorize_command(
 
 fn prompt_for_approval(
     review: &cageforge::LaunchRequest,
+    requested_network: &[String],
     scope: cageforge::PermissionScope,
     timeout_ms: u64,
     presentation: &Presentation,
@@ -278,7 +283,7 @@ fn prompt_for_approval(
         review.command().command().program(),
         review.command().command().args()
     )?;
-    crate::inspection::describe_request(&mut stderr, review)?;
+    crate::inspection::describe_request(&mut stderr, review, requested_network)?;
     for capability in request.capabilities().filesystem() {
         writeln!(
             stderr,

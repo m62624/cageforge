@@ -16,6 +16,13 @@ Use `Config::from_toml` to read the document or save it beside
 the files it names. Keep the default `parser` feature to resolve profiles.
 Disable default features to embed just the catalog.
 
+The [network-cidr example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/templates/network-cidr.toml)
+allows port 443 in `192.168.0.0/24` except at `192.168.0.42`. Use the same
+[CIDR rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+in a profile or a ceiling. See the prefix notation for
+[IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
+[IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
+
 ## Find the default profile
 
 Set `default_profile` at the top of the file. An explicit name takes priority.

@@ -109,8 +109,11 @@ def section(number, heading):
         rf"https://github.com/m62624/cageforge/blob/main/specs/{source.name}\1",
         matches[0],
     )
+    # Square brackets in inline IPv6 examples are literal command syntax.
+    plain = re.sub(r"`[^`\n]+`", "", body)
     if (
-        re.search(r"(?m)^(?:[-*#>]|[0-9]+[.]) |[<>\[\]]|`{2}", body)
+        re.search(r"(?m)^(?:[-*#>]|[0-9]+[.]) |[<>]|`{2}", body)
+        or re.search(r"[\[\]]", plain)
         or body.count("`") % 2
         or any(not c.isprintable() and c != "\n" for c in body)
     ):

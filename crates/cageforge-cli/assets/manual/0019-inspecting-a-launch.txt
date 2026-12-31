@@ -29,8 +29,10 @@ Connections. The effective policy shows the lowest limit on each.
 
 Pass -- PROGRAM ARGS to preview a command. Check the program, directories,
 environment mode, stdin, stdout, stderr, approval and access rules. Argument
-and environment values stay hidden. Paths, domains and the program name
-remain visible. A policy preview cannot predict every native denial.
+and environment values stay hidden. Paths, network rules and the program
+name remain visible. A policy preview cannot predict every native denial.
+For CIDR ranges, inspect the allowed subnets and exclusions in each layer.
+The preview checks individual destinations only for concrete targets.
 
 Use check to attempt native preparation for the final command, including any
 proposed changes and their limits. A policy without a program uses a system

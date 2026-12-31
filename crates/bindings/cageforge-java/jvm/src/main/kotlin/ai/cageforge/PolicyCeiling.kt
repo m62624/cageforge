@@ -119,6 +119,11 @@ class PolicyCeilingBuilder {
         paths.forEach { path(it, access) }
     }
 
+    /**
+     * Limit network access to a host, IP or CIDR with an optional port or range.
+     * For example, `[fd12:3456::/48]:8000-8099` includes both boundary ports.
+     * A matching deny takes precedence over any allow.
+     */
     fun net(
         domain: String,
         access: DomainAccess,

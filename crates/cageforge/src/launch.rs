@@ -81,9 +81,20 @@ pub struct LaunchPlan {
 #[derive(Clone)]
 pub struct Sandbox(Arc<RuntimeState>);
 
+// One projection for command previews in this immutable generation. Only
+// the first successful calculation needs to serialize competing readers.
+#[derive(Default)]
+struct PermissionProjection {
+    value: std::sync::OnceLock<crate::PermissionSet>,
+    initializing: std::sync::Mutex<()>,
+    #[cfg(test)]
+    builds: std::sync::atomic::AtomicUsize,
+}
+
 struct RuntimeState {
     #[cfg(feature = "config")]
     profile: Option<([u8; 32], crate::ProfileSourceContext)>,
+    resolved: PermissionProjection,
     granted: crate::PermissionSet,
     identities: Option<[u8; 32]>,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -742,6 +753,14 @@ impl Sandbox {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn projection_builds(&self) -> usize {
+        self.0
+            .resolved
+            .builds
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) fn same_version(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -870,6 +889,7 @@ impl Sandbox {
         }
         Ok(Self(Arc::new(RuntimeState {
             profile: Some((*profile.document_digest(), profile.source_context().clone())),
+            resolved: Default::default(),
             granted: crate::PermissionSet::new(),
             identities: None,
             #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -1063,6 +1083,9 @@ impl SandboxBuilder {
     }
 
     /// Set a rule on the restricted network. A deny never enables other hosts.
+    /// Use `192.168.0.0/24:443` for a subnet and `192.168.0.42/32:443` to
+    /// exclude one address with [`DomainAccess::Deny`]. See the
+    /// [CIDR rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules).
     /// An explicit deny here blocks later approval. To keep a host closed
     /// until approval, omit it from the allowlist and enable on-demand requests.
     pub fn net(mut self, domain: impl Into<String>, access: DomainAccess) -> Self {
@@ -1348,6 +1371,7 @@ impl SandboxBuilder {
         Sandbox(Arc::new(RuntimeState {
             #[cfg(feature = "config")]
             profile: None,
+            resolved: Default::default(),
             granted: crate::PermissionSet::new(),
             identities: None,
             #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -193,6 +193,24 @@ impl<'a> EffectiveNetworkLayer<'a> {
         self.policy.local_network_access()
     }
 
+    /// Tests the name and local access rules for `localhost` in this layer
+    /// before resolving the destination.
+    pub fn permits_localhost(&self, port: u16) -> bool {
+        self.policy.permits_localhost(port)
+    }
+
+    /// Visits candidate rules in this layer that intersect a numeric prefix.
+    /// Inspect ports and textual patterns separately. Only the full composed
+    /// policy can authorize a connection.
+    pub fn visit_ip_rules(&self, base: std::net::IpAddr, len: u8, visit: impl FnMut(&DomainRule)) {
+        self.policy.visit_ip_rules(base, len, visit)
+    }
+
+    /// Visits rules for a normalized DNS name in this layer, before port checks.
+    pub fn visit_host_rules(&self, host: &str, visit: impl FnMut(&DomainRule)) {
+        self.policy.visit_host_rules(host, visit)
+    }
+
     /// Returns all validated domain rules in this constraint layer.
     pub fn domains(&self) -> &[DomainRule] {
         self.policy.domains()

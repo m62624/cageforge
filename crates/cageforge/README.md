@@ -94,6 +94,10 @@ use `command.spawn_with_journal(journal)?` or `request.spawn_with_journal(grant,
 
 Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` for output.
 Create the directory first. Use `.net("example.org:443", cageforge::DomainAccess::Allow)` to allow one destination.
+To allow a subnet, use `192.168.0.0/24:443`. To exclude one machine,
+deny `192.168.0.42/32:443`. The [network example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs)
+shows how to review [CIDR rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+and change access during a session.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
 ## Run one command
@@ -422,7 +426,7 @@ fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
 ## Load a log profile
 
 Enable `config` with `cargo add cageforge --features config`.
-To start from one of the [seven shared examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples),
+To start from one of the [shared examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples),
 look up its name in [`cageforge::CONFIG_TEMPLATES`](https://docs.rs/cageforge/latest/cageforge/constant.CONFIG_TEMPLATES.html).
 Each entry holds the name and the complete TOML. For export alone, enable `config-templates`.
 

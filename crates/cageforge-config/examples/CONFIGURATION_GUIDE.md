@@ -184,6 +184,13 @@ A file grant does not give permission to list its parent directory.
 ## Network and local services
 
 The default network mode is `disabled`.
+For IP addresses, try `cageforge-cli manual examples network-cidr`.
+This [profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/templates/network-cidr.toml)
+allows `192.168.0.104:443` and blocks `192.168.0.42:443` without allowing
+other local networks. A [CIDR prefix](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+can also include a port range, as in `[fd12:3456::/48]:8000-8099`.
+A name needs its own rule even when it resolves inside that prefix.
+
 For a client that needs selected servers, use a [restricted gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
 A host name without a port permits all ports on that host.
 A gateway limit controls resources such as connection time. It does not grant access.

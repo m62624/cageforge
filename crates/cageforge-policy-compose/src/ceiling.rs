@@ -22,6 +22,7 @@ use crate::{CompositionError, ExternalOwner};
 ///
 /// A ceiling grants no access by itself. It limits both the initial policy
 /// and [what the host can approve later](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change).
+/// Every layer must cover the entire [requested network range](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#requesting-a-network-range).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyCeiling {
     pub(crate) layers: Vec<Arc<CeilingLayer>>,
@@ -379,7 +380,8 @@ impl PolicyCeilingBuilder {
         self
     }
 
-    /// Add a rule to the restricted domain list. Explicit denies take precedence.
+    /// Limit connections by hostname, IP or CIDR, optionally with a port
+    /// or range such as `[fd12:3456::/48]:8000-8099`. Explicit denies take precedence.
     pub fn net(mut self, pattern: impl Into<String>, access: DomainAccess) -> Self {
         self.domains.push((pattern.into(), access));
         self

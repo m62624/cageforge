@@ -214,10 +214,14 @@ in a private host directory. Keep arguments and environment values out of logs.
 
 Save [permissions.py](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/examples/permissions.py)
 next to `permission-ceiling.toml` and run `python permissions.py permission-ceiling.toml`.
-It creates temporary logs and prints five checks ending in `=ok`.
+It creates temporary logs and prints checks ending in `=ok`.
 `one-launch-read=ok` means the next command still cannot read the report.
 `session-read-revoked=ok` means future commands gained access and then lost it.
-The last check reuses the same owner limits in a new sandbox.
+`builder-read=ok` reuses the same owner limits in a new sandbox.
+`session-subnet=ok` checks a [CIDR request](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+without connecting to the example network. The session starts offline.
+Its owner can approve `192.168.0.16/28:443`, close it and reopen it.
+A /16 request exceeds the /24 ceiling and fails before approval.
 
 ## Manage a process
 
@@ -260,6 +264,11 @@ They match the full report in `diagnostic_json` when available.
 Close the child before its session.
 
 Use `net("example.org:443", DomainAccess.ALLOW)` to allow a destination.
+For an IP subnet, use `net("192.168.0.0/24:443", DomainAccess.ALLOW)`.
+Exclude one host with `net("192.168.0.42/32:443", DomainAccess.DENY)`.
+See `Cageforge.template_toml("network-cidr")` and the prefix notation for
+[IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
+[IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
 Windows named pipes and sockets need separate decisions. Use `temp(Temp.PRIVATE)`
 for a private temporary directory. Commands share it under the same session
 policy. After `apply()`, new commands use a new directory. Each OneShot gets its own.

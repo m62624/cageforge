@@ -68,3 +68,7 @@ Construction does not contact the registry. The trusted bridge calls
 The backend blocks direct connections and sends each request through an [authenticated stream](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#public-api-shape).
 The gateway resolves the host once per outbound connection.
 It checks the [exact IP address and port](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md#exact-address-invariant) before it connects.
+A [CIDR rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules) such as `192.168.0.0/24:443` lets you grant
+a subnet without listing each IP. Allow names separately. If even one
+DNS answer falls under a CIDR deny on the requested port, the gateway
+rejects the request before it contacts any server.

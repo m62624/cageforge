@@ -11,6 +11,15 @@ use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
 #[test]
+#[ignore = "requires Windows 11 with both ACL and MXC proxy receivers"]
+fn cidr_routes() {
+    for backend in [WindowsBackendMode::Acl, WindowsBackendMode::Mxc] {
+        eprintln!("Checking CIDR routes on {backend:?}");
+        super::cidr::check(backend);
+    }
+}
+
+#[test]
 #[ignore = "requires Windows with completed ACL setup"]
 fn private_temp_is_local_to_one_acl_session() {
     super::windows_mxc::check_private_temp(WindowsBackendMode::Acl);

@@ -119,4 +119,8 @@ pub const CONFIG_TEMPLATES: &[(&str, &str)] = &[
     ("preflight", include_str!("../templates/preflight.toml")),
     ("ceiling", include_str!("../templates/ceiling.toml")),
     ("gateway", include_str!("../templates/gateway.toml")),
+    (
+        "network-cidr",
+        include_str!("../templates/network-cidr.toml"),
+    ),
 ];

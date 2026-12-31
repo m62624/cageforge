@@ -14,9 +14,12 @@ from cageforge import (
     Cageforge,
     CageforgePermissionError,
     CommandRequest,
+    DomainAccess,
     FilesystemOperation,
+    NetworkRoute,
     Output,
     PermissionApprover,
+    PermissionMode,
     PermissionScope,
     PolicyCeiling,
     RuntimeContext,
@@ -86,6 +89,47 @@ def report_access(sandbox: Cageforge, session: Session, root: Path, tool: str) -
     print("session-read-revoked=ok")
 
 
+def review_subnet(context: RuntimeContext, tool: str) -> None:
+    """Review the next command without sending traffic to the example network."""
+    allow, deny = DomainAccess.ALLOW, DomainAccess.DENY
+    subnet = "192.168.0.0/24:443"
+    exception = "192.168.0.42/32:443"
+    builder = Cageforge.builder(context).approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+    owner = PolicyCeiling.builder(context).net(subnet, allow)
+    if os.name == "nt":
+        builder.windows_os_pipes().windows_os_sockets()
+        owner.windows_os_pipes().windows_os_sockets()
+    with builder.net(subnet, allow).net(exception, deny).build() as restricted:
+        base = restricted.command([tool]).request().build().current()
+        assert base.requested_domains == [(subnet, allow), (exception, deny)]
+        assert base.route is NetworkRoute.PROXY
+
+    # Start offline. A ceiling only limits what the host can approve later.
+    target = "192.168.0.16/28:443"
+    host = PermissionApprover()
+    with builder.offline().ceiling(owner.build()).build() as sandbox, sandbox.start() as session:
+        assert session.network_route is NetworkRoute.OFFLINE
+        try:
+            session.request().net("192.168.0.0/16:443", allow).build()
+        except CageforgePermissionError as error:
+            assert error.code == "approval_ceiling_exceeded"
+        else:
+            raise AssertionError("The request exceeded the owner's subnet")
+        for access in (allow, deny, allow):
+            request = session.request().net(target, access).build()
+            delta = request.additional() if access == allow else request.revoked()
+            if delta.network != [target] or delta.filesystem:
+                raise PermissionError("Unexpected change")
+            before = request.current().requested_domains
+            after = request.proposed().requested_domains
+            grant = host.approve(request, PermissionScope.SESSION)
+            # Approval alone leaves the policy of the next command unchanged.
+            assert session.command([tool]).request().build().current().requested_domains == before
+            session.apply(grant)
+            assert session.command([tool]).request().build().current().requested_domains == after
+    print("session-subnet=ok")
+
+
 def main(source: Path) -> None:
     # Use the trusted sample profile. Make the test data outside the checkout.
     with TemporaryDirectory() as temporary:
@@ -139,6 +183,7 @@ def main(source: Path) -> None:
             result = other.one_shot().command([tool, "error", "job.log"]).current_dir(app).output()
             check_read(result, b"application marker", True)
         print("builder-read=ok")
+        review_subnet(RuntimeContext(root), tool)
 
 
 if __name__ == "__main__":

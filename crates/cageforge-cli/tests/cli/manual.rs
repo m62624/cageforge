@@ -388,7 +388,7 @@ fn check_file_policy(example: &str, profile: &ResolvedProfile, base: &Path) {
             Some("."),
             PermissionMode::Disabled,
         ),
-        "network" | "gateway" => ([Deny; 4], None, PermissionMode::Disabled),
+        "network" | "gateway" | "network-cidr" => ([Deny; 4], None, PermissionMode::Disabled),
         "on-demand" | "ceiling" => (
             [Deny, Deny, Read, Deny],
             Some("src"),
@@ -438,7 +438,7 @@ fn check_network_policy(example: &str, profile: &ResolvedProfile, platform: Plat
         LocalNetworkAccess, NetworkDecision, NetworkMode, UnixSocketMode, WindowsBackendMode,
         WindowsNamedPipeMode,
     };
-    let online = matches!(example, "network" | "gateway");
+    let online = matches!(example, "network" | "gateway" | "network-cidr");
     let network = profile.policy().network();
     assert_eq!(
         network.mode(),
@@ -449,8 +449,19 @@ fn check_network_policy(example: &str, profile: &ResolvedProfile, platform: Plat
         }
     );
     assert_eq!(network.local_network_access(), LocalNetworkAccess::Deny);
-    for destination in ["example.org:443", "example.org:80", "other.example:443"] {
-        let expected = if online && destination == "example.org:443" {
+    for destination in [
+        "example.org:443",
+        "example.org:80",
+        "other.example:443",
+        "192.168.0.104:443",
+        "192.168.0.42:443",
+        "192.168.0.104:80",
+        "192.168.1.104:443",
+    ] {
+        let expected = if matches!(
+            (example, destination),
+            ("network" | "gateway", "example.org:443") | ("network-cidr", "192.168.0.104:443")
+        ) {
             NetworkDecision::Allow
         } else {
             NetworkDecision::Deny

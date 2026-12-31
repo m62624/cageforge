@@ -23,6 +23,8 @@ SCENARIOS = {
     "cold-build": ("linux", "build", "prepare-native-helpers.py"),
     "plist": ("macos", "offline", "/usr/bin/plutil"),
     "windows-sort": ("windows", "network", "sort.exe"),
+    "cidr": ("unix", "offline", "manual examples network-cidr"),
+    "windows-cidr": ("windows", "network", "--ceiling-unix-socket-mode enabled"),
     "windows-proxy": ("windows", "network", "curl.exe"),
     "ceiling": ("linux", "offline", "permission-ceiling.toml"),
     "custom": ("linux", "offline", "[profiles.standard]"),
@@ -299,6 +301,21 @@ def portable(cli, directory, scripts):
             assert "Deny -> Read" in outputs[0] and ("reports" if name == "ceiling" else str(report)) in outputs[0]
 
 
+def cidr_previews(cli, work, script, backend=None):
+    outputs = []
+    for args in commands(script, windows=backend is not None):
+        if backend:
+            args[1:1] = ["--windows-backend", backend]
+        outputs.append(invoke(cli, work, args).stdout)
+    if not backend:
+        source = (EXAMPLES.parent / "templates/network-cidr.toml").read_text(encoding="utf-8")
+        assert outputs.pop(0) == source
+    subnet, ports, request = outputs
+    assert 'Allow "192.168.0.0/24:443"' in subnet and 'Deny "192.168.0.42/32:443"' in subnet
+    assert 'Allow "[fd12:3456::/48]:8000-8099"' in ports
+    assert 'Deny -> Allow "192.168.0.16/28:443"' in request and "Offline -> Proxy" in request
+
+
 def offline(cli, root, system):
     scripts = discover()
     work = root / "readme"
@@ -306,6 +323,7 @@ def offline(cli, root, system):
     first_search(cli, work, system)
     read_only(cli, work, system)
     if system != "windows":
+        cidr_previews(cli, work, scripts["cidr"])
         report_request(cli, work / "report example", scripts, system)
     (work / "out").mkdir()
     if system == "linux":
@@ -340,6 +358,7 @@ def windows(cli, root, origin):
             outputs.append(invoke(cli, work, args).stdout)
         assert outputs[0].splitlines() == ["pear", "apple", "banana"]
         assert (work / "out/list.txt").read_text(encoding="ascii").splitlines() == ["apple", "banana", "pear"]
+        cidr_previews(cli, work, scripts["windows-cidr"], backend)
         args, = commands(scripts["windows-proxy"], windows=True)
         before = origin.requests
         args = [token.replace("$system", system).replace("127.0.0.1:8080", address)

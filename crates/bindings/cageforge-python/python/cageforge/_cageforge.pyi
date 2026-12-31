@@ -768,8 +768,9 @@ class LaunchBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> LaunchBuilder:
         r"""
-        Request access to a host or a single port, such as `github.com:443`.
-        Omit the port to cover all ports. Both ALLOW and DENY require approval.
+        Request a host, IP or CIDR, such as `192.168.0.16/28:443`.
+        Use a port range or omit the port for all ports. Wildcards are invalid.
+        The whole expansion must fit the ceiling. ALLOW and DENY both need approval.
         """
     def offline(self) -> LaunchBuilder:
         r"""
@@ -829,6 +830,8 @@ class LaunchRequest:
     def review_json(self) -> builtins.str:
         r"""
         Review arguments separately. This JSON omits argv and environment values.
+        For network changes, compare network_request with the effective changes.
+        dns_reopened lists temporary CIDR denials lifted for DNS answers, if any.
         """
     def reason(self) -> typing.Optional[builtins.str]: ...
     def with_expiry(self, expires_at: builtins.int) -> LaunchRequest:
@@ -1277,7 +1280,9 @@ class PolicyCeilingBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> PolicyCeilingBuilder:
         r"""
-        Declare a destination with an optional port and explicit access.
+        Set access for a host, IP or CIDR with an optional port or range.
+        For example, `192.168.0.0/24:443` or `[fd12:3456::/48]:8000-8099`.
+        A CIDR ALLOW covers IP literals only. A DENY also checks DNS answers.
         A DENY here cannot be lifted by a later session grant.
         """
     def network_limits(self, limits: NetworkLimits) -> PolicyCeilingBuilder:
@@ -1406,7 +1411,9 @@ class SandboxBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SandboxBuilder:
         r"""
-        Declare a destination with an optional port and explicit access.
+        Set access for a host, IP or CIDR with an optional port or range.
+        For example, `192.168.0.0/24:443` or `[fd12:3456::/48]:8000-8099`.
+        A CIDR ALLOW covers IP literals only. A DENY also checks DNS answers.
         A DENY here cannot be lifted by a later session grant.
         """
     def network_limits(self, limits: NetworkLimits) -> SandboxBuilder:
@@ -1643,8 +1650,9 @@ class SessionBuilder:
         """
     def net(self, domain: builtins.str, access: cageforge.DomainAccess) -> SessionBuilder:
         r"""
-        Request access to a host or a single port, such as `github.com:443`.
-        Omit the port to cover all ports. Both ALLOW and DENY require approval.
+        Request a host, IP or CIDR, such as `192.168.0.16/28:443`.
+        Use a port range or omit the port for all ports. Wildcards are invalid.
+        The whole expansion must fit the ceiling. ALLOW and DENY both need approval.
         """
     def network_limits(self, limits: NetworkLimits) -> SessionBuilder:
         r"""
@@ -1702,6 +1710,8 @@ class SessionRequest:
     def review_json(self) -> builtins.str:
         r"""
         Review arguments separately. This JSON omits argv and environment values.
+        For network changes, compare network_request with the effective changes.
+        dns_reopened lists temporary CIDR denials lifted for DNS answers, if any.
         """
     def reason(self) -> typing.Optional[builtins.str]: ...
     def with_expiry(self, expires_at: builtins.int) -> SessionRequest:

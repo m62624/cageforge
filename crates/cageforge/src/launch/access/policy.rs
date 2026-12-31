@@ -9,15 +9,18 @@ use super::{PermissionChange, Review, changes::Changes, identity};
 use crate::launch::RuntimeState;
 use crate::{
     Access, CommandRequest, DomainAccess, DomainMode, FilesystemDecision, FilesystemMode,
-    FilesystemPolicy, FilesystemRule, FilesystemTarget, NetworkMode, NetworkPolicy, PathSelector,
-    PermissionSet, RunError, RuntimeInputError, Sandbox, SandboxPolicy, is_within, paths_equal,
+    FilesystemPolicy, FilesystemRule, FilesystemTarget, PathSelector, PermissionSet, RunError,
+    RuntimeInputError, Sandbox, SandboxPolicy, is_within, paths_equal,
 };
 
 impl Sandbox {
     pub(super) fn with_changes(&self, changes: &Changes) -> Result<Self, RunError> {
         let state = &self.0;
         let mut fs = state.policy.filesystem().clone();
-        let mut net = state.policy.network().clone();
+        let mut net = changes.network.as_ref().map_or_else(
+            || state.policy.network().clone(),
+            |update| update.proposed.clone(),
+        );
         for item in &changes.items {
             match item {
                 PermissionChange::Path {
@@ -27,14 +30,9 @@ impl Sandbox {
                 } => {
                     fs = replace_path(state, &fs, path, *before, *after)?;
                 }
-                PermissionChange::Domain { domain, after, .. } => {
-                    net = replace_destination(state, &net, Some((domain, *after)))?;
-                }
+                PermissionChange::Domain { .. } | PermissionChange::Offline => {}
                 PermissionChange::NetworkLimits { after, .. } => {
                     net = net.with_network_limits(*after);
-                }
-                PermissionChange::Offline => {
-                    net = replace_destination(state, &net, None)?;
                 }
             }
         }
@@ -88,6 +86,7 @@ impl Sandbox {
             policy,
             context,
             granted,
+            resolved: Default::default(),
             identities: Some(identities),
             #[cfg(feature = "config")]
             profile: current.profile.clone(),
@@ -108,11 +107,29 @@ impl Sandbox {
 
     pub(crate) fn resolved_permissions(&self) -> Result<PermissionSet, RunError> {
         let state = &self.0;
-        Ok(crate::preflight::resolved_permissions(
+        if let Some(ready) = state.resolved.value.get() {
+            return Ok(ready.clone());
+        }
+        let _initializing = state
+            .resolved
+            .initializing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(ready) = state.resolved.value.get() {
+            return Ok(ready.clone());
+        }
+        #[cfg(test)]
+        state
+            .resolved
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let permissions = crate::preflight::resolved_permissions(
             &state.policy,
             &state.context,
             &state.effective,
-        )?)
+        )?;
+        let _ = state.resolved.value.set(permissions.clone());
+        Ok(permissions)
     }
 
     /// Review effective policy fields without exposing argv or variable values.
@@ -262,63 +279,6 @@ fn preserve_carve_outs(
     Ok(())
 }
 
-fn replace_destination(
-    state: &RuntimeState,
-    current: &NetworkPolicy,
-    change: Option<(&str, DomainAccess)>,
-) -> Result<NetworkPolicy, RunError> {
-    if current.mode() == NetworkMode::External {
-        return Err(RunError::AccessConflict);
-    }
-    let mut next = if let Some((domain, access)) = change {
-        let mut net = NetworkPolicy::enabled()
-            .with_domain_mode(
-                if current.mode() == NetworkMode::Disabled
-                    || current.domain_mode() == DomainMode::Disabled
-                {
-                    DomainMode::Restricted
-                } else {
-                    current.domain_mode()
-                },
-            )
-            .with_local_network_access(current.local_network_access());
-        for rule in current.domains() {
-            if rule.pattern() != domain
-                && (current.mode() == NetworkMode::Enabled
-                    && current.domain_mode() != DomainMode::Disabled
-                    || rule.access() == DomainAccess::Deny)
-            {
-                net = net.with_domain(rule.pattern(), rule.access())?;
-            }
-        }
-        net.with_domain(domain, access)?
-    } else {
-        NetworkPolicy::disabled()
-    };
-    // After offline, rebuild only the new destination and original denies.
-    for rule in state
-        .initial
-        .network()
-        .domains()
-        .iter()
-        .filter(|r| r.access() == DomainAccess::Deny)
-    {
-        next = next.with_domain(rule.pattern(), rule.access())?;
-    }
-    next = next.with_windows_named_pipe_mode(current.windows_named_pipe_mode())?;
-    for rule in current.local_ipc() {
-        next = next.with_local_ipc(rule.endpoint().clone(), rule.access())?;
-    }
-    for rule in current.unix_sockets() {
-        if !next.unix_sockets().contains(rule) {
-            next = next.with_unix_socket(rule.path(), rule.access())?;
-        }
-    }
-    Ok(next
-        .with_unix_socket_mode(current.unix_socket_mode())
-        .with_network_limits(current.network_limits()))
-}
-
 fn describe_limits(limits: crate::NetworkLimits) -> serde_json::Value {
     serde_json::json!({"bytes":limits.bytes, "connections":limits.connections})
 }
@@ -402,6 +362,16 @@ impl Review {
             "proposed": describe_policy(&self.next)?,
             "approval": self.base.0.approval,
         });
+        if let Some(network) = &self.changes.network {
+            if !network.requested.is_empty() {
+                view["network_request"] = serde_json::Value::Array(network.requested.iter().map(|rule|
+                    serde_json::json!({"domain":rule.pattern(),"access":format!("{:?}", rule.access())})
+                ).collect());
+            }
+            if !network.dns_reopened.is_empty() {
+                view["dns_reopened"] = serde_json::json!(&network.dns_reopened);
+            }
+        }
         #[cfg(feature = "config")]
         if let Some((_, source)) = &self.base.0.profile {
             view["profile"] = source.profile().into();

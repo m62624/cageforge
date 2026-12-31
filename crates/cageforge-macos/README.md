@@ -196,6 +196,8 @@ Delete the temporary directory after the check.
 For each command, `/usr/bin/sandbox-exec` applies a separate [Seatbelt profile](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#host-and-policy).
 A temporary [`launchd` service](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#process-ownership) tracks the command and its descendants.
 When you restrict destinations, the command uses its own [network gateway](https://github.com/m62624/cageforge/blob/main/specs/0017-macos-backend-implementation.md#network-and-local-ipc).
+For a [CIDR rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules) such as `192.168.0.0/24:443`,
+Seatbelt allows the client to reach the proxy. The proxy checks the destination.
 
 ## macOS requirements
 

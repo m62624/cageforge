@@ -70,6 +70,7 @@ SCRIPTS = {
                 "one-launch-read=ok",
                 "session-read-revoked=ok",
                 "builder-read=ok",
+                "session-subnet=ok",
             ),
         )
     ]

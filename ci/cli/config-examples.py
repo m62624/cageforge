@@ -657,7 +657,7 @@ def check_network_limits(cli, work, origin):
 
 
 def check_manual_network(cli, work, origin, backend=None):
-    """Bind the two example destinations to this test's HTTP server. Never contact example.org."""
+    """Bind the example destinations to this test's HTTP server. Never contact the example hosts."""
     curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe" if WINDOWS else Path("/usr/bin/curl")
     address = f"127.0.0.1:{origin.server_port}"
     url = f"http://{address}/probe"
@@ -679,7 +679,7 @@ def check_manual_network(cli, work, origin, backend=None):
         assert origin.requests == before + int(status == "200"), (before, origin.requests, result)
 
     documents = {}
-    for name in ("network", "gateway", "read-only"):
+    for name in ("network", "gateway", "network-cidr", "read-only"):
         documents[name] = subprocess.run([cli, "manual", "examples", name], cwd=work, check=True,
                                          capture_output=True, timeout=30).stdout
         source = documents[name].decode("utf-8")
@@ -687,17 +687,31 @@ def check_manual_network(cli, work, origin, backend=None):
             config.write_text(source, encoding="utf-8")
             probe(url, "000", direct=True)
             continue
-        assert 'pattern = "example.org:443"' in source and 'local_network_access = "deny"' in source
-        local = source.replace('pattern = "example.org:443"', f'pattern = "{address}"').replace(
-            'local_network_access = "deny"', 'local_network_access = "allow"')
+        assert 'local_network_access = "deny"' in source
+        local = source.replace('local_network_access = "deny"', 'local_network_access = "allow"')
+        if name == "network-cidr":
+            # Keep one reachable server. Move the /32 exception onto it to test Deny.
+            assert "192.168.0.0/24:443" in source and "192.168.0.42/32:443" in source
+            host = "127.0.0.0/24"
+            denied = f"127.0.0.42/32:{origin.server_port}"
+            local = local.replace("192.168.0.42/32:443", denied).replace("192.168.0.0/24:443",
+                                                                       f"{host}:{origin.server_port}")
+        else:
+            assert 'pattern = "example.org:443"' in source
+            host = "127.0.0.1"
+            local = local.replace('pattern = "example.org:443"', f'pattern = "{address}"')
         config.write_text(local, encoding="utf-8")
         preview(cli, work, config, [*command, url], backend=backend)
         probe(url, "200")
         probe(f"http://localhost:{origin.server_port}/probe", "403")
         # Keep the target reachable. Only change the permitted port.
-        config.write_text(local.replace(address, f"127.0.0.1:{origin.server_port % 65535 + 1}"), encoding="utf-8")
+        config.write_text(local.replace(f"{host}:{origin.server_port}",
+                                        f"{host}:{origin.server_port % 65535 + 1}"), encoding="utf-8")
         probe(url, "403")
-    print(f"{backend or PLATFORM}: manual network and gateway allowed only the selected host and port, "
+        if name == "network-cidr":
+            config.write_text(local.replace(denied, f"127.0.0.1/32:{origin.server_port}"), encoding="utf-8")
+            probe(url, "403")
+    print(f"{backend or PLATFORM}: manual network examples enforced host, subnet, exception and port, "
           "read-only blocked direct access", flush=True)
     return manual_results(documents, backend or ("seatbelt" if PLATFORM == "macos" else PLATFORM), "network")
 

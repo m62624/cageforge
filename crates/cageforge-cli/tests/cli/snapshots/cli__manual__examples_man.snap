@@ -25,6 +25,9 @@ expression: section
 .TP
 .B \&gateway
 \&Set proxy timeouts and a 1 MiB limit per exchange or tunnel.
+.TP
+.B \&network\-cidr
+\&Allow port 443 on a private subnet except for one host.
 .PP
 \&Save an example in a new file
 .nf

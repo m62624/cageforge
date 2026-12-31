@@ -824,6 +824,113 @@ network.domains = [{ pattern = "example.org:443", access = "deny" }]
 }
 
 #[test]
+fn cidr_preview_shows_prefixes_without_using_them_as_connection_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let preview = invoke(
+        home,
+        &[
+            "explain",
+            "--net",
+            "192.168.0.0/24:443",
+            "--deny-net",
+            "192.168.0.42/32:443",
+            "--net",
+            "[FD12:3456:0::/48]:8000-8099",
+            "--ceiling-net",
+            "192.168.0.0/16",
+            "--ceiling-deny-net",
+            "192.168.0.128/25",
+        ],
+        0,
+    );
+    for text in [
+        r#"Allow "192.168.0.0/24:443" (explicit local IP exception)"#,
+        r#"Deny "192.168.0.42/32:443""#,
+        r#"Allow "[fd12:3456::/48]:8000-8099""#,
+        r#"Deny "192.168.0.128/25""#,
+        "Network route Proxy",
+    ] {
+        assert!(preview.contains(text), "{text} not found in {preview}");
+    }
+    let broad = invoke(home, &["explain", "--net", "0.0.0.0/0"], 0);
+    assert!(!broad.contains("explicit local IP exception"));
+    for (target, allowed) in [
+        ("192.168.0.16/28:443", true),
+        ("192.168.0.0/16:443", false),
+        ("192.168.0.0/24:443", false),
+        ("192.168.0.16/28:442-443", false),
+    ] {
+        let args = [
+            "explain",
+            "--approval-mode",
+            "on-demand",
+            "--ceiling-net",
+            "192.168.0.0/24:443",
+            "--ceiling-deny-net",
+            "192.168.0.42/32:443",
+            "--request-net",
+            target,
+        ];
+        if allowed {
+            let output = invoke(home, &args, 0);
+            assert!(
+                output.contains(&format!("Deny -> Allow {target:?}")),
+                "{output}"
+            );
+        } else {
+            let output = invoke(home, &args, 2);
+            assert!(output.contains("approval_ceiling_exceeded"), "{output}");
+        }
+    }
+    let partial = invoke(
+        home,
+        &[
+            "explain",
+            "--approval-mode",
+            "on-demand",
+            "--net",
+            "192.168.0.0/25:443",
+            "--request-net",
+            "192.168.0.0/24:443",
+        ],
+        0,
+    );
+    assert!(
+        partial.contains(r#"Request flag  --request-net "192.168.0.0/24:443""#)
+            && partial.contains(r#"Change        Deny -> Allow "192.168.0.128/25:443""#),
+        "{partial}"
+    );
+    for flag in [
+        "--net",
+        "--deny-net",
+        "--ceiling-net",
+        "--ceiling-deny-net",
+        "--request-net",
+    ] {
+        let error = invoke(
+            home,
+            &[
+                "explain",
+                "--approval-mode",
+                "on-demand",
+                "--net",
+                "example.org:443",
+                flag,
+                "10.42.3.9/16:443",
+            ],
+            2,
+        );
+        assert!(error.contains("policy_cidr_host_bits"), "{error}");
+        assert!(
+            error.contains("192.168.0.104") && error.contains("192.168.0.0/24"),
+            "{error}"
+        );
+        assert!(!error.contains("10.42.3.9"));
+    }
+}
+
+#[test]
 fn request_shows_route_change_without_opening_a_connection() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("app")).unwrap();

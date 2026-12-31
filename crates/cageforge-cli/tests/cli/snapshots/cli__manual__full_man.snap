@@ -52,6 +52,9 @@ expression: full
 .TP
 .B \&gateway
 \&Set proxy timeouts and a 1 MiB limit per exchange or tunnel.
+.TP
+.B \&network\-cidr
+\&Allow port 443 on a private subnet except for one host.
 .PP
 \&Save an example in a new file
 .nf
@@ -141,6 +144,21 @@ expression: full
 \&exact local IP rule can grant that address. An exact localhost rule permits
 \&loopback.
 .PP
+\&A CIDR prefix groups IP addresses. For example, 192.168.0.0/24 covers
+\&192.168.0.0 through 192.168.0.255. Allow port 443 except at one host.
+.PP
+\&cageforge\-cli explain \-\-net 192.168.0.0/24:443 \-\-deny\-net 192.168.0.42/32:443
+.PP
+\&For one IP use 192.168.0.104. Use an aligned network such as 192.168.0.0/24
+\&for a subnet. Quote an IPv6 prefix with ports, as in
+\&\-\-net '[fd12:3456::/48]:8000\-8099'. Both endpoints of a port range count.
+.PP
+\&An explicit subnet inside a private IPv4 or IPv6 block can permit local IPs
+\&with local access set to deny. Neither 192.168.0.* nor 0.0.0.0/0 grants that
+\&exception. A CIDR allow grants no DNS names. A CIDR deny blocks even an
+\&allowed name if any DNS answer matches it on that port. See
+\&cageforge\-cli manual examples network\-cidr for the complete profile.
+.PP
 \&Offline has no IP access. Proxy checks destinations and requires a client
 \&that uses the proxy. Direct allows unrestricted IP, including private
 \&networks. Check the effective route with explain and use check for native
@@ -198,6 +216,12 @@ expression: full
 \&\-\-ceiling\-net index.crates.io:443 limits requests to that destination. An
 \&empty restricted list permits no destinations. A profile can inherit
 \&multiple ceilings. The command must satisfy all of them.
+.PP
+\&cageforge\-cli explain \-\-approval\-mode on\-demand \-\-ceiling\-net 192.168.0.0/24:443 \-\-request\-net 192.168.0.16/28:443
+.PP
+\&The /28 fits within the /24. A request for 192.168.0.0/16:443, a different
+\&port or a range containing an IP blocked by \-\-ceiling\-deny\-net fails before
+\&approval.
 .SH NATIVE HELPERS
 \&If you installed the CLI, start with cageforge\-cli helpers. A missing cache
 \&is normal on first use. The command prints the selected directory without
@@ -322,8 +346,10 @@ expression: full
 .PP
 \&Pass \-\- PROGRAM ARGS to preview a command. Check the program, directories,
 \&environment mode, stdin, stdout, stderr, approval and access rules. Argument
-\&and environment values stay hidden. Paths, domains and the program name
-\&remain visible. A policy preview cannot predict every native denial.
+\&and environment values stay hidden. Paths, network rules and the program
+\&name remain visible. A policy preview cannot predict every native denial.
+\&For CIDR ranges, inspect the allowed subnets and exclusions in each layer.
+\&The preview checks individual destinations only for concrete targets.
 .PP
 \&Use check to attempt native preparation for the final command, including any
 \&proposed changes and their limits. A policy without a program uses a system
@@ -432,11 +458,13 @@ expression: full
 \&program and an explicit \-\-permission\-store PATH. A matching saved decision
 \&can replace a prompt.
 .PP
-\&Use \-\-request\-read PATH, \-\-request\-read\-write PATH or \-\-request\-net HOST for
-\&additional access. Include an optional \-\-reason TEXT of up to 160 characters
-\&on one line. A request outside an owner ceiling or against an explicit deny
-\&fails before any prompt. Review with check or explain. Neither issues a
-\&grant.
+\&Use \-\-request\-read PATH, \-\-request\-read\-write PATH or \-\-request\-net DEST for
+\&additional access. Request a concrete host, IP or CIDR prefix, optionally
+\&with a port or range. A wildcard is not a valid request. Review the whole
+\&request and the permissions it adds for this command. Include an optional
+\&\-\-reason TEXT of up to 160 characters on one line. A request outside an
+\&owner ceiling or against an explicit deny fails before any prompt. Review
+\&with check or explain. Neither issues a grant.
 .PP
 \&For run, \-\-approve covers only the original preflight. An addition needs its
 \&own decision. Interactive confirmation requires a terminal on stdin and
@@ -585,11 +613,11 @@ expression: full
 .B \&\-\-domain\-mode <MODE>
 \&Choose how to apply domain rules. Use restricted for an allowlist [disabled, restricted, enabled]
 .TP
-.B \&\-\-net <HOST[:PORT]>
-\&Allow a destination through the gateway. Repeat for more hosts
+.B \&\-\-net <DEST[:PORT]>
+\&Allow a host, IP or CIDR through the proxy. Repeat for more destinations
 .TP
-.B \&\-\-deny\-net <HOST[:PORT]>
-\&Block a destination. This alone does not enable IP access
+.B \&\-\-deny\-net <DEST[:PORT]>
+\&Block a host, IP or CIDR. Deny alone keeps IP access off
 .TP
 .B \&\-\-local\-network\-access <MODE>
 \&Control access to local network addresses (default deny) [deny, allow]
@@ -729,11 +757,11 @@ expression: full
 .B \&\-\-ceiling\-domain\-mode <MODE>
 \&Limit domain access [disabled, restricted, enabled]
 .TP
-.B \&\-\-ceiling\-net <HOST[:PORT]>
-\&Limit allowed destinations. Include a port to restrict it
+.B \&\-\-ceiling\-net <DEST[:PORT]>
+\&Limit access to a host, IP or CIDR and an optional port or port range
 .TP
-.B \&\-\-ceiling\-deny\-net <HOST[:PORT]>
-\&Forbid this destination even after approval
+.B \&\-\-ceiling\-deny\-net <DEST[:PORT]>
+\&Forbid a host, IP or CIDR even after approval
 .TP
 .B \&\-\-ceiling\-local\-network\-access <MODE>
 \&Limit access to local addresses [deny, allow]
@@ -780,8 +808,8 @@ expression: full
 .B \&\-\-request\-read\-write <PATH>
 \&Ask to read and write one additional path for this command
 .TP
-.B \&\-\-request\-net <HOST[:PORT]>
-\&Ask for one additional domain. Repeat for more domains
+.B \&\-\-request\-net <DEST[:PORT]>
+\&Ask for a host, IP or CIDR with an optional port or range for this command
 .TP
 .B \&\-\-reason <TEXT>
 \&Explain a request in one line of up to 160 characters
@@ -848,11 +876,11 @@ expression: full
 .B \&\-\-domain\-mode <MODE>
 \&Choose how to apply domain rules. Use restricted for an allowlist [disabled, restricted, enabled]
 .TP
-.B \&\-\-net <HOST[:PORT]>
-\&Allow a destination through the gateway. Repeat for more hosts
+.B \&\-\-net <DEST[:PORT]>
+\&Allow a host, IP or CIDR through the proxy. Repeat for more destinations
 .TP
-.B \&\-\-deny\-net <HOST[:PORT]>
-\&Block a destination. This alone does not enable IP access
+.B \&\-\-deny\-net <DEST[:PORT]>
+\&Block a host, IP or CIDR. Deny alone keeps IP access off
 .TP
 .B \&\-\-local\-network\-access <MODE>
 \&Control access to local network addresses (default deny) [deny, allow]
@@ -992,11 +1020,11 @@ expression: full
 .B \&\-\-ceiling\-domain\-mode <MODE>
 \&Limit domain access [disabled, restricted, enabled]
 .TP
-.B \&\-\-ceiling\-net <HOST[:PORT]>
-\&Limit allowed destinations. Include a port to restrict it
+.B \&\-\-ceiling\-net <DEST[:PORT]>
+\&Limit access to a host, IP or CIDR and an optional port or port range
 .TP
-.B \&\-\-ceiling\-deny\-net <HOST[:PORT]>
-\&Forbid this destination even after approval
+.B \&\-\-ceiling\-deny\-net <DEST[:PORT]>
+\&Forbid a host, IP or CIDR even after approval
 .TP
 .B \&\-\-ceiling\-local\-network\-access <MODE>
 \&Limit access to local addresses [deny, allow]
@@ -1043,8 +1071,8 @@ expression: full
 .B \&\-\-request\-read\-write <PATH>
 \&Ask to read and write one additional path for this command
 .TP
-.B \&\-\-request\-net <HOST[:PORT]>
-\&Ask for one additional domain. Repeat for more domains
+.B \&\-\-request\-net <DEST[:PORT]>
+\&Ask for a host, IP or CIDR with an optional port or range for this command
 .TP
 .B \&\-\-reason <TEXT>
 \&Explain a request in one line of up to 160 characters
@@ -1105,11 +1133,11 @@ expression: full
 .B \&\-\-domain\-mode <MODE>
 \&Choose how to apply domain rules. Use restricted for an allowlist [disabled, restricted, enabled]
 .TP
-.B \&\-\-net <HOST[:PORT]>
-\&Allow a destination through the gateway. Repeat for more hosts
+.B \&\-\-net <DEST[:PORT]>
+\&Allow a host, IP or CIDR through the proxy. Repeat for more destinations
 .TP
-.B \&\-\-deny\-net <HOST[:PORT]>
-\&Block a destination. This alone does not enable IP access
+.B \&\-\-deny\-net <DEST[:PORT]>
+\&Block a host, IP or CIDR. Deny alone keeps IP access off
 .TP
 .B \&\-\-local\-network\-access <MODE>
 \&Control access to local network addresses (default deny) [deny, allow]
@@ -1249,11 +1277,11 @@ expression: full
 .B \&\-\-ceiling\-domain\-mode <MODE>
 \&Limit domain access [disabled, restricted, enabled]
 .TP
-.B \&\-\-ceiling\-net <HOST[:PORT]>
-\&Limit allowed destinations. Include a port to restrict it
+.B \&\-\-ceiling\-net <DEST[:PORT]>
+\&Limit access to a host, IP or CIDR and an optional port or port range
 .TP
-.B \&\-\-ceiling\-deny\-net <HOST[:PORT]>
-\&Forbid this destination even after approval
+.B \&\-\-ceiling\-deny\-net <DEST[:PORT]>
+\&Forbid a host, IP or CIDR even after approval
 .TP
 .B \&\-\-ceiling\-local\-network\-access <MODE>
 \&Limit access to local addresses [deny, allow]
@@ -1294,8 +1322,8 @@ expression: full
 .B \&\-\-request\-read\-write <PATH>
 \&Ask to read and write one additional path for this command
 .TP
-.B \&\-\-request\-net <HOST[:PORT]>
-\&Ask for one additional domain. Repeat for more domains
+.B \&\-\-request\-net <DEST[:PORT]>
+\&Ask for a host, IP or CIDR with an optional port or range for this command
 .TP
 .B \&\-\-reason <TEXT>
 \&Explain a request in one line of up to 160 characters
@@ -1327,7 +1355,7 @@ expression: full
 \&List the TOML examples or print one complete document
 .TP
 .B \&[NAME]
-\&Omit the name to list the examples [read\-only, read\-write, network, on\-demand, preflight, ceiling, gateway]
+\&Omit the name to list the examples [read\-only, read\-write, network, on\-demand, preflight, ceiling, gateway, network\-cidr]
 .SS manual network
 \&Choose the destinations a program can reach
 .SS manual filesystem

@@ -76,9 +76,9 @@ queries; the Unix-socket boolean helper intentionally exposes only local
 `Allow`.
 `LocalNetworkAccess` and the resolved-address query provide the portable
 decision boundary for loopback/private/DNS-rebinding protection without adding
-DNS or proxy dependencies; a native backend supplies the resolver results and
-must use `ResolvedNetworkTarget` and `authorize_connection` to bind them to the
-actual connection.
+DNS or proxy dependencies. A native backend supplies the resolver results
+and binds the [checked snapshot](0005-shared-path-and-network-target-semantics.md#resolved-network-target-contract)
+to each connection using `authorize_connection` or `authorize_candidates`.
 The frozen Codex classifier covers common IPv4 special-purpose ranges and the
 principal IPv6 local scopes, but omits several IPv6 ranges that its own
 "non-public" contract intends to reject. Cageforge deliberately also rejects

@@ -814,6 +814,16 @@ Offline setup must prove all of the following:
   Group Policy.
 
 Each engine shares one process-wide HTTP and SOCKS5 listener on `127.0.0.1`.
+MXC sets `HTTP_PROXY` and `HTTPS_PROXY` and removes `ALL_PROXY`. To use
+SOCKS5 explicitly, connect to the host and port in `HTTP_PROXY` and send
+the SOCKS5 handshake.
+An IPv4 ingress can carry requests for IPv4 and IPv6 destinations.
+[CIDR restrictions](0006-policy-model.md#cidr-network-rules) in the
+request or a ceiling require Proxy for enabled IP access. Keep attribution
+at ingress and apply the [destination checks](0013-network-proxy.md#exact-address-invariant)
+at the gateway. Only the initial MXC process can use its route.
+ACL also admits verified descendants in the same Job.
+
 ACL uses the offline account and MXC uses the setup owner.
 Each inbound rule requires the matching package SID, account, port,
 installed runner executable and exact IPv4 loopback address

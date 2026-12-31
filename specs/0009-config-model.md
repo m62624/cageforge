@@ -71,9 +71,9 @@ and `check` to test compatibility with the host before launch.
 ## Shared TOML examples
 
 [`cageforge-config/templates`](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/templates)
-owns seven complete documents. The [catalog and prerequisites](0019-cageforge-cli.md#toml-examples)
+owns the example documents. The [catalog and prerequisites](0019-cageforge-cli.md#toml-examples)
 cover `read-only`, `read-write`, `network`, `on-demand`, `preflight`,
-`ceiling` and `gateway`. Each document has a single profile. Its name and
+`ceiling`, `gateway` and `network-cidr`. Each document has a single profile. Its name and
 `default_profile` match the exact, case-sensitive key.
 
 | Consumer | List examples | Get the `read-only` document |
@@ -203,6 +203,34 @@ explicit common limits and all applicable platform limits remain in force.
 A [bound policy](0010-policy-composition.md#independent-ceilings) retains
 these limits when a host adds a separate ceiling, changes a command or
 approves access. A requested rule grants nothing beyond their intersection.
+
+## Subnets in TOML
+
+Use the same `network.domains[].pattern` in profiles and ceilings.
+Accept a host, IP or [CIDR prefix](0006-policy-model.md#cidr-network-rules)
+with an optional port or inclusive port range. JSON Schema describes a
+string. The policy parser checks alignment and port bounds. Inheritance
+compares canonical patterns, including the port. A narrower prefix keeps
+its own rule. Each inherited ceiling still applies independently.
+
+The [network-cidr document](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/templates/network-cidr.toml)
+allows the private subnet `192.168.0.0/24` on port 443 with one exception.
+It keeps `local_network_access = "deny"`. An aligned private subnet
+permits direct IP destinations inside that subnet. A name still needs its
+own permission. The `/32` denial also applies to resolved DNS addresses.
+
+| Destination | Decision |
+| --- | --- |
+| `192.168.0.104:443` | Allow |
+| `192.168.0.42:443` | Deny by exception |
+| `192.168.0.104:80` | Deny by port |
+| `192.168.1.104:443` | Deny outside the subnet |
+| `service.example:443` | Deny because the name has no rule |
+
+See [IPv4 prefixes](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1)
+and [IPv6 prefixes](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
+Cageforge adds the port suffix and uses brackets around IPv6 prefixes with
+ports, for example `[fd12:3456::/48]:8000-8099`.
 
 ## Session network limits
 

@@ -5,16 +5,28 @@
 
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::sync::{Arc, Weak};
 
 use super::{CommandRequest, PermissionSet, RunError, Sandbox};
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub(super) struct Fingerprint {
+    policy: Arc<PolicyCheckpoint>,
     pub(super) host: String,
     pub(super) digest: String,
     pub(super) resolved_program: bool,
     #[cfg(target_os = "windows")]
     pub(super) selected: crate::WindowsBackendMode,
+}
+
+// SHA-256 state at the boundary between the reviewed policy and the live
+// command. Reusing this checkpoint never changes the bytes fed to the digest.
+// Its owner and all preceding live inputs must match before it is used.
+struct PolicyCheckpoint {
+    generation: Weak<crate::launch::RuntimeState>,
+    paths: [u8; 32],
+    network: Option<[u8; 32]>,
+    hash: Sha256,
 }
 
 fn field(hash: &mut Sha256, bytes: &[u8]) {
@@ -115,36 +127,45 @@ fn executable(hash: &mut Sha256, path: &Path) -> Result<(), RunError> {
     Ok(())
 }
 
+// Compute once for the immutable approval. Different edits can lead to
+// the same candidate. Bind the previous and initial policies, each
+// canonical selector and the exact disjoint changes shown in the review.
+// Formatting a policy never includes the lazy index or its traversal order.
+pub(super) fn network_change(
+    base: &Sandbox,
+    requested: &[crate::DomainRule],
+    dns_reopened: &std::collections::BTreeSet<String>,
+    items: &[super::PermissionChange],
+) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    field(&mut hash, b"network-change-v1");
+    field(
+        &mut hash,
+        format!("{:?}", base.0.initial.network()).as_bytes(),
+    );
+    field(
+        &mut hash,
+        format!("{:?}", base.0.policy.network()).as_bytes(),
+    );
+    field(&mut hash, format!("{requested:?}").as_bytes());
+    field(&mut hash, format!("{dns_reopened:?}").as_bytes());
+    for change in items {
+        if matches!(change, super::PermissionChange::Domain { .. }) {
+            field(&mut hash, format!("{change:?}").as_bytes());
+        }
+    }
+    hash.finalize().into()
+}
+
 impl Fingerprint {
     pub(super) fn read(
         sandbox: &Sandbox,
         changes: &super::Changes,
         command: Option<&CommandRequest>,
     ) -> Result<Self, RunError> {
-        sandbox.verify_objects()?;
         let state = &sandbox.0;
-        let mut hash = Sha256::new();
-        hash.update(b"cageforge.approval.v2\0");
-        // Changes to either side of a mixed decision invalidate the grant.
-        // A denied path can be absent at review time. Bind its absence too.
-        for item in &changes.items {
-            if let super::PermissionChange::Path { path, after, .. } = item {
-                match std::fs::symlink_metadata(path) {
-                    Err(err)
-                        if *after == crate::Access::Deny
-                            && err.kind() == std::io::ErrorKind::NotFound =>
-                    {
-                        hash.update([0]);
-                        name(&mut hash, path);
-                    }
-                    Ok(_) => {
-                        hash.update([1]);
-                        object(&mut hash, path)?;
-                    }
-                    Err(_) => return Err(RunError::TargetChanged),
-                }
-            }
-        }
+        let mut hash = path_binding(sandbox, changes)?;
+        let paths = hash.clone().finalize().into();
         #[cfg(feature = "config")]
         if let Some((document, source)) = &state.profile {
             hash.update([1]);
@@ -158,6 +179,9 @@ impl Fingerprint {
         // Bind the exact requested policy, including deny rules that have
         // no matching positive permission in the preflight projection.
         field(&mut hash, format!("{:?}", state.policy).as_bytes());
+        if let Some(network) = &changes.network {
+            field(&mut hash, &network.identity);
+        }
         field(&mut hash, format!("{:?}", state.approval).as_bytes());
         field(&mut hash, format!("{:?}", state.temp).as_bytes());
         field(&mut hash, format!("{:?}", sandbox.gateway()).as_bytes());
@@ -193,46 +217,156 @@ impl Fingerprint {
         // The fourth path group was always empty on those platforms.
         #[cfg(not(target_os = "macos"))]
         hash.update(0_u64.to_le_bytes());
-        let mut resolved_program = false;
-        if let Some(request) = command {
-            let command = request.command();
-            let program = Path::new(command.program());
-            name(&mut hash, program);
-            if program.is_absolute() {
-                executable(&mut hash, program)?;
-                resolved_program = true;
-            }
-            hash.update((command.args().len() as u64).to_le_bytes());
-            for arg in command.args() {
-                field(&mut hash, arg.as_encoded_bytes());
-            }
-            optional_name(&mut hash, request.working_directory());
-            field(&mut hash, format!("{:?}", request.stdio()).as_bytes());
-            field(
-                &mut hash,
-                format!("{:?}", request.timeout_policy()).as_bytes(),
-            );
-            let env = request.environment();
-            field(&mut hash, format!("{:?}", env.base()).as_bytes());
-            field(&mut hash, format!("{:?}", env.filters()).as_bytes());
-            overrides(&mut hash, env);
-            if env.base() != crate::EnvironmentBase::None {
-                for (key, value) in
-                    std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>()
-                {
-                    field(&mut hash, key.as_encoded_bytes());
-                    field(&mut hash, value.as_encoded_bytes());
-                }
-            }
-        }
-        let mut host = Sha256::new();
-        object(&mut host, &std::env::current_exe()?)?;
+        let policy = Arc::new(PolicyCheckpoint {
+            generation: Arc::downgrade(state),
+            paths,
+            network: changes.network.as_ref().map(|update| update.identity),
+            hash: hash.clone(),
+        });
+        let (host, digest, resolved_program) = live_fields(hash, command)?;
         Ok(Self {
-            host: digest(host),
-            digest: digest(hash),
+            policy,
+            host,
+            digest,
             resolved_program,
             #[cfg(target_os = "windows")]
             selected,
         })
+    }
+
+    pub(super) fn matches(
+        &self,
+        sandbox: &Sandbox,
+        changes: &super::Changes,
+        command: Option<&CommandRequest>,
+    ) -> Result<bool, RunError> {
+        let policy = &self.policy;
+        if !policy.generation.ptr_eq(&Arc::downgrade(&sandbox.0))
+            || policy.network != changes.network.as_ref().map(|update| update.identity)
+        {
+            return Ok(false);
+        }
+        let paths: [u8; 32] = path_binding(sandbox, changes)?.finalize().into();
+        if paths != policy.paths {
+            return Ok(false);
+        }
+        #[cfg(target_os = "windows")]
+        if cageforge_windows::WindowsBackend::select_mode(sandbox.0.config.backend())
+            .map_err(|err| crate::RuntimeInputError::Windows(Box::new(err)))?
+            != self.selected
+        {
+            return Ok(false);
+        }
+        let (host, digest, resolved) = live_fields(policy.hash.clone(), command)?;
+        Ok(host == self.host && digest == self.digest && resolved == self.resolved_program)
+    }
+}
+
+fn path_binding(sandbox: &Sandbox, changes: &super::Changes) -> Result<Sha256, RunError> {
+    sandbox.verify_objects()?;
+    let mut hash = Sha256::new();
+    hash.update(b"cageforge.approval.v2\0");
+    // Changes to either side of a mixed decision invalidate the grant.
+    // A denied path can be absent at review time. Bind its absence too.
+    for item in &changes.items {
+        if let super::PermissionChange::Path { path, after, .. } = item {
+            match std::fs::symlink_metadata(path) {
+                Err(err)
+                    if *after == crate::Access::Deny
+                        && err.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    hash.update([0]);
+                    name(&mut hash, path);
+                }
+                Ok(_) => {
+                    hash.update([1]);
+                    object(&mut hash, path)?;
+                }
+                Err(_) => return Err(RunError::TargetChanged),
+            }
+        }
+    }
+    Ok(hash)
+}
+
+fn live_fields(
+    mut hash: Sha256,
+    command: Option<&CommandRequest>,
+) -> Result<(String, String, bool), RunError> {
+    let mut resolved_program = false;
+    if let Some(request) = command {
+        let command = request.command();
+        let program = Path::new(command.program());
+        name(&mut hash, program);
+        if program.is_absolute() {
+            executable(&mut hash, program)?;
+            resolved_program = true;
+        }
+        hash.update((command.args().len() as u64).to_le_bytes());
+        for arg in command.args() {
+            field(&mut hash, arg.as_encoded_bytes());
+        }
+        optional_name(&mut hash, request.working_directory());
+        field(&mut hash, format!("{:?}", request.stdio()).as_bytes());
+        field(
+            &mut hash,
+            format!("{:?}", request.timeout_policy()).as_bytes(),
+        );
+        let env = request.environment();
+        field(&mut hash, format!("{:?}", env.base()).as_bytes());
+        field(&mut hash, format!("{:?}", env.filters()).as_bytes());
+        overrides(&mut hash, env);
+        if env.base() != crate::EnvironmentBase::None {
+            for (key, value) in std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() {
+                field(&mut hash, key.as_encoded_bytes());
+                field(&mut hash, value.as_encoded_bytes());
+            }
+        }
+    }
+    let mut host = Sha256::new();
+    object(&mut host, &std::env::current_exe()?)?;
+    Ok((digest(host), digest(hash), resolved_program))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fingerprint, Sandbox};
+    use crate::DomainAccess::Allow;
+
+    #[test]
+    fn checkpoint_retains_live_inputs_and_belongs_to_one_immutable_generation() {
+        let make = || {
+            Sandbox::builder()
+                .net("8.0.0.0/8:443", Allow)
+                .build()
+                .unwrap()
+        };
+        let sandbox = make();
+        let command = sandbox.command("tool").arg("original").plan().unwrap();
+        let changed = sandbox.command("tool").arg("different").plan().unwrap();
+        let changes = super::super::Changes::default();
+        let request = Some(command.command());
+        let reviewed = Fingerprint::read(&sandbox, &changes, request).unwrap();
+        assert_eq!(
+            sandbox
+                .policy()
+                .network()
+                .decision_for_domain("8.8.8.8:443")
+                .unwrap(),
+            crate::NetworkDecision::Allow
+        );
+        assert!(
+            reviewed
+                .matches(&sandbox.clone(), &changes, request)
+                .unwrap()
+        );
+        let fresh = Fingerprint::read(&sandbox, &changes, request).unwrap();
+        assert_eq!(reviewed.digest, fresh.digest);
+        assert!(
+            !reviewed
+                .matches(&sandbox, &changes, Some(changed.command()))
+                .unwrap()
+        );
+        assert!(!reviewed.matches(&make(), &changes, request).unwrap());
     }
 }

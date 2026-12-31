@@ -69,8 +69,9 @@ class RequestBuilder<T> private constructor(
     ): RequestBuilder<T> = apply { values.forEach { path(it, access) } }
 
     /**
-     * Request access to a host or a specific `host:port`. With on-demand approval,
-     * an unlisted destination can be requested even from an offline session.
+     * Request a host, IP or CIDR, such as `192.168.0.16/28:443`. A port or range is optional.
+     * The whole expansion must fit the ceiling. Wildcards are invalid.
+     * With on-demand approval, an offline session can request a destination.
      * To reverse a session deny, request `DomainAccess.ALLOW` for the same
      * destination, obtain a new grant and call [Session.apply].
      */
@@ -160,7 +161,11 @@ sealed class AccessRequest<T> protected constructor(
     id: Long,
     private val wrap: (Long) -> T,
 ) : AccessHandle(id) {
-    /** Base and proposed access for host review. Inspect launch arguments separately. */
+    /**
+     * Base and proposed access for host review. Inspect launch arguments separately.
+     * For network changes, compare `network_request` with the effective changes.
+     * `dns_reopened` lists temporary CIDR denials lifted for DNS answers, if any.
+     */
     val reviewJson: String get() = fields(4).single()
     val reason: String? get() = fields(0).singleOrNull()
     val filesystem: List<Pair<String, String>> get() = fields(1).chunked(2).map { it[0] to it[1] }

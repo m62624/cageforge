@@ -47,6 +47,12 @@ class EvidenceChecks(unittest.TestCase):
                 for suite in ("offline", "network"):
                     report = self.report(suite)
                     rows = report["manual"]
+                    cidr = [r["backend"] for r in rows if r["name"] == "network-cidr"]
+                    if suite == "network":
+                        self.assertEqual(cidr, {"windows": ["acl", "mxc"], "linux": ["linux"],
+                                                "macos": ["seatbelt"]}[system])
+                    else:
+                        self.assertEqual(cidr, [])
                     for key in ("name", "document", "backend", "scenario", "outcome"):
                         invalid = copy.deepcopy(report)
                         invalid["manual"][0][key] = "invalid"
@@ -246,7 +252,7 @@ class EvidenceChecks(unittest.TestCase):
         report = self.report("network")
         rows = report["documentation"]
         self.assertEqual({(row["id"], row["backend"]) for row in rows}, {
-            (scenario, backend) for scenario in ("windows-sort", "windows-proxy") for backend in ("acl", "mxc")
+            (scenario, backend) for scenario in ("windows-sort", "windows-proxy", "windows-cidr") for backend in ("acl", "mxc")
         })
         rows.pop()
         with self.assertRaisesRegex(ValueError, "CLI README"):

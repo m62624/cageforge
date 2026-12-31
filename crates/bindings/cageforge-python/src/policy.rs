@@ -85,7 +85,9 @@ macro_rules! declarations {
                 slf
             }
 
-            /// Declare a destination with an optional port and explicit access.
+            /// Set access for a host, IP or CIDR with an optional port or range.
+            /// For example, `192.168.0.0/24:443` or `[fd12:3456::/48]:8000-8099`.
+            /// A CIDR ALLOW covers IP literals only. A DENY also checks DNS answers.
             /// A DENY here cannot be lifted by a later session grant.
             fn net(mut slf: PyRefMut<'_, Self>, domain: String, access: DomainAccess) -> PyRefMut<'_, Self> {
                 if !Self::OWNER_LIMIT {

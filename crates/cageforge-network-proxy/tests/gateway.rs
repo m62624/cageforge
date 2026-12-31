@@ -2,6 +2,8 @@
 
 #![cfg(feature = "runtime")]
 
+#[path = "gateway/cidr.rs"]
+mod cidr;
 #[path = "gateway/session.rs"]
 mod session;
 mod support;

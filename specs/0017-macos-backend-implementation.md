@@ -181,6 +181,12 @@ per launch. Seatbelt allows that ingress port and the exact authorized Unix
 paths. Inject the proof inside ingress. Keep it out of argv and environment.
 The [gateway](0013-network-proxy.md) checks the selected address before connect.
 
+A [CIDR restriction](0006-policy-model.md#cidr-network-rules) in either
+the request or an owner limit keeps enabled IP access on Proxy.
+Seatbelt permits the command and its descendants to reach the private
+listener. The gateway checks the requested subnet and port. An approved
+change affects later launches only.
+
 Each launch has its own policy, key, listener and gateway limits. Gateways
 in a session share its [network budget](0013-network-proxy.md#session-limits).
 If the client disconnects during a reply, stop forwarding and release

@@ -7,7 +7,7 @@ List the TOML examples or print one complete document
 Usage: cageforge-cli manual examples [OPTIONS] [NAME]
 
 Arguments:
-  [NAME]  Omit the name to list the examples [possible values: read-only, read-write, network, on-demand, preflight, ceiling, gateway]
+  [NAME]  Omit the name to list the examples [possible values: read-only, read-write, network, on-demand, preflight, ceiling, gateway, network-cidr]
 
 Options:
       --format <FORMAT>  Format the guide, a topic or the catalog. Individual examples use plain TOML [default: text] [possible values: text, man]

@@ -8,7 +8,6 @@ use crate::model::{RawApproval, RawConfig, RawNetworkLimits, RawSystemPaths};
 use cageforge_command::EnvironmentNameKey;
 use cageforge_path::{PathDialect, contains_parent_traversal_text, is_absolute_text};
 use cageforge_permissions::{ApprovalConfig, PermissionMode, PlatformId};
-use cageforge_policy::{DomainAccess, DomainRule};
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 
@@ -231,9 +230,15 @@ pub(super) fn validate_policy_duplicates(
     if let Some(network) = network {
         let mut domains = HashSet::with_capacity(network.domains.len());
         for rule in &network.domains {
-            let canonical = DomainRule::new(&rule.pattern, DomainAccess::Allow)
-                .map_err(|error| invalid_value(name, "network.domains", error.to_string()))?;
-            if !domains.insert(canonical.pattern().to_owned()) {
+            let canonical = rule.parsed().map_err(|error| match error {
+                cageforge_policy::PolicyError::CidrHostBits => ConfigError::Policy {
+                    profile: name.to_owned(),
+                    source: error,
+                    context: None,
+                },
+                _ => invalid_value(name, "network.domains", error.to_string()),
+            })?;
+            if !domains.insert(canonical.pattern()) {
                 return Err(invalid_value(
                     name,
                     "network.domains",

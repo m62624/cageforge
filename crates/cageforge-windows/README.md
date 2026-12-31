@@ -382,6 +382,10 @@ For [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforg
 | Proxy | Start the client directly. Only that process can use the proxy. | The Offline account and PSEC support a verified route for the client and its children. |
 | Direct | All IP destinations. Private network traffic can flow in both directions. | Online account. Requires PSEC 1.x (at least 1.1) with host loopback support. |
 
+[CIDR rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules) use Proxy on both engines. Its IPv4 listener
+accepts requests for IPv4 and IPv6 destinations. Start the client
+directly with MXC. Use ACL when a child needs the proxy too.
+
 Proxy clients must use HTTP or SOCKS5. The MXC receiver runs in a separate AppContainer.
 Windows Firewall and Windows Filtering Platform block direct connections from the ACL Offline account.
 

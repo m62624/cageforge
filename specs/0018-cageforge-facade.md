@@ -164,6 +164,13 @@ Use `session.network_route()?` to check the effective route for the next
 command. The original `sandbox.network_route()` stays fixed. Closing the
 session makes the session getter return `SessionClosed`.
 
+Commands share the [network index](0006-policy-model.md#reusing-rules)
+for their policy version. A command grant leaves the session unchanged.
+When [applying a network change](0025-dynamic-permission-escalation.md#requesting-a-network-range),
+publish the new policy for subsequent commands in one step. Reuse unchanged
+layers and address families. Running processes and open tunnels retain their
+original policy. Changing a port range preserves the session's usage counters.
+
 Set [session network limits](0025-dynamic-permission-escalation.md#session-network-limits)
 with `SandboxBuilder::network_limits`. Use `session.network_usage()?` to
 track charged payload bytes and open connections across all policy versions.

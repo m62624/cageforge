@@ -203,6 +203,39 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 
 </details>
 
+## Allow a subnet with one exception
+
+With `CAGEFORGE_CONFIG` unset, preview the rules without opening a connection.
+The first policy permits port 443 on `192.168.0.0/24` except at `192.168.0.42`.
+The next uses an IPv6 port range. The last starts offline and requests a
+smaller subnet for one command within the owner's limit.
+
+On Linux or macOS, run
+
+```sh
+cageforge-cli manual examples network-cidr
+cageforge-cli explain --net 192.168.0.0/24:443 --deny-net 192.168.0.42/32:443
+cageforge-cli explain --net '[fd12:3456::/48]:8000-8099'
+cageforge-cli explain --approval-mode on-demand --ceiling-net 192.168.0.0/24:443 --request-net 192.168.0.16/28:443
+```
+
+On Windows, the following flags delegate named pipes and pathname sockets
+to Windows. Both [Windows engines](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility)
+need setup for proxy traffic. Use PowerShell to preview the policies.
+
+```powershell
+cageforge-cli explain --windows-os-pipes --windows-os-sockets --net 192.168.0.0/24:443 --deny-net 192.168.0.42/32:443
+cageforge-cli explain --windows-os-pipes --windows-os-sockets --net "[fd12:3456::/48]:8000-8099"
+cageforge-cli explain --windows-os-pipes --windows-os-sockets --approval-mode on-demand --ceiling-unix-socket-mode enabled --ceiling-net 192.168.0.0/24:443 --request-net 192.168.0.16/28:443
+```
+
+Look for `Proxy` and `Deny -> Allow` on the requested /28. A /16 request
+exceeds the limit. A [CIDR allow](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+covers IP addresses only. A DNS name needs its own rule. A matching deny
+also blocks DNS answers. See the prefix notation for
+[IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
+[IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
+
 ## Use a TOML file
 
 Follow the [TOML guide](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log)
@@ -456,7 +489,7 @@ client directly. Its children cannot use that proxy route.
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.
 For an on-demand profile, add `--request-read PATH`, `--request-read-write PATH`
-or `--request-net DOMAIN` to one command. Use `--reason TEXT` for an optional
+or `--request-net DEST` to one command. Use `--reason TEXT` for an optional
 explanation. Review the result with `check` or `explain`. The `--approve` flag
 covers only the base preflight. Extra access requires a separate decision.
 
