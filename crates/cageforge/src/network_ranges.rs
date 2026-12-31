@@ -29,6 +29,7 @@ pub(super) struct Ports {
 
 pub(super) trait RuleIndex {
     fn visit_host_rules(&self, host: &str, visit: impl FnMut(&DomainRule));
+
     fn visit_ip_rules(&self, base: IpAddr, len: u8, visit: impl FnMut(&DomainRule));
 }
 
@@ -36,6 +37,7 @@ impl RuleIndex for NetworkPolicy {
     fn visit_host_rules(&self, host: &str, visit: impl FnMut(&DomainRule)) {
         self.visit_host_rules(host, visit)
     }
+
     fn visit_ip_rules(&self, base: IpAddr, len: u8, visit: impl FnMut(&DomainRule)) {
         self.visit_ip_rules(base, len, visit)
     }
@@ -45,6 +47,7 @@ impl RuleIndex for cageforge_policy_compose::EffectiveNetworkLayer<'_> {
     fn visit_host_rules(&self, host: &str, visit: impl FnMut(&DomainRule)) {
         self.visit_host_rules(host, visit)
     }
+
     fn visit_ip_rules(&self, base: IpAddr, len: u8, visit: impl FnMut(&DomainRule)) {
         self.visit_ip_rules(base, len, visit)
     }

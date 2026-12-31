@@ -313,6 +313,7 @@ impl PartialEq for DomainRules {
         }
     }
 }
+
 impl Eq for DomainRules {}
 
 impl std::fmt::Debug for DomainRules {

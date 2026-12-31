@@ -14,6 +14,7 @@ use std::thread::JoinHandle;
 use windows_sys::Win32::System::{IO::CancelSynchronousIo, Threading::WaitForSingleObject};
 
 pub(super) struct Interrupt(Arc<AtomicBool>);
+
 pub(super) struct Stop {
     cancelled: Arc<AtomicBool>,
     stream: File,

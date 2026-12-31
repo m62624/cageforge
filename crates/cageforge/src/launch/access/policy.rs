@@ -345,6 +345,7 @@ fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
         "temp": format!("{:?}", state.temp)
     }))
 }
+
 impl Review {
     pub(super) fn describe(&self, target: &str) -> Result<String, RunError> {
         let mut view = serde_json::json!({

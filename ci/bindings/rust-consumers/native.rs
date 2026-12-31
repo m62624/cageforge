@@ -31,6 +31,7 @@ pub struct Events;
 
 impl TraceSink for Events {
     fn emit(&self, _event: &DiagnosticTraceEvent) {}
+
     fn dropped(&self, _count: u64) {}
 }
 

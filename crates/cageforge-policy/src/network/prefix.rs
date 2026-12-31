@@ -62,7 +62,9 @@ pub(super) struct Ports {
 pub(super) trait Key: Ord + Copy + Default {
     const WIDTH: u8;
     fn prefix(self, len: u8) -> Self;
+
     fn common(self, other: Self) -> u8;
+
     fn side(self, len: u8) -> usize;
 }
 
