@@ -23,8 +23,9 @@ the Windows compatibility contract in 0016 for Windows-specific options.
 - Preserve explicit argv after `--`. Never add a shell or launch outside the sandbox.
   Use the native target and validate the selected engine.
 - Keep configuration selection explicit. Honor `--config`, the documented environment
-  option, `--profile` and `default_profile`. Never select the first profile by accident
-  or infer a grant from the command.
+  option, `--profile` and `default_profile`. Select profiles only in the chosen file.
+  Never select the first profile by accident or infer a grant from the command.
+  Keep `manual examples` independent of policy selection and the `config` feature.
 - Keep `check` free of target execution. Use `explain` to show profile selection, path
   base and effective restrictions. Use `run` for one approved command. Never turn a
   successful check into a grant.

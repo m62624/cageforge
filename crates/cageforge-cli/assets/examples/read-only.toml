@@ -1,0 +1,13 @@
+default_profile = "read-only"
+
+# Read a file here. Try writing to it and expect a denial.
+[profiles.read-only]
+description = "Read files in this directory offline."
+filesystem.system = "standard"
+filesystem.paths = [{ path = ".", access = "read" }]
+command.working_directory = "."
+network.mode = "disabled"
+
+# On Windows the sandbox token and the pipe ACL control named pipes.
+[profiles.read-only.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

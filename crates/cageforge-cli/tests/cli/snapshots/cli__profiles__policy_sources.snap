@@ -12,17 +12,6 @@ Approval      Disabled
 Network       Disabled (domains Disabled, local Deny)
 Network route Offline
 
-Source        Built-in "read-only", TOML profile "read-only"
-Description   Read project files and deny outbound networking
-Program       "reader" (2 arguments hidden)
-Path base     <base>
-Stdin         Inherit
-Stdout        Inherit
-Stderr        Inherit
-Approval      Disabled
-Network       Disabled (domains Disabled, local Deny)
-Network route Offline
-
 Source        TOML profile "read-only" in <config>
 Description   Selected from file
 Program       "reader" (2 arguments hidden)

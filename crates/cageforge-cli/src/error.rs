@@ -31,8 +31,8 @@ pub enum CliError {
     /// Preparation, launch, or lifecycle failed through the shared execution API.
     #[error("{0}")]
     Execution(#[from] cageforge::SandboxExecutionError),
-    /// The template name is invalid or the launch options conflict.
-    #[error("invalid template or incompatible launch options")]
+    /// The launch options are incompatible.
+    #[error("incompatible launch options")]
     InvalidOptions,
     /// A high-level command rejected the requested combination.
     #[error(transparent)]
@@ -46,9 +46,12 @@ pub enum CliError {
     /// Inline settings conflict with a selected policy document.
     #[error("multiple launch policy sources")]
     PolicyConflict,
-    /// The requested built-in template does not exist.
-    #[error("unknown built-in profile")]
-    UnknownTemplate,
+    /// The caller selected a named profile without selecting its document.
+    #[error("--profile requires a TOML file")]
+    ProfileRequiresConfig,
+    /// A single TOML document cannot be formatted as a man page.
+    #[error("cannot print a TOML example in man format")]
+    ManualExampleFormat,
     /// The config feature is required for `run`.
     #[error("the CLI was built without the `config` feature; rebuild with `--features config`")]
     ConfigFeatureRequired,
@@ -183,6 +186,10 @@ impl CliError {
     pub fn diagnostic_report(&self) -> DiagnosticReport {
         let mut report = self.source_report();
         let hint = match report.code.as_str() {
+            "unknown_profile" => Some("List profiles with 'cageforge-cli explain --config PATH'."),
+            "cli_missing_command" => {
+                Some("Put -- before a program or set command.program in the profile.")
+            }
             "preflight_escalation_disabled" => {
                 Some("Extra permissions require on-demand or preflight-and-on-demand approval.")
             }
@@ -273,17 +280,25 @@ impl CliError {
                 Stage::ConfigResolve,
                 "Choose a profile or inline rules. Check --config and CAGEFORGE_CONFIG. To request extra access, use an on-demand profile.",
             ),
-            Self::UnknownTemplate => (
-                Category::Configuration,
-                "cli_unknown_template",
-                Stage::ConfigResolve,
-                "Use profile list to see built-in profiles, or --config PATH to select a profile from a file.",
-            ),
+            Self::ProfileRequiresConfig => {
+                return usage_failure(
+                    "--profile requires a TOML file.",
+                    Some(
+                        "Select a file with --config PATH or CAGEFORGE_CONFIG. For a sample, run 'cageforge-cli manual examples'.",
+                    ),
+                );
+            }
+            Self::ManualExampleFormat => {
+                return usage_failure(
+                    "A TOML example cannot be formatted as a man page.",
+                    Some("Omit --format man to print a TOML file."),
+                );
+            }
             Self::InvalidOptions => (
                 Category::Configuration,
                 "cli_invalid_options",
                 Stage::ConfigResolve,
-                "Check the template name and launch options. Set file permissions in the TOML or on the command line.",
+                "Check the launch options. Set file permissions in the TOML or on the command line.",
             ),
             Self::Run(error) => {
                 if let Some(report) = error.approval_diagnostic() {
@@ -474,35 +489,44 @@ impl From<cageforge::RunError> for CliError {
 
 /// Classifies the parser's typed error kind without displaying arbitrary
 /// command-line values, suggestions derived from them, or raw parser text.
-pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
-    use clap::error::ErrorKind;
-    let message = match kind {
-        ErrorKind::InvalidSubcommand => {
-            "An unrecognized command was supplied. Consult --help for available commands."
-        }
-        ErrorKind::UnknownArgument => {
-            "An unrecognized argument was supplied. Consult the command help for accepted arguments."
-        }
-        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
-            "A command-line value is invalid. Consult the command help for accepted values."
-        }
-        ErrorKind::MissingRequiredArgument => {
-            "A required command-line argument is missing. Consult the command help."
-        }
+pub(crate) fn usage_report(
+    error: &clap::Error,
+    arguments: &[std::ffi::OsString],
+) -> DiagnosticReport {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    let message = match error.kind() {
+        ErrorKind::InvalidSubcommand => "Unknown command.",
+        ErrorKind::UnknownArgument => "Unknown argument.",
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => "Invalid argument value.",
+        ErrorKind::MissingRequiredArgument => "A required argument is missing.",
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            "A command or required argument is missing. Consult --help."
+            "A command or required argument is missing."
         }
-        ErrorKind::NoEquals => {
-            "An argument requires an equals-separated value. Consult the command help."
-        }
+        ErrorKind::NoEquals => "An argument requires an equals-separated value.",
         ErrorKind::TooManyValues | ErrorKind::TooFewValues | ErrorKind::WrongNumberOfValues => {
-            "The number of values supplied for an argument is invalid. Consult the command help."
+            "Wrong number of values for an argument."
         }
-        ErrorKind::ArgumentConflict => {
-            "The selected command-line arguments conflict. Consult the command help."
-        }
-        _ => "Invalid command-line arguments. Consult the command help for accepted arguments.",
+        ErrorKind::ArgumentConflict => "The selected command-line arguments conflict.",
+        _ => "Invalid command-line arguments.",
     };
+    let hint = match error.kind() {
+        ErrorKind::ArgumentConflict => crate::cli::policy_conflict_hint(arguments),
+        ErrorKind::MissingRequiredArgument => crate::cli::missing_argument_hint(arguments),
+        ErrorKind::InvalidSubcommand
+            if matches!(error.get(ContextKind::InvalidSubcommand),
+            Some(ContextValue::String(name)) if name == "profile")
+                && crate::cli::is_root_error(arguments) =>
+        {
+            Some(
+                "Use 'cageforge-cli manual examples' to list TOML files. Print one with 'cageforge-cli manual examples read-only'.",
+            )
+        }
+        _ => None,
+    };
+    usage_failure(message, hint)
+}
+
+fn usage_failure(message: &str, hint: Option<&str>) -> DiagnosticReport {
     let mut report = DiagnosticReport::new(
         DiagnosticCategory::Configuration,
         "cli_usage_error",
@@ -510,6 +534,7 @@ pub(crate) fn usage_report(kind: clap::error::ErrorKind) -> DiagnosticReport {
         message,
     );
     report.operation = Some("parse_arguments".to_owned());
+    report.hint = hint.map(str::to_owned);
     report
 }
 

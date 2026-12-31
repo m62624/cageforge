@@ -1,8 +1,7 @@
 ---
 source: crates/cageforge-cli/tests/cli/manual.rs
-expression: message
+expression: unknown_topic
 ---
-cageforge-cli: [cli_usage_error] A command-line value is invalid. Consult the command help for accepted values.
+cageforge-cli: [cli_usage_error] Unknown command.
 
-Choose a topic from network, filesystem, approval, ceiling, gateway or omit it for the full manual.
-See cageforge-cli manual --help for options.
+See 'cageforge-cli manual --help' for available topics.

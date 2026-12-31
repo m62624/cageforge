@@ -50,19 +50,13 @@ pub(super) fn execute(
     }
     let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
     let mut overview = None;
-    let template = if args.config.is_none() {
-        args.profile.as_deref()
-    } else {
-        None
-    };
-    let has_document = args.config.is_some() || template.is_some();
-    // Embedders can construct RunArgs without the process parser.
-    if has_document && *args.policy != crate::PolicyArgs::default() {
-        return Err(CliError::PolicyConflict);
-    }
-    let (profile, base) = if has_document {
+    let (profile, base) = if let Some(path) = args.config.as_deref() {
+        // Embedders can construct RunArgs without the process parser.
+        if *args.policy != crate::PolicyArgs::default() {
+            return Err(CliError::PolicyConflict);
+        }
         let config = observe(&mut trace, TraceOperation::LoadConfiguration, || {
-            crate::inspection::document(args.config.as_deref(), args.profile.as_deref())
+            cageforge::Config::from_file_reported(path)
         })?;
         if action == Action::Explain
             && args.profile.is_none()
@@ -79,6 +73,9 @@ pub(super) fn execute(
         }
         (profile, base)
     } else {
+        if args.profile.is_some() {
+            return Err(CliError::ProfileRequiresConfig);
+        }
         let base = std::env::current_dir()?;
         let profile =
             args.policy
@@ -90,9 +87,9 @@ pub(super) fn execute(
     let runtime = observe(&mut trace, TraceOperation::ComposePolicy, || {
         Sandbox::from_profile(&profile, &base, None)
     })?;
-    let source = has_document.then_some(profile);
+    let source = args.config.is_some().then_some(profile);
     let mut argv = std::mem::take(&mut args.command);
-    let missing = argv.is_empty() && (!has_document || runtime.template().is_none());
+    let missing = argv.is_empty() && (source.is_none() || runtime.template().is_none());
     if missing {
         if action == Action::Run {
             return Err(CliError::MissingCommand);
@@ -133,7 +130,6 @@ pub(super) fn execute(
             request.as_ref(),
             missing,
             source.as_ref(),
-            template,
             presentation,
         );
     }
@@ -399,13 +395,36 @@ fn execute_native(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn explicit_streams_survive_profile_and_argv_selection() {
-        use cageforge::{Config, PlatformId, StdioMode, StdioSpec};
+    fn file_settings_survive_inheritance_platform_selection_and_argv_replacement() {
+        use cageforge::{
+            Config, EnvironmentOverride, PlatformId, StdioMode, StdioSpec, TimeoutPolicy,
+        };
+        use std::ffi::OsStr;
+        use std::time::Duration;
 
-        let config = Config::from_toml(
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let path = dir.path().join("sandbox.toml");
+        std::fs::write(
+            &path,
             r#"
+[ceilings.owner.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [{ pattern = "example.org:443", access = "allow" }]
+[profiles.default]
+ceiling = "owner"
+[profiles.default.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [{ pattern = "example.org:443", access = "allow" }]
+gateway.dns_timeout_ms = 745
 [profiles.default.command]
 program = "tool"
+working_directory = "work"
+timeout = { mode = "limit", milliseconds = 1234 }
+environment.set.KEY = "value"
 [profiles.default.command.stdio]
 stdout = "pipe"
 [profiles.batch]
@@ -421,6 +440,7 @@ stderr = "null"
 "#,
         )
         .unwrap();
+        let config = Config::from_file(&path).unwrap();
 
         for (name, platform, stdin) in [
             ("default", PlatformId::Linux, StdioMode::Inherit),
@@ -429,10 +449,10 @@ stderr = "null"
             ("child", PlatformId::Linux, StdioMode::Inherit),
             ("child", PlatformId::Windows, StdioMode::Null),
         ] {
-            let profile = config.resolve_for_platform(name, platform).unwrap();
+            let (profile, base) =
+                crate::inspection::select_with_base(&config, Some(name), platform).unwrap();
+            let runtime = cageforge::Sandbox::from_profile(&profile, &base, None).unwrap();
             for replacement in [false, true] {
-                let cwd = std::env::current_dir().unwrap();
-                let runtime = cageforge::Sandbox::from_profile(&profile, &cwd, None).unwrap();
                 let command = if replacement {
                     runtime.command("replacement")
                 } else {
@@ -440,6 +460,21 @@ stderr = "null"
                 };
                 let plan = command.plan().unwrap().terminal();
                 let request = plan.command();
+                assert_eq!(plan.ceiling_sources().count(), 1);
+                assert_eq!(plan.gateway().dns_timeout(), Duration::from_millis(745));
+                assert_eq!(
+                    request.command().program(),
+                    OsStr::new(if replacement { "replacement" } else { "tool" })
+                );
+                assert_eq!(request.working_directory(), Some(work.as_path()));
+                assert_eq!(
+                    request.timeout_policy(),
+                    TimeoutPolicy::Limit(Duration::from_millis(1234))
+                );
+                assert_eq!(
+                    request.environment().overrides().get(OsStr::new("KEY")),
+                    Some(&EnvironmentOverride::Set("value".into()))
+                );
                 assert_eq!(
                     request.stdio(),
                     StdioSpec::new(

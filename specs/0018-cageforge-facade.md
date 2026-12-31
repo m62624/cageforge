@@ -19,7 +19,7 @@ for programs you can run.
 | [`cageforge/session.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/session.rs) | Session lifecycle and one-shot commands |
 | [`cageforge/runtime.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/runtime.rs) | Host paths and composition |
 | [`cageforge/temp.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/temp.rs) | Private storage and lease cleanup |
-| [`CONFIG_TEMPLATES`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/lib.rs) | Names and TOML examples for direct selection and export |
+| [`CONFIG_TEMPLATES`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/src/lib.rs) | Sample TOML documents for library callers |
 | [`cageforge/profile.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/profile.rs) | Profile context and ceiling |
 | [`cageforge/launch/access.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/launch/access.rs) | Command requests, session changes and typed grants |
 | [`cageforge/preflight.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge/src/preflight.rs) | Low-level policy review and narrowing |
@@ -92,7 +92,8 @@ Hold each lease while its [session policy or command](#session-lifetime) uses it
 Reclaim only recognized abandoned directories. Never remove a locked lease.
 A shared temp path requires an explicit rule and exposes other files there.
 
-With `config`, use `CONFIG_TEMPLATES` for sample documents. Select a trusted file with
+With `config`, use `CONFIG_TEMPLATES` for library examples. The CLI ships
+its own [TOML examples](0019-cageforge-cli.md#toml-examples). Select a trusted file with
 `Cageforge::from_file(path)?.default_profile()?` or specify a name with `.profile(name)?`.
 
 `output` closes stdin, drains both pipes concurrently and retains at most

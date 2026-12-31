@@ -13,8 +13,9 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 
+import manual_examples
 import readme_examples
-from config_evidence import EXAMPLES, PLATFORM, preview, record, save
+from config_evidence import EXAMPLES, PLATFORM, manual_results, preview, record, save
 
 WINDOWS = sys.platform == "win32"
 RESULTS = []
@@ -347,6 +348,7 @@ def check_platform_examples(cli, root):
 
 
 def offline(cli, root, work):
+    manual = manual_examples.check_filesystem(cli, root, expect_child_denial, backend="acl" if WINDOWS else None)
     check_child_stdin(cli, root)
     check_policy_examples(cli, root)
     check_platform_examples(cli, root)
@@ -439,7 +441,7 @@ def offline(cli, root, work):
                         "echo verified>session.txt && type session.txt")
     assert (work / "session.txt").read_text().strip() == "verified"
     assert not store.exists(), store
-    return readme_examples.offline(cli, root, PLATFORM)
+    return readme_examples.offline(cli, root, PLATFORM), manual
 
 
 class Origin(BaseHTTPRequestHandler):
@@ -654,17 +656,69 @@ def check_network_limits(cli, work, origin):
     record(RESULTS, "network-limits.toml", None, review)
 
 
+def check_manual_network(cli, work, origin, backend=None):
+    """Bind the two example destinations to this test's HTTP server. Never contact example.org."""
+    curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe" if WINDOWS else Path("/usr/bin/curl")
+    address = f"127.0.0.1:{origin.server_port}"
+    url = f"http://{address}/probe"
+    selection = ["--windows-backend", backend] if backend else []
+    config = work / "manual network.toml"
+    command = [curl, "-q", "-sS", "--max-time", "8", "--output", os.devnull,
+               "--write-out", "%{http_code}"]
+    # MXC requires curl to be the first process. Check both curl's response
+    # and the origin count so a network or launcher failure cannot pass.
+    def probe(target, status, *, direct=False):
+        before = origin.requests
+        bypass = ["--noproxy", "*"] if direct else []
+        result = subprocess.run(
+            [cli, "run", "--config", config, *selection, "--", *command, *bypass, target],
+            cwd=work, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90,
+        )
+        assert result.returncode in ((7, 28) if direct else (0,)), result
+        assert result.stdout.strip() == status, result
+        assert origin.requests == before + int(status == "200"), (before, origin.requests, result)
+
+    documents = {}
+    for name in ("network", "gateway", "read-only"):
+        documents[name] = subprocess.run([cli, "manual", "examples", name], cwd=work, check=True,
+                                         capture_output=True, timeout=30).stdout
+        source = documents[name].decode("utf-8")
+        if name == "read-only":
+            config.write_text(source, encoding="utf-8")
+            probe(url, "000", direct=True)
+            continue
+        assert 'pattern = "example.org:443"' in source and 'local_network_access = "deny"' in source
+        local = source.replace('pattern = "example.org:443"', f'pattern = "{address}"').replace(
+            'local_network_access = "deny"', 'local_network_access = "allow"')
+        config.write_text(local, encoding="utf-8")
+        preview(cli, work, config, [*command, url], backend=backend)
+        probe(url, "200")
+        probe(f"http://localhost:{origin.server_port}/probe", "403")
+        # Keep the target reachable. Only change the permitted port.
+        config.write_text(local.replace(address, f"127.0.0.1:{origin.server_port % 65535 + 1}"), encoding="utf-8")
+        probe(url, "403")
+    print(f"{backend or PLATFORM}: manual network and gateway allowed only the selected host and port, "
+          "read-only blocked direct access", flush=True)
+    return manual_results(documents, backend or ("seatbelt" if PLATFORM == "macos" else PLATFORM), "network")
+
+
 def network(cli, root, work):
     documentation = []
+    manual = []
+    engines = (None,)
     if WINDOWS:
         doctor = subprocess.run([cli, "--color", "never", "doctor"], cwd=work,
                                 capture_output=True, text=True, check=True, timeout=90)
         mxc = "Selected backend: Mxc" in doctor.stdout.splitlines()
+        engines = ("acl", "mxc") if mxc else ("acl",)
         if mxc:
             check_windows_glob_ceiling(cli, root, mxc=True)
+            manual = manual_examples.check_filesystem(cli, root, expect_child_denial, backend="mxc")
     check_network_denials(cli, work)
     with local_origin() as origin:
         check_network_limits(cli, work, origin)
+        for engine in engines:
+            manual.extend(check_manual_network(cli, work, origin, engine))
         url = f"http://127.0.0.1:{origin.server_port}/probe"
         if WINDOWS:
             curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe"
@@ -770,7 +824,7 @@ def network(cli, root, work):
                                       ("/var/run/cageforge-example.sock", sock)])
         assert (work / "src/artifact").read_text().strip() == "ok"
         assert not (work / "src/secrets/blocked").exists()
-    return documentation
+    return documentation, manual
 
 
 if __name__ == "__main__":
@@ -780,8 +834,19 @@ if __name__ == "__main__":
         work = root / "workspace"
         work.mkdir()
         if not sys.argv[2:]:
-            raise SystemExit("Specify offline or network")
+            raise SystemExit("Specify offline, network or manual")
+        if "offline" in sys.argv[2:] or "manual" in sys.argv[2:]:
+            manual_examples.check_standalone(cli, root)
         for suite in sys.argv[2:]:
+            if suite == "manual":
+                # The compact hosted job has macOS or Server (ACL). The full
+                # native jobs run these same checks inside offline and network.
+                backend = "acl" if WINDOWS else None
+                files = manual_examples.check_filesystem(cli, root, expect_child_denial, backend=backend)
+                with local_origin() as origin:
+                    proxy = check_manual_network(cli, work, origin, backend)
+                assert len(files) == 5 and len(proxy) == 3
+                continue
             RESULTS.clear()
-            documentation = {"offline": offline, "network": network}[suite](cli, root, work)
-            save(cli, suite, RESULTS, documentation)
+            documentation, manual = {"offline": offline, "network": network}[suite](cli, root, work)
+            save(cli, suite, RESULTS, documentation, manual=manual)

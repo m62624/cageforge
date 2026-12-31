@@ -1,22 +1,28 @@
-By default the CLI allows standard system files and blocks IP access. Choose
-one policy for each run. The CLI never searches the project for a file.
+Choose one source. Without a file, use --read . to read the current
+directory. The CLI starts with standard system paths, no project access, no
+private temp, no IP access and no approval prompts. It never searches the
+project for a file.
 
-An explicit --config PATH selects a trusted TOML file. Otherwise
-CAGEFORGE_CONFIG, when set, selects the file. With a file, --profile NAME
-searches only that file. A missing name, unreadable file or invalid document
-stops the command. Omit the name to use the file's default_profile. If there
-is no default, explain lists the profiles and check and run require a name.
+--config PATH selects a trusted TOML file. Otherwise the CLI uses
+CAGEFORGE_CONFIG if set. With either source, --profile NAME selects that
+exact name in the file, overriding default_profile. Without a name, explain
+lists the profiles and previews the default if present. The check and run
+commands require a name or a declared default, even in a file with just one
+profile.
 
-Without a file, --profile NAME selects a built-in TOML template. Without
-either, supply rules such as --read . directly. A file or template already
-supplies the base policy. Use --request-read PATH with on-demand approval to
-ask for extra access for one command.
+A missing file, invalid document or unknown name stops the command.
+--profile always requires a file. To start from an example, choose one with
+{cli} manual examples and save its TOML first.
 
-Relative paths and requests start in the selected file's directory. For
-built-in profiles and inline rules they start in the launch directory.
-Changing the command's working directory grants no access and leaves this
-base unchanged.
+With a file, set base permissions and approval in the document. Flags such
+as --read, --net and --approval-mode conflict even when the values agree.
+Supply a different program after -- or use --request-read PATH to ask for
+extra access with on-demand approval.
 
-Use {cli} schema to get the JSON Schema for your installed version.
-Check field names against it. A matching schema does not guarantee that the
-host can enforce the selected policy.
+Relative paths and requests start in the file's directory. Inline rules use
+the original launch directory. Changing the command's working directory
+grants no access and leaves this base unchanged.
+
+Use {cli} schema to print the JSON Schema. An editor can use it to
+check field names and types. Use explain to review the resolved policy and
+check to test compatibility with the host before launch.

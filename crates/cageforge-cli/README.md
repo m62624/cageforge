@@ -23,61 +23,78 @@ See [Windows setup and cleanup](https://docs.rs/cageforge-cli/latest/cageforge_c
 
 ## Choose a policy
 
-Cageforge blocks IP access by default. Use `--net index.crates.io:443` to allow one destination, or choose a profile that permits the connections you need. A built-in profile uses the same TOML format as a profile in your own file. Use `cageforge-cli profile show build` to inspect a template and `cageforge-cli profile export build` to print its TOML.
+Cageforge blocks IP access by default. Choose one source for the rules.
 
-Use one source per launch. An explicit `--config` takes precedence over
-`CAGEFORGE_CONFIG`. With a file, `--profile` searches only that file.
-An unknown name stops the launch. Without a file, `--profile` selects a
-built-in template. Without either, use options like `--read .` and `--net`.
-You can replace a profile's command after `--` while keeping its rules.
+- **Flags.** With no file selected, use `--read .` to read the current
+  directory or `--net example.org:443` to allow one destination.
+- **TOML.** `--config PATH` takes precedence over `CAGEFORGE_CONFIG`.
+  `--profile NAME` selects a profile in that file. Omit it to use
+  `default_profile`. If the file has no default, use `explain` to list
+  the names and select one for `run` or `check`.
 
-These Linux examples use an unset `CAGEFORGE_CONFIG` and a fresh test directory.
-The first lists the directory with the read-only template. The second lists
-`src` using the file below. For the last one, initialize an empty Git repository with
-`git init`. Review the command in a terminal and enter `yes` to see its status.
+With a file, set permissions and approval in the document. Unset
+`CAGEFORGE_CONFIG` to switch back to flags. You can replace the program
+after `--` while keeping the profile's rules.
+
+## Start from an offline example
+
+In a new directory, save one line, `ready`, in `job.log`. Run
+`cageforge-cli manual examples` to list the [sample policies](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#toml-examples).
+Use a new filename when saving one. The shell overwrites an existing file.
+
+**Linux and macOS**
 
 ```sh
-cageforge-cli run --profile read-only -- ls
-cageforge-cli run --config sandbox.toml --profile review -- ls
+cageforge-cli manual examples read-only > sandbox.toml
+cageforge-cli explain --config sandbox.toml
+cageforge-cli run --config sandbox.toml -- /bin/cat job.log
+```
+
+**Windows PowerShell 5.1 and PowerShell 7**
+
+The first `cmd.exe` preserves the TOML bytes in both shells. The last
+one runs its `type` command. The examples let the Windows token and each
+pipe's permissions control [named pipes](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy).
+
+```powershell
+cmd.exe /d /c "cageforge-cli manual examples read-only > sandbox.toml"
+cageforge-cli explain --config sandbox.toml
+cageforge-cli run --config sandbox.toml -- "$env:SystemRoot\System32\cmd.exe" /d /c type job.log
+```
+
+The preview shows what the command can read. The run prints `ready`.
+The rule for `.` covers the whole directory containing `sandbox.toml`.
+Moving the file changes which directory the command can read.
+
+### Ask to read a report
+
+On Linux or macOS, create `src` and `reports` beside `sandbox.toml`.
+Save `ready` in `reports/result.txt`. The `ceiling` example starts in
+`src` with read access there. The owner lets you request access to
+`reports` for one launch.
+
+```sh
+cageforge-cli manual examples ceiling > ceiling.toml
+cageforge-cli explain --config ceiling.toml --request-read reports -- /bin/cat "$PWD/reports/result.txt"
+cageforge-cli run --config ceiling.toml --request-read reports -- /bin/cat "$PWD/reports/result.txt"
+cageforge-cli explain --config ceiling.toml --request-read-write reports
+```
+
+The CLI resolves `reports` beside the file. Pass the absolute path to
+`cat` because it runs in `src`. Review the change and enter `yes` at the
+prompt to see `ready`. The last preview asks for write access. It exceeds
+the owner's limit and exits with code 2 before prompting.
+
+On Linux, compare these launches with `CAGEFORGE_CONFIG` unset.
+The first lists the current directory. The second lists only `src`.
+For the last one, run `git init` in the test directory first. Review
+the command in a terminal and enter `yes` to see its status.
+
+```sh
+cageforge-cli run --read . -- ls
+cageforge-cli run --config ceiling.toml --profile ceiling -- ls
 cageforge-cli run --read . --approval-mode preflight --approval-persistence launch -- git status
 ```
-
-<details>
-<summary>Prepare sandbox.toml and ask to read a report</summary>
-
-Create `src` and `reports` in the test directory. Save `ready` in
-`reports/result.txt` and this profile in `sandbox.toml` next to the directories.
-
-```toml
-default_profile = "review"
-
-[profiles.review]
-ceiling = "owner"
-approval.mode = "on-demand"
-approval.persistence = "launch"
-command.working_directory = "src"
-filesystem.paths = [{ path = "src", access = "read" }]
-
-[ceilings.owner.filesystem]
-system = "standard"
-paths = [
-  { path = "src", access = "read" },
-  { path = "reports", access = "read" },
-]
-```
-
-```sh
-cageforge-cli explain --config sandbox.toml --request-read reports -- /bin/cat "$PWD/reports/result.txt"
-cageforge-cli run --config sandbox.toml --request-read reports -- /bin/cat "$PWD/reports/result.txt"
-```
-
-The request for `reports` starts beside
-the TOML file. The program runs in `src`, so pass the absolute file name
-to `cat`. The preview shows the proposed change. Approve the request from `run`
-in a terminal to print `ready`. A request to write to `reports` exceeds the
-owner's limit and fails before the prompt.
-
-</details>
 
 ## Run without a file
 
@@ -229,34 +246,25 @@ Edit the profile to change its base policy. For a single command, you can
 [request additional access](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals)
 when the profile allows requests.
 
-## Inspect and export profiles
+### Moving from the profile command
 
-The CLI does not select a template automatically. On Windows, use PowerShell 7 to write UTF-8.
+Use `manual examples` in place of `profile list`. Use `manual examples NAME`
+to view or save TOML in place of `profile show` and `profile export`.
+For a read-only launch, replace `run --profile read-only -- ls` with
+`run --read . -- ls` on Linux, or [save an example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example)
+and use `--config`. The new example uses standard system paths.
+Earlier exports keep their settings, including minimal system paths in
+the old read-only file.
 
-```sh
-cageforge-cli profile list
-cageforge-cli profile show build
-cageforge-cli profile export read-only > base.toml
-```
-
-You can also run a template directly with `--profile NAME`. Export one to
-change its rules. All five templates disable approval.
-
-| Template | Access and command |
-| --- | --- |
-| `read-only` | Read the current directory offline. Supply a program. |
-| `development` | Write in the current tree except protected paths. Block `project/secrets`. Run `cargo test --workspace` in `project`. |
-| `build` | Write in `work`, including Git metadata. Reach three HTTPS destinations and run `cargo build --locked` in `work`. |
-| `proxy` | Reach `example.com` and its subdomains through the proxy. Supply a program. |
-| `direct` | Allow unrestricted IP access, including local addresses. Supply a program. |
-
-Prepare the working directories and [toolchain paths](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/README.md#build-in-a-separate-workspace)
-before running Cargo. Each template selects its TOML default. In an exported
-file, `development` uses the profile name `workspace-dev` and `proxy` uses
-`restricted-network`.
-
-For restricted access with `--net` on MXC, start the client directly.
-A child process cannot use the parent’s proxy route.
+For Rust callers embedding the CLI, replace `cageforge_cli::ProfileCommand`
+and `Command::Profile` with `Command::Manual { topic, format }`.
+`ManualTopic` now implements Clap's `Subcommand`. Use
+`ManualTopic::Examples { name: None }` for the catalog or pass
+`Some(ManualExample::ReadOnly)` as the name. In matches on `CliError`,
+remove `UnknownTemplate` and handle `ProfileRequiresConfig` and
+`ManualExampleFormat`. Both report `cli_usage_error`. The CLI no longer
+emits `cli_unknown_template`. The `cageforge_config::CONFIG_TEMPLATES`
+constant still provides the original library examples.
 
 ## Custom profiles
 
@@ -419,7 +427,8 @@ When the program exits normally, `run` returns its [exit code](https://github.co
 
 Use `--diagnostic-trace` before `run` to show the stages of a failure.
 Use `--diagnostic-trace=full` for any program exit, including a nonzero exit code.
-Use `--diagnostic-format json` for machine reports.
+Use `--diagnostic-format json` for machine reports. Read each warning
+and the final report as separate records.
 The program keeps its standard output and error streams.
 Use `--diagnostic-file PATH` for a new report or `--diagnostic-log PATH` to append [live events](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#recording-a-live-trace).
 Keep logs outside directories the program can change.
@@ -431,7 +440,13 @@ With the Windows ACL backend, [set up auditing](https://github.com/m62624/cagefo
 Choose an [approval mode](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#approval-modes).
 With `disabled`, the sandbox still enforces its rules. Use `preflight`
 to review each command and `on-demand` to review requests for extra access.
-`preflight-and-on-demand` covers both in one decision.
+`preflight-and-on-demand` covers both in one decision. With flags, use
+`--approval-mode on-demand`. In a file, set `approval.mode = "on-demand"`.
+
+Use `--net example.org:443` to grant access up front. Use
+`--request-net example.org:443` to ask for that access for one launch.
+A blocked connection never triggers a prompt. On MXC, start the proxy
+client directly. Its children cannot use that proxy route.
 
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.
@@ -461,6 +476,7 @@ See [grant storage and revocation](https://github.com/m62624/cageforge/blob/main
 cageforge-cli run -h
 cageforge-cli run --help
 cageforge-cli manual
+cageforge-cli manual examples
 cageforge-cli manual network
 cageforge-cli manual filesystem
 cageforge-cli manual approval
@@ -468,9 +484,16 @@ cageforge-cli manual ceiling
 cageforge-cli manual gateway
 ```
 
-Use `-h` for common options and `--help` for all groups.
-Run `cageforge-cli manual -h` to list topics. Omit the topic for the
-complete manual for your system. Add `--format man` to either form
-to generate a section 1 page.
+Use `-h` for common options and `run --help` for every launch option.
+`cageforge-cli --help` lists global diagnostics. They work before and
+after a subcommand up to `--`. Use `manual -h` to list topics and
+`manual examples --help` for sample names. The full guide, individual
+topics and catalog also accept `--format man` for a section 1 page.
+
+To check TOML field names and types in an editor, save the schema
+with `cageforge-cli schema > cageforge.schema.json` in a shell with UTF-8
+output. Use `explain` to review the resolved policy and `check` to test
+it against your system.
+
 See [Uninstall](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall) for file locations and cleanup commands on each system.
 Use the [Rust library](https://crates.io/crates/cageforge) to capture output in an application.

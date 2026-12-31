@@ -36,9 +36,28 @@ class EvidenceChecks(unittest.TestCase):
             evidence.record(rows, name, None if profile == "@default" else profile, review, denial)
         report = {"build": evidence.build(binary), "inventory": inventory,
                   "documentation": evidence.readme_examples.expected(evidence.PLATFORM, group),
+                  "manual": evidence.expected_manual(evidence.PLATFORM, group),
                   "results": rows, "suite": group}
         evidence.validate(report, binary, group)
         return report
+
+    def test_manual_exports_require_the_source_and_native_result_for_each_backend(self):
+        for system in ("linux", "macos", "windows"):
+            with patch.object(evidence, "PLATFORM", system):
+                for suite in ("offline", "network"):
+                    report = self.report(suite)
+                    rows = report["manual"]
+                    for key in ("name", "document", "backend", "scenario", "outcome"):
+                        invalid = copy.deepcopy(report)
+                        invalid["manual"][0][key] = "invalid"
+                        with self.assertRaisesRegex(ValueError, "manual examples"):
+                            evidence.validate(invalid, Path(__file__), suite)
+                    if system == "windows" and suite == "network":
+                        self.assertEqual({r["name"] for r in rows if r["backend"] == "mxc"
+                                          and r["outcome"] == "expected-denial"}, {"read-write"})
+                    rows.pop()
+                    with self.assertRaisesRegex(ValueError, "manual examples"):
+                        evidence.validate(report, Path(__file__), suite)
 
     def test_doctor_warnings_do_not_hide_the_only_failure(self):
         failure_report = runpy.run_path(str(Path(__file__).with_name("config-examples.py")))["failure_report"]

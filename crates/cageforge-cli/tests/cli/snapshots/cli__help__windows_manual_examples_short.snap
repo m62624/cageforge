@@ -1,0 +1,17 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+List the TOML examples or print one complete document
+
+Usage: cageforge-cli manual examples [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]  Omit the name to list the examples [possible values: read-only, read-write, network, on-demand, preflight, ceiling, gateway]
+
+Options:
+      --format <FORMAT>  Format the guide, a topic or the catalog. Individual examples use plain TOML [default: text] [possible values: text, man]
+  -h, --help             Print help (see more with '--help')
+
+Save an example in a new file
+  cmd.exe /d /c "cageforge-cli manual examples read-only > sandbox.toml"

@@ -1,6 +1,8 @@
-Use --diagnostic-format json to parse a report. By default, reports go to
-stderr. Use --diagnostic-file PATH to create a separate, uncolored file when
-output is available. An existing file is never overwritten. A delivery
+See {cli} --help for global options. They work before or after a
+subcommand up to --. Use --diagnostic-format json to parse a report.
+Warnings and the final report are separate records. By default, reports go
+to stderr. Use --diagnostic-file PATH to create a separate, uncolored file
+when output is available. An existing file is never overwritten. A delivery
 failure produces a warning on stderr and preserves the command result.
 
 The message describes the failure. When a recovery step is known, both

@@ -66,7 +66,7 @@ def main():
             check_route(repo, [catalog, "ci/routing/artifacts.py"], FULL | checked, event=event)
         check_route(repo, [catalog, CLI + "src/lib.rs"], {"cli_only"} | checked)
         check_route(repo, [catalog], {"linux_sandbox", "cli_build"} | checked, labels="sandbox-linux")
-        for path in ("src/lib.rs", "README.md", "tests/cli.rs"):
+        for path in ("src/lib.rs", "README.md", "tests/cli.rs", "assets/examples/read-only.toml"):
             check_route(repo, [CLI + path], {"cli_only"})
         check_route(repo, [CLI + "Cargo.toml"], {"cli_only", "cli_build", "cli_packages"})
         check_route(repo, [CLI + "Cargo.toml", RELEASE_NOTES, "AGENTS.md"],
@@ -94,9 +94,12 @@ def main():
             check_route(repo, [path], FULL)
         check_route(repo, ["specs/0001-project-charter-and-licensing.md"], set())
         for path in ("crates/cageforge-policy/README.md", "README.md", "INSTALL.md",
-                     "specs/0009-config-model.md", "ci/api/capabilities.toml", "ci/bindings/jvm-examples.py"):
+                     "specs/0009-config-model.md", "specs/0019-cageforge-cli.md", "ci/cli/cli-manual.py",
+                     "ci/api/capabilities.toml", "ci/bindings/jvm-examples.py"):
             check_route(repo, [path], FULL)
         check_route(repo, ["INSTALL.md", CLI + "src/lib.rs"], FULL)
+        check_route(repo, [CLI + "assets/examples/gateway.toml", CLI + "src/manual.rs",
+                           "specs/0019-cageforge-cli.md", "ci/cli/cli-manual.py", "README.md"], FULL)
         check_route(repo, [CLI + "src/lib.rs", "crates/cageforge-windows/src/lib.rs"],
                     {"cli_only", "common_components", "cli_build", "windows_sandbox"} | BINDINGS)
         check_route(repo, [*changes.PROJECT_NOTES, "crates/cageforge-windows/src/lib.rs"], FULL, event="push")

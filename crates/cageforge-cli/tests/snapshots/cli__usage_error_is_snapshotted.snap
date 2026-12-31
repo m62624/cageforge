@@ -4,5 +4,4 @@ expression: "String::from_utf8_lossy(&output.stderr)"
 ---
 cageforge-cli: [cli_store_confirmation_required] Revoking every grant requires explicit confirmation.
 
-Review permissions list first. Removing every approval requires --yes.
-See cageforge-cli permissions revoke-all --help for options.
+See 'cageforge-cli permissions revoke-all --help' for options.

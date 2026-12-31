@@ -1,0 +1,36 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+List the TOML examples or print one complete document
+
+Usage: cageforge-cli manual examples [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]
+          Omit the name to list the examples
+
+          Possible values:
+          - read-only:  Read files here without network access
+          - read-write: Read files here and write to out/. Create out/ first
+          - network:    Allow example.org:443 through the proxy
+          - on-demand:  Read src/ and ask for extra access. Create src/ and reports/
+          - preflight:  Ask before each launch. Keep permissions fixed
+          - ceiling:    Read src/ and ask to read reports/. Create both folders
+          - gateway:    Set proxy timeouts and a byte limit for example.org:443
+
+Options:
+      --format <FORMAT>
+          Format the guide, a topic or the catalog. Individual examples use plain TOML
+
+          Possible values:
+          - text: Plain text for terminals and pagers
+          - man:  Roff source for the man formatter
+
+          [default: text]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Save an example in a new file
+  cmd.exe /d /c "cageforge-cli manual examples read-only > sandbox.toml"

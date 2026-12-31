@@ -13,7 +13,7 @@ See [profile selection](0009-config-model.md#choosing-a-profile), [host and poli
 | --- | --- |
 | [`cageforge-cli/cli.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/cli.rs) | Argument model |
 | [`cageforge-cli/execution.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/execution.rs) | Command dispatch |
-| [`cageforge-cli/inspection.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/inspection.rs) | Built-in selection, policy preview and host checks |
+| [`cageforge-cli/inspection.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/inspection.rs) | Profile selection, policy preview and host checks |
 | [`cageforge-cli/presentation.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/presentation.rs) | Output and exit diagnostics |
 | [`cageforge-cli/main.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/main.rs) | Binary entry point |
 | [`cageforge-cli/manual.rs`](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/src/manual.rs) | Offline text and man output |
@@ -23,11 +23,10 @@ See [Windows backend compatibility](0016-windows-backend-implementation.md#windo
 
 ## User contract
 
-Choose a built-in TOML profile, a trusted file or inline options.
-See [profile selection](0009-config-model.md#choosing-a-profile) for the
-order of `--config`, `CAGEFORGE_CONFIG`, `--profile` and inline settings.
-Do not mix base policy options with a file or template, even if they match.
-A selected file has no fallback to a built-in profile.
+Choose a trusted file or inline options. See [profile selection](0009-config-model.md#choosing-a-profile)
+for the order of `--config`, `CAGEFORGE_CONFIG` and `--profile`.
+The CLI rejects a file combined with base policy options, even if the
+values match. To use an [example](#toml-examples), save it as a file first.
 
 You can still replace the program, request extra permissions, select
 a Windows engine or choose verified helpers where the command supports it.
@@ -60,31 +59,45 @@ See [profile selection](0009-config-model.md#choosing-a-profile) and
 creates a new sandbox around the program and all descendants. It does not
 affect unrelated processes.
 
-### Built-in profiles
+### TOML examples
 
-A built-in profile uses the same TOML format as a profile in your own file.
-Use `cageforge-cli profile list` for the catalog,
-`cageforge-cli profile show build` to inspect a template and
-`cageforge-cli profile export build` to print its TOML.
-With no configuration file selected, try this preview.
+`cageforge-cli manual examples` lists the examples in this order.
+`cageforge-cli manual examples NAME` prints one complete document. Each
+file declares a default profile with the same name as the example. All
+use standard system paths. Supply the program after `--`.
 
-`cageforge-cli explain --profile read-only`
+| Name | Access and prerequisites |
+| --- | --- |
+| `read-only` | Read the directory containing the file. IP access stays off. |
+| `read-write` | Create `out/` first. Read the directory and write only under `out/`. Keep the TOML outside `out/`. Prepare ACL on Windows. |
+| `network` | Use a proxy-aware client to reach `example.org:443`. No project access. |
+| `on-demand` | Create `src/` and `reports/`. Start in `src/` with read access there. Ask for `--request-read reports` for one launch. |
+| `preflight` | Read the directory offline. Review each command with fixed permissions. |
+| `ceiling` | Create `src/` and `reports/`. Start as in `on-demand`. The owner permits reads of both directories, blocks writes and keeps IP access off. |
+| `gateway` | Use the same destination as `network`. Allow 2 seconds for DNS, 5 seconds to connect and 1 MiB per exchange or tunnel. |
 
-The read-only template lets the command read the current directory offline.
-Pass a program after `--` to run it. The proxy and direct templates also
-need a program. The first restricts destinations and shortens the DNS
-timeout. The second permits any IP destination, including local addresses.
+The proxy rules match host and port. They leave local network access off
+and do not filter URL paths. On Windows, each document delegates named pipe
+access to the Windows token and pipe ACL. The ceiling includes this choice.
+Both proxy examples also let Windows control Unix sockets. Check the
+[Windows backend requirements](0016-windows-backend-implementation.md#windows-backend-compatibility)
+and PSEC support. On MXC, start the client directly without private temp.
+Approving a destination cannot enable missing platform settings.
 
-The development template grants writes in the current tree, denies
-`project/secrets` and runs `cargo test --workspace` in `project`.
-The build template grants writes in `work`, including Git metadata.
-It permits three HTTPS destinations and runs `cargo build --locked`
-there. Prepare these directories and check your toolchain paths first.
+For [shell and PowerShell examples](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example),
+use a new filename. The shell opens the destination before the CLI runs.
 
-Each template loads its default profile in memory. After export, select
-the name inside the file. For development this is `workspace-dev`.
-For proxy it is `restricted-network`. All five templates disable approval.
-To change their rules, export the TOML and edit your copy.
+The catalog and its documents ship in the CLI, including builds without
+`config`. They require no network, repository, configuration, native setup,
+grant store or helper access. Names are exact. An unknown name, including
+`list`, an extra argument or an unsupported format returns 2 with empty
+stdout and a usage report.
+
+A named document accepts only the default format or `--format text`,
+before or after the topic. Success writes UTF-8 without a BOM, LF line
+endings and one final newline to stdout. It returns 0 with empty stderr.
+Color, diagnostic format, terminal width and redirection leave the bytes
+unchanged. No example is selected implicitly during policy resolution.
 
 ### Filesystem
 
@@ -105,7 +118,7 @@ Cageforge protects `.git` by default. Use `--missing-path private skip` only if 
 be omitted when the path is absent. Both modifiers require an unambiguous
 path rule. Neither grants access.
 
-Relative rules start in the launch directory for flags and built-ins,
+Relative rules start in the launch directory for flags,
 or beside a selected TOML file. The working directory and arguments grant
 no access. `--system standard` is the default. Use `--system minimal` for
 fewer system files or `--system none` to omit optional system paths.
@@ -119,14 +132,19 @@ private temp.
 
 ### Network
 
-Cageforge blocks IP access by default. Use `--net index.crates.io:443`
+Cageforge blocks IP access by default. Use `--net example.org:443`
 to allow one destination, or choose a profile that permits the connections
-you need. This preview allows access to the index on port 443.
+you need. This preview allows access to port 443 on example.org.
 
-`cageforge-cli explain --net index.crates.io:443`
+`cageforge-cli explain --net example.org:443`
+
+`--net` grants access in the base policy. To ask for this destination
+for one command, preview a request instead.
+
+`cageforge-cli explain --approval-mode on-demand --request-net example.org:443`
 
 Repeat `--net` for another destination. Omitting the port covers every
-port on that host. `--deny-net index.crates.io:80` blocks one port even
+port on that host. `--deny-net example.org:80` blocks one port even
 if another rule allows the host. A deny alone never enables IP.
 
 `--net` selects restricted domains. `--network-mode enabled`
@@ -201,9 +219,11 @@ multiple ceilings. The command must satisfy all of them.
 
 ### Inspecting a launch
 
-Use `doctor` alone to check the host. Use `doctor --config PATH` for
-a specific file or `doctor --profile NAME` for the same profile selection
-as `run`. On Windows, the report includes the requested and selected backend.
+Use `doctor` alone to check the host and CLI installations. This ignores
+`CAGEFORGE_CONFIG`. Use `doctor --config PATH` for the default profile or
+add `--profile NAME` to select another. Without `--config`, `doctor --profile NAME`
+requires `CAGEFORGE_CONFIG`. On Windows, the report includes the requested
+and selected backend.
 With a profile, `doctor` uses the same base, inherited limits and
 `--windows-backend` override as `run`. It reports setup and helper status
 before returning a profile compatibility error. It never installs helpers,
@@ -273,6 +293,10 @@ and any additions together.
 
 `cageforge-cli explain --read . --approval-mode preflight -- git status`
 
+Use `--approval-mode on-demand` with flags or `approval.mode = "on-demand"`
+in a file. Each request is explicit. A blocked operation in a running
+program or child process never opens an approval prompt.
+
 Use `--approval-persistence launch` for a fresh decision every time.
 The default `session` lasts at most one session. Each CLI invocation
 starts one command. For `persistent` approval, saving a new decision
@@ -318,8 +342,8 @@ Windows pipe modes. An explicit pipe list fails resolution on Windows.
 
 ### Inline policy options
 
-Use these options with `run`, `check` or `explain` when no file or template
-is selected. Paths in the first column are relative to `profiles.NAME`.
+Use these options with `run`, `check` or `explain` when no file is
+selected. Paths in the first column are relative to `profiles.NAME`.
 Repeat an option for additional list entries. Check `run --help` on the
 target system for value choices.
 
@@ -368,8 +392,10 @@ that part of the command belong to the program.
 
 ### Diagnostic options
 
-Use `--diagnostic-format json` to parse a report. By default, reports go to
-stderr. Use `--diagnostic-file PATH` to create a separate, uncolored file
+See `cageforge-cli --help` for global options. They work before or after
+a subcommand up to `--`. Use `--diagnostic-format json` to parse a report.
+Warnings and the final report are separate records. By default, reports
+go to stderr. Use `--diagnostic-file PATH` to create a separate, uncolored file
 when output is available. An existing file is never overwritten. A delivery
 failure produces a warning on stderr and preserves the command result.
 
@@ -387,17 +413,17 @@ JSON tracing includes recorded events for both outcomes. Use
 ### Presentation
 
 With no arguments, show top-level help on stderr and return the usage
-status. Human usage errors show examples for the deepest recognized command.
-Use the Cargo package name for the default binary and the compiled command
-tree for subcommands. Use trusted templates for examples. Never display
-the program name from argv or quote rejected arguments or
-suggest a command assembled from them. JSON reports keep the same fields
+status. Human usage errors point to help for the deepest recognized
+command. For an unknown example, point to `manual examples`. For a missing
+program, show how to pass one after `--`. Use the Cargo package name and
+trusted command names from the compiled tree. Never echo rejected arguments
+or use the program name from argv in hints. JSON reports keep the same fields
 and exit codes.
 
 Use terminal palette colors for human-readable status labels. Keep the
 existing indexed orange (214) for trace warnings and unsuccessful exits.
 Keep each result readable without color. In auto mode, check the destination stream
-and respect `NO_COLOR`. Leave profile exports, schema, manual pages, JSON,
+and respect `NO_COLOR`. Leave TOML examples, schema, manual pages, JSON,
 diagnostic files and child streams free of CLI styling.
 
 Global options precede the child argument boundary. Launch warnings appear
@@ -409,15 +435,22 @@ and stderr. Helpers and system prompts keep their own routing. See
 
 ## Offline manual
 
-Use `run -h` for common options and `run --help` for the full list
-grouped by purpose. Use the same forms with `check` and `explain`.
-The short help for these commands and the root command points to
-`cageforge-cli manual -h` for the list of topics.
+Use `-h` for a quick start, `--help` for the commands available on this
+system and `run --help` for all launch options. The short forms `run -h`,
+`check -h` and `explain -h` show common options and how to select a source.
+The root `--help` and the full manual list global diagnostics once. Nested
+help focuses on local options. See `schema --help` for saving the JSON
+Schema for an editor.
 
-`manual` prints the full reference. For one topic, use `manual network`,
+`manual` prints the full offline guide. It includes `EXAMPLES` for short
+commands and `TOML EXAMPLES` for the same catalog as `manual examples`.
+See `manual -h` for topics and `manual examples --help` for names and
+how to save a document. For one topic, use `manual network`,
 `manual filesystem`, `manual approval`, `manual ceiling` or `manual gateway`.
-Both the full manual and individual topics accept `--format text` (default)
-and `--format man` for a section 1 manual page. Unknown topics return 2.
+
+The full guide, topics and catalog accept `--format text` (default)
+and `--format man` for a section 1 manual page. Only the catalog supports
+man output under [TOML examples](#toml-examples). Unknown topics return 2.
 Both formats use the compiled Clap command tree and the target's host
 requirements. They work without a profile, installation privileges or
 network access.
@@ -437,7 +470,7 @@ and locations for saved grants.
 | Manual topic | Contract |
 | --- | --- |
 | Profiles, arguments, access | [Selection](0009-config-model.md#choosing-a-profile), [argv](0008-command-model.md#program-and-arguments), [access](0006-policy-model.md#checking-access) |
-| Templates and inspection | [Built-in profiles](#built-in-profiles), [inspecting a launch](#inspecting-a-launch) |
+| Inspection | [Inspecting a launch](#inspecting-a-launch) |
 | Policy topics | [Filesystem](#filesystem), [network](#network), [approval](#approval), [ceiling](#ceiling), [gateway](#gateway) |
 | First run | [Linux](0014-linux-backend-implementation.md#first-run), [macOS](0017-macos-backend-implementation.md#first-run), [Windows](0016-windows-backend-implementation.md#first-run) |
 | Windows ACL cleanup | [ACL maintenance](#acl-maintenance) |
@@ -465,13 +498,13 @@ The CLI enables `config` and `download-helpers` by default and always selects th
 `linux-bundled-bubblewrap` enables both `config` and the embedded Linux resource.
 With `--no-default-features`, profile-based execution requires explicitly enabling `config` or `linux-bundled-bubblewrap`.
 
-Without `config`, `run`, `profile`, `explain`, `check`, `doctor`, `schema`
+Without `config`, `run`, `explain`, `check`, `doctor`, `schema`
 and `permissions` report `cli_config_feature_required` and exit with
 status 2. The CLI retains the native setup commands on Windows.
 
 ## Execution sequence
 
-1. Resolve one source. For a file or built-in template, apply inheritance
+1. Resolve one source. For a file, apply inheritance
    and the platform overlay. Reject conflicting base options before launch.
 2. Bind paths, environment, policy and all ceilings in a `Sandbox`.
 3. Select the final argv and all three streams in a `LaunchPlan`.
@@ -588,13 +621,15 @@ registered machine component. Keep other user installations in place.
 
 ## Embedding
 
-For `Command::Profile { command }`, `None` and `Some(ProfileCommand::List)` both list templates.
+In `Command::Manual { topic, format }`, use `None` for the full guide or
+`Some(ManualTopic::Examples { name })` for the catalog (`name: None`)
+or one document (`name: Some(ManualExample::ReadOnly)`).
 Use `RunArgs::config` for the file and `RunArgs::profile` for the profile name.
 When constructing a `RunArgs` literal, move inline settings into
 `policy: Box<PolicyArgs>`. For example, set `args.policy.files.read`,
 `args.policy.network.net` and `args.policy.command.cwd` on
 `RunArgs::default()`. Leave the entire policy at its default when selecting
-a document or template. Keep native paths and arguments as OS strings.
+a document. Keep native paths and arguments as OS strings.
 Use `None` for `helpers_dir` and `trusted_manifest` to keep the default helper selection.
 
 On Windows, pass `state_dir: None` to `SetupCommand::Status`,

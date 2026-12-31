@@ -1,11 +1,12 @@
-Use doctor alone to check the host. Use doctor --config PATH for a specific
-file or doctor --profile NAME for the same profile selection as run. On
-Windows, the report includes the requested and selected backend. With a
-profile, doctor uses the same base, inherited limits and --windows-backend
-override as run. It reports setup and helper status before returning a
-profile compatibility error. It never installs helpers, migrates a journal
-or launches a command. The report covers static requirements only. Native
-checks still apply at launch.
+Use doctor alone to check the host and CLI installations. This ignores
+CAGEFORGE_CONFIG. Use doctor --config PATH for the default profile or add
+--profile NAME to select another. Without --config, doctor --profile NAME
+requires CAGEFORGE_CONFIG. On Windows, the report includes the requested and
+selected backend. With a profile, doctor uses the same base, inherited
+limits and --windows-backend override as run. It reports setup and helper
+status before returning a profile compatibility error. It never installs
+helpers, migrates a journal or launches a command. The report covers static
+requirements only. Native checks still apply at launch.
 
 Start with {cli} explain to preview the default policy. If
 CAGEFORGE_CONFIG is set, this previews the selected file instead. Use

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Template export, explicit file selection and profile descriptions.
+//! File selection, profile resolution and descriptions.
 
 use std::fs;
 use std::path::Path;
@@ -71,24 +71,25 @@ fn supplied_program_uses_the_same_profile_defaults_on_every_line_ending() {
 }
 
 #[test]
-fn templates_do_not_create_a_profile_store() {
+fn removed_profile_commands_point_to_examples_without_creating_files() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
-    let list = invoke(base, &["profile", "list"], 0);
-    assert_eq!(invoke(base, &["profile"], 0), list);
-    for (name, source) in cageforge::CONFIG_TEMPLATES {
-        assert!(list.contains(name));
-        assert!(
-            !source.contains('\r'),
-            "{name} must use LF on every platform"
-        );
-        assert_eq!(invoke(base, &["profile", "export", name], 0), *source);
+    for args in [
+        &["profile"][..],
+        &["profile", "list"],
+        &["profile", "show", "read-only"],
+        &["profile", "export", "read-only"],
+    ] {
+        let message = invoke(base, args, 2);
+        assert!(message.contains("manual examples"), "{args:?}: {message}");
     }
     for args in [
         &["profile", "save", "work.toml"][..],
         &["profile", "list", "--saved"],
         &["profile", "list", "--limit", "10"],
         &["profile", "list", "--after", "work"],
+        &["preset", "read-only"],
+        &["run", "--preset", "read-only", "--", "never-run"],
         &["run", "--saved", "work"],
         &["check", "--saved", "work"],
         &["explain", "--saved", "work"],
@@ -126,6 +127,193 @@ fn explicit_and_environment_paths_read_the_current_file() {
             assert!(String::from_utf8_lossy(&output.stdout).contains(description));
         }
     }
+}
+
+#[test]
+fn explicit_profile_permissions_come_from_the_selected_file_only() {
+    let home = tempfile::tempdir().unwrap();
+    for (name, access) in [("env.toml", "read-write"), ("explicit.toml", "read")] {
+        fs::write(
+            home.path().join(name),
+            format!(
+                r#"default_profile = "build"
+[profiles.build]
+description = "default"
+[profiles.read-only]
+filesystem.paths = [{{ path = ".", access = "{access}" }}]
+[profiles.profile]
+description = "custom"
+"#
+            ),
+        )
+        .unwrap();
+    }
+    for (config, allowed) in [
+        (&["--config", "explicit.toml"][..], "Read"),
+        (&[][..], "Write"),
+    ] {
+        let result = cli(home.path())
+            .env("CAGEFORGE_CONFIG", "env.toml")
+            .arg("explain")
+            .args(config)
+            .args([
+                "--profile",
+                "read-only",
+                "--",
+                "reader",
+                "--config",
+                "never-disclose.toml",
+            ])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let preview = String::from_utf8(result.stdout).unwrap();
+        assert!(preview.contains("TOML profile \"read-only\""), "{preview}");
+        let base = preview
+            .lines()
+            .find_map(|line| line.strip_prefix("Path base"))
+            .unwrap()
+            .trim();
+        assert!(
+            preview
+                .lines()
+                .any(|line| line == format!("  {allowed} {base}")),
+            "{preview}"
+        );
+        assert!(!preview.contains("never-disclose.toml") && !preview.contains("Built-in"));
+    }
+    for name in ["build", "profile"] {
+        let preview = invoke(
+            home.path(),
+            &["explain", "--config", "explicit.toml", "--profile", name],
+            0,
+        );
+        assert!(preview.contains(&format!("TOML profile {name:?}")));
+    }
+}
+
+#[test]
+fn a_profile_name_requires_a_file_and_never_falls_back_to_an_example() {
+    let home = tempfile::tempdir().unwrap();
+    let base = home.path();
+    fs::write(
+        base.join("sandbox.toml"),
+        "default_profile='read-only'\n[profiles.read-only]",
+    )
+    .unwrap();
+    fs::write(base.join("broken.toml"), "invalid").unwrap();
+    fs::write(
+        base.join("unknown.toml"),
+        "default_profile='missing'\n[profiles.read-only]",
+    )
+    .unwrap();
+    for action in ["run", "check", "explain"] {
+        for (env, flags, code) in [
+            (None, &["--profile", "read-only"][..], "cli_usage_error"),
+            (
+                Some("missing.toml"),
+                &["--profile", "read-only"],
+                "config_file_unreadable",
+            ),
+            (
+                Some("broken.toml"),
+                &["--profile", "read-only"],
+                "invalid_toml",
+            ),
+            (
+                Some("sandbox.toml"),
+                &["--config", "broken.toml"],
+                "invalid_toml",
+            ),
+            (
+                Some("sandbox.toml"),
+                &["--config", "missing.toml"],
+                "config_file_unreadable",
+            ),
+            (
+                Some("sandbox.toml"),
+                &["--profile", "network"],
+                "unknown_profile",
+            ),
+            (
+                Some("sandbox.toml"),
+                &["--profile", "proxy"],
+                "unknown_profile",
+            ),
+            (
+                Some("sandbox.toml"),
+                &["--profile", "Read-Only"],
+                "unknown_profile",
+            ),
+            (None, &["--config", "unknown.toml"], "unknown_profile"),
+        ] {
+            let mut command = cli(base);
+            if let Some(file) = env {
+                command.env("CAGEFORGE_CONFIG", file);
+            }
+            let result = command.arg(action).args(flags).output().unwrap();
+            let message = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(
+                result.status.code(),
+                Some(2),
+                "{action} {flags:?}: {result:?}"
+            );
+            assert!(message.contains(code), "{action} {flags:?}: {message}");
+            if code == "cli_usage_error" {
+                assert!(
+                    message.contains("--config") && message.contains("CAGEFORGE_CONFIG"),
+                    "{message}"
+                );
+            }
+            if code == "unknown_profile" {
+                assert!(message.contains("explain --config PATH"), "{message}");
+            }
+            assert!(result.stdout.is_empty(), "{result:?}");
+        }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[test]
+fn doctor_reports_installation_conflicts_and_profile_errors_together() {
+    let home = tempfile::tempdir().unwrap();
+    let base = home.path();
+    let executable = Path::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+        .file_name()
+        .unwrap();
+    fs::write(base.join(executable), b"untrusted copy").unwrap();
+    fs::write(base.join("sandbox.toml"), "[profiles.tool]").unwrap();
+    // Keep toolchain DLLs available to the Windows test binary.
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    let search = std::env::join_paths(
+        std::iter::once(base.to_path_buf()).chain(std::env::split_paths(&inherited)),
+    )
+    .unwrap();
+    let result = cli(base)
+        .env("PATH", search)
+        .env("CAGEFORGE_CONFIG", "sandbox.toml")
+        .args(["doctor", "--profile", "network", "--diagnostic-format=json"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2), "{result:?}");
+    assert!(result.stdout.is_empty(), "{result:?}");
+    let reports: Vec<_> = serde_json::Deserializer::from_slice(&result.stderr)
+        .into_iter::<serde_json::Value>()
+        .map(Result::unwrap)
+        .collect();
+    let (error, warnings) = reports.split_last().unwrap();
+    assert_eq!(error["code"], "unknown_profile");
+    assert!(
+        warnings
+            .iter()
+            .any(|report| report["code"] == "cli_duplicate"),
+        "{reports:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .all(|report| report["severity"] == "warning")
+    );
 }
 
 #[test]
@@ -475,6 +663,167 @@ fn direct_traffic_with_a_limit_fails_before_launch() {
 }
 
 #[test]
+fn one_review_covers_the_command_and_both_requested_permissions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("reports")).unwrap();
+    for (mode, preflight, additions) in [
+        ("disabled", false, false),
+        ("preflight", true, false),
+        ("on-demand", false, true),
+        ("preflight-and-on-demand", true, true),
+    ] {
+        fs::write(
+            dir.path().join("review.toml"),
+            format!(
+                r#"default_profile = "review"
+[profiles.review]
+approval.mode = "{mode}"
+network.mode = "disabled"
+[profiles.review.platforms.windows]
+network.unix_socket_mode = "enabled"
+local_ipc.windows_named_pipe_mode = "os_policy"
+"#
+            ),
+        )
+        .unwrap();
+        for request in [
+            &[][..],
+            &["--request-read", "reports"],
+            &["--request-net", "example.org:443"],
+            &[
+                "--request-read",
+                "reports",
+                "--request-net",
+                "example.org:443",
+            ],
+        ] {
+            let args = [&["explain", "--config", "review.toml"][..], request].concat();
+            if !request.is_empty() && !additions {
+                let error = invoke(dir.path(), &args, 2);
+                assert!(
+                    error.contains("preflight_escalation_disabled"),
+                    "{mode}: {error}"
+                );
+                continue;
+            }
+            let preview = invoke(dir.path(), &args, 0);
+            assert_eq!(
+                preview
+                    .matches("Approval required for this command.")
+                    .count(),
+                usize::from(preflight || !request.is_empty()),
+                "{mode}: {preview}"
+            );
+            assert_eq!(
+                preview
+                    .lines()
+                    .filter(|line| line.starts_with("Change "))
+                    .count(),
+                request.len() / 2,
+                "{mode}: {preview}"
+            );
+        }
+    }
+}
+
+#[test]
+fn network_requests_respect_the_selected_owner_and_initial_denials() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("reports")).unwrap();
+    fs::write(
+        dir.path().join("owner.toml"),
+        r#"
+[profiles.offline]
+approval.mode = "on-demand"
+network.mode = "disabled"
+[profiles.offline.platforms.windows]
+network.unix_socket_mode = "enabled"
+local_ipc.windows_named_pipe_mode = "os_policy"
+
+[profiles.paths]
+inherits = ["offline"]
+ceiling = "paths"
+[ceilings.paths.filesystem]
+paths = [{ path = "reports", access = "read" }]
+
+[profiles.single]
+inherits = ["offline"]
+ceiling = "single"
+[ceilings.single.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [{ pattern = "example.org:443", access = "allow" }]
+[ceilings.single.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+[profiles.closed]
+inherits = ["offline"]
+ceiling = "closed"
+[ceilings.closed.network]
+mode = "disabled"
+
+[profiles.denied]
+inherits = ["offline"]
+filesystem.paths = [{ path = "reports", access = "deny" }]
+network.mode = "enabled"
+network.domain_mode = "restricted"
+network.domains = [{ pattern = "example.org:443", access = "deny" }]
+"#,
+    )
+    .unwrap();
+    for (profile, access) in [
+        ("offline", [true, true, true]),
+        ("paths", [true, true, true]),
+        ("single", [true, false, false]),
+        ("closed", [false, false, false]),
+    ] {
+        for (target, allowed) in ["example.org:443", "example.org:80", "other.example:443"]
+            .into_iter()
+            .zip(access)
+        {
+            let args = [
+                "explain",
+                "--config",
+                "owner.toml",
+                "--profile",
+                profile,
+                "--request-net",
+                target,
+            ];
+            if allowed {
+                let preview = invoke(dir.path(), &args, 0);
+                assert!(
+                    preview.contains(&format!("Deny -> Allow {target:?}")),
+                    "{preview}"
+                );
+            } else {
+                let error = invoke(dir.path(), &args, 2);
+                assert!(error.contains("approval_ceiling_exceeded"), "{error}");
+            }
+        }
+    }
+    for (flag, target) in [
+        ("--request-read", "reports"),
+        ("--request-net", "example.org:443"),
+    ] {
+        let error = invoke(
+            dir.path(),
+            &[
+                "explain",
+                "--config",
+                "owner.toml",
+                "--profile",
+                "denied",
+                flag,
+                target,
+            ],
+            2,
+        );
+        assert!(error.contains("approval_access_conflict"), "{error}");
+    }
+}
+
+#[test]
 fn request_shows_route_change_without_opening_a_connection() {
     let dir = tempfile::tempdir().unwrap();
     fs::create_dir(dir.path().join("app")).unwrap();
@@ -513,22 +862,14 @@ fn request_shows_route_change_without_opening_a_connection() {
 }
 
 #[test]
-fn builtin_and_file_names_are_resolved_in_one_catalog_only() {
+fn explain_identifies_the_file_or_inline_rules_without_exposing_arguments() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path();
     let file = "тест profile.toml";
     fs::write(base.join(file), "[profiles.read-only]\ndescription='Selected from file'\n[profiles.read-only.command]\nworking_directory='.'\n").unwrap();
-    let export = invoke(base, &["profile", "export", "read-only"], 0);
-    insta::assert_snapshot!("export_read_only", export);
-    insta::assert_snapshot!(
-        "show_read_only",
-        invoke(base, &["profile", "show", "read-only"], 0)
-    );
-    insta::assert_snapshot!("list", invoke(base, &["profile", "list"], 0));
     let mut sources = vec![];
     for source in [
         vec!["--read", "."],
-        vec!["--profile", "read-only"],
         vec!["--config", file, "--profile", "read-only"],
     ] {
         let mut args = vec!["explain"];
@@ -565,28 +906,6 @@ fn builtin_and_file_names_are_resolved_in_one_catalog_only() {
         sources.push(preview);
     }
     insta::assert_snapshot!("policy_sources", sources.join("\n\n"));
-    for operation in ["explain", "doctor", "run", "check"] {
-        let result = cli(base)
-            .env("CAGEFORGE_CONFIG", file)
-            .args([operation, "--profile", "proxy"])
-            .output()
-            .unwrap();
-        let message = String::from_utf8_lossy(&result.stderr);
-        assert_eq!(result.status.code(), Some(2), "{operation}: {result:?}");
-        assert!(message.contains("unknown_profile"), "{message}");
-    }
-    for action in ["run", "check", "explain"] {
-        let result = cli(base)
-            .env("CAGEFORGE_CONFIG", "missing")
-            .args([action, "--profile", "read-only", "--", "does-not-run"])
-            .output()
-            .unwrap();
-        assert_eq!(result.status.code(), Some(2));
-        assert!(
-            String::from_utf8_lossy(&result.stderr).contains("config_file_unreadable"),
-            "{result:?}"
-        );
-    }
 }
 
 #[test]
@@ -609,10 +928,10 @@ fn source_conflicts_and_owner_errors_hide_argument_and_environment_values() {
             &["--config", "input.toml", "--env", "KEY=never-print-me"],
         ),
         (
-            "inline and builtin",
+            "inline and profile without a file",
             &["--profile", "read-only", "--env", "KEY=never-print-me"],
         ),
-        ("missing profile", &["--profile", "unknown"]),
+        ("profile without a file", &["--profile", "unknown"]),
         (
             "external",
             &["--config", "external.toml", "--profile", "tool"],

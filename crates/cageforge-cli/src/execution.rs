@@ -53,7 +53,6 @@ pub(crate) fn execute_inner(
         Command::Setup(_) => Some(TraceOperation::Setup),
         Command::Helpers { .. }
         | Command::Manual { .. }
-        | Command::Profile { .. }
         | Command::Check(_)
         | Command::Explain(_)
         | Command::Doctor(_) => None,
@@ -80,13 +79,10 @@ pub(crate) fn execute_inner(
             crate::installation::diagnose(presentation)?;
             crate::inspection::doctor(presentation, &args)
         }
-        #[cfg(feature = "config")]
-        Command::Profile { command } => crate::inspection::profile(command, presentation),
         #[cfg(not(feature = "config"))]
         Command::Run(_)
         | Command::Check(_)
         | Command::Explain(_)
-        | Command::Profile { .. }
         | Command::Doctor(_)
         | Command::Permissions(_) => Err(CliError::ConfigFeatureRequired),
         Command::Helpers {
@@ -101,6 +97,11 @@ pub(crate) fn execute_inner(
         ),
         Command::Schema => execute_schema(),
         Command::Manual { topic, format } => {
+            if format == crate::ManualFormat::Man
+                && matches!(topic, Some(crate::ManualTopic::Examples { name: Some(_) }))
+            {
+                return Err(CliError::ManualExampleFormat);
+            }
             crate::manual::write(std::io::stdout().lock(), format, topic)?;
             Ok(0)
         }

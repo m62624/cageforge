@@ -329,13 +329,25 @@ is busy, keep it and retry after the active operation finishes.
 
 ## CLI rendering
 
-All user-facing `cageforge-cli` commands, including permission/store actions and
-Windows setup commands, support the global `--diagnostic-format human|json`,
-`--diagnostic-file PATH` and `--color auto|always|never`. Human and auto are
-the defaults. Usage and argument errors use valid global selections before
-the child argument boundary. Arguments after `--` belong to the child.
-Help, version, schema and permission listing output retain their existing
-roles; child streams and exit codes retain their original semantics.
+The root `--help` and the full [offline guide](0019-cageforge-cli.md#offline-manual)
+list the global diagnostics once. `--diagnostic-format`, `--diagnostic-file`,
+`--diagnostic-log`, `--diagnostic-trace`, `--color` and the Windows
+`--acl-warning` work before or after subcommands. Keep inherited options
+specific to a command, such as `helpers --directory`, in its own help.
+Human output and automatic color are the defaults. Arguments after `--`
+belong to the child.
+
+Usage errors return 2 and report `cli_usage_error`. Honor valid diagnostic
+options before the child argument boundary. Point to the closest recognized
+command's help or a specific correction. For example, `--profile` without
+a file needs `--config PATH` or `CAGEFORGE_CONFIG`. An unknown example needs
+`manual examples`. An unknown profile in a file retains its configuration
+diagnostic. Never interpolate rejected arguments in usage hints. In JSON
+mode, preserve structured fields and omit human text outside the record.
+
+Help, version, [TOML examples](0019-cageforge-cli.md#toml-examples), schema
+and permission listings keep their output separate from reports. Child
+streams and exit codes retain their original semantics.
 
 Cageforge emits a concise English report, with known resource, policy origin
 or OS code and evidence-backed action when available. JSON mode emits one

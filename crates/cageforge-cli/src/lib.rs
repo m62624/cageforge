@@ -2,7 +2,7 @@
 
 //! Thin command-line adapter for the public Cageforge facade.
 //!
-//! [`run`] uses command-line settings, a built-in template or a trusted TOML file.
+//! [`run`] uses command-line settings or a trusted TOML file.
 //! The CLI handles arguments and reporting.
 //! The Rust facade binds host paths, policy and approval to the command.
 
@@ -46,12 +46,12 @@ pub use cli::{
     ApprovalArgs, Cli, ColorMode, Command, CommandArgs, DiagnosticFormat, FileArgs, GatewayArgs,
     HelperArgs, IpcArgs, ManualFormat, ManualTopic, NetworkArgs, OwnerEnvironmentArgs,
     OwnerFileArgs, OwnerIpcArgs, OwnerNetworkArgs, PermissionsCommand, PermissionsListArgs,
-    PermissionsRevokeAllArgs, PermissionsRevokeArgs, PolicyArgs, ProfileCommand, RunArgs,
-    TraceDetail,
+    PermissionsRevokeAllArgs, PermissionsRevokeArgs, PolicyArgs, RunArgs, TraceDetail,
 };
 pub use error::CliError;
 pub use execution::{execute, execute_with_trace};
 pub use helpers::HelpersCommand;
+pub use manual::ManualExample;
 
 use presentation::{Presentation, PresentationOptions};
 
@@ -119,10 +119,7 @@ fn run_outcome() -> i32 {
             }
             if error.use_stderr() {
                 let mut presentation = Presentation::new(requested);
-                let mut report = error::usage_report(error.kind());
-                if error.kind() == clap::error::ErrorKind::ArgumentConflict {
-                    report.hint = cli::policy_conflict_hint(&arguments).map(str::to_owned);
-                }
+                let mut report = error::usage_report(&error, &arguments);
                 if let Some(mut recorder) = presentation.recorder() {
                     recorder.record(TraceOperation::ParseArguments, TraceOutcome::Started);
                     recorder.record(TraceOperation::ParseArguments, TraceOutcome::Failed);
@@ -173,6 +170,8 @@ fn run_outcome() -> i32 {
                 (!action_hint && report.trace.is_none() && presentation.is_human()).then(|| {
                     match error {
                         CliError::MissingCommand
+                        | CliError::ProfileRequiresConfig
+                        | CliError::ManualExampleFormat
                         | CliError::InvalidOptions
                         | CliError::PermissionStoreConfirmationRequired => {
                             cli::usage_text(&report, &arguments)

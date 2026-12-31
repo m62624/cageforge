@@ -95,8 +95,12 @@ python3 -m unittest discover -s ci/api
 ```
 
 The offline CLI suites run the first search in the root README and verify a denied read.
-On Linux, the [CLI examples](https://github.com/m62624/cageforge/blob/main/ci/cli/readme_examples.py)
-also check direct profile selection and approval in a terminal. The
+They also export the read-only TOML and run it, including both PowerShell versions on Windows.
+The native reports include the digest of each TOML printed by `manual examples`,
+the backend and the outcome. Network tests replace the sample destination with
+a local server and check both the hostname and the port.
+The [CLI examples](https://github.com/m62624/cageforge/blob/main/ci/cli/readme_examples.py)
+check a request against an owner ceiling and verify file selection and approval in a terminal. The
 [build test](https://github.com/m62624/cageforge/blob/main/ci/cli/build-profile.py)
 uses two local TLS servers and one test dependency. It denies each server
 in turn, builds with an empty cache and rebuilds offline. The

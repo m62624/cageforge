@@ -1,0 +1,29 @@
+default_profile = "ceiling"
+
+# Create src/ and reports/. The ceiling limits what the owner can approve.
+[profiles.ceiling]
+description = "Allow requests to read reports/ and keep IP access off."
+filesystem.system = "standard"
+ceiling = "owner"
+filesystem.paths = [{ path = "src", access = "read" }]
+command.working_directory = "src"
+network.mode = "disabled"
+approval.mode = "on-demand"
+approval.persistence = "launch"
+
+[ceilings.owner.filesystem]
+system = "standard"
+paths = [
+  { path = "src", access = "read" },
+  { path = "reports", access = "read" },
+]
+
+[ceilings.owner.network]
+mode = "disabled"
+
+[ceilings.owner.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
+
+# On Windows the sandbox token and the pipe ACL control named pipes.
+[profiles.ceiling.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

@@ -17,30 +17,5 @@ Native helpers:
       --trusted-manifest <PATH>
           Use independent SHA-256 pins from an absolute path outside the helper directory
 
-Diagnostics:
-      --diagnostic-format <FORMAT>
-          Report as human or json
-
-          [default: human]
-
-      --diagnostic-trace[=<MODE>]
-          Trace failures (compact) or all events (full)
-
-      --diagnostic-file <PATH>
-          Write reports to a new file instead of stderr
-
-      --diagnostic-log <PATH>
-          Append live events as JSON Lines
-
-      --color <COLOR>
-          Color (auto, always or never)
-
-          [default: auto]
-
-      --acl-warning <MODE>
-          Legacy Windows ACL warning (auto, always or never)
-
-          [default: auto]
-
 Run before removing the CLI. Retry pending cleanup with cageforge-cli setup prune --recovery.
 Run cageforge-cli doctor to check which copy you are using. To clear this version's cache separately, use cageforge-cli helpers remove --yes.

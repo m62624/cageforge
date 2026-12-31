@@ -2,8 +2,8 @@ Examples:
   {example}
   {cli} {action} --config sandbox.toml -- tool arg
 
-Choose one source. Use --profile NAME for a built-in template unless
---config or CAGEFORGE_CONFIG selects a file. Then NAME must be in that file.
-Without a profile or file, grant project access with --read . or --read-write .
+Use --profile NAME to select a profile from --config PATH or CAGEFORGE_CONFIG.
+Without a file, grant project access with --read . or --read-write .
+Use {cli} manual examples to get a sample TOML file.
 IP access is off by default. See {cli} manual network for examples.
 {note}

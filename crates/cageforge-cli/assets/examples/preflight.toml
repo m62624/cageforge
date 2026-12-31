@@ -1,0 +1,15 @@
+default_profile = "preflight"
+
+# Approve the command in a terminal. Extra permissions are disabled.
+[profiles.preflight]
+description = "Ask before each launch with fixed permissions."
+filesystem.system = "standard"
+filesystem.paths = [{ path = ".", access = "read" }]
+command.working_directory = "."
+network.mode = "disabled"
+approval.mode = "preflight"
+approval.persistence = "launch"
+
+# On Windows the sandbox token and the pipe ACL control named pipes.
+[profiles.preflight.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

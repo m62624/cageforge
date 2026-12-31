@@ -1,7 +1,7 @@
 Examples:
   {example}
   {cli} explain --config sandbox.toml
-  {cli} profile list
 {setup_example}
 {setup_note}Use {cli} run --help for all launch options.
-Use {cli} manual -h to browse topics and examples.
+Use {cli} manual for the full offline guide.
+Use {cli} manual examples for ready-to-use TOML files.

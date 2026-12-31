@@ -13,10 +13,41 @@ use crate::{CLI_NAME, Cli, ManualFormat, ManualTopic};
 
 const DEFAULT_COLUMNS: usize = 76;
 
+#[cfg(target_os = "windows")]
+pub(crate) const SAVE_EXAMPLE: &str = concat!(
+    "cmd.exe /d /c \"",
+    env!("CARGO_PKG_NAME"),
+    " manual examples read-only > sandbox.toml\""
+);
+#[cfg(not(target_os = "windows"))]
+pub(crate) const SAVE_EXAMPLE: &str = concat!(
+    env!("CARGO_PKG_NAME"),
+    " manual examples read-only > sandbox.toml"
+);
+
 struct Manual<W> {
     out: W,
     format: ManualFormat,
     columns: usize,
+}
+
+/// Standalone TOML documents printed by `manual examples NAME`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ManualExample {
+    /// Read files here without network access.
+    ReadOnly,
+    /// Read files here and write to out/. Create out/ first.
+    ReadWrite,
+    /// Allow example.org:443 through the proxy.
+    Network,
+    /// Read src/ and ask for extra access. Create src/ and reports/.
+    OnDemand,
+    /// Ask before each launch. Keep permissions fixed.
+    Preflight,
+    /// Read src/ and ask to read reports/. Create both folders.
+    Ceiling,
+    /// Set proxy timeouts and a byte limit for example.org:443.
+    Gateway,
 }
 
 impl<W: Write> Manual<W> {
@@ -76,14 +107,18 @@ impl<W: Write> Manual<W> {
         }
     }
 
+    fn paragraph_break(&mut self) -> io::Result<()> {
+        match self.format {
+            ManualFormat::Text => writeln!(self.out),
+            ManualFormat::Man => writeln!(self.out, ".PP"),
+        }
+    }
+
     fn topic(&mut self, title: &str, body: &str) -> io::Result<()> {
         self.section(title)?;
         for (index, paragraph) in body.trim_end().split("\n\n").enumerate() {
             if index > 0 {
-                match self.format {
-                    ManualFormat::Text => writeln!(self.out)?,
-                    ManualFormat::Man => writeln!(self.out, ".PP")?,
-                }
+                self.paragraph_break()?;
             }
             // The generator appends each alternative as a single "* " line.
             if let Some((table, items)) = paragraph.split_once("\n* ") {
@@ -93,6 +128,52 @@ impl<W: Write> Manual<W> {
             }
         }
         Ok(())
+    }
+
+    fn catalog(&mut self) -> io::Result<()> {
+        self.section("TOML EXAMPLES")?;
+        if self.format == ManualFormat::Text {
+            self.paragraph_break()?;
+        }
+        for example in ManualExample::value_variants() {
+            // Use the same names, order and descriptions as Clap's help.
+            let value = example.to_possible_value().expect("visible example");
+            let name = value.get_name();
+            let description = format!("{}.", value.get_help().expect("example description"));
+            match self.format {
+                ManualFormat::Text if self.columns >= 40 => {
+                    let label = format!("  {name:<10}  ");
+                    let indent = " ".repeat(label.len());
+                    write_wrapped(&mut self.out, &description, self.columns, &label, &indent)?;
+                }
+                _ => self.entry(name, &description)?,
+            }
+        }
+        self.paragraph_break()?;
+        #[cfg(target_os = "windows")]
+        {
+            self.paragraph("The read-write example requires Windows ACL setup.")?;
+            self.paragraph_break()?;
+        }
+        self.paragraph("Save an example in a new file")?;
+        if self.format == ManualFormat::Man {
+            writeln!(self.out, ".nf")?;
+        }
+        self.paragraph(&format!("  {SAVE_EXAMPLE}"))?;
+        #[cfg(feature = "config")]
+        self.paragraph(&format!("  {CLI_NAME} explain --config sandbox.toml"))?;
+        if self.format == ManualFormat::Man {
+            writeln!(self.out, ".fi")?;
+        }
+        self.paragraph_break()?;
+        #[cfg(not(feature = "config"))]
+        self.paragraph("To load the file, use a CLI build with the config feature.")?;
+        self.paragraph(&format!(
+            "Use {CLI_NAME} manual approval for approval modes."
+        ))?;
+        self.paragraph(&format!(
+            "Use {CLI_NAME} manual network for proxy requirements."
+        ))
     }
 
     fn commands(&mut self, parent: &clap::Command, prefix: &str) -> io::Result<()> {
@@ -167,11 +248,32 @@ impl<W: Write> Manual<W> {
     }
 }
 
+impl ManualExample {
+    fn toml(self) -> &'static str {
+        match self {
+            Self::ReadOnly => include_str!("../assets/examples/read-only.toml"),
+            Self::ReadWrite => include_str!("../assets/examples/read-write.toml"),
+            Self::Network => include_str!("../assets/examples/network.toml"),
+            Self::OnDemand => include_str!("../assets/examples/on-demand.toml"),
+            Self::Preflight => include_str!("../assets/examples/preflight.toml"),
+            Self::Ceiling => include_str!("../assets/examples/ceiling.toml"),
+            Self::Gateway => include_str!("../assets/examples/gateway.toml"),
+        }
+    }
+}
+
 pub(crate) fn write(
-    out: impl Write,
+    mut out: impl Write,
     format: ManualFormat,
     topic: Option<ManualTopic>,
 ) -> io::Result<()> {
+    if let Some(ManualTopic::Examples {
+        name: Some(example),
+    }) = topic
+    {
+        out.write_all(example.toml().as_bytes())?;
+        return out.flush();
+    }
     let columns = terminal_size::terminal_size_of(io::stdout())
         .map_or(DEFAULT_COLUMNS, |(terminal_size::Width(width), _)| {
             usize::from(width)
@@ -188,12 +290,20 @@ pub(crate) fn write(
         ManualFormat::Man => writeln!(page.out, ".TH {title} 1 \"\" \"Cageforge {version}\"")?,
     }
     if let Some(topic) = topic {
-        let name = topic.to_possible_value().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidData, "Missing manual topic name")
-        })?;
-        let (title, body) = topics::TOPICS
+        let title = match topic {
+            ManualTopic::Network => "NETWORK",
+            ManualTopic::Filesystem => "FILESYSTEM",
+            ManualTopic::Approval => "APPROVAL",
+            ManualTopic::Ceiling => "CEILING",
+            ManualTopic::Gateway => "GATEWAY",
+            ManualTopic::Examples { .. } => {
+                page.catalog()?;
+                return page.out.flush();
+            }
+        };
+        let (_, body) = topics::TOPICS
             .iter()
-            .find(|(title, _)| name.get_name().eq_ignore_ascii_case(title))
+            .find(|(name, _)| *name == title)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Missing manual topic"))?;
         page.topic(title, body)?;
         return page.out.flush();
@@ -248,8 +358,8 @@ pub(crate) fn write(
             "Preview the build policy without running the program.",
         )?;
         page.entry(
-            &format!("{CLI_NAME} profile export read-only > sandbox.toml"),
-            "Save a starting policy for your own tools. Edit it before use.",
+            &format!("{CLI_NAME} manual examples"),
+            "Browse TOML files to use as a starting point.",
         )?;
         page.entry(
             &format!("{CLI_NAME} run --config sandbox.toml -- tool arg"),
@@ -261,9 +371,10 @@ pub(crate) fn write(
         )?;
     } else {
         page.paragraph(
-            "This build lacks the config feature. Run, profile, check, explain, doctor, schema and permissions require it.",
+            "This build lacks the config feature. Run, check, explain, doctor, schema and permissions require it.",
         )?;
     }
+    page.catalog()?;
     for &(title, body) in topics::TOPICS {
         page.topic(title, body)?;
     }
@@ -314,6 +425,38 @@ fn escape(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Manual, ManualFormat, escape};
+
+    #[test]
+    fn catalog_wraps_the_same_guidance_on_narrow_terminals() {
+        let mut text = Vec::new();
+        for columns in [24, 40, 76] {
+            let mut page = Manual {
+                out: Vec::new(),
+                format: ManualFormat::Text,
+                columns,
+            };
+            page.catalog().unwrap();
+            let output = String::from_utf8(page.out).unwrap();
+            assert!(output.lines().all(|line| line.len() <= columns), "{output}");
+            text.push(
+                output
+                    .split_ascii_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            );
+        }
+        assert!(text.windows(2).all(|pair| pair[0] == pair[1]));
+    }
+
+    #[test]
+    fn raw_toml_does_not_report_success_after_a_short_write() {
+        let mut buffer = [0; 4];
+        let topic = super::ManualTopic::Examples {
+            name: Some(super::ManualExample::ReadOnly),
+        };
+        let error = super::write(&mut buffer[..], ManualFormat::Text, Some(topic)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+    }
 
     #[test]
     fn manual_narrow_terminals_wrap_without_splitting_flags_or_losing_text() {

@@ -225,11 +225,25 @@ for the fields and defaults.
 
 ## Command settings
 
-With `--config FILE` or `CAGEFORGE_CONFIG`, the CLI looks up a profile
-only in that file. Without either, `cageforge-cli explain --profile read-only`
-previews a [built-in template](https://docs.rs/cageforge-cli/latest/cageforge_cli/#inspect-and-export-profiles).
-For a single command without a profile, you can also set command options
-such as `--cwd`, `--env` and `--timeout-ms` directly.
+`--config FILE` takes precedence over `CAGEFORGE_CONFIG`.
+`--profile NAME` selects a profile only in that file. Omit the name
+to use `default_profile`. Run `cageforge-cli explain --config FILE`
+to list profiles. Without a file, set options such as `--cwd`, `--env`
+and `--timeout-ms` directly.
+
+For a [local example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example),
+choose a document with `cageforge-cli manual examples`. Save it in the
+directory you want its relative paths to refer to. You can also keep
+using a saved export with `--config`. The configuration library's
+`CONFIG_TEMPLATES` use these profile names.
+
+| Template | Profile in the file |
+| --- | --- |
+| `read-only` | `read-only` |
+| `development` | `workspace-dev` |
+| `build` | `build` |
+| `direct` | `direct` |
+| `proxy` | `restricted-network` |
 
 Use [environment filters](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/environment-order.toml) to control inherited variables.
 Use `command.timeout` to limit the lifetime of the process tree.

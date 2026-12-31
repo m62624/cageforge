@@ -11,6 +11,10 @@ expression: section
 .PP
 \&cageforge\-cli explain \-\-read . \-\-approval\-mode preflight \-\- git status
 .PP
+\&Use \-\-approval\-mode on\-demand with flags or approval.mode = "on\-demand" in a
+\&file. Each request is explicit. A blocked operation in a running program or
+\&child process never opens an approval prompt.
+.PP
 \&Use \-\-approval\-persistence launch for a fresh decision every time. The
 \&default session lasts at most one session. Each CLI invocation starts one
 \&command. For persistent approval, saving a new decision requires a verified

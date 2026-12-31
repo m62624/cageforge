@@ -5,7 +5,8 @@ expression: json
 {
   "category": "configuration",
   "code": "cli_usage_error",
-  "message": "A required command-line argument is missing. Consult the command help.",
+  "hint": "Use -- before a program and its arguments. See 'cageforge-cli run --help' for launch options.",
+  "message": "A required argument is missing.",
   "operation": "parse_arguments",
   "schema_version": 1,
   "severity": "error",

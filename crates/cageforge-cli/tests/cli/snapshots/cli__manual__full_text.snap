@@ -22,62 +22,60 @@ EXAMPLES
       Preview the default profile from a trusted file.
   cageforge-cli explain --read-write ./dist -- tool
       Preview the build policy without running the program.
-  cageforge-cli profile export read-only > sandbox.toml
-      Save a starting policy for your own tools. Edit it before use.
+  cageforge-cli manual examples
+      Browse TOML files to use as a starting point.
   cageforge-cli run --config sandbox.toml -- tool arg
       Run your program with this file. Put its arguments after the program
       name.
   cageforge-cli permissions list --page-size 10
       Show up to ten saved approvals.
 
+TOML EXAMPLES
+
+  read-only   Read files here without network access.
+  read-write  Read files here and write to out/. Create out/ first.
+  network     Allow example.org:443 through the proxy.
+  on-demand   Read src/ and ask for extra access. Create src/ and reports/.
+  preflight   Ask before each launch. Keep permissions fixed.
+  ceiling     Read src/ and ask to read reports/. Create both folders.
+  gateway     Set proxy timeouts and a byte limit for example.org:443.
+
+Save an example in a new file
+  cageforge-cli manual examples read-only > sandbox.toml
+  cageforge-cli explain --config sandbox.toml
+
+Use cageforge-cli manual approval for approval modes.
+Use cageforge-cli manual network for proxy requirements.
+
 PROFILES
-By default the CLI allows standard system files and blocks IP access. Choose
-one policy for each run. The CLI never searches the project for a file.
+Choose one source. Without a file, use --read . to read the current
+directory. The CLI starts with standard system paths, no project access, no
+private temp, no IP access and no approval prompts. It never searches the
+project for a file.
 
-An explicit --config PATH selects a trusted TOML file. Otherwise
-CAGEFORGE_CONFIG, when set, selects the file. With a file, --profile NAME
-searches only that file. A missing name, unreadable file or invalid document
-stops the command. Omit the name to use the file's default_profile. If there
-is no default, explain lists the profiles and check and run require a name.
+--config PATH selects a trusted TOML file. Otherwise the CLI uses
+CAGEFORGE_CONFIG if set. With either source, --profile NAME selects that
+exact name in the file, overriding default_profile. Without a name, explain
+lists the profiles and previews the default if present. The check and run
+commands require a name or a declared default, even in a file with just one
+profile.
 
-Without a file, --profile NAME selects a built-in TOML template. Without
-either, supply rules such as --read . directly. A file or template already
-supplies the base policy. Use --request-read PATH with on-demand approval to
-ask for extra access for one command.
+A missing file, invalid document or unknown name stops the command.
+--profile always requires a file. To start from an example, choose one with
+cageforge-cli manual examples and save its TOML first.
 
-Relative paths and requests start in the selected file's directory. For
-built-in profiles and inline rules they start in the launch directory.
-Changing the command's working directory grants no access and leaves this
-base unchanged.
+With a file, set base permissions and approval in the document. Flags such
+as --read, --net and --approval-mode conflict even when the values agree.
+Supply a different program after -- or use --request-read PATH to ask for
+extra access with on-demand approval.
 
-Use cageforge-cli schema to get the JSON Schema for your installed version.
-Check field names against it. A matching schema does not guarantee that the
-host can enforce the selected policy.
+Relative paths and requests start in the file's directory. Inline rules use
+the original launch directory. Changing the command's working directory
+grants no access and leaves this base unchanged.
 
-BUILT-IN PROFILES
-A built-in profile uses the same TOML format as a profile in your own file.
-Use cageforge-cli profile list for the catalog,
-cageforge-cli profile show build to inspect a template and
-cageforge-cli profile export build to print its TOML. With no configuration
-file selected, try this preview.
-
-cageforge-cli explain --profile read-only
-
-The read-only template lets the command read the current directory offline.
-Pass a program after -- to run it. The proxy and direct templates also need
-a program. The first restricts destinations and shortens the DNS timeout.
-The second permits any IP destination, including local addresses.
-
-The development template grants writes in the current tree, denies
-project/secrets and runs cargo test --workspace in project. The build
-template grants writes in work, including Git metadata. It permits three
-HTTPS destinations and runs cargo build --locked there. Prepare these
-directories and check your toolchain paths first.
-
-Each template loads its default profile in memory. After export, select the
-name inside the file. For development this is workspace-dev. For proxy it is
-restricted-network. All five templates disable approval. To change their
-rules, export the TOML and edit your copy.
+Use cageforge-cli schema to print the JSON Schema. An editor can use it to
+check field names and types. Use explain to review the resolved policy and
+check to test compatibility with the host before launch.
 
 FILESYSTEM
 Start with a readable directory. To let a tool write only under out, create
@@ -97,26 +95,31 @@ Cageforge protects .git by default. Use --missing-path private skip only if
 the rule may be omitted when the path is absent. Both modifiers require an
 unambiguous path rule. Neither grants access.
 
-Relative rules start in the launch directory for flags and built-ins, or
-beside a selected TOML file. The working directory and arguments grant no
-access. --system standard is the default. Use --system minimal for fewer
-system files or --system none to omit optional system paths. To replace the
-set, use repeated absolute --system-path PATH options instead of --system.
+Relative rules start in the launch directory for flags, or beside a selected
+TOML file. The working directory and arguments grant no access.
+--system standard is the default. Use --system minimal for fewer system
+files or --system none to omit optional system paths. To replace the set,
+use repeated absolute --system-path PATH options instead of --system.
 
 --temp private creates a directory for one command and sets TEMP, TMP and
 TMPDIR. On Windows, MXC requires OS control of pathname sockets for writes,
 including private temp. Use ACL for Proxy with private temp.
 
 NETWORK
-Cageforge blocks IP access by default. Use --net index.crates.io:443 to
-allow one destination, or choose a profile that permits the connections you
-need. This preview allows access to the index on port 443.
+Cageforge blocks IP access by default. Use --net example.org:443 to allow
+one destination, or choose a profile that permits the connections you need.
+This preview allows access to port 443 on example.org.
 
-cageforge-cli explain --net index.crates.io:443
+cageforge-cli explain --net example.org:443
+
+--net grants access in the base policy. To ask for this destination for one
+command, preview a request instead.
+
+cageforge-cli explain --approval-mode on-demand --request-net example.org:443
 
 Repeat --net for another destination. Omitting the port covers every port on
-that host. --deny-net index.crates.io:80 blocks one port even if another
-rule allows the host. A deny alone never enables IP.
+that host. --deny-net example.org:80 blocks one port even if another rule
+allows the host. A deny alone never enables IP.
 
 --net selects restricted domains. --network-mode enabled alone enables
 domains, denies local network access and disables pathname sockets. To allow
@@ -284,14 +287,15 @@ executable and its runtime libraries, including libcap. Missing command
 options are reported only after the help check succeeds.
 
 INSPECTION
-Use doctor alone to check the host. Use doctor --config PATH for a specific
-file or doctor --profile NAME for the same profile selection as run. On
-Windows, the report includes the requested and selected backend. With a
-profile, doctor uses the same base, inherited limits and --windows-backend
-override as run. It reports setup and helper status before returning a
-profile compatibility error. It never installs helpers, migrates a journal
-or launches a command. The report covers static requirements only. Native
-checks still apply at launch.
+Use doctor alone to check the host and CLI installations. This ignores
+CAGEFORGE_CONFIG. Use doctor --config PATH for the default profile or add
+--profile NAME to select another. Without --config, doctor --profile NAME
+requires CAGEFORGE_CONFIG. On Windows, the report includes the requested and
+selected backend. With a profile, doctor uses the same base, inherited
+limits and --windows-backend override as run. It reports setup and helper
+status before returning a profile compatibility error. It never installs
+helpers, migrates a journal or launches a command. The report covers static
+requirements only. Native checks still apply at launch.
 
 Start with cageforge-cli explain to preview the default policy. If
 CAGEFORGE_CONFIG is set, this previews the selected file instead. Use
@@ -419,6 +423,10 @@ preflight-and-on-demand, review the command and any additions together.
 
 cageforge-cli explain --read . --approval-mode preflight -- git status
 
+Use --approval-mode on-demand with flags or approval.mode = "on-demand" in a
+file. Each request is explicit. A blocked operation in a running program or
+child process never opens an approval prompt.
+
 Use --approval-persistence launch for a fresh decision every time. The
 default session lasts at most one session. Each CLI invocation starts one
 command. For persistent approval, saving a new decision requires a verified
@@ -462,9 +470,11 @@ XDG_STATE_HOME is empty or unset, the CLI uses
 $HOME/.local/state/cageforge/permissions.json.
 
 DIAGNOSTICS
-Use --diagnostic-format json to parse a report. By default, reports go to
-stderr. Use --diagnostic-file PATH to create a separate, uncolored file when
-output is available. An existing file is never overwritten. A delivery
+See cageforge-cli --help for global options. They work before or after a
+subcommand up to --. Use --diagnostic-format json to parse a report.
+Warnings and the final report are separate records. By default, reports go
+to stderr. Use --diagnostic-file PATH to create a separate, uncolored file
+when output is available. An existing file is never overwritten. A delivery
 failure produces a warning on stderr and preserves the command result.
 
 The message describes the failure. When a recovery step is known, both
@@ -535,7 +545,8 @@ run - Run a program in a sandbox
   --config <PATH>
       Load trusted TOML. Relative rules start in the file's directory
   --profile <NAME>
-      Select a profile in the file, or a built-in template without a file
+      Select a profile from the chosen TOML file. Defaults to its
+      default_profile
   --filesystem-mode <MODE>
       Select file access (default restricted) [restricted, unrestricted]
   --system <MODE>
@@ -729,7 +740,8 @@ check - Check sandbox support for a policy without launching
   --config <PATH>
       Load trusted TOML. Relative rules start in the file's directory
   --profile <NAME>
-      Select a profile in the file, or a built-in template without a file
+      Select a profile from the chosen TOML file. Defaults to its
+      default_profile
   --filesystem-mode <MODE>
       Select file access (default restricted) [restricted, unrestricted]
   --system <MODE>
@@ -914,11 +926,13 @@ check - Check sandbox support for a policy without launching
   [PROGRAM [ARGS...]]...
       Put -- before the program and its arguments. No shell is started
 
-explain - Show permissions and limits. Omit --profile to list profiles too
+explain - Show effective permissions and limits. Omit --profile to list file
+  profiles
   --config <PATH>
       Load trusted TOML. Relative rules start in the file's directory
   --profile <NAME>
-      Select a profile in the file, or a built-in template without a file
+      Select a profile from the chosen TOML file. Defaults to its
+      default_profile
   --filesystem-mode <MODE>
       Select file access (default restricted) [restricted, unrestricted]
   --system <MODE>
@@ -1106,30 +1120,30 @@ doctor - Check the native backend and host prerequisites
       directory
   --config <CONFIG>
       Inspect a TOML configuration without preparing or launching a command
-  --profile <PROFILE>
-      Select a file profile, or a built-in template without a file
+  --profile <NAME>
+      Select a profile from --config PATH or CAGEFORGE_CONFIG
 
-profile - List, inspect or export TOML templates
+schema - Print the JSON Schema for Cageforge TOML files
 
-profile list - List template names and descriptions
-
-profile show - Describe a configuration template and its rules
-  <NAME>
-      Template name
-
-profile export - Write a standalone TOML document to stdout
-  <NAME>
-      Template name
-
-schema - Print the JSON schema for Cageforge TOML profiles
-
-manual - Read the offline manual for this operating system
-  [TOPIC]
-      Show one topic. Omit it for the full manual [network, filesystem,
-      approval, ceiling, gateway]
+manual - Read the offline guide or print a TOML example
   --format <FORMAT>
-      Select text for a terminal or man for a section 1 manual page [text,
-      man] (default: text)
+      Format the guide, a topic or the catalog. Individual examples use
+      plain TOML [text, man] (default: text)
+
+manual examples - List the TOML examples or print one complete document
+  [NAME]
+      Omit the name to list the examples [read-only, read-write, network,
+      on-demand, preflight, ceiling, gateway]
+
+manual network - Choose the destinations a program can reach
+
+manual filesystem - Select paths and temporary storage
+
+manual approval - Review a command or an access request
+
+manual ceiling - Limit the permissions that can be granted
+
+manual gateway - Set proxy deadlines and traffic limits
 
 permissions - Inspect and revoke host-owned persistent permission grants
 

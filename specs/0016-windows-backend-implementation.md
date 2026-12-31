@@ -209,7 +209,7 @@ Expect `2:ready` for line 2. The program exits with code 0.
 
 Use ACL for filesystem globs or Proxy with private temp. MXC requires exact
 paths and Windows control of Unix sockets for writes, including private temp.
-The Direct template delegates named pipes and Unix sockets to Windows.
+Direct requires Windows control of named pipes and Unix sockets.
 Use it only when you need direct IP access. On MXC, Direct also permits
 incoming private network traffic.
 

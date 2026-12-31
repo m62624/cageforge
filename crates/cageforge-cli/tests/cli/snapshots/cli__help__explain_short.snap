@@ -2,7 +2,7 @@
 source: crates/cageforge-cli/tests/cli/help.rs
 expression: text
 ---
-Show permissions and limits. Omit --profile to list profiles too
+Show effective permissions and limits. Omit --profile to list file profiles
 
 Usage: cageforge-cli explain [OPTIONS] [-- PROGRAM [ARGS...]]
 
@@ -14,7 +14,7 @@ Options:
 
 Profiles:
       --config <PATH>   Load trusted TOML. Relative rules start in the file's directory [env: CAGEFORGE_CONFIG]
-      --profile <NAME>  Select a profile in the file, or a built-in template without a file
+      --profile <NAME>  Select a profile from the chosen TOML file. Defaults to its default_profile
 
 Filesystem:
       --temp <MODE>        Choose temporary storage (default disabled) [possible values: disabled, private]
@@ -33,5 +33,6 @@ Command:
       --cwd <PATH>       Set the working directory without granting access
       --timeout-ms <MS>  Limit execution time in milliseconds (at least 1)
 
-IP access is off by default.
-Use --help for all options or cageforge-cli manual -h for help by topic.
+Use --profile NAME with --config PATH or CAGEFORGE_CONFIG.
+Without a file, use flags such as --read . to grant access. IP access is off by default.
+Use cageforge-cli explain --help for all launch options or cageforge-cli manual for the full guide.

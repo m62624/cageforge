@@ -21,11 +21,11 @@ expression: section
 \&the rule may be omitted when the path is absent. Both modifiers require an
 \&unambiguous path rule. Neither grants access.
 .PP
-\&Relative rules start in the launch directory for flags and built\-ins, or
-\&beside a selected TOML file. The working directory and arguments grant no
-\&access. \-\-system standard is the default. Use \-\-system minimal for fewer
-\&system files or \-\-system none to omit optional system paths. To replace the
-\&set, use repeated absolute \-\-system\-path PATH options instead of \-\-system.
+\&Relative rules start in the launch directory for flags, or beside a selected
+\&TOML file. The working directory and arguments grant no access.
+\&\-\-system standard is the default. Use \-\-system minimal for fewer system
+\&files or \-\-system none to omit optional system paths. To replace the set,
+\&use repeated absolute \-\-system\-path PATH options instead of \-\-system.
 .PP
 \&\-\-temp private creates a directory for one command and sets TEMP, TMP and
 \&TMPDIR. On Windows, MXC requires OS control of pathname sockets for writes,
