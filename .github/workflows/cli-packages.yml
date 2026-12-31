@@ -263,6 +263,8 @@ jobs:
           dist build ${{ needs.plan.outputs.tag-flag }} --output-format=json "--artifacts=global" > dist-manifest.json
           echo "dist ran successfully"
 
+          # Pin the exact archives before any installer is tested or uploaded.
+          python3 ci/dist/installers.py dist-manifest.json
           # Update the formula before uploading it to the release and tap.
           formula=$(ruby ci/dist/homebrew-manual.rb dist-manifest.json)
           ruby -c "$formula"
@@ -366,7 +368,8 @@ jobs:
     outputs:
       checked: ${{ steps.verify.outcome }}
     needs: [plan, verify-packages]
-    timeout-minutes: 6
+    # Windows Installer can spend two minutes checking each of the three installs.
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:

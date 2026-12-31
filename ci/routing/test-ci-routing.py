@@ -102,7 +102,8 @@ def main():
         check_route(repo, [*changes.PROJECT_NOTES, "crates/cageforge-windows/src/lib.rs"], FULL, event="push")
         check_route(repo, [CLI + "Cargo.toml", "crates/cageforge-windows/src/lib.rs"], FULL | {"cli_packages"})
         check_route(repo, [CLI + "wix/main.wxs"], {"cli_only", "cli_packages"})
-        check_route(repo, ["ci/dist/check-dist.py"], FULL | {"cli_packages"})
+        for source in ("check-dist.py", "installers.py", "install-from-archive.ps1", "install-from-archive.sh"):
+            check_route(repo, [f"ci/dist/{source}"], FULL | {"cli_packages"})
         check_route(repo, ["Cargo.toml"], FULL | {"cli_packages"})
         check_route(repo, ["ci/dist/check-dist.py"], FULL, event="push")
         check_route(repo, [".github/workflows/cli-packages.yml"], FULL | {"cli_packages"})

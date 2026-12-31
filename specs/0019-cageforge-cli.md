@@ -492,6 +492,100 @@ Cageforge report from child output. If no exit code is available, the CLI
 returns 1. Use `--diagnostic-trace=full` to see whether the program exited
 on a signal or stopped without a reported status.
 
+An installation warning alone leaves `doctor` at 0. A profile, helper or
+backend error still returns 2. Report installation warnings before those
+checks so the reason for a stale selection is available even on failure.
+
+## CLI installations
+
+See [Which copy of Cageforge is running?](https://github.com/m62624/cageforge/blob/main/INSTALL.md#which-copy-of-cageforge-is-running)
+for shell commands and [Uninstall](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall)
+for removal by installation method.
+
+`doctor` and the verified CLI staged by the shell and PowerShell installers
+share one local inventory. Staging has no public CLI subcommand. Keep this
+work out of normal launches and library sessions. A staged executable
+never counts as an installed copy.
+
+| Installation | Default executable directory for a new installation |
+| --- | --- |
+| Linux or macOS shell | `~/.local/bin` |
+| Windows PowerShell | `%LOCALAPPDATA%\Programs\Cageforge\bin` |
+| Windows MSI | `%ProgramFiles%\cageforge-cli\bin` |
+| Cargo or cargo-binstall | `~/.cargo/bin` or `%USERPROFILE%\.cargo\bin` |
+| Homebrew | `bin` in the selected Homebrew prefix |
+| Portable archive | The extracted program directory |
+
+### Inspection
+
+Report the running file separately from the first executable in the
+current `PATH`. On Windows also check the user's next environment with
+`CreateEnvironmentBlock`. Shell aliases, cached lookups and application
+settings can override this ordering. Only the installer can compare the
+state before and after a change.
+
+Inspect known local roots, the selected destination, the current user's
+receipts, Cargo records, Homebrew kegs or Windows Installer registrations
+as applicable. Avoid full disk searches, network shares and lookup by
+execution. Windows uses registered machine component paths and can read
+file version resources without running the file. A version, filename or
+directory alone cannot establish ownership. Mark missing or uncertain
+evidence explicitly. Treat a hard link as another name for the same file.
+
+`doctor` leaves program files, helper caches, receipts, journals and `PATH`
+unchanged. Show the full path, version and source when known. Use
+[installation warnings](0026-structured-configuration-diagnostics.md#installation-warnings)
+to explain conflicts and give the next safe check. A record alone cannot
+identify a working CLI. Never suggest removing a file with disputed ownership.
+
+### Script installation
+
+The generated script checks the archive against its release digest before
+starting the staged CLI. Match version and target. The staged CLI inspects
+the destination before writing. A clean install needs no prompt.
+
+| Observation | Action |
+| --- | --- |
+| One verified script installation | Update the same files in place. Confirm an older shared Cargo location. Keep a matching installation unchanged. |
+| Cargo, binstall or Homebrew owns the file | Give the manager's update command when the source is known. Leave that file alone. |
+| One older MSI on Windows | Offer its matching MSI update. Cancel without creating a PowerShell copy on refusal or failure. |
+| Multiple copies or uncertain ownership | Show the paths and what `PATH` selects. Require an explicit choice. Never replace a disputed file. |
+| Only the script receipt remains at the selected destination | Require confirmation before reusing its record. All program paths must be vacant. Recheck the receipt and refuse competing claims. |
+| Explicit independent installation | Check the selected root, show the resulting priority and preserve all other copies. |
+
+`CAGEFORGE_CLI_INSTALL_DIR` selects a root with a `bin` subdirectory.
+`CARGO_HOME` helps find Cargo and older script installations. It does
+not set a new script's default. Respect `CAGEFORGE_CLI_NO_MODIFY_PATH`
+and `XDG_CONFIG_HOME`. Keep distinct receipts for independent copies.
+Record the version, architecture, actual paths, file hashes and whether
+the installer added the directory to `PATH`. User receipts cannot
+authorize elevated writes.
+
+Recheck the destination and all managed files before replacement. On
+failure restore verified previous files and records where safe. Preserve
+unrelated changes. Report an incomplete recovery or unconfirmed update as
+a failure. On success show the actual installation path and explain how
+to run the selected copy if the shell will pick another one.
+
+### Windows Installer
+
+For a PowerShell update of a confirmed MSI, display the old version,
+location and proposed version before starting Windows Installer. Accept
+`Y` or an explicit Enter. EOF, cancellation and unattended input cannot
+confirm an update. Verify the MSI for the same release and architecture,
+protect it from replacement and use the system Windows Installer. Verify
+registration, all three files and the new environment after the update.
+Report the Windows Installer result and any log location. Distinguish a
+required restart from failure. Never restart the computer automatically.
+
+Direct MSI installation preserves the system `PATH` feature. A read-only
+probe looks for user copies in known local directories. The wizard shows
+their paths, the selected MSI destination and the effect of system `PATH`
+before confirmation. Silent installation records coexistence in the
+verbose MSI log. Both modes check the final destination before the upgrade
+can remove the previous version. Refuse an occupied file without a matching
+registered machine component. Keep other user installations in place.
+
 ## Embedding
 
 For `Command::Profile { command }`, `None` and `Some(ProfileCommand::List)` both list templates.
@@ -643,14 +737,10 @@ On Windows, the ZIP root and the MSI `bin` directory contain
 contains `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md` at its root.
 The PowerShell installer selects the matching ZIP and installs all three
 executables together. Each architecture must support MSI upgrades and removal. Keep
-the WiX `UpgradeCode` and the PATH component GUID stable across compatible
-releases. The MSI product code can change with the release.
-
-| Windows installation | Default location of the three executables |
-|---|---|
-| MSI | `%ProgramFiles%\cageforge-cli\bin` |
-| PowerShell | `%CARGO_HOME%\bin`, falling back to `%USERPROFILE%\.cargo\bin` |
-| ZIP | The directory where the user extracts the archive |
+the WiX `UpgradeCode`, PATH and executable component GUIDs stable across
+compatible releases. A different ProductCode for the same three-part
+version replaces its predecessor. Reject downgrades. See
+[CLI installations](#cli-installations) for destination and ownership checks.
 
 The CLI prepares its embedded pair unless an explicit helper directory is selected. The separate
 `setup install` step stages the two helpers under
@@ -666,7 +756,9 @@ Show the first stage immediately. Redraw on changed counts at most twice
 per second. Never poll or start an animation thread. MXC alone shows no
 progress.
 
-Print the final report to stdout. Successful removal exits with code 0,
+Print the final report to stdout. In human mode identify the CLI that
+remains installed. Keep the user cache and other program installations.
+Successful removal exits with code 0,
 including when cleanup records remain. Show the resolved count if records
 were processed. If records remain, show their count. In human mode, show
 how to retry with `setup prune --recovery`, then how to preview discarding with

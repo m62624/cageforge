@@ -42,4 +42,5 @@ Diagnostics:
 
           [default: auto]
 
-Run before removing the CLI. Retry pending cleanup with cageforge-cli setup prune --recovery. To clear the cache separately, use cageforge-cli helpers remove --yes.
+Run before removing the CLI. Retry pending cleanup with cageforge-cli setup prune --recovery.
+Run cageforge-cli doctor to check which copy you are using. To clear this version's cache separately, use cageforge-cli helpers remove --yes.

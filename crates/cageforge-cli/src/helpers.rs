@@ -44,6 +44,9 @@ pub enum HelpersCommand {
         replace: bool,
     },
     /// Clear this managed set. Later launches can restore embedded files.
+    #[command(
+        after_help = "This removes only the selected version and target from the helper cache. The CLI and any Windows sandbox setup stay installed."
+    )]
     Remove {
         /// Confirm removal.
         #[arg(long)]

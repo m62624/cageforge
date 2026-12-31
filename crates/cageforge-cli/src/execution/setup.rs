@@ -220,11 +220,22 @@ pub(super) fn execute(
                 progress.finish();
             }
             let report = result?;
+            let hint = presentation.is_human().then(|| {
+                #[cfg(feature = "config")]
+                {
+                    crate::installation::after_setup_removal(report.unresolved != 0)
+                }
+                #[cfg(not(feature = "config"))]
+                {
+                    String::from("The CLI and helper cache are separate from Windows setup.")
+                }
+            });
             uninstall::report(
                 &mut stdout,
                 report.restored,
                 report.unresolved,
                 presentation.is_human(),
+                hint.as_deref(),
             )?;
         }
     }

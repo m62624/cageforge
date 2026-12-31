@@ -7,6 +7,10 @@ expression: full
 \&cageforge\-cli \- run a command and its descendants in a native sandbox
 .SH SYNOPSIS
 \&cageforge\-cli [OPTIONS] COMMAND [ARGS]
+.SH CLI INSTALLATIONS
+\&Run cageforge\-cli doctor to check the running executable and other copies on PATH. If an older copy starts, run doctor with the full path to the new executable. Keep shared directories when you remove a copy.
+\&New shell installs use ~/.local/bin. Existing installations may still use ~/.cargo/bin. Check command \-v cageforge\-cli in a new terminal. For a Cargo or Homebrew install, use the same package manager to uninstall it.
+\&Run cageforge\-cli helpers remove \-\-yes to remove just the helper cache for this version and target.
 .SH EXAMPLES
 .TP
 .B \&cageforge\-cli run \-\- echo hello

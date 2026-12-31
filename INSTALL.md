@@ -12,12 +12,20 @@ includes x86-64 and ARM64 packages. The script commands below download and run t
 **MSI**. Download the `cageforge-cli-` MSI for your processor from the
 [latest release](https://github.com/m62624/cageforge/releases/latest).
 Open the file and follow the installer.
+The MSI installs for all users. Leave **PATH Environment Variable** selected
+to add its directory to the system `PATH`. Windows normally checks this
+directory before any copy on your user `PATH`.
 
 **PowerShell**
 
 ```powershell
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.ps1 | iex"
 ```
+
+For a new installation, the script puts the three programs in
+`%LOCALAPPDATA%\Programs\Cageforge\bin`. If it finds one older MSI
+installation, it can offer to update that MSI. Press Enter to accept or
+`N` to cancel. Cancellation keeps the old installation.
 
 ### macOS and Linux
 
@@ -34,6 +42,8 @@ Use `man 1 cageforge-cli` to open the installed manual.
 ```sh
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/m62624/cageforge/releases/latest/download/cageforge-cli-installer.sh | sh
 ```
+
+The script uses `~/.local/bin` for new installations.
 
 ### Portable archive
 
@@ -92,6 +102,74 @@ cageforge-cli doctor
 
 Use `cageforge-cli manual` for [offline help](https://github.com/m62624/cageforge/blob/main/crates/cageforge-cli/README.md#offline-help).
 
+### Which copy of Cageforge is running?
+
+If `--version` still shows an old release, your shell may be finding
+another copy first. Close and reopen the terminal. Check the search order,
+then run `doctor` by the full path of the copy you just installed.
+
+**Windows**. For example, you installed a new CLI with Cargo, but Windows
+still runs an older MSI from `C:\Program Files\cageforge-cli\bin`.
+
+```powershell
+Get-Command cageforge-cli -All | Select-Object CommandType, Source
+where.exe cageforge-cli
+cageforge-cli --version
+& "$env:USERPROFILE\.cargo\bin\cageforge-cli.exe" doctor
+```
+
+To keep Cargo's copy, check the MSI path in `doctor` and the version in
+**Settings > Apps > Installed apps**. Uninstall that MSI
+and check `cageforge-cli --version` in a new terminal. If the Cargo
+directory is missing from `PATH`, add it to your user `Path`.
+
+For a new PowerShell installation, use its own path instead.
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Cageforge\bin\cageforge-cli.exe" --version
+& "$env:LOCALAPPDATA\Programs\Cageforge\bin\cageforge-cli.exe" doctor
+```
+
+**Linux and macOS**. For a new shell installation, run
+
+```sh
+command -v cageforge-cli
+"$HOME/.local/bin/cageforge-cli" --version
+"$HOME/.local/bin/cageforge-cli" doctor
+```
+
+In Bash or Zsh, `type -a cageforge-cli` lists other matches. Put your
+preferred directory first in `PATH`. If an app stores an absolute path,
+update the path in that app.
+
+For Cargo or binstall, substitute the actual Cargo path. For a ZIP or
+`.tar.xz`, use the file you extracted. An older `doctor` may lack these
+checks. Cargo, binstall and archive extraction can finish without warning
+you about another copy.
+
+### Update an existing copy
+
+Use the installer that owns the file. The scripts update a verified
+installation in place, including older installations in `.cargo/bin`.
+New script installations use separate directories so that Cargo and
+the scripts can update their own files independently.
+
+| Installed with | How to update |
+| --- | --- |
+| Shell or PowerShell | Run the same script again. If asked, confirm the displayed path. |
+| MSI | Open the new MSI and confirm the destination. |
+| Cargo from crates.io | `cargo install --locked cageforge-cli` |
+| cargo-binstall | `cargo binstall cageforge-cli` |
+| Homebrew | `brew upgrade cageforge-cli` |
+| Portable archive | Extract the new archive into a separate empty folder and check the new CLI before removing the old files. |
+
+If Cargo and a script both list **one file**, `cargo uninstall` could
+delete your only working copy. Keep it in place. Check the Cargo root
+with `cargo install --list` and compare it with the receipt shown by
+`doctor`. For an independent installation, choose an empty root with
+`CAGEFORGE_CLI_INSTALL_DIR`. The scripts put the files in its `bin`
+directory. Check which copy runs before [removing any files](https://github.com/m62624/cageforge/blob/main/INSTALL.md#3-remove-the-cli).
+
 ## Windows setup
 
 Run `cageforge-cli doctor` to check the selected backend. MXC runs as the current user on [supported Windows 11 builds](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#requirements).
@@ -100,8 +178,8 @@ See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/mai
 
 | Task | Administrator rights |
 | --- | --- |
-| Install the CLI with PowerShell in `%USERPROFILE%\.cargo\bin` or install the Python wheel in your own virtual environment | No |
-| Install the system-wide MSI | Yes |
+| Install the CLI with PowerShell in `%LOCALAPPDATA%\Programs\Cageforge\bin` or install the Python wheel in your own virtual environment | No |
+| Install or update the system-wide MSI, including an update offered by PowerShell | Yes |
 | Run MXC offline or with direct networking | No setup required |
 | Install ACL, the MXC proxy or both | Approve the Windows prompt during setup |
 | Run commands after setup | No |
@@ -136,7 +214,7 @@ update, stop all sandboxed commands and run `cageforge-cli setup install`.
 Windows can ask for approval again. Updating the cache alone leaves the
 installed copies unchanged.
 
-The installer upgrades the ACL journal in place, including older JSON and
+`setup install` upgrades the ACL journal in place, including older JSON and
 SQLite installations. Keep the journal and any recovery files. You can
 upgrade without uninstalling first.
 
@@ -201,6 +279,10 @@ Continue with the [first CLI example](https://github.com/m62624/cageforge#start-
 or [run a command from Rust](https://docs.rs/cageforge/latest/cageforge/#run-a-command).
 
 ## Uninstall
+
+To remove just one CLI copy and keep using Cageforge, go straight to
+[step 3](https://github.com/m62624/cageforge/blob/main/INSTALL.md#3-remove-the-cli).
+Keep the Windows setup and user cache for your other copies.
 
 Stop all sandboxed commands. If other applications use Cageforge, check
 which backends and helpers they still need.
@@ -350,8 +432,9 @@ Windows uses `cageforge-windows-setup-*` during setup.
 
 ### 3. Remove the CLI
 
-Find the installed program with `command -v cageforge-cli` on Linux or macOS.
-On Windows, run `where.exe cageforge-cli`. Follow the row for your installation.
+[Check which copy runs](https://github.com/m62624/cageforge/blob/main/INSTALL.md#which-copy-of-cageforge-is-running)
+and confirm who installed it. If two installers claim the same file,
+resolve that conflict first. Keep shared directories and other programs.
 
 | Installation | Default program location | Removal |
 | --- | --- | --- |
@@ -359,33 +442,53 @@ On Windows, run `where.exe cageforge-cli`. Follow the row for your installation.
 | Homebrew on Linux | `/home/linuxbrew/.linuxbrew/bin/cageforge-cli` | `brew uninstall cageforge-cli` |
 | Homebrew on macOS | `/opt/homebrew/bin/cageforge-cli` on Apple silicon or `/usr/local/bin/cageforge-cli` on Intel | `brew uninstall cageforge-cli` |
 | Cargo or cargo-binstall | `~/.cargo/bin/cageforge-cli` on Linux and macOS, `%USERPROFILE%\.cargo\bin\cageforge-cli.exe` on Windows | `cargo uninstall cageforge-cli` |
-| Shell installer on Linux or macOS | `~/.cargo/bin/cageforge-cli` | Delete this file. |
-| PowerShell installer on Windows | `%USERPROFILE%\.cargo\bin` | Delete the three programs listed below. |
+| Shell installer on Linux or macOS | `~/.local/bin/cageforge-cli` | Delete this file at the confirmed installation path. |
+| PowerShell installer on Windows | `%LOCALAPPDATA%\Programs\Cageforge\bin` | Delete the three programs listed below from the confirmed installation directory. |
 | Portable archive | `cageforge-cli-TARGET/cageforge-cli` on Linux or macOS, the extraction directory on Windows | Delete the program or the three Windows programs. |
 
 The three Windows programs are `cageforge-cli.exe`, `cageforge-windows-setup.exe`
 and `cageforge-windows-command-runner.exe`.
 
+**Upgraded an older script installation?** Its files can still be in
+`~/.cargo/bin` on Linux or macOS, `%USERPROFILE%\.cargo\bin` on Windows,
+or the `bin` directory of an earlier `CARGO_HOME`. Use the script's actual
+paths from `doctor` and its receipt. Keep `.cargo/bin` on `PATH`.
+If you leave the receipt and reinstall in the same empty folder, the script
+asks before it updates that receipt.
+
+After removal, open a new terminal. Use `where.exe cageforge-cli` on
+Windows or `command -v cageforge-cli` on Linux and macOS. If you kept
+another copy, check its version with `cageforge-cli --version`.
+
 <details>
 <summary>Custom locations, installer files and PATH</summary>
 
 - [Homebrew](https://brew.sh/) also removes `$(brew --prefix)/share/man/man1/cageforge-cli.1`.
-  Run `brew list cageforge-cli` before removal to see all installed files.
+  If you use more than one Homebrew installation, check that `brew --prefix`
+  matches the copy you want to remove. Run `brew list cageforge-cli` to see its files.
 - For a custom [Cargo root](https://doc.rust-lang.org/cargo/commands/cargo-uninstall.html),
   run `cargo uninstall --root PATH cageforge-cli`. If you used `--no-track`
   or installed a prebuilt binary with `cargo binstall --install-path`,
-  delete the CLI file in the selected directory.
-- Cargo and the scripts can use `CARGO_HOME` instead of `~/.cargo`.
-  The scripts also accept `CAGEFORGE_CLI_INSTALL_DIR` as the installation root.
+  delete the CLI file only after confirming that it still belongs to
+  that installation.
+- For Cargo, check the `bin` directory under the root used at install time.
+  A custom `--root` or `CARGO_INSTALL_ROOT` can take precedence over `CARGO_HOME`.
+- For a script install with `CAGEFORGE_CLI_INSTALL_DIR` or its fallback
+  `CARGO_DIST_FORCE_INSTALL_DIR`, look in `bin` under that root.
+  With only `CAGEFORGE_CLI_UNMANAGED_INSTALL` set, the files go directly
+  into that directory. The script leaves no receipt and skips `PATH` changes.
+  To skip just the `PATH` change, set `CAGEFORGE_CLI_NO_MODIFY_PATH=1`.
 - The scripts can leave a receipt at `~/.config/cageforge-cli/cageforge-cli-receipt.json`
   on Linux and macOS or `%LOCALAPPDATA%\cageforge-cli\cageforge-cli-receipt.json` on Windows.
   If you set `XDG_CONFIG_HOME`, look in its `cageforge-cli` directory instead.
-  You can delete the receipt after removal.
+  Additional receipts can appear in the adjacent `installations` directory.
+  Check `install_prefix` and delete only the receipt for the copy you removed.
 - Remove a `PATH` entry only if no other tools need it. On Windows, check your
   user `Path`. On Linux and macOS, check `~/.profile`, `~/.bashrc`,
   `~/.bash_profile`, `~/.bash_login`, `~/.zshrc`, `~/.zshenv` and
-  `~/.config/fish/conf.d/cageforge-cli.env.fish`. Keep shared files such as
-  `~/.cargo/env` and `~/.cargo/env.fish`.
+  `~/.config/fish/conf.d/cageforge-cli.env.fish`. If you set `ZDOTDIR`,
+  check `$ZDOTDIR/.zshrc`. For fish, `XDG_CONFIG_HOME` can replace `~/.config`.
+  Keep shared files such as `~/.cargo/env` and `~/.cargo/env.fish`.
 - Delete downloaded installers, archives and manual pages you saved yourself
   only if you no longer need them.
 

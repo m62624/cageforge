@@ -18,6 +18,11 @@ mod helpers;
 mod inline;
 #[cfg(feature = "config")]
 mod inspection;
+#[cfg(all(
+    feature = "config",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
+mod installation;
 #[cfg(target_os = "windows")]
 mod maintenance;
 mod manual;
@@ -66,6 +71,13 @@ pub fn run() -> ExitCode {
 /// May terminate the process directly after execution and rendering have
 /// finished when the native status cannot be represented by `ExitCode`.
 pub fn run_process() -> ExitCode {
+    #[cfg(all(
+        feature = "config",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    if let Some(code) = installation::from_installer() {
+        return finish_process(code);
+    }
     finish_process(run_outcome())
 }
 

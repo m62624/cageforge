@@ -4,9 +4,12 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
+from uuid import UUID
+import xml.etree.ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from targets import WINDOWS_EXES
@@ -43,12 +46,37 @@ def build_binaries(target):
     return files
 
 
+def registration(template):
+    """Use the same family and stable key paths as WiX, never a ProductCode."""
+    product = ET.parse(template).find("{*}Product")
+    ids = {"UPGRADE": product.attrib["UpgradeCode"]}
+    for key, name in zip(("CLI", "SETUP", "RUNNER"), WINDOWS_EXES, strict=True):
+        component, = [c for c in product.iterfind(".//{*}Component")
+                      if c.find(f"{{*}}File[@Name='{name}'][@KeyPath='yes']") is not None]
+        ids[key] = component.attrib["Guid"]
+    ids = {"CAGEFORGE_MSI_" + key: "{" + str(UUID(value)).upper() + "}"
+           for key, value in ids.items()}
+    if len(set(ids.values())) != len(ids):
+        raise ValueError("MSI components must have distinct IDs")
+    return ids
+
+
 def build_msi(output, target, version, bin_dir):
+    # MajorUpgrade replaces equal versions from a different ProductCode.
+    # MSI ignores fourth fields, which would allow unintended downgrades.
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+        raise ValueError(f"Expected a three-part MSI version, got {version}")
     with tempfile.TemporaryDirectory() as tmp:
         obj = Path(tmp) / "main.wixobj"
+        inspect = Path(tmp) / "inspect.dll"
+        subprocess.run([
+            "rustc", "--edition=2024", "--crate-type=cdylib", "--target", target,
+            "-Ctarget-feature=+crt-static", "-Copt-level=s", "-Cpanic=abort",
+            "-Dwarnings", "-o", inspect, CLI / "wix/inspect.rs",
+        ], env={**os.environ, **registration(CLI / "wix/main.wxs")}, check=True)
         subprocess.run([
             "candle.exe", "-nologo", "-arch", ARCH[target], f"-dVersion={version}",
-            f"-dCargoTargetBinDir={bin_dir}", "-out", obj, CLI / "wix/main.wxs",
+            f"-dCargoTargetBinDir={bin_dir}", f"-dInspect={inspect}", "-out", obj, CLI / "wix/main.wxs",
         ], check=True)
         subprocess.run([
             "light.exe", "-nologo", "-ext", "WixUIExtension", "-spdb", "-out", output, obj,
