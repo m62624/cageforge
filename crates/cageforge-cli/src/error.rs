@@ -649,52 +649,36 @@ mod tests {
 
     #[test]
     fn private_temp_advice_distinguishes_inline_and_profile_fixes() {
-        for (code, message) in [
-            (
-                "windows_mxc_private_temp_proxy",
-                "MXC cannot combine Proxy with private temporary storage.",
-            ),
-            (
-                "windows_mxc_private_temp_sockets",
-                "MXC needs Windows control of Unix sockets for private temporary storage.",
-            ),
-        ] {
-            for configured in [false, true] {
-                let mut report = DiagnosticReport::new(
-                    DiagnosticCategory::Unsupported,
-                    code,
-                    DiagnosticStage::Prepare,
-                    message,
-                );
-                report.platform = Some("windows".into());
-                report.operation = Some("prepare_private_temp".into());
-                report.field = Some("filesystem.temp".into());
-                report.decision_source = Some(DiagnosticDecisionSource::Unknown);
-                report.hint = Some("Temp::Disabled".into());
-                if configured {
-                    report.profile = Some("build".into());
-                }
-                platform_advice(&mut report);
-                let hint = report.hint.as_deref().unwrap();
-                assert!(!hint.contains("::"));
-                assert!(hint.contains("--windows-backend acl (slower)"));
-                let source = if configured { "profile" } else { "inline" };
-                let rendered =
-                    format!("{}\n\n{}", report.render_human(), report.to_json().unwrap());
-                insta::assert_snapshot!(format!("{code}_{source}"), rendered);
-                #[cfg(target_os = "windows")]
-                if !configured {
-                    let error = match code {
-                        "windows_mxc_private_temp_proxy" => {
-                            cageforge::WindowsBackendError::MxcPrivateTempProxy
-                        }
-                        _ => cageforge::WindowsBackendError::MxcPrivateTempSockets,
-                    };
-                    let native = error.diagnostic_report();
-                    assert_eq!(native.code, code);
-                    assert!(!native.hint.as_ref().unwrap().contains("--"));
-                    assert_eq!(CliError::Windows(error).diagnostic_report(), report);
-                }
+        let code = "windows_mxc_private_temp_sockets";
+        let message = "MXC needs Windows control of Unix sockets for private temporary storage.";
+        for configured in [false, true] {
+            let mut report = DiagnosticReport::new(
+                DiagnosticCategory::Unsupported,
+                code,
+                DiagnosticStage::Prepare,
+                message,
+            );
+            report.platform = Some("windows".into());
+            report.operation = Some("prepare_private_temp".into());
+            report.field = Some("filesystem.temp".into());
+            report.decision_source = Some(DiagnosticDecisionSource::Unknown);
+            report.hint = Some("Temp::Disabled".into());
+            if configured {
+                report.profile = Some("build".into());
+            }
+            platform_advice(&mut report);
+            let hint = report.hint.as_deref().unwrap();
+            assert!(!hint.contains("::"));
+            assert!(hint.contains("--windows-backend acl (slower)"));
+            let source = if configured { "profile" } else { "inline" };
+            let rendered = format!("{}\n\n{}", report.render_human(), report.to_json().unwrap());
+            insta::assert_snapshot!(format!("{code}_{source}"), rendered);
+            if !configured {
+                let error = cageforge::WindowsBackendError::MxcPrivateTempSockets;
+                let native = error.diagnostic_report();
+                assert_eq!(native.code, code);
+                assert!(!native.hint.as_ref().unwrap().contains("--"));
+                assert_eq!(CliError::Windows(error).diagnostic_report(), report);
             }
         }
     }

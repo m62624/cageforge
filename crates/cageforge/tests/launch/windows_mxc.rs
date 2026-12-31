@@ -99,6 +99,7 @@ impl Project {
         session
             .command(system_tool("cmd.exe"))
             .args(["/d", "/c", "cmd.exe", "/d", "/c", "wait.cmd"])
+            .stdin(cageforge::StdioMode::Pipe)
     }
 }
 
@@ -629,6 +630,49 @@ fn watch_descendant(stdout: impl Read + Send + 'static) -> impl FnOnce() {
         );
         reader.join().unwrap();
     }
+}
+
+// Called by windows_network after receiver setup. The SDK lives in
+// a different process for Proxy, including when nobody polls its child.
+pub(super) fn check_proxy_tree_completion() {
+    let project = Project::new();
+    let sandbox = Sandbox::builder()
+        .current_dir(&project.root)
+        .path(&project.root, cageforge::Access::Read)
+        .windows_backend(WindowsBackendMode::Mxc)
+        .windows_os_pipes()
+        .windows_os_sockets()
+        .net("example.org:443", cageforge::DomainAccess::Allow)
+        .temp(cageforge::Temp::Private)
+        .build()
+        .unwrap();
+    let session = sandbox.start().unwrap();
+    let mut timed = project
+        .waiting_descendant(&session)
+        .timeout(Duration::from_secs(2))
+        .spawn()
+        .unwrap();
+    let input = timed.take_stdin().unwrap();
+    watch_descendant(timed.take_stdout().unwrap())();
+    assert!(session.wait_idle(Duration::from_secs(5)).unwrap());
+    for error in [timed.try_wait().unwrap_err(), timed.wait().unwrap_err()] {
+        assert_eq!(
+            cageforge::native_diagnostic_report(&error).code,
+            "windows_process_timed_out"
+        );
+    }
+    drop(input);
+
+    let mut stopped = project.waiting_descendant(&session).spawn().unwrap();
+    let input = stopped.take_stdin().unwrap();
+    let eof = watch_descendant(stopped.take_stdout().unwrap());
+    session.shutdown().unwrap();
+    assert_eq!(
+        stopped.wait().unwrap(),
+        cageforge::ChildCompletion::Terminated
+    );
+    eof();
+    drop(input);
 }
 
 #[test]

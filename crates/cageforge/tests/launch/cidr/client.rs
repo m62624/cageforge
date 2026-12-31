@@ -19,10 +19,10 @@ fn probe() {
     let Ok(mode) = env::var("CIDR_PROBE") else {
         return;
     };
-    let ports: [u16; 6] = serde_json::from_str(&env::var("CIDR_PORTS").unwrap()).unwrap();
+    let ports: Vec<u16> = serde_json::from_str(&env::var("CIDR_PORTS").unwrap()).unwrap();
     let target = format!("127.0.0.1:{}", ports[0]);
     match mode.as_str() {
-        "matrix" => matrix(ports),
+        "matrix" => matrix(ports.try_into().unwrap()),
         "offline" => {
             assert!(env::var_os("HTTP_PROXY").is_none());
             direct_denied(&target);
@@ -36,44 +36,55 @@ fn probe() {
             tunnel.write_all(b"before\n").unwrap();
             tunnel.read_exact(&mut reply).unwrap();
             assert_eq!(&reply, b"1");
-            println!("{READY}");
-            io::stdout().flush().unwrap();
-            let mut resume = [0];
-            io::stdin().read_exact(&mut resume).unwrap();
-            assert_eq!(resume, [1]);
+            wait_for_resume("");
             tunnel.write_all(b"after\n").unwrap();
             tunnel.read_exact(&mut reply).unwrap();
             assert_eq!(&reply, b"2");
             drop(tunnel);
             // This process and its descendant belong to the old command.
-            // MXC attributes Proxy only to the initial process.
-            let child = std::process::Command::new(env::args_os().next().unwrap())
-                .args(ARGS)
-                .env("CIDR_PROBE", "descendant")
-                .output()
-                .unwrap();
-            assert!(child.status.success(), "{child:?}");
-            assert!(String::from_utf8_lossy(&child.stdout).contains(VERIFIED));
+            descendant("allowed");
             http(&target, 200).unwrap();
         }
-        "descendant" if env::var_os("CIDR_MXC").is_some() => {
-            let error = http(&target, 200).unwrap_err();
-            assert!(
-                matches!(
-                    error.kind(),
-                    io::ErrorKind::PermissionDenied
-                        | io::ErrorKind::ConnectionReset
-                        | io::ErrorKind::ConnectionAborted
-                        | io::ErrorKind::BrokenPipe
-                        | io::ErrorKind::UnexpectedEof
-                ),
-                "unexpected MXC ingress failure: {error}"
-            );
+        #[cfg(target_os = "windows")]
+        "private" => {
+            let temp = std::path::PathBuf::from(env::var_os("TMPDIR").unwrap());
+            for key in ["TEMP", "TMP"] {
+                assert_eq!(temp, std::path::PathBuf::from(env::var_os(key).unwrap()));
+            }
+            std::fs::write(temp.join("port"), ports[0].to_string()).unwrap();
+            http(&target, 200).unwrap();
+            wait_for_resume(&temp.display().to_string());
+            descendant("isolated");
         }
-        "descendant" => http(&target, 200).unwrap(),
+        #[cfg(target_os = "windows")]
+        "isolated" => {
+            http(&target, 200).unwrap();
+            for port in &ports[1..] {
+                http(&format!("127.0.0.1:{port}"), 403).unwrap();
+            }
+            direct_denied(&target);
+        }
         _ => panic!("unknown CIDR probe {mode}"),
     }
     println!("{VERIFIED}");
+}
+
+fn descendant(mode: &str) {
+    let child = std::process::Command::new(env::args_os().next().unwrap())
+        .args(ARGS)
+        .env("CIDR_PROBE", mode)
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "{child:?}");
+    assert!(String::from_utf8_lossy(&child.stdout).contains(VERIFIED));
+}
+
+fn wait_for_resume(detail: &str) {
+    println!("{READY}{detail}");
+    io::stdout().flush().unwrap();
+    let mut resume = [0];
+    io::stdin().read_exact(&mut resume).unwrap();
+    assert_eq!(resume, [1]);
 }
 
 fn matrix([low, excluded, high, adjacent, unlisted, mixed]: [u16; 6]) {

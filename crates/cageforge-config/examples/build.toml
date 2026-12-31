@@ -27,7 +27,7 @@ domains = [
   { pattern = "static.crates.io:443", access = "allow" },
 ]
 
-# Git uses a child process for HTTPS. Keep stdin closed during the build.
+# Git's HTTPS helper follows the same proxy rules on ACL and MXC.
 [profiles.build.platforms.windows]
 backend = "acl"
 

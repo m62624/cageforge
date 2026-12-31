@@ -26,11 +26,10 @@ whole directory. Run this command in PowerShell.
 
 Expect 2:ready for line 2. The program exits with code 0.
 
-Use ACL for filesystem globs or Proxy with private temp. MXC requires exact
-paths and Windows control of Unix sockets for writes, including private
-temp. Direct requires Windows control of named pipes and Unix sockets. Use
-it only when you need direct IP access. On MXC, Direct also permits incoming
-private network traffic.
+Use ACL for filesystem globs. MXC requires exact paths and Windows control
+of Unix sockets for writes, including private temp. Direct requires Windows
+control of named pipes and Unix sockets. Use it only when you need direct IP
+access. On MXC, Direct also permits incoming private network traffic.
 
 See
 https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility

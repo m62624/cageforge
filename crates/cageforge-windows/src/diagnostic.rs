@@ -109,8 +109,8 @@ impl BackendDiagnostic for WindowsBackendError {
             Self::MxcGlobUnsupported => windows_report("windows_mxc_glob_unsupported", Category::Unsupported, Stage::Prepare, "prepare_filesystem", crate::error::MXC_GLOB_HINT),
             Self::MxcPrivateTempProxy => private_temp_report(
                 "windows_mxc_private_temp_proxy",
-                "MXC cannot combine Proxy with private temporary storage.",
-                "Select WindowsBackendMode::Acl (slower), use Temp::Disabled, or disable networking.",
+                "The previous MXC runner does not support private temporary storage with Proxy.",
+                "Update the installed Windows runner.",
             ),
             Self::MxcPrivateTempSockets => private_temp_report(
                 "windows_mxc_private_temp_sockets",

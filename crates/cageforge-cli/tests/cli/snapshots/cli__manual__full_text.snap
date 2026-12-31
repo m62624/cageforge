@@ -107,7 +107,8 @@ use repeated absolute --system-path PATH options instead of --system.
 
 --temp private creates a directory for one command and sets TEMP, TMP and
 TMPDIR. On Windows, MXC requires OS control of pathname sockets for writes,
-including private temp. Use ACL for Proxy with private temp.
+including private temp. Both engines support Proxy with private temp when
+--windows-os-sockets is set.
 
 NETWORK
 Cageforge blocks IP access by default. Use --net example.org:443 to allow
@@ -154,8 +155,8 @@ networks. Check the effective route with explain and use check for native
 support. Local IPC has separate rules.
 
 On Windows, use doctor to see which engine Auto selected. Both engines
-require the Windows pipe policy. Proxy requires setup. On MXC, start the
-proxy client directly. Choose ACL if a child needs the proxy. Use
+require the Windows pipe policy. Proxy requires setup. A shell can start a
+client such as curl.exe under the same proxy rules on either engine. Use
 --windows-backend acl or --windows-backend mxc to require one engine. An
 incompatible policy stops the launch.
 

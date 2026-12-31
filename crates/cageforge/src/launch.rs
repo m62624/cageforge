@@ -1027,7 +1027,7 @@ impl SandboxBuilder {
 
     /// Set TEMP, TMP and TMPDIR to private storage for each session or standalone command.
     /// On MXC, any writable path requires explicit OS socket access.
-    /// Use ACL for Proxy with private storage. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+    /// See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
     /// For a program that uses a fixed shared folder, grant that path instead.
     /// A shared grant exposes other files there.
     pub fn temp(mut self, temp: Temp) -> Self {
@@ -1120,7 +1120,7 @@ impl SandboxBuilder {
     /// Select the Windows backend before checking policy support.
     /// Auto never retries a rejected policy on another backend.
     /// ACL and the MXC proxy require Windows setup.
-    /// Select ACL when a child process needs the proxy.
+    /// Both engines check proxy access for the command and its children.
     /// **Warning:** ACL can start large projects more slowly than MXC.
     /// See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) and [ACL warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
     #[cfg(target_os = "windows")]

@@ -206,6 +206,7 @@ private fun reviewSubnet(context: RuntimeContext, command: List<String>) {
     val builder = Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
     val owner = PolicyCeiling.builder().net(subnet, DomainAccess.ALLOW)
     if (WindowsSetup.isSupported()) {
+        // MXC and ACL keep these subnet rules for child processes, even with temp(Temp.PRIVATE).
         builder.windowsOsPipes().windowsOsSockets()
         owner.windowsOsPipes().windowsOsSockets()
     }

@@ -97,6 +97,7 @@ def review_subnet(context: RuntimeContext, tool: str) -> None:
     builder = Cageforge.builder(context).approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
     owner = PolicyCeiling.builder(context).net(subnet, allow)
     if os.name == "nt":
+        # MXC and ACL keep these subnet rules for child processes, even with temp(Temp.PRIVATE).
         builder.windows_os_pipes().windows_os_sockets()
         owner.windows_os_pipes().windows_os_sockets()
     with builder.net(subnet, allow).net(exception, deny).build() as restricted:

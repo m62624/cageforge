@@ -54,10 +54,9 @@ pub enum WindowsBackendError {
     /// MXC requires explicit path boundaries.
     #[error("{MXC_GLOB_HINT}")]
     MxcGlobUnsupported,
-    /// Only the initial process has access to the MXC proxy.
-    #[error(
-        "MXC cannot combine Proxy with private temporary storage. Select the slower ACL backend, disable private storage, or use offline mode."
-    )]
+    /// Retained for callers matching errors from earlier MXC implementations.
+    /// Current runners support private temporary storage with Proxy.
+    #[error("The previous MXC runner does not support private temporary storage with Proxy.")]
     MxcPrivateTempProxy,
     /// Private scratch space adds a writable directory to the policy.
     #[error(

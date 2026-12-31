@@ -266,7 +266,7 @@ pub(super) fn check(#[cfg(target_os = "windows")] backend: cageforge::WindowsBac
     old.stdin().unwrap().write_all(&[1]).unwrap();
     verified(Output::capture(old).unwrap());
     // CONNECT relays "before\n" and "after\n" plus two one-byte replies.
-    let historical_bytes = 15 + if mxc { 24 } else { 32 };
+    let historical_bytes = 15 + 32;
     assert_eq!(session.network_usage().unwrap().bytes, historical_bytes);
 
     let reopen = approve(DomainAccess::Allow);
@@ -282,7 +282,7 @@ pub(super) fn check(#[cfg(target_os = "windows")] backend: cageforge::WindowsBac
 
     // Each allowed address receives one HTTP, CONNECT and SOCKS request.
     // localhost can select either IP family. Session requests all use IPv4.
-    let session_hits = if mxc { 5 } else { 6 };
+    let session_hits = 6;
     let [[v4, v6], blocked, upper, neighbor, wrong_port, mixed] =
         origins.map(|pair| pair.map(Origin::finish));
     assert_eq!(v4 + v6, 7 + session_hits);
@@ -291,4 +291,90 @@ pub(super) fn check(#[cfg(target_os = "windows")] backend: cageforge::WindowsBac
     for denied in [blocked, neighbor, wrong_port] {
         assert_eq!(denied, [0, 0]);
     }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn check_parallel_mxc() {
+    use cageforge::{Access, Temp, WindowsBackendMode};
+    use std::path::PathBuf;
+
+    let origins = std::array::from_fn::<_, 3, _>(|_| {
+        Origin::start(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap())
+    });
+    let ports = origins.each_ref().map(|origin| origin.address.port());
+    let workspace = tempfile::tempdir().unwrap();
+    let root = workspace.path().canonicalize().unwrap();
+    let probe = root.join("probe.exe");
+    fs::copy(std::env::current_exe().unwrap(), &probe).unwrap();
+    let [a, b, c] = ports.map(|port| {
+        Sandbox::builder()
+            .windows_backend(WindowsBackendMode::Mxc)
+            .windows_os_sockets()
+            .windows_os_pipes()
+            .current_dir(&root)
+            .path(&root, Access::Read)
+            .temp(Temp::Private)
+            .net(format!("127.0.0.1:{port}"), DomainAccess::Allow)
+            .build()
+            .unwrap()
+    });
+    let first = a.start().unwrap();
+    let second = b.start().unwrap();
+    let commands = [
+        (first.command(&probe), 0),
+        (second.command(&probe), 1),
+        (c.one_shot().command(&probe), 2),
+    ];
+
+    // Hold all three routes open until each client has reached its own origin.
+    // The other two live origins must be inaccessible through that route.
+    let children = thread::scope(|scope| {
+        let tasks = commands.map(|(command, index)| {
+            let mut targets = ports;
+            targets.rotate_left(index);
+            scope.spawn(move || {
+                let mut child = command
+                    .args(client::ARGS)
+                    .timeout(Duration::from_secs(60))
+                    .env("CIDR_PROBE", "private")
+                    .env("CIDR_PORTS", serde_json::to_string(&targets).unwrap())
+                    .stdin(StdioMode::Pipe)
+                    .stdout(StdioMode::Pipe)
+                    .stderr(StdioMode::Pipe)
+                    .spawn()
+                    .unwrap();
+                let path = BufReader::new(child.stdout().unwrap())
+                    .lines()
+                    .find_map(|line| {
+                        line.unwrap()
+                            .split_once(client::READY)
+                            .map(|(_, path)| PathBuf::from(path))
+                    });
+                let Some(path) = path else {
+                    panic!("MXC client {index} failed: {:?}", Output::capture(child));
+                };
+                (child, path)
+            })
+        });
+        tasks.map(|task| task.join().unwrap())
+    });
+    for ((_, path), port) in children.iter().zip(ports) {
+        assert!(path.is_absolute());
+        assert_eq!(
+            fs::read_to_string(path.join("port")).unwrap(),
+            port.to_string()
+        );
+    }
+    // Shut down a session, then finish the OneShot. The second session
+    // must still be able to start a descendant through its original route.
+    let [a, b, c] = children;
+    for ((mut child, path), session) in [(a, Some(first)), (c, None), (b, Some(second))] {
+        child.stdin().unwrap().write_all(&[1]).unwrap();
+        verified(Output::capture(child).unwrap());
+        if let Some(session) = session {
+            session.shutdown().unwrap();
+        }
+        assert!(!path.exists(), "leaked temporary directory {path:?}");
+    }
+    assert_eq!(origins.map(Origin::finish), [2, 2, 2]);
 }

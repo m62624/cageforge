@@ -17,7 +17,7 @@ dns_timeout_ms = 2000
 connect_timeout_ms = 5000
 relay_byte_limit = 1048576
 
-# Windows controls Unix sockets for proxy clients. Start the client directly on MXC.
+# Windows controls Unix sockets. Proxy rules also apply to child processes.
 [profiles.gateway.platforms.windows.network]
 unix_socket_mode = "enabled"
 

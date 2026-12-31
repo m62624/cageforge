@@ -47,7 +47,7 @@ Compare [which permissions can change](https://github.com/m62624/cageforge/blob/
 | [On demand](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-on-demand.toml) | Request access for a [command or session](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#requesting-access-for-a-command-or-a-session) from a host application. |
 | [Gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml) | Limit destinations and ports. The local example excludes port 9005. |
 | [Session limits](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-limits.toml) | [Read a local response](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#limit-traffic-in-a-session) with a limit on bytes and simultaneous connections. |
-| [Windows network profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) | Compare offline, Proxy and Direct. Use `acl-proxy` if a child process needs the proxy. |
+| [Windows network profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) | Compare offline, Proxy and Direct. Both `mxc-proxy` and `acl-proxy` cover child processes. |
 | [Direct network](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/direct-network.toml) | Permit unrestricted IP access, including localhost. |
 | [Local services](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/local-ipc-platforms.toml) | Select socket paths or Windows pipe permissions with IP disabled. |
 

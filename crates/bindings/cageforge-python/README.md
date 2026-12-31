@@ -269,7 +269,11 @@ Exclude one host with `net("192.168.0.42/32:443", DomainAccess.DENY)`.
 See `Cageforge.template_toml("network-cidr")` and the prefix notation for
 [IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
 [IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
-Windows named pipes and sockets need separate decisions. Use `temp(Temp.PRIVATE)`
+On Windows, Proxy requires `windows_os_pipes()` and `windows_os_sockets()`.
+Both MXC and ACL apply the same proxy rules to the command and its children,
+including when you use private temp.
+
+Use `temp(Temp.PRIVATE)`
 for a private temporary directory. Commands share it under the same session
 policy. After `apply()`, new commands use a new directory. Each OneShot gets its own.
 

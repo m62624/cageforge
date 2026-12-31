@@ -20,6 +20,18 @@ fn cidr_routes() {
 }
 
 #[test]
+#[ignore = "requires Windows 11 with MXC proxy setup"]
+fn mxc_parallel_sessions_and_one_shot_keep_distinct_routes_and_private_temp() {
+    super::cidr::check_parallel_mxc();
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC proxy setup"]
+fn mxc_proxy_reaps_descendants_on_timeout_and_shutdown() {
+    super::windows_mxc::check_proxy_tree_completion();
+}
+
+#[test]
 #[ignore = "requires Windows with completed ACL setup"]
 fn private_temp_is_local_to_one_acl_session() {
     super::windows_mxc::check_private_temp(WindowsBackendMode::Acl);

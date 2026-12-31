@@ -13,6 +13,7 @@ import ai.cageforge.CageforgeProcessException;
 import ai.cageforge.CageforgeWindowsSetupException;
 import ai.cageforge.CommandRequest;
 import ai.cageforge.Diagnostic;
+import ai.cageforge.DomainAccess;
 import ai.cageforge.EnvironmentBase;
 import ai.cageforge.EnvironmentFilterAction;
 import ai.cageforge.GatewayConfig;
@@ -29,7 +30,11 @@ import ai.cageforge.RuntimeContext;
 import ai.cageforge.SandboxProcess;
 import ai.cageforge.Session;
 import ai.cageforge.StdioMode;
+import ai.cageforge.Temp;
+import ai.cageforge.WindowsBackendMode;
 import ai.cageforge.WindowsSetup;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +42,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** The two consumers use exactly the same program, policy and byte markers. */
 final class RuntimeContract {
@@ -85,6 +91,34 @@ final class RuntimeContract {
                     checkedReport(failure, "composition_environment_override_denied");
                 }
             }
+        }
+    }
+
+    static void checkMxcChildProxy(RuntimeContext context, Path cmd) throws Exception {
+        var requests = new AtomicInteger();
+        var origin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        origin.createContext("/probe", exchange -> {
+            try (exchange) {
+                requests.incrementAndGet();
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        origin.start();
+        int port = origin.getAddress().getPort();
+        try (var sandbox = Cageforge.builder().windowsBackend(WindowsBackendMode.MXC)
+                .windowsOsPipes().windowsOsSockets().path(Path.of("."), Access.READ)
+                .temp(Temp.PRIVATE).net("127.0.0.1/32:" + port, DomainAccess.ALLOW).build(context);
+             var session = sandbox.start()) {
+            if (session.getNetworkRoute() != NetworkRoute.PROXY) throw new AssertionError("Expected MXC proxy");
+            for (String host : List.of("127.0.0.1", "localhost")) {
+                var argv = List.of(cmd.toString(), "/d", "/c", "curl.exe", "-q", "-sS", "--max-time", "5",
+                        "-o", "NUL", "-w", "%{http_code}", "http://" + host + ":" + port + "/probe");
+                var result = session.command(argv).timeout(Duration.ofSeconds(30)).output();
+                expect(result, 0, host.equals("127.0.0.1") ? "204" : "403");
+            }
+            if (requests.get() != 1) throw new AssertionError("Unexpected origin requests: " + requests);
+        } finally {
+            origin.stop(0);
         }
     }
 

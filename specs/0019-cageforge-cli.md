@@ -87,7 +87,7 @@ by IP only. The other examples keep local access off. On Windows, each document 
 access to the Windows token and pipe ACL. The ceiling includes this choice.
 All proxy examples also let Windows control Unix sockets. Check the
 [Windows backend requirements](0016-windows-backend-implementation.md#windows-backend-compatibility)
-and PSEC support. On MXC, start the client directly without private temp.
+and PSEC support for ACL.
 Approving a destination cannot enable missing platform settings.
 
 For [shell and PowerShell examples](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example),
@@ -133,8 +133,8 @@ instead of `--system`.
 
 `--temp private` creates a directory for one command and sets `TEMP`,
 `TMP` and `TMPDIR`. On Windows, MXC requires OS control of pathname
-sockets for writes, including private temp. Use ACL for Proxy with
-private temp.
+sockets for writes, including private temp. Both engines support Proxy
+with private temp when `--windows-os-sockets` is set.
 
 ### Network
 
@@ -182,8 +182,8 @@ networks. Check the effective route with `explain` and use `check` for
 native support. Local IPC has separate rules.
 
 On Windows, use `doctor` to see which engine Auto selected. Both engines
-require the Windows pipe policy. Proxy requires setup. On MXC, start the
-proxy client directly. Choose ACL if a child needs the proxy.
+require the Windows pipe policy. Proxy requires setup. A shell can start
+a client such as `curl.exe` under the same proxy rules on either engine.
 Use `--windows-backend acl` or `--windows-backend mxc` to require one engine.
 An incompatible policy stops the launch.
 

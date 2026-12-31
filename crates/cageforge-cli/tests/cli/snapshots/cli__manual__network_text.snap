@@ -49,7 +49,7 @@ networks. Check the effective route with explain and use check for native
 support. Local IPC has separate rules.
 
 On Windows, use doctor to see which engine Auto selected. Both engines
-require the Windows pipe policy. Proxy requires setup. On MXC, start the
-proxy client directly. Choose ACL if a child needs the proxy. Use
+require the Windows pipe policy. Proxy requires setup. A shell can start a
+client such as curl.exe under the same proxy rules on either engine. Use
 --windows-backend acl or --windows-backend mxc to require one engine. An
 incompatible policy stops the launch.

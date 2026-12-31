@@ -268,9 +268,6 @@ pub(super) fn windows_advice(report: &mut cageforge::DiagnosticReport) {
         "windows_setup_mxc_missing" => {
             r#"Stop active sandboxes and call WindowsSetup.install(WindowsSetupTarget.MXC)."#
         }
-        "windows_mxc_private_temp_proxy" => {
-            r#"Set backend = "acl" in the Windows profile (slower) to keep both. Or set temp = "disabled" or disable networking in the profile."#
-        }
         "windows_mxc_private_temp_sockets" => {
             r#"For offline use, select .windowsBackend(WindowsBackendMode.ACL) (slower). Or allow OS socket access with .windowsOsSockets(). To keep MXC and block sockets, use .temp(Temp.DISABLED) and remove all writable paths."#
         }
@@ -502,26 +499,22 @@ mod tests {
     use cageforge::{DiagnosticCategory, DiagnosticReport, DiagnosticStage};
 
     #[test]
-    fn private_temp_hints_use_the_binding_api_and_preserve_codes() {
-        for (code, option) in [
-            ("windows_mxc_private_temp_proxy", r#"backend = "acl""#),
-            ("windows_mxc_private_temp_sockets", r#".windowsOsSockets()"#),
-        ] {
-            let mut report = DiagnosticReport::new(
-                DiagnosticCategory::Unsupported,
-                code,
-                DiagnosticStage::Prepare,
-                "Rejected.",
-            );
-            report.hint = Some("Temp::Private".into());
-            super::windows_advice(&mut report);
-            assert_eq!(report.code, code);
-            let hint = report.hint.as_deref().unwrap();
-            assert!(hint.contains(option) && hint.contains("slower"));
-            assert!(!hint.contains("--") && !hint.contains("::"));
-            assert!(report.render_human().contains(hint));
-            assert!(!report.to_json().unwrap().contains("Temp::"));
-        }
+    fn private_temp_hint_uses_the_binding_api_and_preserves_the_code() {
+        let code = "windows_mxc_private_temp_sockets";
+        let mut report = DiagnosticReport::new(
+            DiagnosticCategory::Unsupported,
+            code,
+            DiagnosticStage::Prepare,
+            "Rejected.",
+        );
+        report.hint = Some("Temp::Private".into());
+        super::windows_advice(&mut report);
+        assert_eq!(report.code, code);
+        let hint = report.hint.as_deref().unwrap();
+        assert!(hint.contains(".windowsOsSockets()") && hint.contains("slower"));
+        assert!(!hint.contains("--") && !hint.contains("::"));
+        assert!(report.render_human().contains(hint));
+        assert!(!report.to_json().unwrap().contains("Temp::"));
     }
 
     #[test]

@@ -30,4 +30,5 @@ use repeated absolute --system-path PATH options instead of --system.
 
 --temp private creates a directory for one command and sets TEMP, TMP and
 TMPDIR. On Windows, MXC requires OS control of pathname sockets for writes,
-including private temp. Use ACL for Proxy with private temp.
+including private temp. Both engines support Proxy with private temp when
+--windows-os-sockets is set.

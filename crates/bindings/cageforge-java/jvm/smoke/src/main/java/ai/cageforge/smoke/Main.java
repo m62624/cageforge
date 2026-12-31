@@ -371,6 +371,7 @@ public final class Main {
                     if (proxy.getInstallTarget() != (installed ? null : WindowsSetupTarget.MXC)) {
                         throw new AssertionError("incorrect MXC Proxy setup plan");
                     }
+                    if (installed) RuntimeContract.checkMxcChildProxy(context, command);
                 }
                 WindowsSetup.verify(helpers);
                 if (cleanupWindowsSetup) RuntimeContract.checkMaintenance(helpers);

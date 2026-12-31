@@ -194,7 +194,8 @@ The second command lets Windows control pathname sockets. MXC requires this for 
 Both commands keep IP access off.
 
 For a local HTTP service on port 8080, save [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
-Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+Choose `mxc-proxy` or `acl-proxy` for your installed backend.
+Both profiles restrict the command and its children to the same destination.
 Both require [setup and network support](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access).
 
 ```powershell
@@ -429,7 +430,7 @@ You can check status and run commands as a regular user.
 
 Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
 A policy error stops the command.
-Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+Both engines support `--temp private` with Proxy and `--windows-os-sockets`. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 The ACL installer creates two local users. To install both backends, run
 `cageforge-cli setup install --windows-backend both`.
 For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
@@ -483,8 +484,8 @@ to review each command and `on-demand` to review requests for extra access.
 
 Use `--net example.org:443` to grant access up front. Use
 `--request-net example.org:443` to ask for that access for one launch.
-A blocked connection never triggers a prompt. On MXC, start the proxy
-client directly. Its children cannot use that proxy route.
+A blocked connection never triggers a prompt. The approved destinations
+also apply to the child processes that the command starts.
 
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.

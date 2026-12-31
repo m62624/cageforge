@@ -188,6 +188,13 @@ fn tcp_port(table_port: u32) -> u16 {
 }
 
 #[allow(unsafe_code)]
+pub(super) fn running(root: &OwnedHandle) -> bool {
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+    // SAFETY: the verified root handle is pinned and has SYNCHRONIZE access.
+    unsafe { WaitForSingleObject(root.as_raw_handle(), 0) == WAIT_TIMEOUT }
+}
+
+#[allow(unsafe_code)]
 pub(super) fn same_process(owner: &OwnedHandle, client: &OwnedHandle) -> bool {
     // SAFETY: both handles remain owned and open throughout the comparison.
     unsafe {
