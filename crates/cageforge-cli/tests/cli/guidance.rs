@@ -131,6 +131,9 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
             "{text}"
         );
     }
+    for folder in ["out", "src", "reports"] {
+        std::fs::create_dir(temp.path().join(folder)).unwrap();
+    }
     for &(name, source) in cageforge::CONFIG_TEMPLATES {
         let saved = temp.path().join(format!("{name}.toml"));
         std::fs::write(&saved, source).unwrap();

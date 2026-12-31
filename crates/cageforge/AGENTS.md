@@ -6,6 +6,9 @@ Expose public Rust imports and bind profiles in `src/profile.rs`. Own Session,
 OneShot, Child, request, approval and application lifetimes. Pass the reviewed
 command and typed reports across the native boundary.
 
+Re-export `CONFIG_TEMPLATES` through `config-templates`. The `config`
+feature adds profile parsing and implies `config-templates`.
+
 ## Boundaries
 
 Use the composer for owner limits and the selected backend for compatibility and

@@ -7,10 +7,12 @@ Resolve a profile to inspect its permissions, command and gateway settings.
 See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) for private temp, network access and IPC.
 To run the selected command, use the [Rust facade](https://docs.rs/cageforge/latest/cageforge/#load-a-log-profile)
 or follow the [CLI log example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
-For an [offline example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example),
-run `cageforge-cli manual examples`. Use `--config FILE` with saved TOML
-and `--profile NAME` to override its default. See the [profile names](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#command-settings)
-in earlier exports and `CONFIG_TEMPLATES`.
+[`CONFIG_TEMPLATES`](https://docs.rs/cageforge-config/latest/cageforge_config/constant.CONFIG_TEMPLATES.html)
+contains the same seven [offline examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+as the CLI, Python and Java/Kotlin. Each entry pairs a default profile name with
+a complete TOML string. Use `Config::from_toml` to read it or save it beside
+the files it names. Keep the default `parser` feature to resolve profiles.
+Disable default features to embed just the catalog.
 
 ## Find the default profile
 

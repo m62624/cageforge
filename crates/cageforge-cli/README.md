@@ -40,6 +40,7 @@ after `--` while keeping the profile's rules.
 
 In a new directory, save one line, `ready`, in `job.log`. Run
 `cageforge-cli manual examples` to list the [sample policies](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#toml-examples).
+The CLI prints the same [documents as Rust, Python and Java/Kotlin](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples).
 Use a new filename when saving one. The shell overwrites an existing file.
 
 **Linux and macOS**
@@ -263,8 +264,8 @@ and `Command::Profile` with `Command::Manual { topic, format }`.
 `Some(ManualExample::ReadOnly)` as the name. In matches on `CliError`,
 remove `UnknownTemplate` and handle `ProfileRequiresConfig` and
 `ManualExampleFormat`. Both report `cli_usage_error`. The CLI no longer
-emits `cli_unknown_template`. The `cageforge_config::CONFIG_TEMPLATES`
-constant still provides the original library examples.
+emits `cli_unknown_template`. The [shared catalog](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+accepts the same names in all languages.
 
 ## Custom profiles
 

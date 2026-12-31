@@ -650,7 +650,10 @@ impl Cageforge {
         .map_err(configuration_diagnostic_error)
     }
 
-    /// Return one published TOML template without opening a sandbox.
+    /// Return a complete TOML example without starting a sandbox.
+    ///
+    /// Choose read-only, read-write, network, on-demand, preflight, ceiling or gateway.
+    /// Names are case-sensitive. Unknown names raise CageforgeConfigurationError.
     #[staticmethod]
     fn template_toml(name: &str) -> PyResult<String> {
         cageforge::CONFIG_TEMPLATES

@@ -6,6 +6,9 @@ Parse trusted TOML and retain document origin, base and field context. Resolve
 profile names, inheritance and platform overlays in `src/resolve.rs` and
 `src/merge.rs`. Keep `src/schema.rs` aligned with the parser.
 
+Keep the shared `CONFIG_TEMPLATES` documents in `templates/`. Every consumer
+uses these bytes. Keep the catalog available without the `parser` feature.
+
 ## Boundaries
 
 Resolve relative paths without granting access. The CLI selects input flags. The

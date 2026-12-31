@@ -59,6 +59,8 @@
       "Sandbox.explain",
       "Session.explain",
       "LaunchPlan.explain",
+      "CONFIG_TEMPLATES",
+      "cageforge_config::CONFIG_TEMPLATES",
       "cageforge_config::Config.profile_descriptions",
       "LaunchPlan.ceiling_sources",
       "LaunchPlan.context",

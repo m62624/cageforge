@@ -68,6 +68,32 @@ Use `cageforge-cli schema` to print the JSON Schema. An editor can use it
 to check field names and types. Use `explain` to review the resolved policy
 and `check` to test compatibility with the host before launch.
 
+## Shared TOML examples
+
+[`cageforge-config/templates`](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/templates)
+owns seven complete documents. The [catalog and prerequisites](0019-cageforge-cli.md#toml-examples)
+cover `read-only`, `read-write`, `network`, `on-demand`, `preflight`,
+`ceiling` and `gateway`. Each document has a single profile. Its name and
+`default_profile` match the exact, case-sensitive key.
+
+| Consumer | Get the `read-only` document |
+| --- | --- |
+| Rust | Find `read-only` in `cageforge_config::CONFIG_TEMPLATES` or `cageforge::CONFIG_TEMPLATES` and use the second element of the pair. |
+| CLI | `cageforge-cli manual examples read-only` |
+| Python | `Cageforge.template_toml("read-only")` |
+| Java / Kotlin | `Cageforge.templateToml("read-only")` |
+
+All return the same UTF-8 bytes with LF endings and one final newline.
+Retrieval is offline and starts no sandbox. Load the text with a base for
+relative paths or save it and select the file. A failed lookup never
+falls back to another example. User-defined profiles have their own names.
+
+The catalog has no `development`, `build`, `direct` or `proxy` aliases.
+A saved file keeps its declared settings. A fresh `read-only` example
+uses standard system paths. Set `filesystem.system = "minimal"` if you
+need the smaller set. The `parser` feature of `cageforge-config` is on
+by default. With default features disabled only the catalog is available.
+
 ## TOML shape
 
 For a first run, use the [search profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml)

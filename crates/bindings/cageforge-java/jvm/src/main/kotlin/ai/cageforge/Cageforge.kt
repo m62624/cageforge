@@ -114,7 +114,14 @@ class Cageforge private constructor(
         @JvmStatic
         fun builder(): SandboxBuilder = SandboxBuilder()
 
-        /** Read a template without starting a sandbox. */
+        /**
+         * Returns a complete TOML example without starting a sandbox.
+         * The default profile has the same name as the example.
+         * Use [checkToml] with a [RuntimeContext] to resolve relative paths.
+         *
+         * @param name One of `read-only`, `read-write`, `network`, `on-demand`, `preflight`, `ceiling` or `gateway`.
+         * @throws CageforgeConfigurationException if the example name is unknown.
+         */
         @JvmStatic
         fun templateToml(name: String): String {
             NativeLoader.load()

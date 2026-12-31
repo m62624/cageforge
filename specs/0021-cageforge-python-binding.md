@@ -18,7 +18,9 @@ for signatures and return types.
 See [profile limits](#policies-and-owner-limits), [session lifecycle](#session-lifecycle)
 and [errors](#public-error-and-lifecycle-contract).
 
-Use `Cageforge.builder()` for a simple policy. Use `Cageforge.config_toml` to export an offline profile. Use `template_toml` for a sample and `profile_description` for its description.
+Use `Cageforge.builder()` for a simple policy. Use `Cageforge.config_toml` to export an offline profile. Use `Cageforge.template_toml("read-only")` for a [shared TOML example](0009-config-model.md#shared-toml-examples)
+and `profile_description` for its description. An unknown name raises
+`CageforgeConfigurationError`.
 Each path has an explicit access mode. The system list replaces the read-only defaults.
 With private temp enabled, ordinary commands share a directory until `apply`
 changes the session policy. New commands then use a new directory.

@@ -3,6 +3,7 @@
 //! The offline manual is usable without a profile, helpers or a native launch.
 
 use std::fs;
+#[cfg(feature = "config")]
 use std::path::Path;
 use std::process::Command;
 
@@ -126,12 +127,12 @@ fn manual_topics_are_the_same_sections_in_both_formats() {
 #[test]
 fn manual_examples_export_toml_offline() {
     let home = tempfile::tempdir().unwrap();
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/examples");
+    let examples = cageforge::CONFIG_TEMPLATES;
     let catalog =
         String::from_utf8(stdout(manual().current_dir(home.path()).arg("examples"))).unwrap();
     let help = String::from_utf8(stdout(manual().args(["examples", "--help"]))).unwrap();
-    assert_eq!(fs::read_dir(&examples).unwrap().count(), 7);
-    assert_eq!(ManualExample::value_variants().len(), 7);
+    assert_eq!(examples.len(), 7);
+    assert_eq!(ManualExample::value_variants().len(), examples.len());
     #[cfg(target_os = "windows")]
     {
         assert!(catalog.contains("requires Windows ACL setup"));
@@ -146,13 +147,13 @@ fn manual_examples_export_toml_offline() {
     #[cfg(not(feature = "config"))]
     assert!(catalog.contains("config feature") && !catalog.contains(" explain "));
     let mut rows = catalog.lines().filter_map(|line| line.strip_prefix("  "));
-    for sample in ManualExample::value_variants() {
+    for (sample, &(key, document)) in ManualExample::value_variants().iter().zip(examples) {
         let value = sample.to_possible_value().unwrap();
         let name = value.get_name();
         assert_eq!(rows.next().unwrap().split_whitespace().next(), Some(name));
         assert!(help.contains(&format!("- {name}:")), "{help}");
-        let bytes = fs::read(examples.join(format!("{name}.toml"))).unwrap();
-        let document = std::str::from_utf8(&bytes).unwrap();
+        assert_eq!(name, key);
+        let bytes = document.as_bytes();
         assert!(document.starts_with(&format!("default_profile = \"{name}\"\n")));
         assert!(document.ends_with('\n') && !document.ends_with("\n\n"));
         assert!(!document.contains(['\r', '\x1b', '\u{feff}']));
@@ -180,8 +181,20 @@ fn manual_examples_export_toml_offline() {
 #[test]
 fn manual_reports_a_closed_pipe_before_or_during_export() {
     for args in [&["examples"][..], &["examples", "gateway"]] {
-        let (reader, writer) = std::io::pipe().unwrap();
-        drop(reader);
+        // A concurrent fork can keep a dropped pipe reader open until exec.
+        // Shutdown also closes the read side for those inherited descriptors.
+        #[cfg(unix)]
+        let writer = {
+            let (reader, writer) = std::os::unix::net::UnixStream::pair().unwrap();
+            reader.shutdown(std::net::Shutdown::Read).unwrap();
+            std::os::fd::OwnedFd::from(writer)
+        };
+        #[cfg(windows)]
+        let writer = {
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            writer
+        };
         let output = manual().args(args).stdout(writer).output().unwrap();
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert!(
@@ -214,6 +227,10 @@ fn manual_rejects_invalid_input_before_printing_any_document() {
     assert!(unknown_example.contains("cageforge-cli manual examples"));
     insta::assert_snapshot!("unknown_example", unknown_example);
     for name in [
+        "development",
+        "build",
+        "direct",
+        "proxy",
         "list",
         "show",
         "export",

@@ -16,20 +16,38 @@ dist = false
 name = "cageforge_config"
 path = "src/lib.rs"
 
+[features]
+default = ["parser"]
+parser = [
+    "dep:cageforge-backend-api",
+    "dep:cageforge-command",
+    "dep:cageforge-network-proxy",
+    "dep:cageforge-path",
+    "dep:cageforge-policy",
+    "dep:cageforge-policy-compose",
+    "dep:cageforge-permissions",
+    "dep:serde",
+    "dep:schemars",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:thiserror",
+    "dep:toml",
+]
+
 [dependencies]
-cageforge-backend-api = { workspace = true }
-cageforge-command = { workspace = true }
-cageforge-network-proxy = { workspace = true, default-features = false }
-cageforge-path = { workspace = true }
-cageforge-policy = { workspace = true }
-cageforge-policy-compose = { workspace = true }
-cageforge-permissions = { workspace = true }
-serde = { workspace = true }
-schemars = { workspace = true }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
-thiserror = { workspace = true }
-toml = { workspace = true }
+cageforge-backend-api = { workspace = true, optional = true }
+cageforge-command = { workspace = true, optional = true }
+cageforge-network-proxy = { workspace = true, optional = true, default-features = false }
+cageforge-path = { workspace = true, optional = true }
+cageforge-policy = { workspace = true, optional = true }
+cageforge-policy-compose = { workspace = true, optional = true }
+cageforge-permissions = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
 
 [dev-dependencies]
 jsonschema = { version = "0.49.9", default-features = false }

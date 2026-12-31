@@ -249,16 +249,15 @@ impl<W: Write> Manual<W> {
 }
 
 impl ManualExample {
-    fn toml(self) -> &'static str {
-        match self {
-            Self::ReadOnly => include_str!("../assets/examples/read-only.toml"),
-            Self::ReadWrite => include_str!("../assets/examples/read-write.toml"),
-            Self::Network => include_str!("../assets/examples/network.toml"),
-            Self::OnDemand => include_str!("../assets/examples/on-demand.toml"),
-            Self::Preflight => include_str!("../assets/examples/preflight.toml"),
-            Self::Ceiling => include_str!("../assets/examples/ceiling.toml"),
-            Self::Gateway => include_str!("../assets/examples/gateway.toml"),
-        }
+    fn toml(self) -> io::Result<&'static str> {
+        self.to_possible_value()
+            .and_then(|value| {
+                cageforge::CONFIG_TEMPLATES
+                    .iter()
+                    .find(|(name, _)| *name == value.get_name())
+                    .map(|(_, source)| *source)
+            })
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Missing TOML example"))
     }
 }
 
@@ -271,7 +270,7 @@ pub(crate) fn write(
         name: Some(example),
     }) = topic
     {
-        out.write_all(example.toml().as_bytes())?;
+        out.write_all(example.toml()?.as_bytes())?;
         return out.flush();
     }
     let columns = terminal_size::terminal_size_of(io::stdout())

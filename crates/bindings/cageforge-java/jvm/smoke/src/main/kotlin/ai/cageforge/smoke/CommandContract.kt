@@ -160,6 +160,18 @@ private fun checkReview(context: RuntimeContext) {
     }
 }
 
+private fun checkTemplateFiles(context: RuntimeContext) {
+    val file = context.currentDirectory.resolve("example.toml")
+    try {
+        for (name in ReviewContract.TEMPLATE_NAMES) {
+            Files.writeString(file, Cageforge.templateToml(name))
+            Cageforge.checkTomlFile(file, name)
+        }
+    } finally {
+        Files.deleteIfExists(file)
+    }
+}
+
 private fun checkProfiles(context: RuntimeContext) {
     val source = ReviewContract.fixture("toml")
     try {
@@ -195,6 +207,7 @@ private fun checkGateway() {
             it.readAllBytes().decodeToString()
         } + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n[profiles.gateway-base.network_limits]\nconnections = 3\n"
         val context = RuntimeContext(root)
+        checkTemplateFiles(context)
         checkProfiles(context)
         checkReview(context)
         val owner = """

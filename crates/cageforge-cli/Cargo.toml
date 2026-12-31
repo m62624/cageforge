@@ -36,7 +36,7 @@ linux-bundled-bubblewrap = ["config", "cageforge/linux-bundled-bubblewrap"]
 
 [dependencies]
 anstream = "1.0.1"
-cageforge = { workspace = true, features = ["embedded-helpers"] }
+cageforge = { workspace = true, features = ["embedded-helpers", "config-templates"] }
 clap.workspace = true
 same-file = { version = "1.0.6", optional = true }
 semver = { version = "1.0.28", optional = true }

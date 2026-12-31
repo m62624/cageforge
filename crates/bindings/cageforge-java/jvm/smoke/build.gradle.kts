@@ -87,4 +87,11 @@ sourceSets.main {
 
 tasks.compileJava { dependsOn(generateExamples) }
 tasks.compileKotlin { dependsOn(generateExamples) }
-tasks.processResources { dependsOn(generateExamples) }
+tasks.processResources {
+    dependsOn(generateExamples)
+    // Only the test consumer gets reference files. The published JAR reads TOML through JNI.
+    from("../../../../cageforge-config/templates") {
+        include("*.toml")
+        into("templates")
+    }
+}

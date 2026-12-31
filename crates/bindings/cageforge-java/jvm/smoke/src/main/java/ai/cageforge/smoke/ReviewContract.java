@@ -26,15 +26,41 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 
 /** Review the composed policy through the packaged JNI library without launching a process. */
 final class ReviewContract {
+    static final List<String> TEMPLATE_NAMES = List.of(
+            "read-only", "read-write", "network", "on-demand", "preflight", "ceiling", "gateway");
     private static final String HOST = "api.example.org:443";
     private static final String NAME = "CAGEFORGE_VAR";
     private static final String VALUE = "private-value";
 
     private ReviewContract() {}
+
+    static void checkTemplates(RuntimeContext context) throws IOException {
+        for (String name : TEMPLATE_NAMES) {
+            String source = Cageforge.templateToml(name);
+            try (var expected = ReviewContract.class.getResourceAsStream("/templates/" + name + ".toml")) {
+                if (expected == null || !Arrays.equals(expected.readAllBytes(), source.getBytes(StandardCharsets.UTF_8))) {
+                    throw new AssertionError("Packaged TOML differs from the shared example " + name);
+                }
+            }
+            if (!Cageforge.profileNames(source).equals(List.of(name)) || Cageforge.profileDescription(source) == null) {
+                throw new AssertionError("Unexpected profile or missing description in " + name);
+            }
+            Cageforge.checkToml(source, null, context);
+        }
+        for (String name : List.of("development", "build", "direct", "proxy", "unknown")) {
+            try {
+                Cageforge.templateToml(name);
+                throw new AssertionError("Accepted unknown template " + name);
+            } catch (CageforgeConfigurationException expected) {
+                if (!"configuration_error".equals(expected.getCode())) throw expected;
+            }
+        }
+    }
 
     static void verify(RuntimeContext context) throws IOException {
         Path app = Files.createDirectory(context.getCurrentDirectory().resolve("app"));

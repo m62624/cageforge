@@ -75,7 +75,7 @@ cageforge-command = { path = "crates/cageforge-command", version = "0.19.0" }
 cageforge-backend-api = { path = "crates/cageforge-backend-api", version = "0.19.0" }
 cageforge-bindings-core = { path = "crates/bindings/cageforge-bindings-core", version = "0.19.0" }
 cageforge-bwrap = { path = "crates/cageforge-bwrap", version = "0.19.0", default-features = false }
-cageforge-config = { path = "crates/cageforge-config", version = "0.19.0" }
+cageforge-config = { path = "crates/cageforge-config", default-features = false, version = "0.19.0" }
 cageforge-linux = { path = "crates/cageforge-linux", version = "0.19.0" }
 cageforge-macos = { path = "crates/cageforge-macos", version = "0.19.0" }
 cageforge-network-proxy = { path = "crates/cageforge-network-proxy", version = "0.19.0", default-features = false }

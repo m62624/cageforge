@@ -107,7 +107,7 @@ windows = { version = "0.62.2", features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
-cageforge-config.workspace = true
+cageforge-config = { workspace = true, features = ["parser"] }
 cageforge-permissions.workspace = true
 pretty_assertions.workspace = true
 

@@ -28,6 +28,7 @@ EXAMPLES = {
 # published source block, including no_run examples, without substituting a stub.
 DOCUMENTS = {
     "config": {
+        "Get a TOML example": "config_template",
         "Find the default profile": "config_default",
         "Check the program for each system": "config_log",
         "Load an owner limit": "config_owner",
@@ -146,7 +147,7 @@ def compile_consumer(options, directory, kind, examples):
     crate = ROOT / "crates" / name
     source = kind if kind in {"facade", "config"} else "native"
     run = options.run_examples or options.status_only
-    features = ["config"] if kind == "facade" else []
+    features = {"facade": ["config"], "config": ["parser"]}.get(kind, [])
     if source in {"native", "facade"} and run:
         features.append("embedded-helpers")
     project = directory / name
@@ -183,6 +184,7 @@ def scenarios(operating_system, *, preinstall=False, windows_mode="both"):
     if preinstall:
         return {"windows_preinstall": ("windows_installation", "setup", "Missing", ())}
     cases = {
+        "config_template": ("config_template", "config", "read-only", ()),
         "config_default": ("config_default", "config", "", ()),
         "config_owner": ("config_owner", "config", "", ()),
         "config_log": ("config_log", "config", 'Linux uses "/usr/bin/grep"\nMacos uses "/usr/bin/grep"\n'

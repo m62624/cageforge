@@ -84,7 +84,7 @@ def check_standalone(cli, root):
 
     for args in (("--format", "text"), ("--format", "man"), ("examples",)):
         assert output(binary, *args) == output(cli, *args), args
-    examples = list((ROOT / "crates/cageforge-cli/assets/examples").glob("*.toml"))
+    examples = list((ROOT / "crates/cageforge-config/templates").glob("*.toml"))
     assert len(examples) == 7
     for source in examples:
         assert output(binary, "examples", source.stem) == source.read_bytes(), source

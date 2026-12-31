@@ -17,7 +17,9 @@ also show which methods Java can call.
 See [commands and review](#commands-policy-and-review), [session lifecycle](#session-lifecycle)
 and [package verification](#package-verification).
 
-Use `Cageforge.builder()` for an inline policy. Use `templateToml` for a sample and `profileDescription` for its description.
+Use `Cageforge.builder()` for an inline policy. Use `Cageforge.templateToml("read-only")` for a [shared TOML example](0009-config-model.md#shared-toml-examples)
+and `profileDescription` for its description. Java and Kotlin return the same
+document through JNI. An unknown name raises `CageforgeConfigurationException`.
 Each path has an explicit access mode. The system list replaces the read-only defaults.
 With private temp enabled, ordinary commands share a directory until `apply`
 changes the session policy. New commands then use a new directory.

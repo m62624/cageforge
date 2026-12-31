@@ -61,7 +61,8 @@ affect unrelated processes.
 
 ### TOML examples
 
-`cageforge-cli manual examples` lists the examples in this order.
+`cageforge-cli manual examples` lists the [shared TOML examples](0009-config-model.md#shared-toml-examples)
+in the order below. Both minimal and full builds read `cageforge::CONFIG_TEMPLATES`.
 `cageforge-cli manual examples NAME` prints one complete document. Each
 file declares a default profile with the same name as the example. All
 use standard system paths. Supply the program after `--`.

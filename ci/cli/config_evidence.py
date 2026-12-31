@@ -245,7 +245,7 @@ def manual_results(documents, backend, scenario, *, denied=()):
 def expected_manual(system, suite):
     if suite == "build":
         return []
-    directory = ROOT / "crates/cageforge-cli/assets/examples"
+    directory = ROOT / "crates/cageforge-config/templates"
     sources = {path.stem: path.read_bytes() for path in directory.glob("*.toml")}
     if len(sources) != 7:
         raise ValueError(f"Unexpected manual examples: {sorted(sources)}")

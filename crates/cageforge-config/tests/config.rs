@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg(feature = "parser")]
+
 use cageforge_command::{
     CommandError, CommandRequest, CommandSpec, CoreEnvironment, EnvironmentBase,
     EnvironmentFilterAction, EnvironmentInput, EnvironmentOverride, EnvironmentPattern,

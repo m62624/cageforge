@@ -92,8 +92,9 @@ Hold each lease while its [session policy or command](#session-lifetime) uses it
 Reclaim only recognized abandoned directories. Never remove a locked lease.
 A shared temp path requires an explicit rule and exposes other files there.
 
-With `config`, use `CONFIG_TEMPLATES` for library examples. The CLI ships
-its own [TOML examples](0019-cageforge-cli.md#toml-examples). Select a trusted file with
+With `config-templates`, `CONFIG_TEMPLATES` re-exports the
+[shared TOML examples](0009-config-model.md#shared-toml-examples).
+The `config` feature adds parsing. Select a trusted file with
 `Cageforge::from_file(path)?.default_profile()?` or specify a name with `.profile(name)?`.
 
 `output` closes stdin, drains both pipes concurrently and retains at most
@@ -247,7 +248,8 @@ The package exposes these features:
 | `embedded-helpers` | Matching native launchers and Linux Bubblewrap | native targets |
 | `download-helpers` | Explicit HTTPS retrieval and archive validation | native targets |
 | `linux-bundled-bubblewrap` | `cageforge-linux` with its embedded Bubblewrap resource | Linux |
-| `config` | `cageforge-config` and TOML profile re-exports | all targets |
+| `config-templates` | `CONFIG_TEMPLATES` without the parser | all targets |
+| `config` | `config-templates`, TOML parser and profile re-exports | all targets |
 | `network-runtime` | `cageforge-network-proxy` runtime | all targets |
 
 The default feature is `embedded-helpers`. Portable model crates are always available;

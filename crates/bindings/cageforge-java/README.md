@@ -129,6 +129,19 @@ with the original policy, use `sandbox.oneShot().command().output()`.
 For repeated commands, reuse a session. [Windows ACL checks](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings)
 can slow the first launch on large trees.
 
+## Start from a TOML example
+
+In Java or Kotlin, `Cageforge.templateToml("read-only")` returns a complete
+TOML document from the JAR without starting a sandbox. Use
+`Cageforge.profileDescription(text)` to inspect it. For relative paths,
+pass a `RuntimeContext` to `checkToml` or save the text beside your files
+and call `checkTomlFile`.
+
+The [shared examples](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/templates)
+are `read-only`, `read-write`, `network`, `on-demand`, `preflight`, `ceiling`
+and `gateway`. Each defines one default profile with the same name.
+Unknown example names raise `CageforgeConfigurationException`.
+
 ## Configure one command
 
 Set defaults with `builder.currentDir(path)` and `builder.env(name, value)`.
@@ -275,7 +288,7 @@ System.out.println(Cageforge.profileDescription(policy));
 
 Import `java.nio.file.Path` and the policy types from `ai.cageforge`.
 Expect `Edit the project offline`. Use `builder.build()` to open this sandbox
-directly. Use `Cageforge.templateToml("read-only")` to inspect a sample.
+directly.
 Use `system(List.of(path))` to replace the standard system paths with absolute read-only paths.
 
 Commands under the same session policy share a private directory.
@@ -287,8 +300,7 @@ Use `net("example.org:443", DomainAccess.ALLOW)` or `DomainAccess.DENY` for a
 domain rule. The default policy is offline. `builder.offline()` clears earlier
 rules. A later `net` starts a new list. Check `sandbox.getNetworkRoute()`
 for the initial route and `session.getNetworkRoute()` for the current one.
-For proxy timeouts and size limits, use the
-[gateway profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
+For proxy timeouts and size limits, see `Cageforge.templateToml("gateway")`.
 Read the resolved settings with `sandbox.getGateway()` or `session.gateway` in Kotlin.
 
 To share 100 MiB and four concurrent proxy connections across commands,

@@ -232,7 +232,7 @@ def read_only(cli, root, system):
                                 capture_output=True, timeout=120)
         assert result.returncode == 0, result
         assert b'TOML profile "read-only"' in result.stdout and result.stdout.splitlines()[-1] == b"ready", result
-        assert (work / "sandbox.toml").read_bytes() == (README.parent / "assets/examples/read-only.toml").read_bytes()
+        assert (work / "sandbox.toml").read_bytes() == (ROOT / "crates/cageforge-config/templates/read-only.toml").read_bytes()
 
 
 def report_request(cli, work, scripts, system):

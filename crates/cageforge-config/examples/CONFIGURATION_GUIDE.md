@@ -231,19 +231,11 @@ to use `default_profile`. Run `cageforge-cli explain --config FILE`
 to list profiles. Without a file, set options such as `--cwd`, `--env`
 and `--timeout-ms` directly.
 
-For a [local example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example),
-choose a document with `cageforge-cli manual examples`. Save it in the
-directory you want its relative paths to refer to. You can also keep
-using a saved export with `--config`. The configuration library's
-`CONFIG_TEMPLATES` use these profile names.
-
-| Template | Profile in the file |
-| --- | --- |
-| `read-only` | `read-only` |
-| `development` | `workspace-dev` |
-| `build` | `build` |
-| `direct` | `direct` |
-| `proxy` | `restricted-network` |
+Choose a [shared example](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+with `cageforge-cli manual examples` or use the same name in a library.
+Save the document in the directory you want relative paths to refer to.
+For example, `cageforge-cli manual examples read-only` prints the `read-only`
+profile. With your own files, pass the profile name declared in the document.
 
 Use [environment filters](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/environment-order.toml) to control inherited variables.
 Use `command.timeout` to limit the lifetime of the process tree.

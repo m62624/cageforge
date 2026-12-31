@@ -18,6 +18,9 @@ from cageforge import (
     Temp,
 )
 
+CONFIG_CRATE = Path(__file__).resolve().parents[3] / "cageforge-config"
+EXAMPLES = CONFIG_CRATE / "examples"
+
 CONFIG = """
 default_profile = "read-only"
 
@@ -110,11 +113,26 @@ def test_preflight_identity_report_is_preserved() -> None:
     }
 
 
-@pytest.mark.parametrize("name", ["read-only", "development", "build", "direct", "proxy"])
-def test_template_export(name: str) -> None:
+@pytest.mark.parametrize(
+    "name", ["read-only", "read-write", "network", "on-demand", "preflight", "ceiling", "gateway"]
+)
+def test_template_export(name: str, tmp_path: Path) -> None:
     source = Cageforge.template_toml(name)
+    assert source.encode("utf-8") == (CONFIG_CRATE / "templates" / f"{name}.toml").read_bytes()
+    assert Cageforge.profile_names(source) == [name]
     assert Cageforge.profile_description(source)
-    Cageforge.check_toml(source, context=RuntimeContext())
+    for directory in ("out", "src", "reports"):
+        (tmp_path / directory).mkdir()
+    Cageforge.check_toml(source, context=RuntimeContext(tmp_path))
+    profile = tmp_path / "sandbox.toml"
+    profile.write_bytes(source.encode("utf-8"))
+    Cageforge.check_toml_file(profile, name)
+
+
+@pytest.mark.parametrize("name", ["development", "build", "direct", "proxy", "unknown", "Read-Only"])
+def test_unknown_template(name: str) -> None:
+    with pytest.raises(CageforgeConfigurationError):
+        Cageforge.template_toml(name)
 
 
 def test_profile_description_selection() -> None:
@@ -142,9 +160,7 @@ def test_no_implicit_workspace_and_explicit_root_refused(tmp_path: Path) -> None
         assert caught.value.field == "filesystem.paths"
 
 
-def test_invalid_template_or_options() -> None:
-    with pytest.raises(CageforgeConfigurationError):
-        Cageforge.template_toml("unknown")
+def test_invalid_options() -> None:
     with pytest.raises(CageforgeConfigurationError):
         Cageforge.config_toml(windows_backend="unknown")
     with pytest.raises(CageforgeConfigurationError):
@@ -187,13 +203,12 @@ def test_literal_paths_temp_and_read_only_system(tmp_path: Path) -> None:
 def test_shared_profiles_as_files_and_strings(
     tmp_path: Path, document: str, profiles: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fixtures = Path(__file__).resolve().parents[4] / "crates/cageforge-config/examples"
     project = tmp_path / "project with spaces"
     project.mkdir()
     for folder in ("app", "reports", "app/private", "private"):
         (project / folder).mkdir()
     profile = project / f"{document}.toml"
-    profile.write_bytes((fixtures / profile.name).read_bytes())
+    profile.write_bytes((EXAMPLES / profile.name).read_bytes())
     text = profile.read_text(encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert Cageforge.profile_names(text) == profiles
@@ -325,8 +340,7 @@ def test_ceiling_overlay_stays_separate() -> None:
 
     from cageforge import EnvironmentFilterAction, PolicyCeiling
 
-    examples = Path(__file__).resolve().parents[4] / "crates/cageforge-config/examples"
-    layers = PolicyCeiling.from_toml_file(examples / "ceiling-platforms.toml", "audit").layers
+    layers = PolicyCeiling.from_toml_file(EXAMPLES / "ceiling-platforms.toml", "audit").layers
     assert layers[0].source.name == "audit"
     assert layers[0].source.local_ipc
     if sys.platform == "linux":
