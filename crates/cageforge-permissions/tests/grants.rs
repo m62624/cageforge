@@ -446,3 +446,33 @@ fn deleting_the_store_does_not_resurrect_cached_grants() {
             .is_empty()
     );
 }
+
+#[test]
+fn batched_network_capabilities_keep_wire_identity_and_exact_scope() {
+    let names = [
+        "8.8.8.0/24:443",
+        "[fd00::/8]:80-90",
+        "host.example",
+        "host.example",
+    ];
+    let caps = names.map(|name| NetworkCapability::new(name).unwrap());
+    let original = caps
+        .iter()
+        .cloned()
+        .fold(PermissionSet::new(), PermissionSet::with_network);
+    let batch = PermissionSet::new().with_network_batch(caps.into_iter().rev());
+    assert_eq!(original, batch);
+    let bytes = serde_json::to_vec(&batch).unwrap();
+    assert_eq!(bytes, serde_json::to_vec(&original).unwrap());
+    let read: PermissionSet = serde_json::from_slice(&bytes).unwrap();
+    let copy = read.clone();
+    assert!(std::ptr::eq(copy.network(), read.network()));
+    let different =
+        PermissionSet::new().with_network(NetworkCapability::new("8.8.8.8:443").unwrap());
+    assert!(!different.is_subset_of(&read));
+    let both = copy.with_network_batch(different.network().iter().cloned());
+    assert!(read.is_subset_of(&both));
+    assert!(different.is_subset_of(&both));
+    assert!(!both.is_subset_of(&read));
+    assert_eq!(read, batch);
+}

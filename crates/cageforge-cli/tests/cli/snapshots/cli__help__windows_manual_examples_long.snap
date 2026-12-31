@@ -11,13 +11,14 @@ Arguments:
           Omit the name to list the examples
 
           Possible values:
-          - read-only:  Read files in this directory offline
-          - read-write: Read this directory and write only to out/. Create out/ first
-          - network:    Allow only example.org:443 through the proxy
-          - on-demand:  Read src/ and request extra access. Create src/ and reports/
-          - preflight:  Approve each command before launch with fixed permissions
-          - ceiling:    Limit requests to reading reports/. Create src/ and reports/
-          - gateway:    Set proxy timeouts and a 1 MiB limit per exchange or tunnel
+          - read-only:    Read files in this directory offline
+          - read-write:   Read this directory and write only to out/. Create out/ first
+          - network:      Allow only example.org:443 through the proxy
+          - on-demand:    Read src/ and request extra access. Create src/ and reports/
+          - preflight:    Approve each command before launch with fixed permissions
+          - ceiling:      Limit requests to reading reports/. Create src/ and reports/
+          - gateway:      Set proxy timeouts and a 1 MiB limit per exchange or tunnel
+          - network-cidr: Allow port 443 on a private subnet except for one host
 
 Options:
       --format <FORMAT>

@@ -194,7 +194,8 @@ The second command lets Windows control pathname sockets. MXC requires this for 
 Both commands keep IP access off.
 
 For a local HTTP service on port 8080, save [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
-Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+Choose `mxc-proxy` or `acl-proxy` for your installed backend.
+Both profiles restrict the command and its children to the same destination.
 Both require [setup and network support](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access).
 
 ```powershell
@@ -202,6 +203,39 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 ```
 
 </details>
+
+## Allow a subnet with one exception
+
+With `CAGEFORGE_CONFIG` unset, preview the rules without opening a connection.
+The first policy permits port 443 on `192.168.0.0/24` except at `192.168.0.42`.
+The next uses an IPv6 port range. The last starts offline and requests a
+smaller subnet for one command within the owner's limit.
+
+On Linux or macOS, run
+
+```sh
+cageforge-cli manual examples network-cidr
+cageforge-cli explain --net 192.168.0.0/24:443 --deny-net 192.168.0.42/32:443
+cageforge-cli explain --net '[fd12:3456::/48]:8000-8099'
+cageforge-cli explain --approval-mode on-demand --ceiling-net 192.168.0.0/24:443 --request-net 192.168.0.16/28:443
+```
+
+On Windows, the following flags delegate named pipes and pathname sockets
+to Windows. Both [Windows engines](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility)
+need setup for proxy traffic. Use PowerShell to preview the policies.
+
+```powershell
+cageforge-cli explain --windows-os-pipes --windows-os-sockets --net 192.168.0.0/24:443 --deny-net 192.168.0.42/32:443
+cageforge-cli explain --windows-os-pipes --windows-os-sockets --net "[fd12:3456::/48]:8000-8099"
+cageforge-cli explain --windows-os-pipes --windows-os-sockets --approval-mode on-demand --ceiling-unix-socket-mode enabled --ceiling-net 192.168.0.0/24:443 --request-net 192.168.0.16/28:443
+```
+
+Look for `Proxy` and `Deny -> Allow` on the requested /28. A /16 request
+exceeds the limit. A [CIDR allow](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+covers IP addresses only. A DNS name needs its own rule. A matching deny
+also blocks DNS answers. See the prefix notation for
+[IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
+[IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
 
 ## Use a TOML file
 
@@ -396,7 +430,7 @@ You can check status and run commands as a regular user.
 
 Use `--windows-backend mxc` or `--windows-backend acl` to require an engine.
 A policy error stops the command.
-Use `--windows-backend acl` for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+Both engines support `--temp private` with Proxy and `--windows-os-sockets`. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 The ACL installer creates two local users. To install both backends, run
 `cageforge-cli setup install --windows-backend both`.
 For a [legacy ACL installation](https://github.com/m62624/cageforge/blob/main/INSTALL.md#upgrade-from-0151-on-windows), `doctor` shows how to keep ACL or switch to MXC alone.
@@ -450,13 +484,13 @@ to review each command and `on-demand` to review requests for extra access.
 
 Use `--net example.org:443` to grant access up front. Use
 `--request-net example.org:443` to ask for that access for one launch.
-A blocked connection never triggers a prompt. On MXC, start the proxy
-client directly. Its children cannot use that proxy route.
+A blocked connection never triggers a prompt. The approved destinations
+also apply to the child processes that the command starts.
 
 For [approval before launch](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#preflight-approval-and-the-permission-request),
 review the request before you grant access.
 For an on-demand profile, add `--request-read PATH`, `--request-read-write PATH`
-or `--request-net DOMAIN` to one command. Use `--reason TEXT` for an optional
+or `--request-net DEST` to one command. Use `--reason TEXT` for an optional
 explanation. Review the result with `check` or `explain`. The `--approve` flag
 covers only the base preflight. Extra access requires a separate decision.
 

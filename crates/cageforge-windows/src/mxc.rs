@@ -3,7 +3,9 @@
 //! Select and launch an SDK ProcessContainer. Check host support separately
 //! from each command. A policy failure never starts a second engine.
 
+mod broker;
 mod child;
+mod launch;
 mod proxy;
 
 use crate::WindowsChild;
@@ -13,10 +15,7 @@ use cageforge_backend_api::{LaunchWarning, PreparedBackendRequest};
 use cageforge_command::{StdioMode, StdioSpec};
 use cageforge_policy::{UnixSocketMode, WindowsBackendMode};
 pub(crate) use child::Child;
-use mxc_sdk::v1::{
-    self,
-    configs::{ProcessContainerConfig, ProcessContainerUi, ProcessContainerUiIsolation},
-};
+use mxc_sdk::v1;
 use std::ffi::OsStr;
 use std::io;
 use std::path::Path;
@@ -42,7 +41,8 @@ pub enum WindowsMxcSupport {
 }
 
 pub(super) struct Prepared {
-    request: v1::ContainerRequest,
+    launch: launch::Launch,
+    direct: bool,
     stdio: StdioSpec,
     options: v1::SpawnExtendedOptions,
     // Keep all file and directory handles pinned until the SDK takes ownership.
@@ -326,50 +326,8 @@ pub(super) fn prepare(
     let proxy = (mode == WindowsExecutionMode::ProxyRouted)
         .then(|| proxy::Peer::inspect(backend))
         .transpose()?;
-    let action = match mode {
-        WindowsExecutionMode::Direct => v1::NetworkAction::Allow,
-        WindowsExecutionMode::Disabled | WindowsExecutionMode::ProxyRouted => {
-            v1::NetworkAction::Deny
-        }
-    };
     let command = request.command_spec(backend)?;
     let line = child::command_line(command.program(), command.args())?;
-    let mut native = v1::ContainerRequest::new(line);
-    let mut pc = ProcessContainerConfig::default();
-    pc.capabilities = vec!["registryRead".into()];
-    let mut ui = ProcessContainerUi::default();
-    ui.isolation = ProcessContainerUiIsolation::Container;
-    pc.ui = Some(ui);
-    if let Some(peer) = &proxy {
-        let mut network = v1::configs::ProcessContainerNetwork::default();
-        network.allowed_proxy_peer = Some(peer.profile());
-        pc.network = Some(network);
-    }
-    native.containment = v1::Containment::ProcessContainer(pc);
-    native.ui = Some(v1::UiPolicy {
-        disable: false,
-        ..Default::default()
-    });
-    native.filesystem = Some(fs);
-    native.network = Some(v1::NetworkPolicy {
-        egress: Some(v1::NetworkEgressPolicy {
-            default: Some(action),
-            ..Default::default()
-        }),
-        ingress: Some(v1::NetworkIngressPolicy {
-            // Direct explicitly includes the private network. Windows gates
-            // both directions with one private-network capability.
-            default: Some(if proxy.is_some() {
-                v1::NetworkAction::Allow
-            } else {
-                action
-            }),
-            host_loopback: Some(action),
-        }),
-        runtime_config: proxy.as_ref().map(|peer| v1::NetworkRuntimeConfig {
-            network_proxy: Some(format!("http://{}", peer.address())),
-        }),
-    });
     let input = backend.environment_input(sandbox.environment().base())?;
     let mut env = request.apply_environment(backend, input)?;
     if let Some(peer) = &proxy {
@@ -389,11 +347,8 @@ pub(super) fn prepare(
             ));
         }
     }
-    native.inherit_default_environment = Some(false);
-    native.environment = Some(pairs);
-    native.working_directory =
-        Some(text(request.working_directory(backend)?.as_os_str())?.to_owned());
-    native.timeout_ms = timeout(request, backend)?
+    let directory = text(request.working_directory(backend)?.as_os_str())?.to_owned();
+    let timeout_ms = timeout(request, backend)?
         .map(|d| {
             u32::try_from(d.as_millis())
                 .ok()
@@ -401,19 +356,29 @@ pub(super) fn prepare(
                 .ok_or(Error::MxcPolicy("The timeout exceeds the MXC range."))
         })
         .transpose()?;
-    let result = v1::probe(Some(&native)).map_err(|_| Error::MxcProbe)?;
-    if result.error.is_some()
-        || result.tier != Some("base-container")
-        || result.needs_dacl_augmentation != Some(false)
-        || !result.probes.base_container_api_present
-        || !result.probes.base_container_supports_deny_paths
-    {
+    let direct = mode == WindowsExecutionMode::Direct;
+    let launch = launch::Launch {
+        command: line,
+        directory,
+        environment: pairs,
+        read: fs.readonly_paths,
+        write: fs.readwrite_paths,
+        deny: fs.denied_paths,
+        timeout_ms,
+        inherit: stdio.stdin() == StdioMode::Inherit,
+        proxy: proxy.as_ref().map(|p| launch::Peer {
+            profile: p.profile(),
+            port: p.address().port(),
+        }),
+    };
+    if !launch::probe(&launch.native(direct)).map_err(|_| Error::MxcProbe)? {
         return Err(Error::MxcPolicy(
             "Windows cannot apply this MXC policy without changing permissions.",
         ));
     }
     Ok(Prepared {
-        request: native,
+        launch,
+        direct,
         stdio,
         options,
         _plan: plan,
@@ -428,24 +393,58 @@ pub(super) fn spawn(
 ) -> Result<WindowsChild, Error> {
     // A prepared request can outlive its validation. Resolve all paths again.
     let prepared = prepare(backend, request, mode)?;
-    let proxy = prepared
-        .proxy
-        .map(|peer| peer.start(backend, request))
-        .transpose()?;
-    let timeout_ms = prepared.request.timeout_ms;
-    let process = v1::spawn_with_extended_options(prepared.request, prepared.options)
+    let child = if let Some(peer) = prepared.proxy {
+        let active = peer.start(backend, request)?;
+        let broker = broker::Broker::start(active, &prepared.launch).map_err(child::failure)?;
+        Child::from_broker(broker, prepared.stdio)?
+    } else {
+        let process = v1::spawn_with_extended_options(
+            prepared.launch.native(prepared.direct),
+            prepared.options,
+        )
         .map_err(child::failure)?;
-    Ok(WindowsChild::from_container(Child::new(
-        process,
-        prepared.stdio,
-        timeout_ms,
-        proxy,
-    )?))
+        Child::new(process, prepared.stdio, prepared.launch.timeout_ms)?
+    };
+    Ok(WindowsChild::from_container(child))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broker_frames_reject_mismatched_versions_lengths_and_trailing_bytes() {
+        use launch::{Reply, receive, send};
+        let mut frame = Vec::new();
+        send(
+            &mut frame,
+            &Reply::Started {
+                pid: 7,
+                pipes: Some([11, 12, 13]),
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            receive::<Reply>(&mut frame.as_slice()).unwrap(),
+            Reply::Started {
+                pid: 7,
+                pipes: Some([11, 12, 13])
+            }
+        ));
+        for end in 0..frame.len() {
+            assert!(receive::<Reply>(&mut &frame[..end]).is_err());
+        }
+        let mut wrong = frame.clone();
+        wrong[3] = b'0';
+        assert!(receive::<Reply>(&mut wrong.as_slice()).is_err());
+        let mut oversized = frame.clone();
+        oversized[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(receive::<Reply>(&mut oversized.as_slice()).is_err());
+        frame.push(0);
+        let length = u32::try_from(frame.len() - 8).unwrap();
+        frame[4..8].copy_from_slice(&length.to_le_bytes());
+        assert!(receive::<Reply>(&mut frame.as_slice()).is_err());
+    }
 
     #[test]
     fn selection_depends_on_the_host_and_an_explicit_choice_only() {

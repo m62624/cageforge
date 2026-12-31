@@ -20,3 +20,9 @@ expression: section
 \&\-\-ceiling\-net index.crates.io:443 limits requests to that destination. An
 \&empty restricted list permits no destinations. A profile can inherit
 \&multiple ceilings. The command must satisfy all of them.
+.PP
+\&cageforge\-cli explain \-\-approval\-mode on\-demand \-\-ceiling\-net 192.168.0.0/24:443 \-\-request\-net 192.168.0.16/28:443
+.PP
+\&The /28 fits within the /24. A request for 192.168.0.0/16:443, a different
+\&port or a range containing an IP blocked by \-\-ceiling\-deny\-net fails before
+\&approval.

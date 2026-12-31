@@ -6,6 +6,41 @@ use super::{DomainMatcher, PolicyError};
 use globset::{GlobBuilder, GlobMatcher};
 use std::net::IpAddr;
 
+pub(super) enum Target {
+    Address(IpAddr),
+    Text(String),
+}
+
+pub(super) fn rule_host(
+    raw: &str,
+    qualified: bool,
+) -> Result<(String, DomainMatcher), PolicyError> {
+    if !raw.contains('/') {
+        let host = normalize_domain_pattern(raw)?;
+        let matcher = compile_domain_matcher(&host)?;
+        return Ok((host, matcher));
+    }
+    let invalid = || PolicyError::InvalidDomainPattern {
+        pattern: raw.into(),
+    };
+    let inner = raw.strip_prefix('[').and_then(|s| s.strip_suffix(']'));
+    let (address, bits) = inner.unwrap_or(raw).split_once('/').ok_or_else(invalid)?;
+    let ip = address.parse::<IpAddr>().map_err(|_| invalid())?;
+    if inner.is_some() != (ip.is_ipv6() && qualified) || !bits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let len = bits.parse::<u8>().map_err(|_| invalid())?;
+    let aligned = match ip {
+        IpAddr::V4(v) if len <= 32 => v.to_bits().trailing_zeros() >= 32 - u32::from(len),
+        IpAddr::V6(v) if len <= 128 => v.to_bits().trailing_zeros() >= 128 - u32::from(len),
+        _ => return Err(invalid()),
+    };
+    if !aligned {
+        return Err(PolicyError::CidrHostBits);
+    }
+    Ok((format!("{ip}/{len}"), DomainMatcher::Prefix(ip, len)))
+}
+
 pub(super) fn normalize_domain_pattern(raw: &str) -> Result<String, PolicyError> {
     let invalid_syntax = raw.is_empty()
         || raw.contains("://")
@@ -43,7 +78,7 @@ pub(super) fn normalize_domain_pattern(raw: &str) -> Result<String, PolicyError>
     }
 }
 
-pub(super) fn normalize_domain(raw: &str) -> Result<(String, Option<u16>), PolicyError> {
+pub(super) fn parse_target(raw: &str) -> Result<(Target, Option<u16>), PolicyError> {
     let (host, qualifier) = split_port(raw.trim());
     let invalid = || PolicyError::InvalidDomainPattern {
         pattern: raw.to_string(),
@@ -51,11 +86,22 @@ pub(super) fn normalize_domain(raw: &str) -> Result<(String, Option<u16>), Polic
     let port = qualifier
         .map(|value| parse_port(value).ok_or_else(invalid))
         .transpose()?;
+    // Keep an unscoped IP numeric all the way through prefix and port
+    // lookup. Scoped literals retain the spelling needed by exact rules.
+    let literal = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    if (literal.as_bytes().first().is_some_and(u8::is_ascii_digit) || literal.contains(':'))
+        && let Ok(ip) = literal.parse()
+    {
+        return Ok((Target::Address(ip), port));
+    }
     let host = normalize_domain_pattern(host)?;
     if !valid_concrete_host(&host) {
         return Err(invalid());
     }
-    Ok((host, port))
+    Ok((Target::Text(host), port))
 }
 
 pub(super) fn split_port(raw: &str) -> (&str, Option<&str>) {
@@ -99,12 +145,11 @@ fn normalize_host(host: &str) -> Option<String> {
 }
 
 fn normalize_dns_host_or_ip_literal(host: &str) -> String {
-    let host = host.to_ascii_lowercase();
     let host = host.trim_end_matches('.');
     if let Some(ip) = normalize_ip_literal(host) {
         return ip;
     }
-    host.to_string()
+    host.to_ascii_lowercase()
 }
 
 fn normalize_ip_literal(host: &str) -> Option<String> {
@@ -178,6 +223,14 @@ fn valid_concrete_host(host: &str) -> bool {
 }
 
 pub(super) fn compile_domain_matcher(pattern: &str) -> Result<DomainMatcher, PolicyError> {
+    if let Some(ip) = parse_ip_literal(pattern) {
+        return Ok(DomainMatcher::Literal(ip));
+    }
+    // ASCII host names need no glob engine. Retain globset for pattern
+    // metacharacters and its case folding for non-ASCII names.
+    if pattern.is_ascii() && valid_concrete_host(pattern) {
+        return Ok(DomainMatcher::Host);
+    }
     if pattern == "*" {
         return Ok(DomainMatcher::Any);
     }

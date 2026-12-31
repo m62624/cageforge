@@ -48,19 +48,23 @@ proxy when resolved targets must be checked. Direct access requires that
 no layer demand those checks. Local IPC has separate rules. Failure to
 establish the required route must fail the launch.
 
+An enabled route with [CIDR rules](0006-policy-model.md#cidr-network-rules)
+requires Proxy, even when the only rule comes from a ceiling. Preserve
+both the domain rule and resolved target requirements. Check destinations
+at the gateway for HTTP, CONNECT and SOCKS5 CONNECT.
+
 For a finite [session budget](0013-network-proxy.md#session-limits),
 keep traffic offline or route it through the gateway. Never fall back to
 Direct. Pass the effective network policy to each gateway with its meter
 intact. All commands in the same session share the counters, even across
 policy changes. Native admission limits still apply before gateway entry.
 
-For a restricted destination, the backend must resolve the host once,
-construct one `ResolvedNetworkTarget` containing every result, and use
-only an address from that snapshot. Immediately before connecting it must check the exact
-`SocketAddr` with `authorize_connection` and connect only through the returned
-`AuthorizedSocketAddr`. A second DNS lookup, an unverified address, or a
-changed target is denied. Hostname-only decision methods are inspection APIs,
-not connection authorization.
+Build one `ResolvedNetworkTarget` from the literal IP or all results of
+one DNS lookup. Use `authorize_connection` to check an exact candidate
+or `authorize_candidates` to check the complete single-port sequence.
+Immediately before each attempt, take its own `AuthorizedSocketAddr`.
+Never resolve again or change the checked target. Hostname-only decision
+methods serve inspection only.
 
 External enforcement values and `ExternalOwner` identify a caller-declared
 boundary only. They do not prove that an OS sandbox, firewall, proxy, or DNS

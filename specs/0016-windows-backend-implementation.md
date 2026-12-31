@@ -44,10 +44,19 @@ A temporary grant uses a separate context.
 For Proxy, run the pinned receiver in a separate AppContainer under the same
 account as the MXC client. Check its Job and package SID before resume.
 Set `allowedProxyPeer` to that profile. Keep host loopback and general egress disabled.
-Bind the gateway to the receiver port. Admit only the live SDK process
-after TCP owner, creation time, package and process handle checks.
-The SDK does not expose the Job. Descendants cannot use this route.
-An unregistered client has no route.
+Bind the gateway to the receiver port.
+
+The SDK keeps its own Job private. For each proxied command the owner
+starts the verified installed command runner as a trusted MXC broker in
+a new Job with `KILL_ON_JOB_CLOSE`. Establish membership before the broker
+calls the SDK. A later assignment would miss children that already started.
+Never add the calling application to this Job or share it between commands.
+The outer Job allows nesting. MXC still enforces UI isolation for the
+workload in its ProcessContainer.
+
+Check the TCP owner, creation time, package SID and membership in the
+command's Job for every connection. A descendant must pass all the same
+checks. Knowing the receiver address alone grants no access.
 
 The following installation and recovery rules apply to ACL. This engine
 requires administrator-provisioned sandbox accounts.
@@ -102,9 +111,9 @@ policy after inheritance and any approved grants.
 | Offline | Any | On | Off | ❌ | ✅ |
 | Offline | Any | On | On | ✅ | ✅ |
 | Proxy | Any | Off | Off | ❌ | ❌ |
-| Proxy | Any | Off | On | ✅ First process only | ✅ Client and children |
+| Proxy | Any | Off | On | ✅ | ✅ |
 | Proxy | Any | On | Off | ❌ | ❌ |
-| Proxy | Any | On | On | ❌ | ✅ |
+| Proxy | Any | On | On | ✅ | ✅ |
 | Direct | Any | Off | Off | ❌ | ❌ |
 | Direct | Any | Off | On | ✅ | ✅ |
 | Direct | Any | On | Off | ❌ | ❌ |
@@ -126,7 +135,7 @@ If Windows must block Unix sockets, use Offline. For writes, select ACL.
 | Require strict pipe isolation or select individual pipes | ❌ | ❌ |
 | Allow only selected Unix socket paths | ❌ | ❌ |
 | Use a Session or OneShot | ✅ | ✅ |
-| Give a child process the same restricted proxy route | ❌ | ✅ |
+| Give a child process the same restricted proxy route | ✅ | ✅ |
 
 Both engines require `windows_named_pipe_mode = "os_policy"` for Windows launches.
 The sandbox token and each pipe's permissions control access. This is separate
@@ -138,11 +147,9 @@ each mode needs.
 
 | Condition | Keep the requested feature | Alternative |
 | --- | --- | --- |
-| `windows_mxc_private_temp_proxy` | Select ACL to keep Proxy and private Temp. Keep OS sockets on. | Disable private Temp and start the proxy client directly. Or disable networking and keep OS sockets on. |
 | `windows_mxc_private_temp_sockets` | Use Offline with ACL to keep private Temp and block sockets. | Let Windows control sockets. Or disable private Temp and remove all other write grants. |
 | MXC write access with OS sockets off | Select ACL for offline writes. | Let Windows control sockets or make all paths read only. |
 | Proxy or Direct with OS sockets off | Let Windows control sockets if the policy permits it. | Disable IP access. Changing the backend alone does not help. |
-| A child needs Proxy on MXC | Select ACL to keep the process tree and destination limits. | Start the client directly without private Temp. |
 | MXC rejects a glob | Select ACL to keep the pattern. | Use exact paths only if they express the full rule. |
 | MXC rejects `Inherit` with `Pipe` or `Null` | Select ACL to keep the stream settings. | Inherit all three streams, or select `Pipe` or `Null` for each. |
 
@@ -207,8 +214,8 @@ The program can read the whole directory. Run this command in PowerShell.
 
 Expect `2:ready` for line 2. The program exits with code 0.
 
-Use ACL for filesystem globs or Proxy with private temp. MXC requires exact
-paths and Windows control of Unix sockets for writes, including private temp.
+Use ACL for filesystem globs. MXC requires exact paths and Windows control
+of Unix sockets for writes, including private temp.
 Direct requires Windows control of named pipes and Unix sockets.
 Use it only when you need direct IP access. On MXC, Direct also permits
 incoming private network traffic.
@@ -251,7 +258,7 @@ no elevation. No TOML file is required. The table describes a new installation.
 | `cageforge-cli setup install` option | Components | New local users |
 | --- | --- | --- |
 | No option | MXC if supported. ACL only if the host lacks MXC support. | 0 or 2 |
-| `--windows-backend mxc` | Protected MXC proxy receiver and its firewall rule | 0 |
+| `--windows-backend mxc` | Protected runner for the MXC broker and proxy receiver, plus the receiver's firewall rule | 0 |
 | `--windows-backend acl` | ACL accounts, group, protected runner, proxy receiver and network controls | 2 |
 | `--windows-backend both` | Both sets of components | 2 |
 
@@ -264,7 +271,11 @@ reuses both ACL users. Each receiver has one owner-specific firewall rule.
 Use `setup status` to see the installed set. Use `doctor` to see the selected
 execution backend. Only setup accepts `both`. A command uses one backend.
 
-Changing the CLI leaves accounts, ACLs, recovery records and the MXC proxy
+MXC Proxy requires the current verified runner. Updating a CLI, wheel or JAR
+does not replace its protected copy. If the installed runner is stale, stop
+all sandboxes and rerun `cageforge-cli setup install --windows-backend mxc`
+or the equivalent [library setup](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup).
+Updating or removing the CLI leaves the protected Windows installation
 in place. See [removal by installation method](https://github.com/m62624/cageforge/blob/main/INSTALL.md#uninstall).
 
 ### Upgrade an older ACL installation
@@ -814,6 +825,17 @@ Offline setup must prove all of the following:
   Group Policy.
 
 Each engine shares one process-wide HTTP and SOCKS5 listener on `127.0.0.1`.
+MXC sets `HTTP_PROXY` and `HTTPS_PROXY` and removes `ALL_PROXY`. To use
+SOCKS5 explicitly, connect to the host and port in `HTTP_PROXY` and send
+the SOCKS5 handshake.
+An IPv4 ingress can carry requests for IPv4 and IPv6 destinations.
+[CIDR restrictions](0006-policy-model.md#cidr-network-rules) in the
+request or a ceiling require Proxy for enabled IP access. Keep attribution
+at ingress and apply the [destination checks](0013-network-proxy.md#exact-address-invariant)
+at the gateway. On both engines, verified descendants use the same route
+and destination limits as the original command. A later `apply()` cannot
+change that route, even for descendants created after the update.
+
 ACL uses the offline account and MXC uses the setup owner.
 Each inbound rule requires the matching package SID, account, port,
 installed runner executable and exact IPv4 loopback address
@@ -830,10 +852,14 @@ to the gateway. Native connection checks run before the gateway reserves
 a session slot. Each command retains its own independent route identity. The frozen implementation's
 owner-PID attribution is IPv4-only, so Cageforge does not expose an IPv6
 listener whose clients it cannot attribute; the offline boundary continues to
-block direct IPv6 loopback. Before resuming the suspended command, its owner
-registers the verified AppContainer package SID and Job with one immutable
-`NetworkGateway` route. Commands with the same file policy may share a file
-capability. Each proxied command still needs its own package and Job for routing.
+block direct IPv6 loopback. Register the verified AppContainer package SID
+and Job with one immutable `NetworkGateway` route. ACL registers the
+suspended command before resume. On MXC the broker's Job covers the tree
+from launch. An early connection may wait for registration only after
+verifying membership in that pending Job. Bound the wait by the handshake
+deadline. Admit no traffic until package and Job both match the live route.
+Commands with the same file policy may share a file capability. Each
+proxied command still needs its own package and Job for routing.
 For every accepted connection, ingress:
 
 1. reads the accepted local and peer addresses;
@@ -917,10 +943,11 @@ private TMPDIR and starts the command without an implicit shell.
 For a direct `.bat` or `.cmd` launch, the adapter exits with code 126
 and prints a hint to stderr. Run `cmd.exe /d /c script.bat` instead.
 The adapter forwards the exit code. It returns 126 if it cannot start the command.
-Only the first MXC process can use Proxy. The adapter would own that route.
-Reject this combination before starting either process.
-The library reports the affected `filesystem.temp` field. The CLI and bindings
-keep the same diagnostic code and supply guidance for their own interface.
+With Proxy, the adapter, command and verified descendants share one
+restricted route. Both engines require OS sockets for Proxy. MXC also
+requires them for offline private Temp. If this setting is missing on MXC,
+report the affected `filesystem.temp` field. The CLI and bindings keep
+the same diagnostic code and supply guidance for their own interface.
 
 The backend selects a conservative Windows core environment containing only
 the platform variables required for executable lookup, user profile, locale,
@@ -987,8 +1014,12 @@ See [Windows diagnostic auditing](0026-structured-configuration-diagnostics.md#w
 
 The Windows Server job exercises setup, offline behavior and refusal without
 PSEC. Windows 11 ARM64 exercises Direct and proxy access. Require a working
-Direct localhost HTTP control before the PSEC suite. Test all three helper
-feature modes. Keep the native test inventory and exact filters in
+Direct localhost HTTP control before the PSEC suite. On MXC, run concurrent
+Session and OneShot commands with different destination rules. Check that
+children reach only their own allowed destinations through Proxy. Include
+private Temp, cleanup, a denied port and a blocked direct connection.
+Test all three helper feature modes. Keep the native test inventory
+and exact filters in
 [the Windows runner](https://github.com/m62624/cageforge/blob/main/ci/native/test-windows-backend.ps1).
 
 ## Frozen Codex correspondence
@@ -1007,7 +1038,8 @@ review includes:
 | `windows-sandbox-rs/src/uninstall_windows.rs`, `deny_read_state.rs` and `acl.rs::revoke_ace` | Coordinate teardown and skip writes when there is no grant to revoke | Prove deletion first. Leave verified private replacements unchanged. Revoke only verified copied read grants on a pinned file. Never restore a deleted object's descriptor by name. |
 | `windows-sandbox-rs/src/uninstall_windows/principals.rs` and `elevated/runner_client.rs` | Remove the registered profile by SID before deleting the local user | ACL launches load a profile. Use the owner grant and the exclusive setup lease to identify and remove it. |
 | `windows-sandbox-rs/src/wfp.rs`, `wfp/loopback.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Cageforge permits only the verified IPv4 ingress and requires a block at the retired owner-scoped key. |
-| `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge binds the verified AppContainer package and Job to its gateway before resume. Descendants must satisfy both checks |
+| `mxc-sandbox/src/native.rs` | The frozen implementation calls the MXC SDK directly. | For Proxy, a verified broker invokes the same SDK inside a dedicated Job so Cageforge can attribute descendants. Offline and Direct keep the in-process SDK call. |
+| `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge verifies the AppContainer package and command Job before admitting each connection, including those from descendants. |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |
 
 The Windows security design was initially informed by OpenAI's engineering

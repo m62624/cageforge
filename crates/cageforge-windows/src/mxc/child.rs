@@ -18,14 +18,18 @@ use crate::process::Completion;
 
 pub(crate) struct Child {
     id: u32,
-    process: Arc<Mutex<Process>>,
+    execution: Execution,
     completed: Option<Completion>,
     finisher: Option<Finisher>,
     drains: Vec<Discard>,
     pub(crate) stdin: Option<Box<dyn Write + Send>>,
     pub(crate) stdout: Option<Box<dyn Read + Send>>,
     pub(crate) stderr: Option<Box<dyn Read + Send>>,
-    proxy: Option<super::proxy::Active>,
+}
+
+enum Execution {
+    Local(Arc<Mutex<Process>>),
+    Proxy(Box<super::broker::Broker>),
 }
 
 struct Process {
@@ -40,7 +44,7 @@ struct Finisher {
 }
 
 struct Discard {
-    closer: v1::StreamCloser,
+    closer: Option<v1::StreamCloser>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -49,7 +53,6 @@ impl Child {
         mut process: v1::MxcProcess,
         stdio: StdioSpec,
         timeout_ms: Option<u32>,
-        proxy: Option<super::proxy::Active>,
     ) -> Result<Self, Error> {
         let deadline = timeout_ms.map(|ms| Instant::now() + Duration::from_millis(ms.into()));
         if !process.warnings().is_empty() {
@@ -57,12 +60,6 @@ impl Child {
             return Err(failure(std::io::Error::other(
                 "Windows reported an MXC compatibility warning.",
             )));
-        }
-        if let Some(active) = &proxy
-            && let Err(error) = active.route.register_mxc(&mut process)
-        {
-            let _ = process.kill();
-            return Err(failure(error));
         }
         let stdin = process
             .take_stdin()
@@ -98,14 +95,59 @@ impl Child {
         let finisher = Finisher::start(deadline, Arc::clone(&process))?;
         Ok(Self {
             id,
-            process,
+            execution: Execution::Local(process),
             completed: None,
             finisher: Some(finisher),
             drains,
             stdin,
             stdout,
             stderr,
-            proxy,
+        })
+    }
+
+    pub(super) fn from_broker(
+        broker: super::broker::Broker,
+        stdio: StdioSpec,
+    ) -> Result<Self, Error> {
+        // On a partial drain setup failure, terminate the Job before
+        // joining a worker that might still be waiting for EOF.
+        let mut drains = Vec::new();
+        let mut broker = broker;
+        let [input, output, error] = std::mem::take(&mut broker.streams);
+        let mut stream = |file: Option<std::fs::File>,
+                          mode: StdioMode|
+         -> Result<Option<Box<dyn Read + Send>>, Error> {
+            let Some(mut file) = file else {
+                return Ok(None);
+            };
+            if mode == StdioMode::Pipe {
+                return Ok(Some(Box::new(file)));
+            }
+            let worker = thread::Builder::new()
+                .name("cageforge-mxc-discard".into())
+                .spawn(move || {
+                    let _ = std::io::copy(&mut file, &mut std::io::sink());
+                })
+                .map_err(failure)?;
+            drains.push(Discard {
+                closer: None,
+                worker: Some(worker),
+            });
+            Ok(None)
+        };
+        let stdout = stream(output, stdio.stdout())?;
+        let stderr = stream(error, stdio.stderr())?;
+        Ok(Self {
+            id: broker.pid,
+            execution: Execution::Proxy(Box::new(broker)),
+            completed: None,
+            finisher: None,
+            drains,
+            stdin: input
+                .filter(|_| stdio.stdin() == StdioMode::Pipe)
+                .map(|file| Box::new(file) as Box<dyn Write + Send>),
+            stdout,
+            stderr,
         })
     }
 
@@ -114,17 +156,24 @@ impl Child {
     }
 
     pub(crate) fn kill(&mut self) -> Result<(), Error> {
-        {
-            let mut process = self
-                .process
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if process.status.is_none() {
-                process.inner.kill().map_err(failure)?;
-                process.status = Some(match process.inner.wait().map_err(failure)? {
-                    v1::WaitResult::TimedOut => Completion::TimedOut,
-                    v1::WaitResult::Exited(_) => Completion::Complete(ChildCompletion::Terminated),
-                });
+        if self.completed.is_some() {
+            return Ok(());
+        }
+        match &mut self.execution {
+            Execution::Proxy(broker) => self.completed = Some(broker.kill().map_err(failure)?),
+            Execution::Local(process) => {
+                let mut process = process
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if process.status.is_none() {
+                    process.inner.kill().map_err(failure)?;
+                    process.status = Some(match process.inner.wait().map_err(failure)? {
+                        v1::WaitResult::TimedOut => Completion::TimedOut,
+                        v1::WaitResult::Exited(_) => {
+                            Completion::Complete(ChildCompletion::Terminated)
+                        }
+                    });
+                }
             }
         }
         self.join_workers()
@@ -145,38 +194,41 @@ impl Child {
         if let Some(completed) = self.completed {
             return completed.result(Error::ProcessTimedOut).map(Some);
         }
-        let status = {
-            let mut process = match self.process.try_lock() {
-                Ok(process) => process,
-                Err(TryLockError::WouldBlock) => return Ok(None),
-                Err(TryLockError::Poisoned(error)) => error.into_inner(),
-            };
-            if let Some(error) = &process.finish_error {
-                return Err(failure(Arc::clone(error)));
+        let status = match &mut self.execution {
+            Execution::Proxy(broker) => {
+                broker.active.route.check_health()?;
+                broker.poll().map_err(failure)?
             }
-            // SDK polling reports only the root. Signal the worker to reap
-            // descendants without blocking a caller that polls the session.
-            if process.status.is_none() {
-                let finisher = self.finisher.as_ref().ok_or_else(worker_failure)?;
-                if finisher.worker.is_finished() {
-                    return Err(worker_failure());
+            Execution::Local(process) => {
+                let mut process = match process.try_lock() {
+                    Ok(process) => process,
+                    Err(TryLockError::WouldBlock) => return Ok(None),
+                    Err(TryLockError::Poisoned(error)) => error.into_inner(),
+                };
+                if let Some(error) = &process.finish_error {
+                    return Err(failure(Arc::clone(error)));
                 }
-                if process
-                    .inner
-                    .try_wait_detailed()
-                    .map_err(failure)?
-                    .is_some()
-                {
-                    let _ = finisher.exited.try_send(());
+                // SDK polling reports only the root. Signal the worker to reap
+                // descendants without blocking a caller that polls the session.
+                if process.status.is_none() {
+                    let finisher = self.finisher.as_ref().ok_or_else(worker_failure)?;
+                    if finisher.worker.is_finished() {
+                        return Err(worker_failure());
+                    }
+                    if process
+                        .inner
+                        .try_wait_detailed()
+                        .map_err(failure)?
+                        .is_some()
+                    {
+                        let _ = finisher.exited.try_send(());
+                    }
                 }
+                process.status
             }
-            process.status
         };
         if status.is_some() {
             self.join_workers()?;
-        }
-        if let Some(active) = &self.proxy {
-            active.route.check_health()?;
         }
         // Publish once the tree, drain workers and route have been checked.
         self.completed = status;
@@ -197,7 +249,11 @@ impl Child {
 
 impl Drop for Child {
     fn drop(&mut self) {
-        let _ = self.kill();
+        if self.kill().is_err() && matches!(self.execution, Execution::Proxy(_)) {
+            // Field order drops the Job before the drains. A failed kill may
+            // leave their writers open until the last Job handle is closed.
+            return;
+        }
         let _ = self.join_workers();
     }
 }
@@ -260,7 +316,9 @@ impl Finisher {
 
 impl Drop for Discard {
     fn drop(&mut self) {
-        self.closer.close();
+        if let Some(closer) = &self.closer {
+            closer.close();
+        }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -294,7 +352,7 @@ fn output_stream(
             })
             .map_err(failure)?;
         drains.push(Discard {
-            closer,
+            closer: Some(closer),
             worker: Some(worker),
         });
     }

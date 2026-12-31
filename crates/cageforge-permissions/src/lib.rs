@@ -35,6 +35,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A request to relaunch a tool with explicitly approved additional
@@ -83,8 +84,67 @@ pub struct PermissionGrant {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionSet {
     filesystem: Vec<FilesystemCapability>,
-    network: Vec<NetworkCapability>,
+    network: NetworkSet,
     child_processes: Vec<ProcessCapability>,
+}
+
+// Clones of a reviewed request share the immutable, sorted network set.
+// The wire representation stays the same as the original array.
+#[derive(Default, Clone, PartialEq, Eq)]
+struct NetworkSet(Option<Arc<Vec<NetworkCapability>>>);
+
+impl NetworkSet {
+    fn as_slice(&self) -> &[NetworkCapability] {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    fn insert(&mut self, capability: NetworkCapability) {
+        if let Err(pos) = self.as_slice().binary_search(&capability) {
+            Arc::make_mut(self.0.get_or_insert_with(Arc::default)).insert(pos, capability);
+        }
+    }
+
+    fn extend(&mut self, items: impl IntoIterator<Item = NetworkCapability>) {
+        let mut items = items.into_iter().peekable();
+        if items.peek().is_none() {
+            return;
+        }
+        let set = Arc::make_mut(self.0.get_or_insert_with(Arc::default));
+        set.extend(items);
+        set.sort_unstable();
+        set.dedup();
+    }
+
+    fn difference<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = &'a NetworkCapability> {
+        let mut remaining = other.as_slice();
+        self.as_slice().iter().filter(move |cap| {
+            while remaining.first().is_some_and(|candidate| candidate < *cap) {
+                remaining = &remaining[1..];
+            }
+            remaining.first() != Some(*cap)
+        })
+    }
+}
+
+impl std::fmt::Debug for NetworkSet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_slice().fmt(f)
+    }
+}
+
+impl Serialize for NetworkSet {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NetworkSet {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut items = Vec::<NetworkCapability>::deserialize(deserializer)?;
+        items.sort_unstable();
+        items.dedup();
+        Ok(Self((!items.is_empty()).then(|| Arc::new(items))))
+    }
 }
 
 /// Validated approval behavior for one resolved profile.
@@ -429,7 +489,7 @@ impl PermissionSet {
     pub const fn new() -> Self {
         Self {
             filesystem: Vec::new(),
-            network: Vec::new(),
+            network: NetworkSet(None),
             child_processes: Vec::new(),
         }
     }
@@ -445,10 +505,16 @@ impl PermissionSet {
 
     /// Adds a network capability, deduplicating exact declarations.
     pub fn with_network(mut self, capability: NetworkCapability) -> Self {
-        if !self.network.contains(&capability) {
-            self.network.push(capability);
-            self.network.sort();
-        }
+        self.network.insert(capability);
+        self
+    }
+
+    /// Adds a group of exact destination capabilities in one sort and deduplication.
+    pub fn with_network_batch(
+        mut self,
+        capabilities: impl IntoIterator<Item = NetworkCapability>,
+    ) -> Self {
+        self.network.extend(capabilities);
         self
     }
 
@@ -468,7 +534,7 @@ impl PermissionSet {
 
     /// Returns network capabilities.
     pub fn network(&self) -> &[NetworkCapability] {
-        &self.network
+        self.network.as_slice()
     }
 
     /// Returns child-process capabilities.
@@ -481,10 +547,7 @@ impl PermissionSet {
         self.filesystem
             .iter()
             .all(|value| request.filesystem.contains(value))
-            && self
-                .network
-                .iter()
-                .all(|value| request.network.contains(value))
+            && self.network.difference(&request.network).next().is_none()
             && self
                 .child_processes
                 .iter()
@@ -493,7 +556,7 @@ impl PermissionSet {
 
     /// Returns whether this set contains no capabilities.
     pub fn is_empty(&self) -> bool {
-        self.filesystem.is_empty() && self.network.is_empty() && self.child_processes.is_empty()
+        self.filesystem.is_empty() && self.network().is_empty() && self.child_processes.is_empty()
     }
 
     fn additional_to(&self, base: &Self) -> Self {
@@ -503,11 +566,9 @@ impl PermissionSet {
                 additional.filesystem.push(capability.clone());
             }
         }
-        for capability in &self.network {
-            if !base.network.contains(capability) {
-                additional.network.push(capability.clone());
-            }
-        }
+        additional
+            .network
+            .extend(self.network.difference(&base.network).cloned());
         for capability in &self.child_processes {
             if !base.child_processes.contains(capability) {
                 additional.child_processes.push(capability.clone());
@@ -522,18 +583,13 @@ impl PermissionSet {
                 self.filesystem.push(capability.clone());
             }
         }
-        for capability in &other.network {
-            if !self.network.contains(capability) {
-                self.network.push(capability.clone());
-            }
-        }
+        self.network.extend(other.network().iter().cloned());
         for capability in &other.child_processes {
             if !self.child_processes.contains(capability) {
                 self.child_processes.push(capability.clone());
             }
         }
         self.filesystem.sort();
-        self.network.sort();
         self.child_processes.sort();
     }
 }

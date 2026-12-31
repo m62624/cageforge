@@ -406,8 +406,18 @@ impl Drop for BoundaryTerminator {
 }
 
 impl ParentJob {
-    #[allow(unsafe_code)]
     pub(crate) fn new() -> Result<Self, ParentJobError> {
+        Self::create(JOB_OBJECT_UILIMIT_ALL)
+    }
+
+    // The trusted broker must be able to create the SDK's nested Job.
+    // MXC applies its own UI isolation to the workload inside this Job.
+    pub(crate) fn for_mxc_broker() -> Result<Self, ParentJobError> {
+        Self::create(0)
+    }
+
+    #[allow(unsafe_code)]
+    fn create(ui: u32) -> Result<Self, ParentJobError> {
         let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if handle.is_null() {
             return Err(ParentJobError::Create {
@@ -433,22 +443,23 @@ impl ParentJob {
             });
         }
         let ui_limits = JOBOBJECT_BASIC_UI_RESTRICTIONS {
-            UIRestrictionsClass: JOB_OBJECT_UILIMIT_ALL,
+            UIRestrictionsClass: ui,
         };
-        if unsafe {
-            SetInformationJobObject(
-                job.handle.as_raw_handle() as _,
-                JobObjectBasicUIRestrictions,
-                (&raw const ui_limits).cast(),
-                size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
-            )
-        } == 0
+        if ui != 0
+            && unsafe {
+                SetInformationJobObject(
+                    job.handle.as_raw_handle() as _,
+                    JobObjectBasicUIRestrictions,
+                    (&raw const ui_limits).cast(),
+                    size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+                )
+            } == 0
         {
             return Err(ParentJobError::UiConfigure {
                 code: unsafe { GetLastError() },
             });
         }
-        job.verify_limits()?;
+        job.verify_limits(ui)?;
         Ok(job)
     }
 
@@ -496,7 +507,7 @@ impl ParentJob {
     }
 
     #[allow(unsafe_code)]
-    fn verify_limits(&self) -> Result<(), ParentJobError> {
+    fn verify_limits(&self, expected_ui: u32) -> Result<(), ParentJobError> {
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         let mut returned = 0;
         if unsafe {
@@ -535,7 +546,7 @@ impl ParentJob {
             });
         }
         if returned < size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32
-            || ui_limits.UIRestrictionsClass != JOB_OBJECT_UILIMIT_ALL
+            || ui_limits.UIRestrictionsClass != expected_ui
         {
             return Err(ParentJobError::UiLimitMismatch);
         }

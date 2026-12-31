@@ -15,11 +15,13 @@ command. For persistent approval, saving a new decision requires a verified
 program and an explicit --permission-store PATH. A matching saved decision
 can replace a prompt.
 
-Use --request-read PATH, --request-read-write PATH or --request-net HOST for
-additional access. Include an optional --reason TEXT of up to 160 characters
-on one line. A request outside an owner ceiling or against an explicit deny
-fails before any prompt. Review with check or explain. Neither issues a
-grant.
+Use --request-read PATH, --request-read-write PATH or --request-net DEST for
+additional access. Request a concrete host, IP or CIDR prefix, optionally
+with a port or range. A wildcard is not a valid request. Review the whole
+request and the permissions it adds for this command. Include an optional
+--reason TEXT of up to 160 characters on one line. A request outside an
+owner ceiling or against an explicit deny fails before any prompt. Review
+with check or explain. Neither issues a grant.
 
 For run, --approve covers only the original preflight. An addition needs its
 own decision. Interactive confirmation requires a terminal on stdin and

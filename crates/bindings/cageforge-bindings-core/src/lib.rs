@@ -339,69 +339,81 @@ impl Request {
             Target::Session(r) => r.proposed_permissions(),
         }
     }
+
     pub fn current_permissions(&self) -> Result<PermissionSet, RunError> {
         match &self.target {
             Target::Launch(r) => r.current_permissions(),
             Target::Session(r) => r.current_permissions(),
         }
     }
+
     pub fn scopes(&self) -> Vec<PermissionScope> {
         match &self.target {
             Target::Launch(r) => r.scopes(),
             Target::Session(r) => r.scopes(),
         }
     }
+
     pub fn proposed(&self) -> &cageforge::SandboxPolicy {
         match &self.target {
             Target::Launch(r) => r.proposed_policy(),
             Target::Session(r) => r.proposed_policy(),
         }
     }
+
     pub fn current(&self) -> &cageforge::SandboxPolicy {
         match &self.target {
             Target::Launch(r) => r.policy(),
             Target::Session(r) => r.policy(),
         }
     }
+
     pub fn revoked(&self) -> &PermissionSet {
         match &self.target {
             Target::Launch(r) => r.revoked(),
             Target::Session(r) => r.revoked(),
         }
     }
+
     pub fn additional(&self) -> &PermissionSet {
         match &self.target {
             Target::Launch(r) => r.additional(),
             Target::Session(r) => r.additional(),
         }
     }
+
     pub fn changes(&self) -> &[cageforge::PermissionChange] {
         match &self.target {
             Target::Launch(r) => r.changes(),
             Target::Session(r) => r.changes(),
         }
     }
+
     pub fn is_session(&self) -> bool {
         matches!(self.target, Target::Session(_))
     }
+
     pub fn command(&self) -> Result<&LaunchRequest, RunError> {
         match &self.target {
             Target::Launch(r) => Ok(r),
             Target::Session(_) => Err(RunError::ScopeMismatch),
         }
     }
+
     pub fn reason(&self) -> Option<&str> {
         match &self.target {
             Target::Launch(r) => r.reason(),
             Target::Session(r) => r.reason(),
         }
     }
+
     pub fn review_json(&self) -> Result<String, RunError> {
         match &self.target {
             Target::Launch(r) => r.review_json(),
             Target::Session(r) => r.review_json(),
         }
     }
+
     pub fn permissions(&self) -> &PermissionSet {
         match &self.target {
             Target::Launch(r) if r.changes().is_empty() => r.permissions().capabilities(),
@@ -454,6 +466,7 @@ impl Request {
             .get(self.command()?)?
             .map(|g| Grant(Mutex::new(Some(Decision::Launch(g, self.identity.clone()))))))
     }
+
     pub fn put(&self, store: &PermissionStore, grant: &Grant) -> Result<(), RunError> {
         let request = self.command()?;
         // Reserve the decision during persistence. No guard spans file I/O.

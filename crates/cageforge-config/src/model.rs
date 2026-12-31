@@ -10,11 +10,13 @@
 use cageforge_permissions::{
     ApprovalPersistence, ApprovalTimeoutAction, PermissionMode, PlatformId,
 };
+use cageforge_policy::{DomainAccess, DomainRule, PolicyError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -119,7 +121,8 @@ pub(crate) struct CeilingNetwork {
     pub(crate) domain_mode: Option<RawDomainMode>,
     pub(crate) unix_socket_mode: Option<RawUnixSocketMode>,
     pub(crate) local_network_access: Option<RawLocalNetworkAccess>,
-    pub(crate) domains: Option<Vec<RawDomainRule>>,
+    #[schemars(with = "Option<Vec<RawDomainRule>>")]
+    pub(crate) domains: Option<Vec<ParsedDomainRule>>,
     pub(crate) unix_sockets: Option<Vec<RawUnixSocketRule>>,
 }
 
@@ -150,7 +153,8 @@ pub(crate) struct RawNetwork {
     pub(crate) local_network_access: Option<RawLocalNetworkAccess>,
     pub(crate) gateway: Option<RawGatewayConfig>,
     #[serde(default)]
-    pub(crate) domains: Vec<RawDomainRule>,
+    #[schemars(with = "Vec<RawDomainRule>")]
+    pub(crate) domains: Vec<ParsedDomainRule>,
     #[serde(default)]
     pub(crate) unix_sockets: Vec<RawUnixSocketRule>,
 }
@@ -258,9 +262,17 @@ pub(crate) enum RawRelayByteLimit {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawDomainRule {
+    /// Host pattern, IP address or CIDR prefix with an optional port or inclusive port range.
+    /// Use a network address such as 192.168.0.0/24:443 or [fd12:3456::/48]:8000-8099.
     pub(crate) pattern: String,
     pub(crate) access: RawDomainAccess,
 }
+
+// Resolve each selector once. Keep parse errors until validation can add the
+// profile and field location. Inheritance and platform overlays share the result.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(from = "RawDomainRule")]
+pub(crate) struct ParsedDomainRule(Arc<Result<DomainRule, PolicyError>>);
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -452,6 +464,27 @@ pub(crate) struct RawFilesystemSecurity {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RawRelayByteLimitMode {
     Unlimited,
+}
+
+impl ParsedDomainRule {
+    pub(crate) fn parsed(&self) -> Result<&DomainRule, PolicyError> {
+        self.0.as_ref().as_ref().map_err(Clone::clone)
+    }
+}
+
+impl From<RawDomainRule> for ParsedDomainRule {
+    fn from(raw: RawDomainRule) -> Self {
+        Self(Arc::new(DomainRule::new(raw.pattern, raw.access.into())))
+    }
+}
+
+impl From<RawDomainAccess> for DomainAccess {
+    fn from(access: RawDomainAccess) -> Self {
+        match access {
+            RawDomainAccess::Allow => Self::Allow,
+            RawDomainAccess::Deny => Self::Deny,
+        }
+    }
 }
 
 impl RawProfile {

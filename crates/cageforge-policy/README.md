@@ -30,6 +30,29 @@ Omitting the port from an [allow rule](https://github.com/m62624/cageforge/blob/
 The name check cannot authorize a connection.
 The [gateway](https://crates.io/crates/cageforge-network-proxy) also checks the resolved address and port.
 
+## Exclude a host from a subnet
+
+Use a [CIDR prefix](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1)
+to allow port 443 on a private subnet. Deny one address with a `/32`.
+These checks run locally without opening a connection.
+
+```rust
+use cageforge_policy::{DomainAccess, DomainMode, NetworkDecision, NetworkPolicy, PolicyError};
+
+fn main() -> Result<(), PolicyError> {
+    let network = NetworkPolicy::enabled()
+        .with_domain_mode(DomainMode::Restricted)
+        .with_domain("192.168.0.0/24:443", DomainAccess::Allow)?
+        .with_domain("192.168.0.42/32:443", DomainAccess::Deny)?;
+    assert_eq!(network.decision_for_domain("192.168.0.41:443")?, NetworkDecision::Allow);
+    assert_eq!(network.decision_for_domain("192.168.0.42:443")?, NetworkDecision::Deny);
+    Ok(())
+}
+```
+
+See [CIDR network rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+for IPv6, port ranges and the rules for local addresses and DNS answers.
+
 ## Limit writes to one directory
 
 Give the command read access to the workspace. Permit changes only under `out`.

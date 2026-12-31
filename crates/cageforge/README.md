@@ -94,6 +94,10 @@ use `command.spawn_with_journal(journal)?` or `request.spawn_with_journal(grant,
 
 Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` for output.
 Create the directory first. Use `.net("example.org:443", cageforge::DomainAccess::Allow)` to allow one destination.
+To allow a subnet, use `192.168.0.0/24:443`. To exclude one machine,
+deny `192.168.0.42/32:443`. The [network example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/network.rs)
+shows how to review [CIDR rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+and change access during a session.
 On Windows, [check the network and socket requirements](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-builds-for-network-access) first.
 
 ## Run one command
@@ -295,7 +299,7 @@ fn project_sandbox() -> Result<cageforge::Sandbox, cageforge::RunError> {
 ### Paths on Windows
 
 MXC requires `.windows_os_sockets()` for writable paths, including private temp.
-Use ACL for [Proxy with private temp](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+Both Windows backends support [Proxy with private temp](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 An unsupported policy stops the launch.
 
 ```rust,no_run
@@ -398,7 +402,8 @@ If another app saved changes first, read the settings again and review your edit
 ### Windows proxy profile
 
 With `config`, load [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml) on Windows.
-Use `mxc-proxy` for a direct client or `acl-proxy` if a child needs the proxy.
+Choose `mxc-proxy` or `acl-proxy` for your installed backend.
+Both profiles restrict the command and its children to the same destination.
 Set `url` to your local test service, for example `http://127.0.0.1:8080/probe`.
 Use the same address and port in `network.toml`. The example checks that `curl` succeeds.
 Call `run(url)?` with the server running. Enable a local `config` feature that includes `cageforge/config`.
@@ -422,7 +427,7 @@ fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
 ## Load a log profile
 
 Enable `config` with `cargo add cageforge --features config`.
-To start from one of the [seven shared examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples),
+To start from one of the [shared examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples),
 look up its name in [`cageforge::CONFIG_TEMPLATES`](https://docs.rs/cageforge/latest/cageforge/constant.CONFIG_TEMPLATES.html).
 Each entry holds the name and the complete TOML. For export alone, enable `config-templates`.
 

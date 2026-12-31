@@ -121,7 +121,7 @@ A tool that ignores these variables might need `{ path = "/tmp", access = "read-
 That rule also exposes other files in the shared directory.
 See [private-temp.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/private-temp.toml). The example uses ACL on Windows.
 MXC requires `unix_socket_mode = "enabled"` for any writable path, including private temp.
-Use ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+Both engines support Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 The IP network can stay disabled.
 
 Use paths for the selected system. For Windows, use forward slashes or single-quoted TOML strings.
@@ -184,6 +184,13 @@ A file grant does not give permission to list its parent directory.
 ## Network and local services
 
 The default network mode is `disabled`.
+For IP addresses, try `cageforge-cli manual examples network-cidr`.
+This [profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/templates/network-cidr.toml)
+allows `192.168.0.104:443` and blocks `192.168.0.42:443` without allowing
+other local networks. A [CIDR prefix](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+can also include a port range, as in `[fd12:3456::/48]:8000-8099`.
+A name needs its own rule even when it resolves inside that prefix.
+
 For a client that needs selected servers, use a [restricted gateway](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-gateway.toml).
 A host name without a port permits all ports on that host.
 A gateway limit controls resources such as connection time. It does not grant access.
@@ -191,7 +198,7 @@ Use [direct access](https://github.com/m62624/cageforge/blob/main/crates/cagefor
 
 On Windows, compare the profiles in [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml).
 Use `cageforge-cli setup install --windows-backend both` to try both proxy profiles on an MXC host.
-Use `mxc-proxy` for a client you start directly. Use `acl-proxy` for a program that starts a network helper.
+With either `mxc-proxy` or `acl-proxy`, a network helper such as Git's HTTPS client follows the same rules as the program that starts it.
 
 ### Limit traffic in a session
 

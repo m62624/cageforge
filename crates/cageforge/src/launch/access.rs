@@ -5,6 +5,7 @@
 
 mod changes;
 mod identity;
+mod network;
 mod policy;
 mod store;
 
@@ -76,6 +77,7 @@ pub struct GrantAuthority;
 
 mod sealed {
     pub struct Host;
+
     pub trait Sealed {}
 }
 
@@ -143,8 +145,11 @@ impl<T> RequestBuilder<T> {
         self
     }
 
-    /// Set access to a concrete host, such as `api.example.org:443`.
-    /// Omit the port to select every port.
+    /// Request access to a concrete host, IP address or CIDR prefix.
+    /// Use `api.example.org:443`, `192.168.0.0/24:443` or
+    /// `[fd12:3456::/48]:8000-8099`. Omit the port for all ports.
+    /// Each owner must allow the full request. Keep wildcards in the
+    /// initial policy. See [requesting a network range](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#requesting-a-network-range).
     ///
     /// With on-demand approval, an offline session can request one destination.
     /// An explicit deny in the initial policy blocks the request before approval.
@@ -342,6 +347,13 @@ impl RequestBuilder<LaunchPlan> {
 }
 
 impl Review {
+    fn allows_changes(mode: PermissionMode) -> bool {
+        matches!(
+            mode,
+            PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand
+        )
+    }
+
     fn new(
         owner: Option<Weak<BackendSession>>,
         base: Sandbox,
@@ -364,10 +376,7 @@ impl Review {
             }
             base.clone()
         } else {
-            if !matches!(
-                mode,
-                PermissionMode::OnDemand | PermissionMode::PreflightAndOnDemand
-            ) {
+            if !Self::allows_changes(mode) {
                 return Err(PreflightAccessError::EscalationDisabled.into());
             }
             base.with_changes(&changes)?
@@ -407,9 +416,9 @@ impl Review {
     fn check(&self, command: Option<&CommandRequest>) -> Result<(), RunError> {
         self.check_current()?;
         // A missing program at this point was present at the initial review.
-        match Fingerprint::read(&self.next, &self.changes, command) {
-            Ok(current) if current == self.objects => self.check_current(),
-            Ok(_) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
+        match self.objects.matches(&self.next, &self.changes, command) {
+            Ok(true) => self.check_current(),
+            Ok(false) | Err(RunError::ApprovalProgramNotFound) => Err(RunError::TargetChanged),
             Err(error) => Err(error),
         }
     }
@@ -511,19 +520,23 @@ impl SessionRequest {
     pub fn policy(&self) -> &SandboxPolicy {
         &self.0.base.0.policy
     }
+
     /// The policy that will apply to all future commands.
     pub fn proposed_policy(&self) -> &SandboxPolicy {
         &self.0.next.0.policy
     }
+
     /// Added paths and destinations. Inspect [Self::changes] for resource
     /// limits and reductions before approving the request.
     pub fn additional(&self) -> &PermissionSet {
         &self.0.changes.additional
     }
+
     /// Optional user text. It has no effect on permission checks.
     pub fn reason(&self) -> Option<&str> {
         self.0.reason.as_deref()
     }
+
     /// Check publication on the owning session. This does not apply the request.
     pub fn check(&self) -> Result<(), RunError> {
         self.0.check(None)?;
@@ -535,11 +548,13 @@ impl SessionRequest {
             .ok_or(RunError::SessionClosed)?;
         scope.check_update(&self.0.base, &self.0.next)
     }
+
     /// Session changes last until another approved change or shutdown.
     /// A session grant cannot have a timed expiry.
     pub fn with_expiry(self, _expires_at: u64) -> Result<Self, RunError> {
         Err(RunError::ScopeMismatch)
     }
+
     /// Review fewer additions as a fresh request. A permission set cannot
     /// express resource increases, so narrowing retains only reductions.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
@@ -562,6 +577,7 @@ impl SessionRequest {
 // The low-level immutable preflight descriptor has no live target. It can
 // only produce a low-level permission grant, never a SessionGrant or LaunchGrant.
 impl sealed::Sealed for PermissionRequest {}
+
 impl ApprovalRequest for PermissionRequest {
     type Grant = crate::PermissionGrant;
 
@@ -573,6 +589,7 @@ impl ApprovalRequest for PermissionRequest {
 }
 
 impl sealed::Sealed for SessionRequest {}
+
 impl ApprovalRequest for SessionRequest {
     type Grant = SessionGrant;
     fn issue(&self, _: sealed::Host, scope: PermissionScope) -> Result<Self::Grant, RunError> {
@@ -689,22 +706,27 @@ impl LaunchRequest {
     pub fn command(&self) -> &CommandRequest {
         self.plan.command()
     }
+
     /// The base policy used to resolve paths.
     pub fn policy(&self) -> &SandboxPolicy {
         self.plan.policy()
     }
+
     /// All requested permissions, including the original restrictions.
     pub fn proposed_policy(&self) -> &SandboxPolicy {
         &self.review.next.0.policy
     }
+
     /// Permissions added by the request. A reduction can have no additions.
     pub fn additional(&self) -> &PermissionSet {
         &self.review.changes.additional
     }
+
     /// The optional text to show at approval.
     pub fn reason(&self) -> Option<&str> {
         self.review.reason.as_deref()
     }
+
     pub(crate) fn check_on(&self, packaged: Option<&dyn crate::Backend>) -> Result<(), RunError> {
         self.review.check(Some(self.command()))?;
         self.plan.check_policy(&self.review.next, packaged)?;
@@ -720,6 +742,7 @@ impl LaunchRequest {
     pub fn permissions(&self) -> &PermissionRequest {
         &self.request
     }
+
     /// Limit the decision to launches admitted before this Unix timestamp.
     pub fn with_expiry(&self, expires_at: u64) -> Result<Self, RunError> {
         if expires_at <= now() {
@@ -738,6 +761,7 @@ impl LaunchRequest {
             request: self.request.clone(),
         })
     }
+
     /// Remove additions, or limit the original capabilities of a preflight.
     /// The host must review the resulting request again.
     pub fn narrow(&self, subset: PermissionSet) -> Result<Self, RunError> {
@@ -766,11 +790,12 @@ impl LaunchRequest {
             let result = narrowed.request.capabilities();
             if result.filesystem().iter().any(|cap| {
                 cap.operation() != FilesystemOperation::Deny && !subset.filesystem().contains(cap)
-            }) || result
-                .network()
-                .iter()
-                .any(|cap| !subset.network().contains(cap))
-            {
+            }) || result.network().iter().any(|cap| {
+                subset
+                    .network()
+                    .binary_search_by(|entry| entry.endpoint().cmp(cap.endpoint()))
+                    .is_err()
+            }) {
                 return Err(RunError::AccessConflict);
             }
             narrowed
@@ -897,6 +922,7 @@ impl LaunchPlan {
 }
 
 impl sealed::Sealed for LaunchRequest {}
+
 impl ApprovalRequest for LaunchRequest {
     type Grant = LaunchGrant;
     fn issue(&self, _: sealed::Host, scope: PermissionScope) -> Result<Self::Grant, RunError> {

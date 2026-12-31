@@ -70,11 +70,11 @@ impl<R: NetworkResolver> GatewayInner<R> {
         let mut last_failure = None;
         let deadline = Instant::now() + self.config.connect_timeout();
         let mut timed_out = false;
-        for (index, candidate) in target.addresses().iter().copied().enumerate() {
-            let authorization = self
-                .policy
-                .authorize_connection(target, candidate)
-                .map_err(|source| GatewayError::PolicyEvaluation { source })?;
+        let candidates = self
+            .policy
+            .authorize_candidates(target, authority.port())
+            .map_err(|source| GatewayError::PolicyEvaluation { source })?;
+        for (index, authorization) in candidates.enumerate() {
             let authorized = match authorization {
                 ConnectionAuthorization::Allowed(authorized) => authorized,
                 ConnectionAuthorization::Denied => {

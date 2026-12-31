@@ -36,8 +36,8 @@ use crate::setup::verification::{CheckedResources, PinnedRunnerResources, Verifi
 use crate::setup::{WindowsSetup, WindowsSetupDetails};
 
 /// Windows execution with one backend for the lifetime of the sandbox.
-/// MXC runs as the current user. Its proxy requires setup and serves only
-/// the command process. Launch the network client directly.
+/// MXC runs as the current user. Its proxy requires setup and checks
+/// the container identity and Job for each client in the command tree.
 pub struct WindowsBackend {
     config: WindowsBackendConfig,
     identity: BackendIdentity,
@@ -180,16 +180,12 @@ impl WindowsBackend {
         let mode = execution_mode(&prepared, self)?;
         if self.acl.is_none() {
             // Check the effective policy before opening paths or preparing a proxy.
-            // The temp adapter is the initial process. Its child cannot own the MXC route.
-            if context.temp() == cageforge_policy::Temp::Private {
-                if mode == WindowsExecutionMode::ProxyRouted {
-                    return Err(WindowsBackendError::MxcPrivateTempProxy);
-                }
-                if prepared.network_lowering(self)?.layers().any(|layer| {
+            if context.temp() == cageforge_policy::Temp::Private
+                && prepared.network_lowering(self)?.layers().any(|layer| {
                     layer.unix_socket_mode() != cageforge_policy::UnixSocketMode::Enabled
-                }) {
-                    return Err(WindowsBackendError::MxcPrivateTempSockets);
-                }
+                })
+            {
+                return Err(WindowsBackendError::MxcPrivateTempSockets);
             }
             // A standalone check needs the native result now. During launch,
             // spawn_inner builds and pins the same plan just before creation.

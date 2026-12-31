@@ -11,7 +11,7 @@ use cageforge_permissions::{
     PermissionGrant, PermissionRequest, PermissionSet, PlatformId, ProcessCapability,
 };
 use cageforge_policy::{
-    Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
+    Access, DomainAccess, DomainMode, DomainRule, FilesystemMode, FilesystemPolicy, FilesystemRule,
     FilesystemTarget, LocalIpcEndpoint, LocalNetworkAccess, NetworkMode, NetworkPolicy,
     PathSelector, SandboxPolicy, UnixSocketMode,
 };
@@ -345,7 +345,9 @@ pub fn sha256_digest(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(crate) fn permission_set(
+// Domain selectors need all owner layers. The preflight projection adds
+// them in a single batch after resolving the independent capabilities.
+fn non_domain_permissions(
     policy: &SandboxPolicy,
     context: &cageforge_policy::PathResolutionContext,
 ) -> Result<PermissionSet, PreflightError> {
@@ -394,11 +396,6 @@ pub(crate) fn permission_set(
             FilesystemOperation::Write,
             "filesystem://unrestricted",
         )?);
-    }
-    for domain in policy.network().domains() {
-        if domain.access() == DomainAccess::Allow {
-            capabilities = capabilities.with_network(NetworkCapability::new(domain.pattern())?);
-        }
     }
     for socket in policy.network().unix_sockets() {
         if socket.access() == DomainAccess::Allow {
@@ -475,6 +472,7 @@ pub(crate) fn expanded_policy(
         }
     }
 
+    let mut additions = Vec::new();
     for capability in additional.network() {
         let endpoint = capability.endpoint();
         if endpoint.starts_with("pipe:") {
@@ -502,24 +500,32 @@ pub(crate) fn expanded_policy(
                     "network on externally enforced policy",
                 ));
             }
-            if network.mode() == NetworkMode::Disabled {
-                let previous = network;
-                network = NetworkPolicy::enabled()
-                    .with_network_limits(previous.network_limits())
-                    .with_windows_named_pipe_mode(previous.windows_named_pipe_mode())
-                    .map_err(|error| PreflightError::Narrowing(error.to_string()))?
-                    .with_domain_mode(DomainMode::Restricted)
-                    .with_unix_socket_mode(UnixSocketMode::Disabled);
-                for rule in previous.local_ipc() {
-                    network = network
-                        .with_local_ipc(rule.endpoint().clone(), rule.access())
-                        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
-                }
-            }
-            network = network
-                .with_domain(endpoint, DomainAccess::Allow)
+            let rule = DomainRule::new(endpoint, DomainAccess::Allow)
                 .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+            if rule.ip_prefix().is_none() {
+                NetworkPolicy::disabled()
+                    .decision_for_domain(rule.host())
+                    .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
+            }
+            additions.push(rule);
         }
+    }
+    if !additions.is_empty() {
+        let opening = network.mode() == NetworkMode::Disabled
+            || network.domain_mode() == DomainMode::Disabled;
+        let mut rules: Vec<_> = network
+            .domains()
+            .iter()
+            .filter(|r| !opening || r.access() == DomainAccess::Deny)
+            .cloned()
+            .collect();
+        rules.extend(additions);
+        network = if opening {
+            crate::network_ranges::switch_ip_mode(&network, rules, false)
+        } else {
+            network.with_domain_rules(rules)
+        }
+        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
     }
 
     let policy = SandboxPolicy::new(filesystem, network);
@@ -685,7 +691,7 @@ fn narrow_network(
             let full_network = network_approved(approved, "network://enabled")?;
             let full_unix = network_approved(approved, "unix://enabled")?;
             let full_local = network_approved(approved, "network://local")?;
-            let mut narrowed = NetworkPolicy::enabled()
+            let narrowed = NetworkPolicy::enabled()
                 .with_domain_mode(if full_network {
                     original.domain_mode()
                 } else if original.domain_mode() == DomainMode::Enabled {
@@ -705,15 +711,15 @@ fn narrow_network(
                 } else {
                     LocalNetworkAccess::Deny
                 });
-            for rule in original.domains() {
-                let approved_rule = network_approved(approved, rule.pattern())?;
-                if rule.access() == DomainAccess::Deny || full_network || approved_rule {
-                    narrowed = narrowed
-                        .with_domain(rule.pattern(), rule.access())
-                        .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
-                }
-            }
+            let rules = permissions::narrow_domains(
+                original,
+                approved,
+                full_network,
+                narrowed.local_network_access(),
+            )?;
             narrowed
+                .with_domain_rules(rules)
+                .map_err(|error| PreflightError::Narrowing(error.to_string()))?
         }
     };
     let full_unix =
@@ -755,8 +761,8 @@ fn narrow_network(
 fn network_approved(approved: &PermissionSet, endpoint: &str) -> Result<bool, PreflightError> {
     Ok(approved
         .network()
-        .iter()
-        .any(|capability| capability.endpoint() == endpoint))
+        .binary_search_by(|capability| capability.endpoint().cmp(endpoint))
+        .is_ok())
 }
 
 fn filesystem_operation(access: Access) -> FilesystemOperation {
@@ -1033,7 +1039,7 @@ mod tests {
         let policy = SandboxPolicy::workspace()
             .with_windows_named_pipe_mode(OsPolicy)
             .unwrap();
-        let capabilities = permission_set(&policy, &context).unwrap();
+        let capabilities = non_domain_permissions(&policy, &context).unwrap();
         assert_eq!(
             narrow_network(&policy, &capabilities)
                 .unwrap()

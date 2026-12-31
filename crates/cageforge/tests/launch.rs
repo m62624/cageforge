@@ -14,6 +14,18 @@ mod approvals;
         all(feature = "embedded-helpers", target_os = "linux")
     )
 ))]
+#[path = "launch/cidr.rs"]
+mod cidr;
+#[path = "launch/dynamic_network.rs"]
+mod dynamic_network;
+#[cfg(all(
+    feature = "config",
+    any(
+        target_os = "windows",
+        target_os = "macos",
+        all(feature = "embedded-helpers", target_os = "linux")
+    )
+))]
 #[path = "launch/file_access.rs"]
 mod file_access;
 #[path = "launch/runtime.rs"]
@@ -1174,7 +1186,7 @@ fn catalog_exports_resolve_to_the_same_profile_as_saved_files() {
             let profile = config.resolve_default_for_platform(platform).unwrap();
             assert_eq!(file.resolve_for_platform(name, platform).unwrap(), profile);
             assert_eq!(profile.system(), &SystemPaths::Standard);
-            let net = matches!(name, "network" | "gateway");
+            let net = matches!(name, "network" | "network-cidr" | "gateway");
             let mode = if net {
                 cageforge::NetworkMode::Enabled
             } else {
@@ -1190,7 +1202,7 @@ fn catalog_exports_resolve_to_the_same_profile_as_saved_files() {
             let expected = match name {
                 "read-only" | "preflight" => [Read, Read],
                 "read-write" => [Read, Write],
-                "network" | "gateway" => [Deny, Deny],
+                "network" | "network-cidr" | "gateway" => [Deny, Deny],
                 "on-demand" | "ceiling" => [Read, Deny],
                 _ => panic!("missing coverage for {name}"),
             };

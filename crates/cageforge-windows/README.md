@@ -21,8 +21,8 @@ A policy error stops the launch. Cageforge never retries on another backend.
 
 Use `windows_os_pipes()` only if you accept Windows pipe permissions.
 With MXC, writable paths also require `windows_os_sockets()`. This includes `Temp::Private`.
-Use ACL for private temp with Unix sockets disabled. IP access stays separate.
-Use ACL for Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+For offline private temp with Unix sockets disabled, use ACL.
+Both engines support Proxy with private temp. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 ACL uses two local users and can start large projects more slowly than MXC.
 See [setup options](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-setup-selection) and [how to disable CLI warnings](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-acl-warnings).
 
@@ -191,7 +191,9 @@ For an offline command, check whether Auto selected ACL before offering setup.
 Run this example without arguments to see if you need setup. Pass `--install`
 only if the user agrees to create two local ACL accounts.
 For MXC Proxy, check `info.backends().includes_mxc()` instead. Installing
-`WindowsSetupTarget::Mxc` adds the receiver and its firewall rule.
+`WindowsSetupTarget::Mxc` prepares the runner and the receiver's firewall rule.
+If the installed runner is stale after an upgrade, stop all sandboxes and
+rerun `install_for(WindowsSetupTarget::Mxc)` with user approval.
 
 ```rust,no_run
 use cageforge_windows::{
@@ -379,8 +381,12 @@ For [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforg
 | IP access | MXC | ACL |
 | --- | --- | --- |
 | Offline | No IP access. Writable paths require Windows control of Unix sockets. | Offline account. No process security environment (PSEC) required. |
-| Proxy | Start the client directly. Only that process can use the proxy. | The Offline account and PSEC support a verified route for the client and its children. |
+| Proxy | The command and its verified children share a restricted route. | The Offline account and PSEC support a verified route for the client and its children. |
 | Direct | All IP destinations. Private network traffic can flow in both directions. | Online account. Requires PSEC 1.x (at least 1.1) with host loopback support. |
+
+[CIDR rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules) use Proxy on both engines. Its IPv4 listener
+accepts requests for IPv4 and IPv6 destinations. If `cmd.exe` starts
+`curl.exe`, the same rules apply to both processes.
 
 Proxy clients must use HTTP or SOCKS5. The MXC receiver runs in a separate AppContainer.
 Windows Firewall and Windows Filtering Platform block direct connections from the ACL Offline account.

@@ -34,7 +34,16 @@ def test_package_exports_the_public_extension_api() -> None:
 
 def test_template_names_are_an_independent_list_in_catalog_order() -> None:
     names: list[str] = cageforge.Cageforge.template_names()
-    expected = ["read-only", "read-write", "network", "on-demand", "preflight", "ceiling", "gateway"]
+    expected = [
+        "read-only",
+        "read-write",
+        "network",
+        "on-demand",
+        "preflight",
+        "ceiling",
+        "gateway",
+        "network-cidr",
+    ]
     assert names == expected
     names.clear()
     assert cageforge.Cageforge.template_names() == expected

@@ -13,7 +13,7 @@ domain_mode = "restricted"
 local_network_access = "deny"
 domains = [{ pattern = "example.org:443", access = "allow" }]
 
-# Windows controls Unix sockets for proxy clients. Start the client directly on MXC.
+# Windows controls Unix sockets. Proxy rules also apply to child processes.
 [profiles.network.platforms.windows.network]
 unix_socket_mode = "enabled"
 

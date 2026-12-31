@@ -130,6 +130,7 @@ fn policy_variants_have_named_reports() {
             E::InvalidContext { message: input() },
         ),
         ("policy_invalid_rule", E::InvalidRule { message: input() }),
+        ("policy_cidr_host_bits", E::CidrHostBits),
         (
             "policy_invalid_local_ipc_endpoint",
             E::InvalidLocalIpcEndpoint {

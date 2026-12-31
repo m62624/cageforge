@@ -10,6 +10,7 @@ import ai.cageforge.CageforgeLaunchException;
 import ai.cageforge.CageforgePermissionException;
 import ai.cageforge.CommandRequest;
 import ai.cageforge.DomainAccess;
+import ai.cageforge.DomainRule;
 import ai.cageforge.FilesystemCapability;
 import ai.cageforge.FilesystemOperation;
 import ai.cageforge.NetworkRoute;
@@ -61,6 +62,7 @@ public final class SessionPolicy {
             checkPackage(config, root, app, tool);
             if (Boolean.getBoolean("cageforge.examples.reviewOnly")) return;
 
+            reviewSubnet(new RuntimeContext(root), List.of(tool));
             var host = new PermissionApprover();
             // Bind the same description to each policy. It carries no approval.
             var read = CommandRequest.of(argv).currentDir(app).timeout(Duration.ofSeconds(10));
@@ -241,6 +243,70 @@ public final class SessionPolicy {
             }
         }
         System.out.println("java-package-review=ok");
+    }
+
+    // Inspect future command policies without connecting to the example network.
+    private static void reviewSubnet(RuntimeContext context, List<String> command) {
+        String subnet = "192.168.0.0/24:443";
+        String exception = "192.168.0.42/32:443";
+        var builder = Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND);
+        var owner = PolicyCeiling.builder().net(subnet, DomainAccess.ALLOW);
+        if (WindowsSetup.isSupported()) {
+            // MXC and ACL keep these subnet rules for child processes, even with temp(Temp.PRIVATE).
+            builder.windowsOsPipes().windowsOsSockets();
+            owner.windowsOsPipes().windowsOsSockets();
+        }
+        try (var restricted = builder.net(subnet, DomainAccess.ALLOW).net(exception, DomainAccess.DENY).build(context);
+             var review = restricted.command(command).request().build()) {
+            require(review.getCurrent().getRoute() == NetworkRoute.PROXY);
+            require(review.getCurrent().getRequestedDomains().equals(List.of(
+                    new DomainRule(subnet, DomainAccess.ALLOW), new DomainRule(exception, DomainAccess.DENY))));
+        }
+
+        var host = new PermissionApprover();
+        String target = "192.168.0.16/28:443";
+        try (var limits = owner.build(context);
+             var sandbox = builder.offline().ceiling(limits).build(context);
+             var session = sandbox.start()) {
+            require(session.getNetworkRoute() == NetworkRoute.OFFLINE);
+            try (var ignored = session.request().net("192.168.0.0/16:443", DomainAccess.ALLOW).build()) {
+                throw new AssertionError("Exceeded the owner's subnet");
+            } catch (CageforgePermissionException expected) {
+                require("approval_ceiling_exceeded".equals(expected.getCode()));
+            }
+            for (var access : List.of(DomainAccess.ALLOW, DomainAccess.DENY, DomainAccess.ALLOW)) {
+                try (var request = session.request().net(target, access).build()) {
+                    var delta = access == DomainAccess.ALLOW ? request.getAdditional() : request.getRevoked();
+                    require(delta.getNetwork().equals(List.of(target)) && delta.getFilesystem().isEmpty());
+                    var before = request.getCurrent().getRequestedDomains();
+                    var after = request.getProposed().getRequestedDomains();
+                    try (var grant = host.approve(request, PermissionScope.SESSION)) {
+                        // Only apply changes the next command's policy.
+                        require(nextRules(session, command).equals(before));
+                        try {
+                            session.apply(grant);
+                        } catch (CageforgeLaunchException error) {
+                            // Windows without PSEC must leave the session offline.
+                            if (!WindowsSetup.isSupported() || !before.isEmpty()
+                                    || !"windows_psec_unavailable".equals(error.getCode())) throw error;
+                            require("unsupported".equals(error.getCategory()));
+                            require(session.getNetworkRoute() == NetworkRoute.OFFLINE);
+                            require(nextRules(session, command).equals(before));
+                            System.out.println("session-subnet=offline");
+                            return;
+                        }
+                        require(nextRules(session, command).equals(after));
+                    }
+                }
+            }
+        }
+        System.out.println("session-subnet=ok");
+    }
+
+    private static List<DomainRule> nextRules(Session session, List<String> command) {
+        try (var request = session.command(command).request().build()) {
+            return request.getCurrent().getRequestedDomains();
+        }
     }
 
     private static void apply(Session session, PermissionApprover host, Path path, Access before, Access after) {

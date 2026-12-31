@@ -443,6 +443,7 @@ untrusted store contents in the report.
 | policy_path_contains_nul | configuration | config_resolve |
 | policy_parent_traversal | configuration | config_resolve |
 | policy_invalid_domain_pattern | configuration | config_resolve |
+| policy_cidr_host_bits | configuration | config_resolve |
 | policy_resolved_address_mismatch | configuration | config_resolve |
 | policy_invalid_glob_pattern | configuration | config_resolve |
 | policy_invalid_protected_path | configuration | config_resolve |

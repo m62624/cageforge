@@ -334,6 +334,16 @@ impl ConfigError {
             Self::MissingCommandProgram { profile, .. } => {
                 ("missing_command_program", Some(profile.clone()), None, None)
             }
+            Self::Policy {
+                profile,
+                source: cageforge_policy::PolicyError::CidrHostBits,
+                ..
+            } => (
+                "invalid_policy",
+                Some(profile.clone()),
+                Some("network.domains".to_owned()),
+                None,
+            ),
             Self::Policy { profile, .. } => ("invalid_policy", Some(profile.clone()), None, None),
             Self::Command { profile, .. } => ("invalid_command", Some(profile.clone()), None, None),
             Self::NetworkGateway { profile, .. } => (

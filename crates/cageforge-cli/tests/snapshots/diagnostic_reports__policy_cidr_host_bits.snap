@@ -1,0 +1,18 @@
+---
+source: crates/cageforge-cli/tests/diagnostic_reports.rs
+expression: rendered
+---
+[policy_cidr_host_bits] CIDR has host bits set. Use an exact IP such as 192.168.0.104 or an aligned network such as 192.168.0.0/24.
+  stage: resolve profile
+  operation: validate_policy
+
+JSON:
+{
+  "category": "configuration",
+  "code": "policy_cidr_host_bits",
+  "message": "CIDR has host bits set. Use an exact IP such as 192.168.0.104 or an aligned network such as 192.168.0.0/24.",
+  "operation": "validate_policy",
+  "schema_version": 1,
+  "severity": "error",
+  "stage": "config_resolve"
+}

@@ -101,6 +101,14 @@ final class ExampleChecks {
             boolean matches = "read".equals(operation)
                     ? lines.equals(marker.lines().toList())
                     : !lines.isEmpty() && lines.get(lines.size() - 1).equals(marker);
+            if ("session-policy".equals(operation)) {
+                boolean noPsec = WindowsSetup.isSupported() && "1".equals(System.getenv("CAGEFORGE_TEST_EXPECT_NO_PSEC"));
+                String subnet = noPsec ? "session-subnet=offline" : "session-subnet=ok";
+                var observed = lines.stream().filter(line -> line.startsWith("session-subnet=")).toList();
+                if (!observed.equals(List.of(subnet))) {
+                    throw new AssertionError(entry + " expected " + subnet + ", got " + lines);
+                }
+            }
             if (child.exitValue() != 0 || !matches) {
                 throw new AssertionError(entry + " " + operation + " expected " + marker + ", got " + lines);
             }

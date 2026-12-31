@@ -640,6 +640,7 @@ fn request_ref(handle: jlong) -> Result<Arc<cageforge::PermissionRequest>, Bindi
         )
     })
 }
+
 fn grant_ref(handle: jlong) -> Result<Arc<cageforge::PermissionGrant>, BindingError> {
     GRANTS.get(handle).ok_or_else(|| {
         BindingError::new(
@@ -648,6 +649,7 @@ fn grant_ref(handle: jlong) -> Result<Arc<cageforge::PermissionGrant>, BindingEr
         )
     })
 }
+
 pub(super) fn store_ref(
     handle: jlong,
 ) -> Result<Arc<cageforge::HostPermissionStore>, BindingError> {

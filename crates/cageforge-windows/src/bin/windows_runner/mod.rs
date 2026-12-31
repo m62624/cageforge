@@ -3,6 +3,7 @@
 mod bootstrap;
 mod desktop;
 mod identity;
+mod mxc;
 mod object_security;
 mod package;
 mod peer;
@@ -130,6 +131,9 @@ pub(super) fn run() -> ExitCode {
         eprintln!("{COMMAND_RUNNER_NAME}: {error}");
         return ExitCode::from(RunnerBootstrapStage::Arguments as u8);
     };
+    if first == "--cageforge-mxc-broker-v1" {
+        return mxc::run(raw_arguments);
+    }
     if first == "--cageforge-proxy-peer" {
         return peer::run_receiver(raw_arguments);
     }

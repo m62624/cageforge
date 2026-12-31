@@ -70,6 +70,7 @@ SCRIPTS = {
                 "one-launch-read=ok",
                 "session-read-revoked=ok",
                 "builder-read=ok",
+                "session-subnet={subnet}",
             ),
         )
     ]
@@ -145,7 +146,11 @@ def execute(name: str, scenario: Scenario, code: str, backend: str):
             timeout=180,
             check=True,
         )
-        expected = [line.format(backend=backend) for line in scenario.output]
+        no_psec = os.name == "nt" and os.environ.get("CAGEFORGE_TEST_EXPECT_NO_PSEC") == "1"
+        expected = [
+            line.format(backend=backend, subnet="offline" if no_psec else "ok")
+            for line in scenario.output
+        ]
         if scenario.reply:
             expected.insert(0, f"Allow this session to read {base / 'reports'}?")
         check(scenario.id, result.stdout.splitlines(), expected)

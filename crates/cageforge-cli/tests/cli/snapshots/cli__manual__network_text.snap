@@ -28,13 +28,28 @@ public hosts except for a blocked destination, set both
 exact local IP rule can grant that address. An exact localhost rule permits
 loopback.
 
+A CIDR prefix groups IP addresses. For example, 192.168.0.0/24 covers
+192.168.0.0 through 192.168.0.255. Allow port 443 except at one host.
+
+cageforge-cli explain --net 192.168.0.0/24:443 --deny-net 192.168.0.42/32:443
+
+For one IP use 192.168.0.104. Use an aligned network such as 192.168.0.0/24
+for a subnet. Quote an IPv6 prefix with ports, as in
+--net '[fd12:3456::/48]:8000-8099'. Both endpoints of a port range count.
+
+An explicit subnet inside a private IPv4 or IPv6 block can permit local IPs
+with local access set to deny. Neither 192.168.0.* nor 0.0.0.0/0 grants that
+exception. A CIDR allow grants no DNS names. A CIDR deny blocks even an
+allowed name if any DNS answer matches it on that port. See
+cageforge-cli manual examples network-cidr for the complete profile.
+
 Offline has no IP access. Proxy checks destinations and requires a client
 that uses the proxy. Direct allows unrestricted IP, including private
 networks. Check the effective route with explain and use check for native
 support. Local IPC has separate rules.
 
 On Windows, use doctor to see which engine Auto selected. Both engines
-require the Windows pipe policy. Proxy requires setup. On MXC, start the
-proxy client directly. Choose ACL if a child needs the proxy. Use
+require the Windows pipe policy. Proxy requires setup. A shell can start a
+client such as curl.exe under the same proxy rules on either engine. Use
 --windows-backend acl or --windows-backend mxc to require one engine. An
 incompatible policy stops the launch.

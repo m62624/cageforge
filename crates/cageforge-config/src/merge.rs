@@ -13,7 +13,6 @@ use std::ffi::OsStr;
 use cageforge_command::{EnvironmentNameKey, EnvironmentPattern};
 use cageforge_path::{NativePathKey, PathDialect, PlatformPathKey};
 use cageforge_permissions::PlatformId;
-use cageforge_policy::{DomainAccess, DomainRule};
 use std::path::Path;
 
 use crate::model::{
@@ -308,11 +307,17 @@ impl ProfileMerger {
             merged.gateway = Some(merge_gateway(merged.gateway.take(), gateway));
         }
         for rule in &child.domains {
-            let key = domain_rule_key(&rule.pattern);
-            if let Some(&index) = self.domain_rules.get(&key) {
+            let Ok(selector) = rule.parsed() else {
+                // Validation normally reports this before merging. Never drop an invalid rule.
+                merged.domains.push(rule.clone());
+                continue;
+            };
+            let key = selector.pattern();
+            if let Some(&index) = self.domain_rules.get(key) {
                 merged.domains[index] = rule.clone();
             } else {
-                self.domain_rules.insert(key, merged.domains.len());
+                self.domain_rules
+                    .insert(key.to_owned(), merged.domains.len());
                 merged.domains.push(rule.clone());
             }
         }
@@ -391,13 +396,6 @@ pub(crate) fn filesystem_rule_key(
             dialect,
         ))
     }
-}
-
-fn domain_rule_key(pattern: &str) -> String {
-    DomainRule::new(pattern, DomainAccess::Allow).map_or_else(
-        |_| pattern.trim().trim_end_matches('.').to_ascii_lowercase(),
-        |rule| rule.pattern().to_owned(),
-    )
 }
 
 pub(crate) fn environment_filter_key(pattern: &str) -> EnvironmentFilterKey {

@@ -159,8 +159,9 @@ macro_rules! request_builder {
                 slf
             }
 
-            /// Request access to a host or a single port, such as `github.com:443`.
-            /// Omit the port to cover all ports. Both ALLOW and DENY require approval.
+            /// Request a host, IP or CIDR, such as `192.168.0.16/28:443`.
+            /// Use a port range or omit the port for all ports. Wildcards are invalid.
+            /// The whole expansion must fit the ceiling. ALLOW and DENY both need approval.
             fn net(
                 mut slf: PyRefMut<'_, Self>,
                 domain: String,
@@ -299,6 +300,8 @@ macro_rules! review {
             }
 
             /// Review arguments separately. This JSON omits argv and environment values.
+            /// For network changes, compare network_request with the effective changes.
+            /// dns_reopened lists temporary CIDR denials lifted for DNS answers, if any.
             fn review_json(&self) -> PyResult<String> {
                 self.inner.review_json().map_err(runtime_error)
             }

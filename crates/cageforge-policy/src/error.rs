@@ -49,6 +49,11 @@ pub enum PolicyError {
         /// The domain pattern that failed validation.
         pattern: String,
     },
+    /// A network prefix would silently include other hosts if rounded down.
+    #[error(
+        "CIDR has host bits set. Use an exact IP such as 192.168.0.104 or an aligned network such as 192.168.0.0/24."
+    )]
+    CidrHostBits,
     /// An IP-literal target claimed a resolved address for a different IP.
     #[error("resolved address {address} does not match IP literal {literal}")]
     ResolvedAddressMismatch {
@@ -154,6 +159,12 @@ impl PolicyError {
                 code: "policy_invalid_domain_pattern",
                 operation: "validate_policy",
                 summary: "The supplied domain pattern is invalid.",
+                unsupported: false,
+            },
+            Self::CidrHostBits => PolicyDiagnosticMetadata {
+                code: "policy_cidr_host_bits",
+                operation: "validate_policy",
+                summary: "CIDR has host bits set. Use an exact IP such as 192.168.0.104 or an aligned network such as 192.168.0.0/24.",
                 unsupported: false,
             },
             Self::ResolvedAddressMismatch { .. } => PolicyDiagnosticMetadata {

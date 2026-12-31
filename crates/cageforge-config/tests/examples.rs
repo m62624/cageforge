@@ -62,6 +62,7 @@ fn templates_match_the_packaged_catalog_and_their_default_profiles() {
         "preflight",
         "ceiling",
         "gateway",
+        "network-cidr",
     ];
     assert_eq!(toml_examples(&directory).len(), names.len());
     assert_eq!(CONFIG_TEMPLATES.len(), names.len());
@@ -80,9 +81,14 @@ fn templates_match_the_packaged_catalog_and_their_default_profiles() {
         );
         let config = Config::from_toml(source).unwrap();
         assert_eq!(config.default_profile_name(), Some(name));
+        let file = Config::from_file(directory.join(format!("{name}.toml"))).unwrap();
         for target in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
             let profile = config.resolve_default_for_platform(target).unwrap();
             assert_eq!(profile, config.resolve_for_platform(name, target).unwrap());
+            assert_eq!(
+                profile.policy(),
+                file.resolve_default_for_platform(target).unwrap().policy()
+            );
         }
     }
 }

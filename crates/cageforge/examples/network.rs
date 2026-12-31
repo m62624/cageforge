@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Approve local HTTP access for one command or for a session, then revoke it.
+//! Preview [CIDR rules](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+//! without contacting a private network. See [IPv4 prefixes](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1)
+//! and [IPv6 prefixes](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
 //! On Windows, prepare Proxy first. Pass `acl` or `mxc` to select a backend
 //! or omit the argument for Auto. Enable the config feature to also narrow
 //! a Direct TOML profile to Proxy by denying the second service.
 
 use cageforge::{
     DomainAccess, GatewayConfig, GrantAuthority, NativeSandboxConfig, NetworkDecision,
-    NetworkRoute, PermissionChange, PermissionMode, PermissionScope, Sandbox, SandboxBuilder,
+    NetworkRoute, PermissionChange, PermissionMode, PermissionScope, PolicyCeiling, RunError,
+    Sandbox, SandboxBuilder,
 };
 use std::error::Error;
 use std::io::{self, BufRead, BufReader, Write};
@@ -21,6 +25,7 @@ const CLIENT: [&str; 7] = ["-q", "-4", "-fsS", "--max-time", "6", "-w", "%{http_
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
 
 fn main() -> Result {
+    review_subnet()?;
     let service = TcpListener::bind("127.0.0.1:0")?;
     let admin = TcpListener::bind("127.0.0.1:0")?;
     inspect_ports(&service, &admin)?;
@@ -223,6 +228,49 @@ fn direct_profile() -> Result<Sandbox> {
         &std::env::current_dir()?,
         None,
     )?)
+}
+
+// Preview a subnet without sending a packet. The /24 is the maximum.
+// The session starts offline and requests port 443 on .16 through .31.
+fn review_subnet() -> Result {
+    let ceiling = PolicyCeiling::builder().net("192.168.0.0/24:443", DomainAccess::Allow);
+    #[cfg(target_os = "windows")]
+    let ceiling = ceiling.windows_os_pipes().windows_os_sockets();
+    let sandbox = builder()?.offline().ceiling(&ceiling.build()?).build()?;
+    let session = sandbox.start()?;
+    let host = GrantAuthority::new();
+    let access = |address| -> Result<NetworkDecision> {
+        let policy = session.command("client").plan()?.effective_policy()?;
+        Ok(policy.network().decision_for_domain(address)?)
+    };
+    let subnet = "192.168.0.16/28:443";
+    let target = "192.168.0.20:443";
+    let request = session.request().net(subnet, DomainAccess::Allow).build()?;
+    let grant = host.approve(&request, PermissionScope::Session)?;
+    assert_eq!(access(target)?, NetworkDecision::Deny);
+    session.apply(grant)?;
+    assert_eq!(access(target)?, NetworkDecision::Allow);
+    assert_eq!(access("192.168.0.32:443")?, NetworkDecision::Deny);
+
+    let close = session.request().net(subnet, DomainAccess::Deny).build()?;
+    session.apply(host.approve(&close, PermissionScope::Session)?)?;
+    assert_eq!(access(target)?, NetworkDecision::Deny);
+    let reopen = session.request().net(subnet, DomainAccess::Allow).build()?;
+    session.apply(host.approve(&reopen, PermissionScope::Session)?)?;
+    assert_eq!(access(target)?, NetworkDecision::Allow);
+
+    // Requests beyond the ceiling never reach the approver.
+    assert!(matches!(
+        session
+            .request()
+            .net("192.168.0.0/16:443", DomainAccess::Allow)
+            .build(),
+        Err(RunError::CeilingExceeded {
+            field: "network.domains"
+        })
+    ));
+    session.shutdown()?;
+    Ok(())
 }
 
 // A host-wide allow can also be narrowed to exclude an administrative port.

@@ -836,6 +836,88 @@ mod tests {
     }
 
     #[test]
+    fn repeated_command_plans_share_one_network_snapshot() {
+        use crate::{DomainAccess, NetworkDecision, PermissionMode};
+        let (mut session, _) = session_fixture(false, None, true);
+        let mut builder = Sandbox::builder().approval(PermissionMode::OnDemand);
+        // Keep everyday CI light. The manual profile runs the same planning
+        // and authorization path against a much larger snapshot.
+        let size = if std::env::var_os("CAGEFORGE_CIDR_STRESS").is_some() {
+            100_000
+        } else {
+            1024
+        };
+        for n in 0..size {
+            let base = std::net::Ipv4Addr::from(0x0800_0000u32 + n);
+            builder = builder.net(format!("{base}/32:443"), DomainAccess::Allow);
+        }
+        session.sandbox = builder.build().unwrap();
+        let initial = session.policy().unwrap();
+        let original = initial.policy().network().domains();
+        let start = Barrier::new(32);
+        let check = |index: i32| {
+            let state = session.policy().unwrap();
+            let plan = session
+                .command("tool")
+                .arg(index.to_string())
+                .env("DEMO", index.to_string())
+                .timeout(Duration::from_secs(2))
+                .plan()
+                .unwrap();
+            assert!(std::ptr::eq(original, plan.policy().network().domains()));
+            let effective = plan.effective_policy().unwrap();
+            assert_eq!(
+                effective
+                    .network()
+                    .decision_for_domain("8.0.0.1:443")
+                    .unwrap(),
+                NetworkDecision::Allow
+            );
+            assert_eq!(
+                effective
+                    .network()
+                    .decision_for_domain("8.0.0.1:80")
+                    .unwrap(),
+                NetworkDecision::Deny
+            );
+            let permissions = state.resolved_permissions().unwrap();
+            assert!(permissions.network().len() >= size as usize);
+            plan.into_authorized().unwrap();
+            permissions
+        };
+        let first = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..32)
+                .map(|index| {
+                    let start = &start;
+                    let check = &check;
+                    scope.spawn(move || {
+                        start.wait();
+                        check(index)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        for capabilities in first.iter() {
+            assert!(std::ptr::eq(first[0].network(), capabilities.network()));
+        }
+        for i in 32..1_000 {
+            assert!(std::ptr::eq(first[0].network(), check(i).network()));
+        }
+        assert_eq!(initial.projection_builds(), 1);
+        let independent = initial.one_shot().command("tool").plan().unwrap();
+        assert!(std::ptr::eq(
+            original,
+            independent.policy().network().domains()
+        ));
+        independent.into_authorized().unwrap();
+        session.shutdown().unwrap();
+    }
+
+    #[test]
     fn retirement_remains_busy_while_the_last_environment_is_dropped() {
         let (session, kills) = fixture(false, None);
         let sync = Arc::new(Barrier::new(2));
@@ -1114,6 +1196,369 @@ mod tests {
         }
     }
 
+    // Run separately in release mode. Only the native backend is stubbed.
+    // Build, projection, grant validation and session publication are real.
+    #[test]
+    #[ignore = "manual CIDR review and publication measurements"]
+    fn profile_network_approval_batches() {
+        use crate::{
+            DomainAccess::{Allow, Deny},
+            GrantAuthority, PermissionMode, PermissionScope,
+        };
+        use std::{net::Ipv4Addr, time::Instant};
+        let authority = GrantAuthority::new();
+        let target = |i: u32| format!("{}/32:443", Ipv4Addr::from(0x0800_0000 + i));
+        for count in [10_000, 100_000] {
+            let (mut session, _) = session_fixture(false, None, true);
+            let started = Instant::now();
+            let mut sandbox = Sandbox::builder().approval(PermissionMode::OnDemand);
+            for i in 0..count {
+                sandbox = sandbox.net(target(i), Allow);
+            }
+            session.sandbox = sandbox.build().unwrap();
+            eprintln!("{count} rules: builder {:?}", started.elapsed());
+            for access in [Deny, Allow] {
+                let mut request = session.request();
+                for i in 0..1000 {
+                    request = request.net(target(i * (count / 1000)), access);
+                }
+                let started = Instant::now();
+                let change = request.build().unwrap();
+                let built = started.elapsed();
+                assert_eq!(change.changes().len(), 1000);
+                let started = Instant::now();
+                let projected = change.proposed_permissions().unwrap();
+                let projected_time = started.elapsed();
+                let expected = if access == Allow { count } else { count - 1000 };
+                assert_eq!(projected.network().len(), expected as usize);
+                let started = Instant::now();
+                let approval = authority
+                    .approve(&change, PermissionScope::Session)
+                    .unwrap();
+                let approved = started.elapsed();
+                let started = Instant::now();
+                session.apply(approval).unwrap();
+                let applied = started.elapsed();
+                eprintln!(
+                    "{count} {access:?}: build {built:?} project {projected_time:?} approve {approved:?} apply {applied:?}"
+                );
+            }
+            session.shutdown().unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "manual overlapping CIDR interval measurements"]
+    fn profile_nested_port_approvals() {
+        use crate::{
+            DomainAccess::{Allow, Deny},
+            GrantAuthority, PermissionMode, PermissionScope, PolicyCeiling,
+        };
+        use std::time::Instant;
+        let authority = GrantAuthority::new();
+        for count in [1_000, 10_000] {
+            let (mut session, _) = session_fixture(false, None, true);
+            let target = |end| format!("8.8.8.0/24:1-{end}");
+            let mut ceiling = PolicyCeiling::builder();
+            for end in 1..=count {
+                ceiling = ceiling.net(target(end), Allow);
+            }
+            session.sandbox = Sandbox::builder()
+                .approval(PermissionMode::OnDemand)
+                .ceiling(&ceiling.build().unwrap())
+                .net(target(count), Allow)
+                .build()
+                .unwrap();
+            for access in [Deny, Allow] {
+                let mut request = session.request();
+                for end in 1..=count {
+                    request = request.net(target(end), access);
+                }
+                let started = Instant::now();
+                let change = request.build().unwrap();
+                let built = started.elapsed();
+                assert_eq!(change.changes().len(), count);
+                let started = Instant::now();
+                let projected = change.proposed_permissions().unwrap();
+                let projected_time = started.elapsed();
+                assert_eq!(projected.network().is_empty(), access == Deny);
+                session
+                    .apply(
+                        authority
+                            .approve(&change, PermissionScope::Session)
+                            .unwrap(),
+                    )
+                    .unwrap();
+                eprintln!("{count} {access:?}: build {built:?} project {projected_time:?}");
+            }
+            session.shutdown().unwrap();
+        }
+    }
+
+    #[test]
+    fn applying_disjoint_intervals_never_fills_an_unapproved_port_or_subnet() {
+        use crate::{
+            DomainAccess::{Allow, Deny},
+            GrantAuthority, NetworkDecision, PermissionMode, PermissionScope,
+        };
+        let (mut session, _) = session_fixture(false, None, true);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .offline()
+            .build()
+            .unwrap();
+        let authority = GrantAuthority::new();
+        let apply = |rules: &[&str], access| {
+            let mut request = session.request();
+            for rule in rules {
+                request = request.net(*rule, access);
+            }
+            let request = request.build().unwrap();
+            session
+                .apply(
+                    authority
+                        .approve(&request, PermissionScope::Session)
+                        .unwrap(),
+                )
+                .unwrap();
+        };
+        let check = |closed: bool| {
+            let plan = session.command("client").plan().unwrap();
+            let policy = plan.effective_policy().unwrap();
+            for octet in 0..=9 {
+                for port in 7999..=8011 {
+                    let active = (8000..=8010).contains(&port) && port != 8005;
+                    let revoked = closed && octet == 1 && (8003..=8007).contains(&port);
+                    let expected = active && (octet < 4 || octet == 8) && !revoked;
+                    let endpoint = format!("8.8.8.{octet}:{port}");
+                    assert_eq!(
+                        policy.network().decision_for_domain(&endpoint).unwrap()
+                            == NetworkDecision::Allow,
+                        expected,
+                        "{endpoint} closed={closed}"
+                    );
+                }
+            }
+        };
+        apply(
+            &[
+                "8.8.8.0/30:8000-8004",
+                "8.8.8.0/30:8006-8010",
+                "8.8.8.8/32:8000-8004",
+                "8.8.8.8/32:8006-8010",
+            ],
+            Allow,
+        );
+        check(false);
+        for _ in 0..3 {
+            apply(&["8.8.8.1/32:8003-8007"], Deny);
+            check(true);
+            apply(&["8.8.8.1/32:8003-8004", "8.8.8.1/32:8006-8007"], Allow);
+            check(false);
+        }
+    }
+
+    #[test]
+    fn nested_port_denials_keep_direct_and_dns_restrictions_separate() {
+        use crate::{
+            DomainAccess::{Allow, Deny},
+            GrantAuthority, NetworkDecision, PermissionMode, PermissionScope,
+        };
+        let (mut session, _) = session_fixture(false, None, true);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .net("8.8.8.0/24:1-2000", Allow)
+            .net("service.example:1-2000", Allow)
+            .build()
+            .unwrap();
+        let authority = GrantAuthority::new();
+        let apply = |r: &crate::SessionRequest| {
+            session
+                .apply(authority.approve(r, PermissionScope::Session).unwrap())
+                .unwrap();
+        };
+        let mut close = session
+            .request()
+            .net("8.8.8.8:512-1500", Deny)
+            .net("8.8.8.8/32:384-640", Deny);
+        for end in 1..=1024 {
+            close = close.net(format!("8.8.8.0/24:1-{end}"), Deny);
+        }
+        apply(&close.build().unwrap());
+        let reopen = session
+            .request()
+            .net("8.8.8.8:256-768", Allow)
+            .net("8.8.8.8/32:512-640", Allow)
+            .build()
+            .unwrap();
+        let review: serde_json::Value =
+            serde_json::from_str(&reopen.review_json().unwrap()).unwrap();
+        assert_eq!(
+            review["dns_reopened"],
+            serde_json::json!(["8.8.8.8/32:256-768"])
+        );
+        apply(&reopen);
+        let plan = session.command("tool").plan().unwrap();
+        let effective = plan.effective_policy().unwrap();
+        let net = effective.network();
+        for host in ["8.8.8.7", "8.8.8.8", "8.8.8.9"] {
+            for port in [
+                1, 255, 256, 511, 512, 640, 641, 768, 769, 1024, 1025, 1500, 1501,
+            ] {
+                let reopened = host == "8.8.8.8" && (256..=768).contains(&port);
+                let direct = net.decision_for_domain(&format!("{host}:{port}")).unwrap();
+                let resolved = net
+                    .decision_for_domain_with_resolved_ips(
+                        &format!("service.example:{port}"),
+                        &[host.parse().unwrap()],
+                    )
+                    .unwrap();
+                let denied = port <= 1024 || (host == "8.8.8.8" && (512..=1500).contains(&port));
+                assert_eq!(
+                    direct == NetworkDecision::Allow,
+                    reopened || !denied,
+                    "{host}:{port}"
+                );
+                assert_eq!(
+                    resolved == NetworkDecision::Allow,
+                    reopened || port > 1024,
+                    "{host}:{port}"
+                );
+            }
+        }
+        session.shutdown().unwrap();
+    }
+
+    #[test]
+    fn reopening_part_of_a_temporary_prefix_requires_a_fresh_session_grant() {
+        use crate::{
+            DomainAccess::{Allow, Deny},
+            GrantAuthority, NetworkDecision, PermissionMode, PermissionScope, PermissionSet,
+        };
+        let (mut session, _) = session_fixture(false, None, true);
+        let (mut peer, _) = session_fixture(false, None, true);
+        session.sandbox = Sandbox::builder()
+            .approval(PermissionMode::OnDemand)
+            .net("8.8.8.0/24:440-446", Allow)
+            .net("8.8.8.42/32:443", Deny)
+            .net("[fd12::/48]:440-446", Allow)
+            .net("service.example:440-446", Allow)
+            .build()
+            .unwrap();
+        peer.sandbox = session.sandbox.clone();
+        let authority = GrantAuthority::new();
+        let approve =
+            |r: &crate::SessionRequest| authority.approve(r, PermissionScope::Session).unwrap();
+        let check = |s: &crate::Session, endpoint: &str, allowed: bool| {
+            let plan = s.command("tool").plan().unwrap();
+            let result = plan
+                .effective_policy()
+                .unwrap()
+                .network()
+                .decision_for_domain(endpoint)
+                .unwrap();
+            assert_eq!(result == NetworkDecision::Allow, allowed, "{endpoint}");
+        };
+        let dns = |ip: &str, allowed: bool| {
+            let plan = session.command("tool").plan().unwrap();
+            let result = plan
+                .effective_policy()
+                .unwrap()
+                .network()
+                .decision_for_domain_with_resolved_ips(
+                    "service.example:443",
+                    &[ip.parse().unwrap()],
+                )
+                .unwrap();
+            assert_eq!(result == NetworkDecision::Allow, allowed, "{ip}");
+        };
+        let close = session
+            .request()
+            .net("8.8.8.0/24:441-445", Deny)
+            .net("[fd12::/48]:443", Deny)
+            .net("service.example:440-442", Deny)
+            .build()
+            .unwrap();
+        let pending = approve(&close);
+        assert!(matches!(
+            peer.apply(approve(&close)),
+            Err(RunError::ForeignGrant)
+        ));
+        let active = approve(&close);
+        check(&session, "8.8.8.9:443", true);
+        dns("8.8.8.9", true);
+        session.apply(active).unwrap();
+        assert!(matches!(
+            session.apply(pending),
+            Err(RunError::StaleRequest)
+        ));
+        check(&peer, "8.8.8.9:443", true);
+        check(&session, "8.8.8.9:443", false);
+        dns("8.8.8.9", false);
+        assert!(matches!(
+            session.request().net("8.8.8.0/24:443", Allow).build(),
+            Err(RunError::AccessConflict)
+        ));
+        let reopen = session
+            .request()
+            .net("8.8.8.9:443", Allow)
+            .net("[fd12:0:0:1::/64]:443", Allow)
+            .net("service.example:441", Allow)
+            .build()
+            .unwrap();
+        let subset = reopen
+            .narrow(
+                PermissionSet::new()
+                    .with_network(crate::NetworkCapability::new("8.8.8.9:443").unwrap()),
+            )
+            .unwrap();
+        let review: serde_json::Value =
+            serde_json::from_str(&subset.review_json().unwrap()).unwrap();
+        assert_eq!(
+            review["dns_reopened"],
+            serde_json::json!(["8.8.8.9/32:443"])
+        );
+        session.apply(approve(&reopen)).unwrap();
+        dns("8.8.8.9", true);
+        dns("8.8.8.10", false);
+        for (name, allowed) in [
+            ("8.8.8.9:443", true),
+            ("8.8.8.9:442", false),
+            ("8.8.8.9:444", false),
+            ("8.8.8.10:443", false),
+            ("8.8.8.10:446", true),
+            ("8.8.8.42:443", false),
+            ("[fd12:0:0:1::ff]:443", true),
+            ("[fd12:0:0:2::ff]:443", false),
+            ("service.example:440", false),
+            ("service.example:441", true),
+            ("service.example:442", false),
+        ] {
+            check(&session, name, allowed);
+        }
+        session
+            .apply(approve(&session.request().offline().build().unwrap()))
+            .unwrap();
+        session
+            .apply(approve(
+                &session
+                    .request()
+                    .net("8.8.8.16/28:443", Allow)
+                    .build()
+                    .unwrap(),
+            ))
+            .unwrap();
+        check(&session, "8.8.8.16:443", true);
+        check(&session, "8.8.8.9:443", false);
+        check(&session, "service.example:443", false);
+        assert!(matches!(
+            session.request().net("8.8.8.42:443", Allow).build(),
+            Err(RunError::AccessConflict)
+        ));
+        session.shutdown().unwrap();
+        peer.shutdown().unwrap();
+    }
+
     #[test]
     fn session_network_changes_respect_ports_owner_and_offline_reset() {
         use crate::{
@@ -1183,7 +1628,7 @@ mod tests {
             );
         };
         verify(NetworkRoute::Proxy, Allow, Allow, Allow);
-        for pattern in ["*.example.org:443", "api.example.org:443-444"] {
+        for pattern in ["*.example.org:443", "api.example.org:444-443"] {
             let result = change(pattern, DomainAccess::Deny);
             assert!(matches!(result, Err(RunError::Policy(_))), "{pattern}");
         }

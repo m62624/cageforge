@@ -39,8 +39,8 @@ Permission requests:
       --request-read-write <PATH>
           Ask to read and write one additional path for this command
 
-      --request-net <HOST[:PORT]>
-          Ask for one additional domain. Repeat for more domains
+      --request-net <DEST[:PORT]>
+          Ask for a host, IP or CIDR with an optional port or range for this command
 
       --reason <TEXT>
           Explain a request in one line of up to 160 characters

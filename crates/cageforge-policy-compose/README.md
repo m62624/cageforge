@@ -68,6 +68,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 One owner allows only reads in the project. Another disables networking.
 The path limit alone would still let the tool [request network access](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#offline-profiles-and-network-access).
+If an owner allows `192.168.0.0/24:443`, a request for `192.168.0.16/28:443`
+fits within that limit. Every other owner must also allow the
+[whole range of addresses and ports](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#requesting-a-network-range).
 Check both decisions against a tool that requests full access.
 
 ```rust

@@ -86,11 +86,11 @@ Network:
 
           [possible values: disabled, restricted, enabled]
 
-      --net <HOST[:PORT]>
-          Allow a destination through the gateway. Repeat for more hosts
+      --net <DEST[:PORT]>
+          Allow a host, IP or CIDR through the proxy. Repeat for more destinations
 
-      --deny-net <HOST[:PORT]>
-          Block a destination. This alone does not enable IP access
+      --deny-net <DEST[:PORT]>
+          Block a host, IP or CIDR. Deny alone keeps IP access off
 
       --local-network-access <MODE>
           Control access to local network addresses (default deny)
@@ -280,11 +280,11 @@ Owner limits:
 
           [possible values: disabled, restricted, enabled]
 
-      --ceiling-net <HOST[:PORT]>
-          Limit allowed destinations. Include a port to restrict it
+      --ceiling-net <DEST[:PORT]>
+          Limit access to a host, IP or CIDR and an optional port or port range
 
-      --ceiling-deny-net <HOST[:PORT]>
-          Forbid this destination even after approval
+      --ceiling-deny-net <DEST[:PORT]>
+          Forbid a host, IP or CIDR even after approval
 
       --ceiling-local-network-access <MODE>
           Limit access to local addresses
@@ -344,8 +344,8 @@ Permission requests:
       --request-read-write <PATH>
           Ask to read and write one additional path for this command
 
-      --request-net <HOST[:PORT]>
-          Ask for one additional domain. Repeat for more domains
+      --request-net <DEST[:PORT]>
+          Ask for a host, IP or CIDR with an optional port or range for this command
 
       --reason <TEXT>
           Explain a request in one line of up to 160 characters

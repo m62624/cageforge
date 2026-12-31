@@ -20,7 +20,7 @@ pub(super) struct Peer {
 
 pub(super) struct Active {
     pub(super) route: WindowsProxyRoute,
-    _resources: PinnedRunnerResources,
+    pub(super) resources: PinnedRunnerResources,
     _lease: CapabilityActiveLease,
 }
 
@@ -71,7 +71,7 @@ impl Peer {
         )?;
         Ok(Active {
             route,
-            _resources: resources,
+            resources,
             _lease: lease,
         })
     }

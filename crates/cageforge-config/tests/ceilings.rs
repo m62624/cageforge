@@ -375,6 +375,96 @@ fn session_network_limits_keep_requested_and_owner_values_separate() {
 }
 
 #[test]
+fn cidr_profiles_keep_canonical_rules_and_intersect_inherited_ceilings() {
+    let source = r#"
+        default_profile = "client"
+        [ceilings.subnet.network]
+        domains = [
+            {pattern="192.168.0.0/24:443", access="allow"},
+            {pattern="[fd12:3456::/48]:8000-8099", access="allow"},
+        ]
+        [ceilings.service.network]
+        domains = [
+            {pattern="192.168.0.16/28:440-445", access="allow"},
+            {pattern="192.168.0.18/32", access="deny"},
+            {pattern="[fd12:3456::/48]:8080", access="allow"},
+        ]
+        [profiles.base]
+        ceiling = "subnet"
+        [profiles.base.network]
+        mode = "enabled"
+        domain_mode = "restricted"
+        domains = [
+            {pattern="192.168.0.0/16", access="allow"},
+            {pattern="[FD12:3456:0:0:0:0:0:0/48]:8000-8099", access="deny"},
+        ]
+        [profiles.client]
+        inherits = ["base"]
+        ceiling = "service"
+        network.domains = [{pattern="[fd12:3456::/48]:8000-8099", access="allow"}]
+    "#;
+    let config = Config::from_toml(source).unwrap();
+    for os in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        let profile = config.resolve_default_for_platform(os).unwrap();
+        let rules = profile.policy().network().domains();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[1].pattern(), "[fd12:3456::/48]:8000-8099");
+        let owner = profile.ceiling(&base()).unwrap().unwrap();
+        assert_eq!(owner.layers().count(), 2);
+        let effective = compose(CompositionRequest::new(
+            profile.policy(),
+            &EnvironmentSpec::default(),
+            &owner,
+        ))
+        .unwrap();
+        use NetworkDecision::{Allow, Deny};
+        for (destination, expected) in [
+            ("192.168.0.16:443", Allow),
+            ("192.168.0.18:443", Deny),
+            ("192.168.0.31:443", Allow),
+            ("192.168.0.32:443", Deny),
+            ("192.168.0.16:444", Deny),
+            ("[fd12:3456::1]:8080", Allow),
+            ("[fd12:3456::1]:8081", Deny),
+        ] {
+            assert_eq!(
+                effective
+                    .network()
+                    .decision_for_domain(destination)
+                    .unwrap(),
+                expected,
+                "{os:?} {destination}"
+            );
+        }
+    }
+}
+
+#[test]
+fn cidr_configuration_reports_the_field_and_never_rounds_or_echoes_host_bits() {
+    for section in ["profiles.app", "ceilings.owner"] {
+        let source = format!(
+            r#"[{section}.network]
+domains = [{{pattern="10.42.3.9/16", access="allow"}}]"#
+        );
+        let error = Config::from_toml_reported(&source).unwrap_err();
+        let report = error.report();
+        assert_eq!(report.code, "policy_cidr_host_bits");
+        assert_eq!(report.field.as_deref(), Some("network.domains"));
+        assert_eq!(report.location.unwrap().line, 2);
+        assert!(!report.to_json().unwrap().contains("10.42.3.9"));
+    }
+    let duplicate = r#"
+        [profiles.app.network]
+        domains = [
+            {pattern="[fd12::/64]:443", access="allow"},
+            {pattern="[FD12:0::/64]:443-443", access="deny"},
+        ]
+    "#;
+    let error = Config::from_toml_reported(duplicate).unwrap_err();
+    assert_eq!(error.report().field.as_deref(), Some("network.domains"));
+}
+
+#[test]
 fn network_limits_merge_per_field_and_preserve_the_network_mode() {
     let config = Config::from_toml(
         r#"

@@ -41,7 +41,7 @@ pub enum Temp {
     /// Create a directory for one session or one standalone execution.
     /// Programs must use TEMP, TMP or TMPDIR. This does not grant the whole host temp path.
     /// MXC requires explicit OS socket access for this writable directory.
-    /// Use ACL for Proxy with private storage. See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+    /// See [Windows backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
     Private,
 }
 
@@ -65,7 +65,7 @@ pub enum WindowsBackendMode {
     #[default]
     Auto,
     /// Run a [ProcessContainer](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility) as the current user.
-    /// Use exact paths. Only the command process can use MXC Proxy, which requires setup.
+    /// Use exact paths. MXC Proxy requires setup and supports the command and its children.
     Mxc,
     /// Use two installed accounts and the ACL journal. Supports globs and child proxy clients.
     ///

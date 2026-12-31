@@ -16,6 +16,7 @@ use std::{
 };
 
 pub(super) struct Interrupt(Option<io::PipeWriter>);
+
 pub(super) struct Stop {
     interrupt: io::PipeReader,
     stream: File,

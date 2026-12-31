@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Thread
 
 from cageforge import (
     Access,
@@ -18,6 +20,7 @@ from cageforge import (
     CageforgePermissionError,
     CageforgeProcessError,
     CommandRequest,
+    DomainAccess,
     EnvironmentFilterAction,
     LaunchRequest,
     NetworkLimits,
@@ -31,7 +34,9 @@ from cageforge import (
     RuntimeContext,
     Session,
     StdioMode,
+    Temp,
     WindowsBackend,
+    WindowsSetup,
     native_target,
 )
 
@@ -387,6 +392,44 @@ def close_retry(session: Session, tool: str) -> None:
     session.close(30_000)
 
 
+def mxc_child_proxy(base: Path) -> None:
+    requests: list[str] = []
+
+    class Origin(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests.append(self.path)
+            self.send_response_only(204)
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Origin) as origin:
+        worker = Thread(target=origin.serve_forever, args=(0.05,), daemon=True)
+        worker.start()
+        try:
+            builder = (
+                Cageforge.builder(RuntimeContext(base))
+                .windows_backend(WindowsBackend.MXC)
+                .windows_os_pipes()
+                .windows_os_sockets()
+                .path(base, Access.READ)
+                .temp(Temp.PRIVATE)
+                .net(f"127.0.0.1/32:{origin.server_port}", DomainAccess.ALLOW)
+            )
+            with builder.build() as sandbox, sandbox.start() as session:
+                assert session.network_route is NetworkRoute.PROXY
+                cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+                for host, status in (("127.0.0.1", b"204"), ("localhost", b"403")):
+                    args = [
+                        str(cmd), "/d", "/c", "curl.exe", "-q", "-sS", "--max-time", "5",
+                        "-o", "NUL", "-w", "%{http_code}", f"http://{host}:{origin.server_port}/probe",
+                    ]
+                    result = session.command(args).timeout_ms(30_000).output()
+                    assert (result.exit_code, result.stdout) == (0, status), result.stderr
+                assert requests == ["/probe"], requests
+        finally:
+            origin.shutdown()
+            worker.join()
+
+
 def session_network_limits(tmp_path: Path, backend: str) -> None:
     context = RuntimeContext(tmp_path)
     initial = NetworkLimits(bytes=100, connections=2)
@@ -447,6 +490,8 @@ def main(binary: Path, backend: str) -> None:
         app, reports = base / "app", base / "reports"
         app.mkdir()
         reports.mkdir()
+        if backend == "mxc" and "mxc" in WindowsSetup.status().installed_backends:
+            mxc_child_proxy(base)
         preflight_effective(base)
         session_network_limits(base, backend)
         report = reports / "job.log"

@@ -133,6 +133,35 @@ impl EffectiveNetworkPolicy {
         )
     }
 
+    /// Validate all DNS answers once per layer, then intersect authority for
+    /// each exact address as the connector retries. A snapshot is single-port.
+    pub fn authorize_candidates<'a>(
+        &self,
+        target: &'a ResolvedNetworkTarget,
+        port: u16,
+    ) -> Result<impl ExactSizeIterator<Item = ConnectionAuthorization> + use<'a>, CompositionError>
+    {
+        let mut checks = self
+            .layers
+            .iter()
+            .map(|policy| {
+                policy.authorize_candidates(target, port).map_err(|source| {
+                    CompositionError::PolicyEvaluation {
+                        boundary: CompositionBoundary::Network,
+                        source,
+                    }
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((0..target.addresses().len()).map(move |_| {
+            checks
+                .iter_mut()
+                .map(|layer| layer.next().unwrap_or(ConnectionAuthorization::Denied))
+                .reduce(combine_connection_authorizations)
+                .unwrap_or(ConnectionAuthorization::Denied)
+        }))
+    }
+
     /// Evaluates a Unix socket against all policies.
     pub fn decision_for_unix_socket(
         &self,

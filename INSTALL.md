@@ -212,7 +212,8 @@ After an upgrade, run `cageforge-cli doctor`. It checks the user cache and
 the protected Windows installation separately. If the installation needs an
 update, stop all sandboxed commands and run `cageforge-cli setup install`.
 Windows can ask for approval again. Updating the cache alone leaves the
-installed copies unchanged.
+installed copies unchanged. MXC Proxy needs the current runner. To refresh
+it explicitly, use `cageforge-cli setup install --windows-backend mxc`.
 
 `setup install` upgrades the ACL journal in place, including older JSON and
 SQLite installations. Keep the journal and any recovery files. You can

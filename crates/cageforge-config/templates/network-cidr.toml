@@ -1,0 +1,22 @@
+default_profile = "network-cidr"
+
+# Allow port 443 on a private subnet except for one host.
+[profiles.network-cidr]
+description = "Reach services in 192.168.0.0/24 except 192.168.0.42."
+filesystem.system = "standard"
+filesystem.paths = []
+
+[profiles.network-cidr.network]
+mode = "enabled"
+domain_mode = "restricted"
+local_network_access = "deny"
+domains = [
+  { pattern = "192.168.0.0/24:443", access = "allow" },
+  { pattern = "192.168.0.42/32:443", access = "deny" },
+]
+
+[profiles.network-cidr.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+[profiles.network-cidr.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

@@ -374,6 +374,7 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeSessionClose<'a>(
 fn access_store(handle: jlong) -> Result<cageforge::PermissionStore, BindingError> {
     cageforge::PermissionStore::open(store_ref(handle)?.path()).map_err(|e| runtime_error(e.into()))
 }
+
 #[unsafe(no_mangle)]
 extern "system" fn Java_ai_cageforge_NativeBridge_nativeGetAccess<'a>(
     mut raw: EnvUnowned<'a>,

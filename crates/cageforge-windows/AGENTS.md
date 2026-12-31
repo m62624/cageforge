@@ -71,8 +71,10 @@ Leave TOML profile selection, grants and CLI recovery commands to their callers.
   DACLs or open the ACL journal for an ordinary MXC command.
 - Reopen and recheck relevant paths. Keep private grants separate. Do not cache file
   contents or retain file handles across MXC commands.
-- Offline and Direct do not require an ACL account. Proxy requires its protected
-  receiver and firewall rule. Do not create ACL accounts for an MXC-only installation.
+- Offline and Direct do not require an ACL account. For Proxy verify the installed
+  runner, receiver and firewall rule. Start a new broker per command in its own
+  kill-on-close Job before calling the SDK. Keep the SDK's UI isolation enabled.
+  Do not create ACL accounts for an MXC-only installation.
 
 ## Ownership and routes
 
@@ -82,10 +84,11 @@ Leave TOML profile selection, grants and CLI recovery commands to their callers.
 - Keep the owned process tree, desktop, effective policy, receiver, gateway and leases
   alive as required by the engine. On failed startup, wait or teardown, retain recovery
   ownership until termination is confirmed.
-- Attribute each proxy client to exactly one live route. For ACL check the verified
-  package SID and Job. For MXC check the pinned SDK process. A descendant does not
-  inherit the MXC proxy route. Do not use a PID or a user-provided identifier alone.
-  Keep receiver identity separate from client identity.
+- Attribute each proxy connection to exactly one live route. On both engines verify
+  the client's package SID and membership in the command's Job. For MXC pin the
+  SDK process and establish a separate Job before the workload can start children.
+  Never put the caller in that Job or rely on a PID alone. Keep receiver identity
+  separate from client identity. Test descendants, including with private Temp.
 - Preserve process and connection identity checks, bounded handshakes and the final
   address check. Reject ambiguous or stale routes. Join the last listener outside the
   ownership lock. Test concurrent policies and cleanup.

@@ -8,13 +8,15 @@
 //! [`crate::AuthorizedSocketAddr`] so the backend can connect only to the
 //! checked address.
 
+mod boundaries;
 mod domain;
+mod index;
 mod model;
+mod prefix;
 
-use domain::{
-    compile_domain_matcher, normalize_domain, normalize_domain_pattern, parse_ip_literal,
-    parse_port_range, split_port,
-};
+use boundaries::is_non_public_ip;
+use domain::{Target, parse_ip_literal, parse_port_range, parse_target, rule_host, split_port};
+use index::DomainRules;
 
 use crate::PolicyError;
 use crate::{LocalIpcEndpoint, PathSelector};
@@ -27,7 +29,7 @@ pub use model::{
 };
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -69,8 +71,14 @@ impl ResolvedNetworkTarget {
         domain: impl Into<String>,
         addresses: impl IntoIterator<Item = SocketAddr>,
     ) -> Result<Self, PolicyError> {
-        let (domain, port) = normalize_domain(&domain.into())?;
-        let literal = parse_ip_literal(&domain);
+        let (target, port) = parse_target(&domain.into())?;
+        let (domain, literal) = match target {
+            Target::Address(ip) => (ip.to_string(), Some(ip)),
+            Target::Text(host) => {
+                let literal = parse_ip_literal(&host);
+                (host, literal)
+            }
+        };
         let mut seen = HashSet::new();
         let mut unique_addresses = Vec::new();
         for address in addresses {
@@ -140,13 +148,14 @@ impl std::fmt::Debug for DomainRule {
 }
 
 impl DomainRule {
-    /// Creates a rule for a host pattern, optionally qualified by a port or
+    /// Creates a rule for a host pattern or aligned CIDR, optionally qualified by a port or
     /// inclusive port range. Use multiple rules for disjoint ports or ranges.
+    /// Examples include `192.168.0.0/24:443` and `[fd12:3456::/48]:8000-8099`.
+    /// A CIDR allow applies to IP literals. A CIDR deny also checks DNS answers.
     pub fn new(pattern: impl Into<String>, access: DomainAccess) -> Result<Self, PolicyError> {
         let input = pattern.into();
         let (host, qualifier) = split_port(input.trim());
-        let host = normalize_domain_pattern(host)?;
-        let matcher = compile_domain_matcher(&host)?;
+        let (host, matcher) = rule_host(host, qualifier.is_some())?;
         let ports = qualifier
             .map(|value| {
                 parse_port_range(value).ok_or_else(|| PolicyError::InvalidDomainPattern {
@@ -171,7 +180,7 @@ impl DomainRule {
             }
         };
         Ok(Self {
-            pattern: pattern.into_boxed_str(),
+            pattern: pattern.into(),
             access,
             matcher,
             ports,
@@ -195,24 +204,72 @@ impl DomainRule {
         })
     }
 
-    fn matches(&self, domain: &str) -> bool {
+    /// Returns the host or prefix without an IPv6 wrapper or port qualifier.
+    pub fn host(&self) -> &str {
+        if self.ports.is_none() {
+            return self.pattern();
+        }
+        let (host, _) = split_port(self.pattern());
+        if !host.contains(':') {
+            return host;
+        }
+        host.strip_prefix('[')
+            .and_then(|v| v.strip_suffix(']'))
+            .unwrap_or(host)
+    }
+
+    /// Returns the numeric address of an exact IP literal, without a scope or port.
+    pub fn literal_ip(&self) -> Option<IpAddr> {
+        match self.matcher {
+            DomainMatcher::Literal(ip) => Some(ip),
+            _ => None,
+        }
+    }
+
+    /// Returns the aligned network and prefix length for a CIDR rule.
+    /// An exact text host remains distinct even from a single-address CIDR.
+    pub fn ip_prefix(&self) -> Option<(IpAddr, u8)> {
+        match self.matcher {
+            DomainMatcher::Prefix(base, len) => Some((base, len)),
+            _ => None,
+        }
+    }
+
+    /// Returns the inclusive port qualifier, or None for an unqualified rule.
+    pub fn port_range(&self) -> Option<std::ops::RangeInclusive<u16>> {
+        self.ports.clone()
+    }
+
+    /// Whether this rule can explicitly allow a local literal at a matching port.
+    /// DNS answers never inherit this exception.
+    pub fn allows_local_ip(&self) -> bool {
+        self.access == DomainAccess::Allow
+            && match self.matcher {
+                DomainMatcher::Literal(_) => true,
+                DomainMatcher::Prefix(ip, len) => prefix::local_exception(ip, len),
+                _ => false,
+            }
+    }
+
+    /// Tests the normalized host alone, without considering ports or other rules.
+    pub fn matches(&self, domain: &str) -> bool {
         match &self.matcher {
+            DomainMatcher::Prefix(base, len) => {
+                parse_ip_literal(domain).is_some_and(|ip| prefix::covers(*base, *len, ip))
+            }
+            DomainMatcher::Host | DomainMatcher::Literal(_) => self.host() == domain,
             DomainMatcher::Any => true,
             DomainMatcher::Full(matcher) => matcher.is_match(domain),
             DomainMatcher::Suffix {
                 labels,
                 include_apex,
             } => {
-                let domain_label_count = domain.split('.').count();
-                if domain_label_count < labels.len()
-                    || (!include_apex && domain_label_count == labels.len())
-                {
-                    return false;
-                }
-                domain
-                    .rsplit('.')
-                    .zip(labels.iter().rev())
-                    .all(|(domain, matcher)| matcher.is_match(domain))
+                let mut parts = domain.rsplit('.');
+                labels
+                    .iter()
+                    .rev()
+                    .all(|matcher| parts.next().is_some_and(|part| matcher.is_match(part)))
+                    && (*include_apex || parts.next().is_some())
             }
         }
     }
@@ -313,7 +370,7 @@ impl NetworkPolicy {
             domain_mode: DomainMode::Disabled,
             unix_socket_mode: UnixSocketMode::Disabled,
             local_network_access: LocalNetworkAccess::Deny,
-            domains: Vec::new(),
+            domains: DomainRules::empty(),
             unix_sockets: Vec::new(),
             windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
@@ -332,7 +389,7 @@ impl NetworkPolicy {
             domain_mode: DomainMode::Enabled,
             unix_socket_mode: UnixSocketMode::Disabled,
             local_network_access: LocalNetworkAccess::Deny,
-            domains: Vec::new(),
+            domains: DomainRules::empty(),
             unix_sockets: Vec::new(),
             windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
@@ -347,7 +404,7 @@ impl NetworkPolicy {
             domain_mode: DomainMode::Enabled,
             unix_socket_mode: UnixSocketMode::Enabled,
             local_network_access: LocalNetworkAccess::Allow,
-            domains: Vec::new(),
+            domains: DomainRules::empty(),
             unix_sockets: Vec::new(),
             windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
@@ -362,7 +419,7 @@ impl NetworkPolicy {
             domain_mode: DomainMode::Disabled,
             unix_socket_mode: UnixSocketMode::Disabled,
             local_network_access: LocalNetworkAccess::Deny,
-            domains: Vec::new(),
+            domains: DomainRules::empty(),
             unix_sockets: Vec::new(),
             windows_named_pipe_mode: WindowsNamedPipeMode::Strict,
             local_ipc: Vec::new(),
@@ -387,6 +444,14 @@ impl NetworkPolicy {
     /// Returns the policy for non-public IP addresses reached through domains.
     pub const fn local_network_access(&self) -> LocalNetworkAccess {
         self.local_network_access
+    }
+
+    /// Checks whether `localhost` on this port passes the name and local
+    /// access rules before DNS. The gateway still checks every resolved IP.
+    pub fn permits_localhost(&self, port: u16) -> bool {
+        let (decision, explicit) = self.match_domain("localhost", Some(port));
+        decision == NetworkDecision::Allow
+            && (explicit || self.local_network_access == LocalNetworkAccess::Allow)
     }
 
     /// Sets the default behavior for unmatched domains.
@@ -422,7 +487,7 @@ impl NetworkPolicy {
         &self.local_ipc
     }
 
-    /// Adds a domain rule.
+    /// Adds a [`DomainRule`] for a name, IP or subnet such as `192.168.0.0/24:443`.
     pub fn with_domain(
         mut self,
         pattern: impl Into<String>,
@@ -435,6 +500,26 @@ impl NetworkPolicy {
         }
         self.domains.push(DomainRule::new(pattern, access)?);
         Ok(self)
+    }
+
+    /// Replaces the destination rules as a batch, keeping modes, IPC and limits.
+    pub fn with_domain_rules(mut self, rules: Vec<DomainRule>) -> Result<Self, PolicyError> {
+        if self.domains() != rules {
+            self.domains = self.domains.replace(rules);
+        }
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Visits same-family numeric rules intersecting a prefix and candidate
+    /// textual patterns. The caller must check glob matches and port ranges.
+    pub fn visit_ip_rules(&self, base: IpAddr, len: u8, visit: impl FnMut(&DomainRule)) {
+        self.domains.visit_ip(base, len, visit)
+    }
+
+    /// Visits rules matching a normalized DNS name, before considering ports.
+    pub fn visit_host_rules(&self, host: &str, visit: impl FnMut(&DomainRule)) {
+        self.domains.visit_host(host, visit)
     }
 
     /// Adds a Unix socket rule.
@@ -538,19 +623,7 @@ impl NetworkPolicy {
     /// deny precedence.
     pub fn normalized(&self) -> Result<Self, PolicyError> {
         self.validate()?;
-        let mut domains: Vec<DomainRule> = Vec::with_capacity(self.domains.len());
-        let mut domain_positions: HashMap<&str, usize> = HashMap::with_capacity(self.domains.len());
-        for rule in &self.domains {
-            if let Some(&index) = domain_positions.get(rule.pattern()) {
-                if rule.access() == DomainAccess::Deny {
-                    domains[index].access = DomainAccess::Deny;
-                }
-            } else {
-                domain_positions.insert(rule.pattern(), domains.len());
-                domains.push(rule.clone());
-            }
-        }
-
+        let domains = self.domains.normalized();
         let mut unix_sockets: Vec<UnixSocketRule> = Vec::with_capacity(self.unix_sockets.len());
         let mut socket_positions: HashMap<NativePathKey, usize> =
             HashMap::with_capacity(self.unix_sockets.len());
@@ -600,37 +673,35 @@ impl NetworkPolicy {
     /// conservatively applies matching port-specific denials. Use a [`ResolvedNetworkTarget`] and the exact connected
     /// address methods for connection checks.
     pub fn decision_for_domain(&self, domain: &str) -> Result<NetworkDecision, PolicyError> {
-        let (host, port) = normalize_domain(domain)?;
-        Ok(self.domain_decision(&host, port))
+        let (host, port) = parse_target(domain)?;
+        Ok(match host {
+            Target::Address(ip) => self.evaluate(|| self.domains.lookup_ip(ip, port)),
+            Target::Text(name) => self.match_domain(&name, port),
+        }
+        .0)
     }
 
-    fn domain_decision(&self, domain: &str, port: Option<u16>) -> NetworkDecision {
+    fn match_domain(&self, domain: &str, port: Option<u16>) -> (NetworkDecision, bool) {
+        self.evaluate(|| self.domains.lookup(domain, port))
+    }
+
+    fn evaluate(&self, lookup: impl FnOnce() -> prefix::Match) -> (NetworkDecision, bool) {
         match self.mode {
-            NetworkMode::Disabled => NetworkDecision::Deny,
-            NetworkMode::External => NetworkDecision::ExternallyEnforced,
-            NetworkMode::Enabled => match self.domain_mode {
-                DomainMode::Disabled => NetworkDecision::Deny,
-                DomainMode::Enabled => {
-                    if matches!(
-                        self.access_for_normalized_domain(domain, port),
-                        Some(DomainAccess::Deny)
-                    ) {
-                        NetworkDecision::Deny
-                    } else {
-                        NetworkDecision::Allow
-                    }
-                }
-                DomainMode::Restricted => {
-                    if matches!(
-                        self.access_for_normalized_domain(domain, port),
-                        Some(DomainAccess::Allow)
-                    ) {
-                        NetworkDecision::Allow
-                    } else {
-                        NetworkDecision::Deny
-                    }
-                }
-            },
+            NetworkMode::Disabled => (NetworkDecision::Deny, false),
+            NetworkMode::External => (NetworkDecision::ExternallyEnforced, false),
+            NetworkMode::Enabled if self.domain_mode == DomainMode::Disabled => {
+                (NetworkDecision::Deny, false)
+            }
+            NetworkMode::Enabled => {
+                let matched = lookup();
+                let decision = match matched.access {
+                    Some(DomainAccess::Deny) => NetworkDecision::Deny,
+                    Some(DomainAccess::Allow) => NetworkDecision::Allow,
+                    None if self.domain_mode == DomainMode::Enabled => NetworkDecision::Allow,
+                    None => NetworkDecision::Deny,
+                };
+                (decision, matched.local)
+            }
         }
     }
 
@@ -644,9 +715,9 @@ impl NetworkPolicy {
         target: &ResolvedNetworkTarget,
         connected: SocketAddr,
     ) -> Result<NetworkDecision, PolicyError> {
-        let resolved_ips: Vec<_> = target.addresses().iter().map(SocketAddr::ip).collect();
+        let resolved_ips = target.addresses().iter().map(SocketAddr::ip);
         let decision =
-            self.resolved_decision(target.domain(), Some(connected.port()), &resolved_ips)?;
+            self.resolved_decision(target.domain(), Some(connected.port()), resolved_ips)?;
         if !decision.is_allowed() {
             return Ok(decision);
         }
@@ -678,6 +749,30 @@ impl NetworkPolicy {
         )
     }
 
+    /// Checks one immutable DNS answer for a single port. Each step returns
+    /// authority for the next exact address in resolver order. A mixed-port
+    /// snapshot fails closed, even if the first candidate has the right port.
+    pub fn authorize_candidates<'a>(
+        &self,
+        target: &'a ResolvedNetworkTarget,
+        port: u16,
+    ) -> Result<impl ExactSizeIterator<Item = ConnectionAuthorization> + use<'a>, PolicyError> {
+        let decision = if target.addresses().iter().any(|addr| addr.port() != port) {
+            NetworkDecision::Deny
+        } else {
+            self.resolved_decision(
+                target.domain(),
+                Some(port),
+                target.addresses().iter().map(SocketAddr::ip),
+            )?
+        };
+        Ok(target.addresses().iter().map(move |&addr| match decision {
+            NetworkDecision::Allow => ConnectionAuthorization::Allowed(AuthorizedSocketAddr(addr)),
+            NetworkDecision::Deny => ConnectionAuthorization::Denied,
+            NetworkDecision::ExternallyEnforced => ConnectionAuthorization::ExternallyEnforced,
+        }))
+    }
+
     /// Evaluates a domain together with addresses resolved by a future
     /// network backend.
     ///
@@ -688,7 +783,7 @@ impl NetworkPolicy {
     /// denied by default to prevent DNS rebinding from bypassing the domain
     /// policy. An IP literal does not require DNS results: an empty slice is
     /// valid for the literal itself, while non-public literals still require
-    /// an exact literal allow or [`LocalNetworkAccess::Allow`]. Prefer
+    /// a matching explicit local exception or [`LocalNetworkAccess::Allow`]. Prefer
     /// [`ResolvedNetworkTarget`] and [`Self::authorize_connection`] in backend
     /// code for actual connections. The target must contain the exact socket
     /// address that will be used, so a target with no addresses cannot be
@@ -698,55 +793,70 @@ impl NetworkPolicy {
         domain: &str,
         resolved_ips: &[IpAddr],
     ) -> Result<NetworkDecision, PolicyError> {
-        let (host, port) = normalize_domain(domain)?;
-        self.resolved_decision(&host, port, resolved_ips)
+        let (host, port) = parse_target(domain)?;
+        let addresses = resolved_ips.iter().copied();
+        match host {
+            Target::Text(name) => self.resolved_decision(&name, port, addresses),
+            Target::Address(ip) => {
+                let matched = self.evaluate(|| self.domains.lookup_ip(ip, port));
+                Ok(self.literal_decision(ip, matched, addresses))
+            }
+        }
+    }
+
+    fn literal_decision(
+        &self,
+        ip: IpAddr,
+        (decision, local): (NetworkDecision, bool),
+        mut addresses: impl Iterator<Item = IpAddr>,
+    ) -> NetworkDecision {
+        if !decision.is_allowed() {
+            return decision;
+        }
+        if addresses.any(|resolved| resolved != ip)
+            || (!local
+                && self.local_network_access == LocalNetworkAccess::Deny
+                && is_non_public_ip(ip))
+        {
+            NetworkDecision::Deny
+        } else {
+            NetworkDecision::Allow
+        }
     }
 
     fn resolved_decision(
         &self,
         normalized_domain: &str,
         port: Option<u16>,
-        resolved_ips: &[IpAddr],
+        resolved_ips: impl ExactSizeIterator<Item = IpAddr>,
     ) -> Result<NetworkDecision, PolicyError> {
-        let decision = self.domain_decision(normalized_domain, port);
+        let (decision, local) = self.match_domain(normalized_domain, port);
         if !decision.is_allowed() {
             return Ok(decision);
         }
 
         if let Some(literal) = parse_ip_literal(normalized_domain) {
-            if resolved_ips.iter().any(|ip| *ip != literal) {
-                return Ok(NetworkDecision::Deny);
-            }
-            return Ok(
-                if self.has_exact_allow(normalized_domain, port)
-                    || self.local_network_access == LocalNetworkAccess::Allow
-                    || !is_non_public_ip(literal)
-                {
-                    NetworkDecision::Allow
-                } else {
-                    NetworkDecision::Deny
-                },
-            );
+            return Ok(self.literal_decision(literal, (decision, local), resolved_ips));
         }
 
-        let explicit_localhost_allow =
-            normalized_domain == "localhost" && self.has_exact_allow(normalized_domain, port);
+        let explicit_localhost_allow = normalized_domain == "localhost" && local;
         if normalized_domain == "localhost"
             && self.local_network_access == LocalNetworkAccess::Deny
             && !explicit_localhost_allow
         {
             return Ok(NetworkDecision::Deny);
         }
-        if resolved_ips.is_empty() {
+        if resolved_ips.len() == 0 {
             return Ok(NetworkDecision::Deny);
         }
-        if self.local_network_access == LocalNetworkAccess::Deny
-            && resolved_ips
-                .iter()
-                .copied()
-                .any(|ip| is_non_public_ip(ip) && !(explicit_localhost_allow && ip.is_loopback()))
-        {
-            return Ok(NetworkDecision::Deny);
+        for ip in resolved_ips {
+            if self.domains.denies_address(ip, port)
+                || (self.local_network_access == LocalNetworkAccess::Deny
+                    && is_non_public_ip(ip)
+                    && !(explicit_localhost_allow && ip.is_loopback()))
+            {
+                return Ok(NetworkDecision::Deny);
+            }
         }
         Ok(NetworkDecision::Allow)
     }
@@ -794,124 +904,4 @@ impl NetworkPolicy {
         };
         Ok(decision)
     }
-
-    fn access_for_normalized_domain(
-        &self,
-        domain: &str,
-        port: Option<u16>,
-    ) -> Option<DomainAccess> {
-        let mut result = None;
-        for rule in &self.domains {
-            if rule.applies_to_port(port) && rule.matches(domain) {
-                result = Some(match (result, rule.access()) {
-                    (Some(DomainAccess::Deny), _) | (_, DomainAccess::Deny) => DomainAccess::Deny,
-                    _ => DomainAccess::Allow,
-                });
-            }
-        }
-        result
-    }
-
-    fn has_exact_allow(&self, domain: &str, port: Option<u16>) -> bool {
-        self.domains.iter().any(|rule| {
-            rule.access() == DomainAccess::Allow
-                && rule.applies_to_port(port)
-                && match &rule.ports {
-                    None => rule.pattern() == domain,
-                    Some(_) => {
-                        let (host, _) = split_port(rule.pattern());
-                        host.strip_prefix('[')
-                            .and_then(|v| v.strip_suffix(']'))
-                            .unwrap_or(host)
-                            == domain
-                    }
-                }
-        })
-    }
-}
-
-fn is_non_public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(address) => {
-            let value = u32::from(address);
-            address.is_loopback()
-                || address.is_private()
-                || address.is_link_local()
-                || address.is_unspecified()
-                || address.is_multicast()
-                || address.is_broadcast()
-                || (value & 0xff00_0000) == 0
-                || (value & 0xffc0_0000) == 0x6440_0000
-                || ((value & 0xffff_ff00) == 0xc000_0000
-                    && !matches!(value, 0xc000_0009 | 0xc000_000a))
-                || (value & 0xffff_ff00) == 0xc000_0200
-                || (value & 0xffff_ff00) == 0xc058_6300
-                || (value & 0xfffe_0000) == 0xc612_0000
-                || (value & 0xffff_ff00) == 0xc633_6400
-                || (value & 0xffff_ff00) == 0xcb00_7100
-                || (value & 0xf000_0000) == 0xf000_0000
-        }
-        IpAddr::V6(address) => is_non_public_ipv6(address),
-    }
-}
-
-fn is_non_public_ipv6(address: std::net::Ipv6Addr) -> bool {
-    let segments = address.segments();
-    address.is_loopback()
-        || address.is_unspecified()
-        || address.is_multicast()
-        || address.is_unique_local()
-        || address.is_unicast_link_local()
-        || address
-            .to_ipv4()
-            .is_some_and(|address| is_non_public_ip(IpAddr::V4(address)))
-        // The globally routed NAT64 well-known prefix is safe only when its
-        // embedded IPv4 destination is itself globally reachable.
-        || well_known_nat64_ipv4(segments)
-            .is_some_and(|address| is_non_public_ip(IpAddr::V4(address)))
-        // IPv4-IPv6 translation local-use prefix.
-        || matches!(segments, [0x64, 0xff9b, 1, _, _, _, _, _])
-        // Discard-only address block.
-        || matches!(segments, [0x100, 0, 0, 0, _, _, _, _])
-        // Dummy IPv6 prefix.
-        || matches!(segments, [0x100, 0, 0, 1, _, _, _, _])
-        || is_non_public_ietf_protocol_assignment(segments)
-        // 6to4 has no globally-reachable registry designation.
-        || matches!(segments, [0x2002, _, _, _, _, _, _, _])
-        // Documentation prefixes.
-        || matches!(segments, [0x2001, 0x0db8, _, _, _, _, _, _])
-        || matches!(segments, [0x3fff, 0x0000..=0x0fff, _, _, _, _, _, _])
-        // Segment Routing SIDs.
-        || matches!(segments, [0x5f00, _, _, _, _, _, _, _])
-        // Deprecated site-local addresses can remain reachable inside a host
-        // or organization even though new routers should not forward them.
-        || (segments[0] & 0xffc0) == 0xfec0
-}
-
-fn well_known_nat64_ipv4(segments: [u16; 8]) -> Option<Ipv4Addr> {
-    match segments {
-        [0x64, 0xff9b, 0, 0, 0, 0, high, low] => {
-            let [first, second] = high.to_be_bytes();
-            let [third, fourth] = low.to_be_bytes();
-            Some(Ipv4Addr::new(first, second, third, fourth))
-        }
-        _ => None,
-    }
-}
-
-fn is_non_public_ietf_protocol_assignment(segments: [u16; 8]) -> bool {
-    if segments[0] != 0x2001 || segments[1] >= 0x0200 {
-        return false;
-    }
-    !matches!(
-        segments,
-        // PCP and TURN anycast addresses.
-        [0x2001, 0x0001, 0, 0, 0, 0, 0, 1..=3]
-            // AMT.
-            | [0x2001, 0x0003, _, _, _, _, _, _]
-            // AS112-v6.
-            | [0x2001, 0x0004, 0x0112, _, _, _, _, _]
-            // ORCHIDv2 and Drone Remote ID entity tags.
-            | [0x2001, 0x0020..=0x003f, _, _, _, _, _, _]
-    )
 }

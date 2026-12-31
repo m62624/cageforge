@@ -58,9 +58,7 @@ pub(super) fn describe(out: &mut impl Write, plan: &LaunchPlan) -> Result<(), Cl
                     net.domain_mode(),
                     net.local_network_access()
                 )?;
-                for rule in net.domains() {
-                    writeln!(out, "    {:?} {:?}", rule.access(), rule.pattern())?;
-                }
+                super::describe_rules(out, "    ", net.domains(), net.local_network_access())?;
                 super::describe_limits(out, net.network_limits())?;
             }
             if owner.local_ipc() {
@@ -110,11 +108,12 @@ pub(super) fn describe(out: &mut impl Write, plan: &LaunchPlan) -> Result<(), Cl
             }
         }
         for rule in net.domains() {
-            if !rule.pattern().contains('*')
-                && !rule
-                    .pattern()
-                    .rsplit_once(':')
-                    .is_some_and(|(_, port)| port.contains('-'))
+            // A prefix represents a set, never a concrete destination.
+            if rule.ip_prefix().is_none()
+                && !rule.host().contains('*')
+                && rule
+                    .port_range()
+                    .is_none_or(|ports| ports.start() == ports.end())
             {
                 domains.insert(rule.pattern().to_owned());
             }

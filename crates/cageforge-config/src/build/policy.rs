@@ -5,9 +5,9 @@
 
 use super::super::error::{ConfigError, invalid_value};
 use super::super::model::{
-    RawAccessMode, RawDomainAccess, RawDomainMode, RawDomainRule, RawFilesystem, RawFilesystemMode,
-    RawFilesystemRule, RawLocalIpc, RawLocalNetworkAccess, RawMissingPathBehavior, RawNetwork,
-    RawNetworkMode, RawUnixSocketMode, RawUnixSocketRule,
+    RawAccessMode, RawDomainMode, RawFilesystem, RawFilesystemMode, RawFilesystemRule, RawLocalIpc,
+    RawLocalNetworkAccess, RawMissingPathBehavior, RawNetwork, RawNetworkMode, RawUnixSocketMode,
+    RawUnixSocketRule,
 };
 use cageforge_policy::{
     Access, DomainAccess, DomainMode, FilesystemMode, FilesystemPolicy, FilesystemRule,
@@ -237,7 +237,8 @@ pub(crate) fn build_network(
     local_ipc: Option<&RawLocalIpc>,
     profile: &str,
 ) -> Result<NetworkPolicy, ConfigError> {
-    let raw = raw.cloned().unwrap_or_default();
+    let default = RawNetwork::default();
+    let raw = raw.unwrap_or(&default);
     let mode = network_mode(raw.mode);
     let mut policy = match mode {
         NetworkMode::Disabled => NetworkPolicy::disabled(),
@@ -257,9 +258,13 @@ pub(crate) fn build_network(
     if let Some(access) = raw.local_network_access {
         policy = policy.with_local_network_access(local_network_access(access));
     }
-    for RawDomainRule { pattern, access } in &raw.domains {
-        policy = policy
-            .with_domain(pattern, domain_access(*access))
+    if !raw.domains.is_empty() {
+        policy = raw
+            .domains
+            .iter()
+            .map(|rule| rule.parsed().cloned())
+            .collect::<Result<Vec<_>, _>>()
+            .and_then(|rules| policy.with_domain_rules(rules))
             .map_err(|source| ConfigError::Policy {
                 profile: profile.to_owned(),
                 source,
@@ -268,7 +273,7 @@ pub(crate) fn build_network(
     }
     for RawUnixSocketRule { path, access } in &raw.unix_sockets {
         policy = policy
-            .with_unix_socket(path, domain_access(*access))
+            .with_unix_socket(path, (*access).into())
             .map_err(|source| ConfigError::Policy {
                 profile: profile.to_owned(),
                 source,
@@ -362,12 +367,5 @@ fn access_mode(value: RawAccessMode) -> Access {
         RawAccessMode::Read => Access::Read,
         RawAccessMode::ReadWrite => Access::ReadWrite,
         RawAccessMode::Deny => Access::Deny,
-    }
-}
-
-fn domain_access(value: RawDomainAccess) -> DomainAccess {
-    match value {
-        RawDomainAccess::Allow => DomainAccess::Allow,
-        RawDomainAccess::Deny => DomainAccess::Deny,
     }
 }

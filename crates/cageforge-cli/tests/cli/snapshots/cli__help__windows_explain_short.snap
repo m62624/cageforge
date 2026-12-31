@@ -27,8 +27,8 @@ Filesystem:
       --deny <PATH>        Block a path and its descendants
 
 Network:
-      --net <HOST[:PORT]>       Allow a destination through the gateway. Repeat for more hosts
-      --deny-net <HOST[:PORT]>  Block a destination. This alone does not enable IP access
+      --net <DEST[:PORT]>       Allow a host, IP or CIDR through the proxy. Repeat for more destinations
+      --deny-net <DEST[:PORT]>  Block a host, IP or CIDR. Deny alone keeps IP access off
 
 Environment:
       --env <NAME=VALUE>  Set one variable for the command. Repeat for more variables

@@ -20,12 +20,6 @@ pub(super) fn advise(report: &mut DiagnosticReport) {
         ("windows_setup_mxc_missing", _) => {
             "Stop active sandboxes and run cageforge-cli setup install --windows-backend mxc"
         }
-        ("windows_mxc_private_temp_proxy", false) => {
-            "Use --windows-backend acl (slower) to keep both. Or use --temp disabled or remove --net for offline use."
-        }
-        ("windows_mxc_private_temp_proxy", true) => {
-            "Use --windows-backend acl (slower) to keep both. Or set temp = \"disabled\" or disable networking in the profile."
-        }
         ("windows_mxc_private_temp_sockets", false) => {
             "Use --windows-backend acl (slower) for offline use. Or allow OS socket access with --windows-os-sockets. To keep MXC and block sockets, use --temp disabled and remove all writable paths."
         }

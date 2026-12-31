@@ -235,8 +235,8 @@ impl Receiver {
             });
             let allowed = admitted.is_some();
             if let Some((permit, route)) = admitted {
-                let input = self.copy_pipe(input)?;
-                let output = self.copy_pipe(output)?;
+                let input = copy_pipe(&self.process, input)?;
+                let output = copy_pipe(&self.process, output)?;
                 sender
                     .blocking_send(Connection {
                         input,
@@ -256,39 +256,39 @@ impl Receiver {
             .map_err(io::Error::other)?;
         }
     }
+}
 
-    #[allow(unsafe_code)]
-    fn copy_pipe(&self, value: u64) -> io::Result<File> {
-        use windows_sys::Win32::{
-            Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},
-            Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
-            System::Threading::GetCurrentProcess,
-        };
-        let value = usize::try_from(value).map_err(io::Error::other)?;
-        if value == 0 || value == usize::MAX {
-            return Err(io::Error::other("invalid peer handle"));
-        }
-        let mut duplicate = std::ptr::null_mut();
-        if unsafe {
-            DuplicateHandle(
-                self.process.as_raw_handle(),
-                value as _,
-                GetCurrentProcess(),
-                &mut duplicate,
-                0,
-                0,
-                DUPLICATE_SAME_ACCESS,
-            )
-        } == 0
-        {
-            return Err(io::Error::last_os_error());
-        }
-        let pipe = unsafe { OwnedHandle::from_raw_handle(duplicate) };
-        if unsafe { GetFileType(pipe.as_raw_handle()) } != FILE_TYPE_PIPE {
-            return Err(io::Error::other("unexpected receiver handle type"));
-        }
-        Ok(File::from(pipe))
+#[allow(unsafe_code)]
+pub(crate) fn copy_pipe(process: &OwnedHandle, value: u64) -> io::Result<File> {
+    use windows_sys::Win32::{
+        Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},
+        Storage::FileSystem::{FILE_TYPE_PIPE, GetFileType},
+        System::Threading::GetCurrentProcess,
+    };
+    let value = usize::try_from(value).map_err(io::Error::other)?;
+    if value == 0 || value >= usize::MAX - 2 {
+        return Err(io::Error::other("invalid pipe handle"));
     }
+    let mut duplicate = std::ptr::null_mut();
+    if unsafe {
+        DuplicateHandle(
+            process.as_raw_handle(),
+            value as _,
+            GetCurrentProcess(),
+            &mut duplicate,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let pipe = unsafe { OwnedHandle::from_raw_handle(duplicate) };
+    if unsafe { GetFileType(pipe.as_raw_handle()) } != FILE_TYPE_PIPE {
+        return Err(io::Error::other("expected a pipe handle"));
+    }
+    Ok(File::from(pipe))
 }
 
 impl Connection {

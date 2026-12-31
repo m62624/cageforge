@@ -264,6 +264,18 @@ revokes session access, then removes the logs. The last line should be
 `java-session-policy=ok` or `kotlin-session-policy=ok`. The private log
 stays blocked throughout.
 
+The same programs review a [CIDR rule](https://github.com/m62624/cageforge/blob/main/specs/0006-policy-model.md#cidr-network-rules)
+without connecting to the example network. Start with
+`net("192.168.0.0/24:443", DomainAccess.ALLOW)` and exclude one host with
+`net("192.168.0.42/32:443", DomainAccess.DENY)`.
+On Windows without PSEC, `apply()` rejects the change and the example
+prints `session-subnet=offline`. The session keeps its original rules.
+See `Cageforge.templateToml("network-cidr")` and the prefix notation for
+[IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
+[IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).
+The session starts offline with a /24 ceiling, opens a /28, closes it
+and reopens it. A /16 request fails before approval.
+
 ## Select paths
 
 This Java snippet lets a tool edit the current directory except for
@@ -313,7 +325,8 @@ usual approval flow. A null field requests unlimited use of that resource.
   [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets).
 - On Windows, MXC writes need `windowsOsSockets()`. Proxy needs both
   `windowsOsPipes()` and `windowsOsSockets()` in the policy and applicable limits.
-  Use ACL for Proxy with private temp. Check [backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
+  Both engines support private temp with Proxy and apply the same rules to
+  child processes. Check [backend compatibility](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
 
 To [limit what the host can approve](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#which-permissions-can-change),
 use `PolicyCeiling.builder()` or load a separate trusted policy with

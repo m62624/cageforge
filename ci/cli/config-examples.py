@@ -180,19 +180,15 @@ def check_windows_temp(cli, work, backend):
     options = ["--temp", "private", "--windows-backend", backend, "--windows-os-pipes"]
     if backend == "mxc":
         for action in ("check", "run"):
-            for extra, conflict, advice in [
-                ([], "sockets", "--windows-os-sockets"),
-                (["--windows-os-sockets", "--net", "example.invalid"], "proxy", "--temp disabled"),
-            ]:
-                refused = subprocess.run(
-                    [cli, "--diagnostic-format", "json", action, *options, *extra,
-                     "--", cmd, "/d", "/c", "echo", "unexpected"],
-                    cwd=work, capture_output=True, text=True, timeout=90)
-                assert refused.returncode and not refused.stdout.strip(), refused
-                diagnostic = json.loads(refused.stderr)
-                assert diagnostic["code"] == f"windows_mxc_private_temp_{conflict}", refused
-                assert "--windows-backend acl (slower)" in diagnostic["hint"], refused
-                assert advice in diagnostic["hint"] and "Temp::" not in diagnostic["hint"], refused
+            refused = subprocess.run(
+                [cli, "--diagnostic-format", "json", action, *options,
+                 "--", cmd, "/d", "/c", "echo", "unexpected"],
+                cwd=work, capture_output=True, text=True, timeout=90)
+            assert refused.returncode and not refused.stdout.strip(), refused
+            diagnostic = json.loads(refused.stderr)
+            assert diagnostic["code"] == "windows_mxc_private_temp_sockets", refused
+            assert "--windows-backend acl (slower)" in diagnostic["hint"], refused
+            assert "--windows-os-sockets" in diagnostic["hint"] and "Temp::" not in diagnostic["hint"], refused
         options.append("--windows-os-sockets")
     # Preparation must accept the valid combination without running the command.
     checked = subprocess.run([cli, "check", *options, "--", cmd, "/d", "/c", "echo", "unexpected"],
@@ -540,25 +536,9 @@ def check_windows_profiles(cli, root, work, origin, *, offline_only=False, acl_o
     config.write_text(private, encoding="utf-8")
     for backend in (["acl"] if acl_only else ["acl", "mxc"]):
         request("direct", url, "200", backend)
-        print(f"Windows {backend} Direct with private temp passed", flush=True)
-    request("acl-proxy", url, "200")
-    request("acl-proxy", f"http://localhost:{origin.server_port}/probe", "403")
-    print("Windows ACL Proxy with private temp passed", flush=True)
-    if not acl_only:
-        for action in ("check", "run"):
-            before = origin.requests
-            result = subprocess.run(
-                [cli, "--diagnostic-format", "json", action, "--config", config,
-                 "--profile", "mxc-proxy", "--", curl, "-q", "-sS", url],
-                cwd=work, capture_output=True, text=True, timeout=90,
-            )
-            assert result.returncode != 0 and origin.requests == before, result
-            report = json.loads(result.stderr)
-            assert report["code"] == "windows_mxc_private_temp_proxy", result
-            assert report["profile"] == "mxc-proxy" and report["field"] == "filesystem.temp", result
-            assert 'temp = "disabled"' in report["hint"], result
-            assert "--windows-backend acl" in report["hint"], result
-            assert "Temp::" not in report["hint"], result
+        request(f"{backend}-proxy", url, "200")
+        request(f"{backend}-proxy", f"http://localhost:{origin.server_port}/probe", "403")
+        print(f"Windows {backend} Direct and Proxy with private temp passed", flush=True)
 
 
 def check_mxc_loopback(cli, work, curl, origin, url):
@@ -587,11 +567,11 @@ def check_windows_proxy(cli, work, curl, origin, url, backends):
     # Require an HTTP decision and an independent count at the real origin.
     destination = f"127.0.0.1:{origin.server_port}"
     for backend in backends:
+        options = [cli, "run", "--windows-backend", backend, "--windows-os-pipes", "--windows-os-sockets"]
         for rule, status, hits in [(destination, "200", 1), ("example.invalid", "403", 0)]:
             before = origin.requests
             result = subprocess.run(
-                [cli, "run", "--windows-backend", backend, "--windows-os-pipes",
-                 "--windows-os-sockets", "--net", rule, "--", curl, "-q", "-sS",
+                [*options, "--net", rule, "--", curl, "-q", "-sS",
                  "--max-time", "10", "--output", "NUL", "--write-out", "%{http_code}", url],
                 cwd=work, capture_output=True, text=True, errors="replace",
                 stdin=subprocess.DEVNULL, timeout=90,
@@ -599,6 +579,26 @@ def check_windows_proxy(cli, work, curl, origin, url, backends):
             assert result.returncode == 0 and result.stdout.strip() == status, (backend, rule, result)
             assert origin.requests == before + hits, (backend, rule, before, origin.requests)
         print(f"Proxy allow and deny ({backend}): passed", flush=True)
+
+        if backend == "mxc":
+            # The private temp adapter starts cmd, which then starts the HTTP client.
+            for temp in ("disabled", "private"):
+                for direct in (False, True):
+                    before = origin.requests
+                    bypass = ["--noproxy", "*"] if direct else []
+                    result = subprocess.run(
+                        [*options, "--temp", temp, "--net", destination, "--", "cmd.exe", "/d", "/c",
+                         "curl.exe", "-q", *bypass, "-fsS", "--max-time", "5", url],
+                        cwd=work, capture_output=True, text=True, errors="replace",
+                        stdin=subprocess.DEVNULL, timeout=90,
+                    )
+                    if direct:
+                        assert result.returncode in (7, 28) and not result.stdout, result
+                        assert origin.requests == before, result
+                    else:
+                        assert result.returncode == 0 and result.stdout == "verified", result
+                        assert origin.requests == before + 1, result
+                print(f"MXC child proxy with temp {temp} passed, direct access denied", flush=True)
 
 
 def check_network_denials(cli, work):
@@ -657,7 +657,7 @@ def check_network_limits(cli, work, origin):
 
 
 def check_manual_network(cli, work, origin, backend=None):
-    """Bind the two example destinations to this test's HTTP server. Never contact example.org."""
+    """Bind the example destinations to this test's HTTP server. Never contact the example hosts."""
     curl = Path(os.environ["SystemRoot"]) / "System32/curl.exe" if WINDOWS else Path("/usr/bin/curl")
     address = f"127.0.0.1:{origin.server_port}"
     url = f"http://{address}/probe"
@@ -665,8 +665,8 @@ def check_manual_network(cli, work, origin, backend=None):
     config = work / "manual network.toml"
     command = [curl, "-q", "-sS", "--max-time", "8", "--output", os.devnull,
                "--write-out", "%{http_code}"]
-    # MXC requires curl to be the first process. Check both curl's response
-    # and the origin count so a network or launcher failure cannot pass.
+    # Check both curl's response and the origin count so a network
+    # or launcher failure cannot pass.
     def probe(target, status, *, direct=False):
         before = origin.requests
         bypass = ["--noproxy", "*"] if direct else []
@@ -679,7 +679,7 @@ def check_manual_network(cli, work, origin, backend=None):
         assert origin.requests == before + int(status == "200"), (before, origin.requests, result)
 
     documents = {}
-    for name in ("network", "gateway", "read-only"):
+    for name in ("network", "gateway", "network-cidr", "read-only"):
         documents[name] = subprocess.run([cli, "manual", "examples", name], cwd=work, check=True,
                                          capture_output=True, timeout=30).stdout
         source = documents[name].decode("utf-8")
@@ -687,17 +687,31 @@ def check_manual_network(cli, work, origin, backend=None):
             config.write_text(source, encoding="utf-8")
             probe(url, "000", direct=True)
             continue
-        assert 'pattern = "example.org:443"' in source and 'local_network_access = "deny"' in source
-        local = source.replace('pattern = "example.org:443"', f'pattern = "{address}"').replace(
-            'local_network_access = "deny"', 'local_network_access = "allow"')
+        assert 'local_network_access = "deny"' in source
+        local = source.replace('local_network_access = "deny"', 'local_network_access = "allow"')
+        if name == "network-cidr":
+            # Keep one reachable server. Move the /32 exception onto it to test Deny.
+            assert "192.168.0.0/24:443" in source and "192.168.0.42/32:443" in source
+            host = "127.0.0.0/24"
+            denied = f"127.0.0.42/32:{origin.server_port}"
+            local = local.replace("192.168.0.42/32:443", denied).replace("192.168.0.0/24:443",
+                                                                       f"{host}:{origin.server_port}")
+        else:
+            assert 'pattern = "example.org:443"' in source
+            host = "127.0.0.1"
+            local = local.replace('pattern = "example.org:443"', f'pattern = "{address}"')
         config.write_text(local, encoding="utf-8")
         preview(cli, work, config, [*command, url], backend=backend)
         probe(url, "200")
         probe(f"http://localhost:{origin.server_port}/probe", "403")
         # Keep the target reachable. Only change the permitted port.
-        config.write_text(local.replace(address, f"127.0.0.1:{origin.server_port % 65535 + 1}"), encoding="utf-8")
+        config.write_text(local.replace(f"{host}:{origin.server_port}",
+                                        f"{host}:{origin.server_port % 65535 + 1}"), encoding="utf-8")
         probe(url, "403")
-    print(f"{backend or PLATFORM}: manual network and gateway allowed only the selected host and port, "
+        if name == "network-cidr":
+            config.write_text(local.replace(denied, f"127.0.0.1/32:{origin.server_port}"), encoding="utf-8")
+            probe(url, "403")
+    print(f"{backend or PLATFORM}: manual network examples enforced host, subnet, exception and port, "
           "read-only blocked direct access", flush=True)
     return manual_results(documents, backend or ("seatbelt" if PLATFORM == "macos" else PLATFORM), "network")
 

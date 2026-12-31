@@ -117,6 +117,21 @@ private fun Session.checkNetworkLimits(sandbox: Cageforge) {
     }
 }
 
+private fun checkSubnet(context: RuntimeContext) {
+    val v6 = "[fd12:3456::/48]:8000-8099"
+    val initial = "[fd12:3456::/49]:8000-8099"
+    val allow = DomainAccess.ALLOW
+    PolicyCeiling.builder().net(v6, allow).build(context).use { owner ->
+        Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+            .net(initial, allow).ceiling(owner).build(context).use { sandbox ->
+                sandbox.command(listOf("client")).request().net("[FD12:3456:0::/48]:8000-8099", allow).build().use { request ->
+                    check(request.additional.network == listOf("[fd12:3456:0:8000::/49]:8000-8099"))
+                    check("\"network_request\"" in request.reviewJson)
+                }
+            }
+    }
+}
+
 private fun checkReview(context: RuntimeContext) {
     val root = context.currentDirectory
     val host = "api.example.org:443"
@@ -212,6 +227,7 @@ private fun checkGateway() {
         checkTemplateFiles(context)
         checkProfiles(context)
         checkReview(context)
+        checkSubnet(context)
         val owner = """
             [ceilings.trusted.environment]
             inherit = "core"

@@ -5,9 +5,11 @@ package ai.cageforge.examples
 import ai.cageforge.Access
 import ai.cageforge.Cageforge
 import ai.cageforge.CageforgeConfigurationException
+import ai.cageforge.CageforgeLaunchException
 import ai.cageforge.CageforgePermissionException
 import ai.cageforge.CommandRequest
 import ai.cageforge.DomainAccess
+import ai.cageforge.DomainRule
 import ai.cageforge.FilesystemCapability
 import ai.cageforge.FilesystemOperation
 import ai.cageforge.NetworkRoute
@@ -51,6 +53,7 @@ fun main(args: Array<String>) {
         val argv = listOf(tool, "error", reports.resolve("job.log").toString())
         reviewPackage(root, app, config, argv)
         if (java.lang.Boolean.getBoolean("cageforge.examples.reviewOnly")) return
+        reviewSubnet(RuntimeContext(root), listOf(tool))
         val host = PermissionApprover()
         val read = CommandRequest.of(argv).currentDir(app).timeout(Duration.ofSeconds(10))
         PolicyCeiling.fromTomlFile(config, "owner").use { limits ->
@@ -195,6 +198,70 @@ private fun reviewPackage(root: Path, app: Path, config: Path, argv: List<String
         }
     }
     println("kotlin-package-review=ok")
+}
+
+// Inspect future command policies without connecting to the example network.
+private fun reviewSubnet(context: RuntimeContext, command: List<String>) {
+    val subnet = "192.168.0.0/24:443"
+    val exception = "192.168.0.42/32:443"
+    val builder = Cageforge.builder().approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+    val owner = PolicyCeiling.builder().net(subnet, DomainAccess.ALLOW)
+    if (WindowsSetup.isSupported()) {
+        // MXC and ACL keep these subnet rules for child processes, even with temp(Temp.PRIVATE).
+        builder.windowsOsPipes().windowsOsSockets()
+        owner.windowsOsPipes().windowsOsSockets()
+    }
+    builder.net(subnet, DomainAccess.ALLOW).net(exception, DomainAccess.DENY).build(context).use { restricted ->
+        restricted.command(command).request().build().use { review ->
+            check(review.current.route == NetworkRoute.PROXY)
+            val expected = listOf(DomainRule(subnet, DomainAccess.ALLOW), DomainRule(exception, DomainAccess.DENY))
+            check(review.current.requestedDomains == expected)
+        }
+    }
+
+    val host = PermissionApprover()
+    val target = "192.168.0.16/28:443"
+    val limited = owner.build(context).use { builder.offline().ceiling(it).build(context) }
+    limited.use { sandbox ->
+        sandbox.start().use { session ->
+            check(session.networkRoute == NetworkRoute.OFFLINE)
+            try {
+                session.request().net("192.168.0.0/16:443", DomainAccess.ALLOW).build().use {
+                    error("Exceeded the owner's subnet")
+                }
+            } catch (expected: CageforgePermissionException) {
+                check(expected.code == "approval_ceiling_exceeded")
+            }
+            fun nextRules() = session.command(command).request().build().use { it.current.requestedDomains }
+            for (access in listOf(DomainAccess.ALLOW, DomainAccess.DENY, DomainAccess.ALLOW)) {
+                session.request().net(target, access).build().use { request ->
+                    val delta = if (access == DomainAccess.ALLOW) request.additional else request.revoked
+                    check(delta.network == listOf(target) && delta.filesystem.isEmpty())
+                    val before = request.current.requestedDomains
+                    val after = request.proposed.requestedDomains
+                    host.approve(request, PermissionScope.SESSION).use { grant ->
+                        // Only apply changes the next command's policy.
+                        check(nextRules() == before)
+                        try {
+                            session.apply(grant)
+                        } catch (failure: CageforgeLaunchException) {
+                            // Windows without PSEC must leave the session offline.
+                            if (!WindowsSetup.isSupported() || before.isNotEmpty() ||
+                                failure.code != "windows_psec_unavailable"
+                            ) throw failure
+                            check(failure.category == "unsupported")
+                            check(session.networkRoute == NetworkRoute.OFFLINE)
+                            check(nextRules() == before)
+                            println("session-subnet=offline")
+                            return
+                        }
+                        check(nextRules() == after)
+                    }
+                }
+            }
+        }
+    }
+    println("session-subnet=ok")
 }
 
 private fun Session.change(host: PermissionApprover, path: Path, before: Access, after: Access) {

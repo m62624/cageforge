@@ -111,7 +111,7 @@ proptest! {
     }
 
     #[test]
-    fn exact_literal_allow_is_the_only_default_local_literal_opt_in(
+    fn exact_literal_allow_opts_in_to_one_local_address(
         local in non_public_ip(),
     ) {
         let literal = local.to_string();
@@ -134,3 +134,6 @@ proptest! {
         );
     }
 }
+
+#[path = "network_properties/cidr.rs"]
+mod cidr;

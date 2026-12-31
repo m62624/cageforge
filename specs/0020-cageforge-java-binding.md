@@ -276,7 +276,21 @@ native enforcement behavior, not configurable memory quotas.
 ## Commands, policy and review
 
 Use `Cageforge.builder()` for a compact policy. The default network is offline.
-Use `net(domain, DomainAccess.ALLOW)` or `DomainAccess.DENY` for a domain rule.
+Use `net(domain, DomainAccess.ALLOW)` or `DomainAccess.DENY` for a host,
+IP or [CIDR prefix](0006-policy-model.md#cidr-network-rules). For example,
+`192.168.0.0/24:443` permits one port with ALLOW. The same syntax applies
+to `PolicyCeiling.builder()` and `session.request()`. A request must fit
+all ceilings. A wildcard is valid only in static rules.
+`Cageforge.templateToml("network-cidr")` includes an exception for one host.
+
+Review `request.changes` for the exact additions and revocations, which
+can split a subnet into smaller ranges. In `request.reviewJson`,
+`network_request` preserves the original selectors and `dns_reopened`
+identifies temporary CIDR denials that would no longer block DNS answers.
+These fields are omitted when empty. Approval alone leaves access unchanged.
+See the [Java](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/examples/SessionPolicy.java)
+and [Kotlin](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-java/examples/SessionPolicy.kt)
+examples for a session that starts offline and reopens a subnet.
 `offline()` clears earlier domains. A later `net` starts a new list.
 The last `system` call selects either built-in or custom paths.
 `currentDir` and `env` set command defaults. A working directory grants no

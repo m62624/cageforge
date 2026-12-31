@@ -317,6 +317,36 @@ def test_owner_layers_and_independent_restrictions(tmp_path: Path) -> None:
     assert combined.layers[1].source.name == "network"
 
 
+def test_cidr_review_keeps_the_original_request_and_the_delta(tmp_path: Path) -> None:
+    from cageforge import DomainAccess, PermissionMode, PolicyCeiling
+
+    context = RuntimeContext(tmp_path)
+    allow = DomainAccess.ALLOW
+    subnet = "192.168.0.0/24:443"
+    v6 = "[fd12:3456::/48]:8000-8099"
+    owner = PolicyCeiling.builder(context).net(subnet, allow).net(v6, allow).build()
+    builder = (
+        Cageforge.builder(context)
+        .approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+        .net("192.168.0.0/25:443", allow)
+        .ceiling(owner)
+    )
+    with builder.build() as sandbox:
+        request = sandbox.command(["client"]).request().net(subnet, allow).build()
+        assert request.additional().network == ["192.168.0.128/25:443"]
+        assert json.loads(request.review_json())["network_request"] == [
+            {"domain": subnet, "access": "Allow"}
+        ]
+        ipv6 = sandbox.command(["client"]).request().net("[FD12:3456:0::/48]:8000-8099", allow).build()
+        assert ipv6.additional().network == [v6]
+        with pytest.raises(CageforgePermissionError) as denied:
+            sandbox.command(["client"]).request().net("192.168.0.0/16:443", allow).build()
+        assert denied.value.code == "approval_ceiling_exceeded"
+        with pytest.raises(CageforgeConfigurationError) as invalid:
+            sandbox.command(["client"]).request().net("192.168.0.17/28:443", allow).build()
+        assert invalid.value.code == "policy_cidr_host_bits"
+
+
 def test_ceiling_declarations_preserve_custom_paths_and_ipc(tmp_path: Path) -> None:
     from cageforge import PolicyCeiling, UnixSocketMode, WindowsNamedPipeMode
 

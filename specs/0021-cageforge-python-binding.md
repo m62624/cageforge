@@ -294,6 +294,19 @@ See the [resource lifecycle](0027-native-helper-distribution.md).
 Start a policy with `Cageforge.builder(context=None)`. Use `path` for one path
 or `paths` for a collection. Supply `Access.READ`, `READ_WRITE` or `DENY`.
 Each `net(domain, access)` needs a `DomainAccess.ALLOW` or `DENY`.
+Use a host, IP or [CIDR prefix](0006-policy-model.md#cidr-network-rules)
+with an optional port or range, for example `192.168.0.0/24:443`. Use
+the same syntax with `PolicyCeiling.builder()` and `session.request()`.
+The whole request must fit each ceiling. Wildcards are static rules only.
+See `Cageforge.template_toml("network-cidr")` for a single-host exception.
+
+The [session example](https://github.com/m62624/cageforge/blob/main/crates/bindings/cageforge-python/examples/permissions.py)
+approves, closes and reopens a subnet. Inspect `request.changes().domains`
+for the actual additions and revocations. A subnet can split into smaller
+ranges. In `request.review_json()`, `network_request` shows the original
+selectors and `dns_reopened` lists the lifted CIDR denials for DNS answers.
+These fields are omitted when empty.
+
 On the sandbox builder, `offline()` clears earlier destinations. A later
 `net` starts a fresh list. Use `current_dir(path)` and `env(name, value)`
 for child defaults without changing the path base or adding permissions.

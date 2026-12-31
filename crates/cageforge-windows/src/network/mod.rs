@@ -3,8 +3,10 @@
 //! Process-wide Windows proxy ingress and per-launch route isolation.
 
 pub(crate) mod attribution;
-mod owner_peer;
+pub(crate) mod owner_peer;
 mod peer;
+
+pub(crate) use peer::copy_pipe;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -86,6 +88,8 @@ type RouteRegistry = Arc<Mutex<HashMap<String, Arc<RouteServices>>>>;
 
 struct RouteServices {
     package: std::sync::OnceLock<LaunchIdentity>,
+    registered: Condvar,
+    pending: std::sync::OnceLock<Weak<crate::runner::parent::BoundaryTerminator>>,
     gateway: NetworkGateway<SystemResolver>,
     ingress_key: GatewayIngressKey,
     handshake_timeout: Duration,
@@ -98,15 +102,9 @@ struct WindowsIngressRecovery {
 }
 
 struct LaunchIdentity {
+    mxc_root: Option<Arc<std::os::windows::io::OwnedHandle>>,
     package_sid: String,
-    boundary: ClientBoundary,
-}
-
-// A package is only the route selector. Every connection must also belong
-// to the verified runner Job or to the exact live SDK process.
-enum ClientBoundary {
-    Acl(Weak<crate::runner::parent::BoundaryTerminator>),
-    Mxc(std::os::windows::io::OwnedHandle),
+    boundary: Weak<crate::runner::parent::BoundaryTerminator>,
 }
 
 struct WinsockSession;
@@ -171,25 +169,40 @@ impl WindowsProxyRoute {
         boundary: &Arc<crate::runner::parent::BoundaryTerminator>,
     ) -> Result<(), WindowsNetworkIngressError> {
         self.register_identity(LaunchIdentity {
+            mxc_root: None,
             package_sid: attribution::package_for_process(process)?,
-            boundary: ClientBoundary::Acl(Arc::downgrade(boundary)),
+            boundary: Arc::downgrade(boundary),
         })
+    }
+
+    pub(crate) fn expect_mxc(
+        &self,
+        boundary: &Arc<crate::runner::parent::BoundaryTerminator>,
+    ) -> Result<(), WindowsNetworkIngressError> {
+        self.services
+            .pending
+            .set(Arc::downgrade(boundary))
+            .map_err(|_| WindowsNetworkIngressError::RouteDuplicate)
     }
 
     pub(crate) fn register_mxc(
         &self,
-        child: &mut mxc_sdk::v1::MxcProcess,
+        root: &Arc<std::os::windows::io::OwnedHandle>,
+        boundary: &Arc<crate::runner::parent::BoundaryTerminator>,
     ) -> Result<(), WindowsNetworkIngressError> {
-        let process = attribution::open_process(child.id())?;
-        let package_sid = attribution::package_for_process(&process)?;
-        // Check the handle held by the SDK *after* opening the client. A
-        // reused PID cannot replace the SDK process while it is still live.
-        if !matches!(child.try_wait_detailed(), Ok(None)) {
+        let pending = self
+            .services
+            .pending
+            .get()
+            .and_then(Weak::upgrade)
+            .ok_or(WindowsNetworkIngressError::RouteMissing)?;
+        if !Arc::ptr_eq(&pending, boundary) {
             return Err(WindowsNetworkIngressError::RouteMissing);
         }
         self.register_identity(LaunchIdentity {
-            package_sid,
-            boundary: ClientBoundary::Mxc(process),
+            mxc_root: Some(Arc::clone(root)),
+            package_sid: attribution::package_for_process(root)?,
+            boundary: Arc::downgrade(boundary),
         })
     }
 
@@ -214,7 +227,9 @@ impl WindowsProxyRoute {
         self.services
             .package
             .set(identity)
-            .map_err(|_| WindowsNetworkIngressError::RouteDuplicate)
+            .map_err(|_| WindowsNetworkIngressError::RouteDuplicate)?;
+        self.services.registered.notify_all();
+        Ok(())
     }
 
     pub(crate) fn sid(&self) -> &str {
@@ -233,6 +248,7 @@ impl WindowsProxyRoute {
 impl Drop for WindowsProxyRoute {
     fn drop(&mut self) {
         remove_route_if_owned(&self.ingress.routes, &self.sid, &self.services);
+        self.services.registered.notify_all();
     }
 }
 
@@ -396,6 +412,8 @@ impl WindowsProxyIngress {
             .map_err(|source| WindowsNetworkGatewayError::GatewayInitialization { source })?;
         let services = Arc::new(RouteServices {
             package: std::sync::OnceLock::new(),
+            registered: Condvar::new(),
+            pending: std::sync::OnceLock::new(),
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout,
@@ -917,18 +935,70 @@ fn route_for_connection(
 ) -> Result<Arc<RouteServices>, WindowsNetworkIngressError> {
     let (pid, process) = attribution::connection_process(local, peer)?;
     let package = attribution::package_for_process(&process)?;
-    let route = registered_route_for_package(routes, &package)?;
+    // The SDK resumes the sandbox before returning its process handle. Only
+    // a verified member of an already pinned Job may wait for its registration.
+    let route = match registered_route_for_package(routes, &package) {
+        Err(WindowsNetworkIngressError::RouteMissing) => {
+            let pending: Vec<_> = routes
+                .lock()
+                .map_err(|_| WindowsNetworkIngressError::RouteRegistryPoisoned)?
+                .values()
+                .filter(|route| route.pending.get().is_some())
+                .cloned()
+                .collect();
+            let candidate = pending
+                .iter()
+                .find(|route| {
+                    route
+                        .pending
+                        .get()
+                        .and_then(Weak::upgrade)
+                        .is_some_and(|job| job.verify_held_process(&process, pid).is_ok())
+                })
+                .ok_or(WindowsNetworkIngressError::RouteMissing)?;
+            // Registration and removal both hold this mutex. Release it
+            // during the wait so a stalled launch cannot block other routes.
+            let guard = routes
+                .lock()
+                .map_err(|_| WindowsNetworkIngressError::RouteRegistryPoisoned)?;
+            let (guard, _) = candidate
+                .registered
+                .wait_timeout_while(
+                    guard,
+                    candidate.handshake_timeout.min(Duration::from_secs(2)),
+                    |live| {
+                        candidate.package.get().is_none()
+                            && live.values().any(|route| Arc::ptr_eq(route, candidate))
+                    },
+                )
+                .map_err(|_| WindowsNetworkIngressError::RouteRegistryPoisoned)?;
+            drop(guard);
+            if candidate.package.get().is_none() {
+                return Err(WindowsNetworkIngressError::RouteMissing);
+            }
+            let (current_pid, current) = attribution::connection_process(local, peer)?;
+            if current_pid != pid || !attribution::same_process(&process, &current) {
+                return Err(WindowsNetworkIngressError::RouteMissing);
+            }
+            registered_route_for_package(routes, &package)?
+        }
+        result => result?,
+    };
     let identity = route
         .package
         .get()
         .ok_or(WindowsNetworkIngressError::RouteMissing)?;
-    match &identity.boundary {
-        ClientBoundary::Acl(boundary) => boundary
-            .upgrade()
-            .ok_or(WindowsNetworkIngressError::RouteMissing)?
-            .verify_held_process(&process, pid)?,
-        ClientBoundary::Mxc(owner) if attribution::same_process(owner, &process) => {}
-        ClientBoundary::Mxc(_) => return Err(WindowsNetworkIngressError::RouteMissing),
+    identity
+        .boundary
+        .upgrade()
+        .ok_or(WindowsNetworkIngressError::RouteMissing)?
+        .verify_held_process(&process, pid)?;
+    if identity
+        .mxc_root
+        .as_ref()
+        .is_some_and(|root| !attribution::running(root))
+    {
+        return Err(WindowsNetworkIngressError::RouteMissing);
     }
     Ok(route)
 }
@@ -1087,8 +1157,9 @@ mod tests {
             route
                 .package
                 .set(super::LaunchIdentity {
+                    mxc_root: None,
                     package_sid: package.into(),
-                    boundary: super::ClientBoundary::Acl(std::sync::Weak::new()),
+                    boundary: std::sync::Weak::new(),
                 })
                 .is_ok()
         );
@@ -1517,6 +1588,8 @@ mod tests {
             .expect("gateway");
         Arc::new(RouteServices {
             package: std::sync::OnceLock::new(),
+            registered: Condvar::new(),
+            pending: std::sync::OnceLock::new(),
             ingress_key: gateway.ingress_key(),
             gateway,
             handshake_timeout: std::time::Duration::from_secs(1),

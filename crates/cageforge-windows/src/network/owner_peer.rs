@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Windows can block a named peer in a different logon account. Start only the
-//! pinned receiver in the owner's AppContainer. The SDK client stays separate.
-//! The receiver has no gateway key and cannot authorize a connection.
+//! Launch the pinned MXC receiver and broker with separate identities and Jobs.
+//! The receiver lives in an AppContainer. Each trusted broker runs as the
+//! owner and creates one SDK ProcessContainer inside its own lifetime Job.
 
 use super::attribution;
 use crate::account_identity::proxy_peer_profile;
@@ -10,12 +10,15 @@ use crate::native_strings::{wide, wide_path};
 use crate::runner::parent::{BoundaryTerminator, ParentJob};
 use crate::setup::{WindowsSetupDetails, verification::PinnedRunnerResources};
 use std::io;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::sync::Arc;
 use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, HANDLE_FLAG_INHERIT, SetHandleInformation},
+    Foundation::{
+        DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ALREADY_EXISTS, HANDLE_FLAG_INHERIT,
+        INVALID_HANDLE_VALUE, SetHandleInformation,
+    },
     Security::{
         CreateWellKnownSid, FreeSid,
         Isolation::{
@@ -26,14 +29,16 @@ use windows_sys::Win32::{
         WinCapabilityPrivateNetworkClientServerSid,
     },
     System::{
+        Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
         SystemInformation::GetSystemWindowsDirectoryW,
         SystemServices::SE_GROUP_ENABLED,
         Threading::{
             CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
             InitializeProcThreadAttributeList, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
             PROC_THREAD_ATTRIBUTE_JOB_LIST, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-            PROCESS_INFORMATION, ResumeThread, STARTUPINFOEXW, UpdateProcThreadAttribute,
+            PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+            UpdateProcThreadAttribute,
         },
     },
 };
@@ -42,6 +47,17 @@ pub(super) struct Launch {
     // Stop the Job before releasing the profile.
     pub(super) boundary: Arc<BoundaryTerminator>,
     _profile: Registration,
+}
+
+enum Role<'a> {
+    Receiver {
+        port: u16,
+        security: &'a SECURITY_CAPABILITIES,
+        expected: &'a str,
+    },
+    Broker {
+        inherit_stdio: bool,
+    },
 }
 
 struct Registration(Option<Vec<u16>>);
@@ -114,14 +130,14 @@ impl Attributes {
     }
 
     // All attribute backing storage must outlive the list and CreateProcessW.
-    unsafe fn add<T>(&mut self, attribute: u32, value: &T) -> io::Result<()> {
+    unsafe fn add<T: ?Sized>(&mut self, attribute: u32, value: &T) -> io::Result<()> {
         if unsafe {
             UpdateProcThreadAttribute(
                 self.0.as_mut_ptr().cast(),
                 0,
                 attribute as usize,
                 std::ptr::from_ref(value).cast(),
-                size_of::<T>(),
+                size_of_val(value),
                 null_mut(),
                 null(),
             )
@@ -151,7 +167,6 @@ pub(super) fn start(
     let name = proxy_peer_profile(setup.owner_sid(), port);
     let expected = crate::peer_firewall::package_sid(&name).map_err(io::Error::other)?;
     let (registration, sid) = Registration::create(&name)?;
-    let job = ParentJob::new().map_err(io::Error::other)?;
     let mut private = SE_SID::default();
     let mut size = size_of::<SE_SID>() as u32;
     if unsafe {
@@ -175,48 +190,101 @@ pub(super) fn start(
         CapabilityCount: 1,
         Reserved: 0,
     };
+    let (boundary, process) = start_pinned(
+        resources,
+        commands,
+        events,
+        Role::Receiver {
+            port,
+            security: &security,
+            expected: &expected,
+        },
+    )?;
+    Ok((
+        Launch {
+            boundary,
+            _profile: registration,
+        },
+        process,
+    ))
+}
+
+pub(crate) fn start_broker(
+    resources: &PinnedRunnerResources,
+    commands: io::PipeReader,
+    events: io::PipeWriter,
+    inherit_stdio: bool,
+) -> io::Result<(Arc<BoundaryTerminator>, OwnedHandle)> {
+    start_pinned(resources, commands, events, Role::Broker { inherit_stdio })
+}
+
+#[allow(unsafe_code)]
+fn start_pinned(
+    resources: &PinnedRunnerResources,
+    commands: io::PipeReader,
+    events: io::PipeWriter,
+    role: Role<'_>,
+) -> io::Result<(Arc<BoundaryTerminator>, OwnedHandle)> {
+    let (job, mode) = match role {
+        Role::Receiver { port, .. } => (ParentJob::new(), format!("--cageforge-proxy-peer {port}")),
+        Role::Broker { .. } => (
+            ParentJob::for_mxc_broker(),
+            "--cageforge-mxc-broker-v1".to_owned(),
+        ),
+    };
+    let job = job.map_err(io::Error::other)?;
     let exe = resources.command_runner_path();
     let directory = wide_path(
         exe.parent()
-            .ok_or_else(|| io::Error::other("missing receiver directory"))?,
+            .ok_or_else(|| io::Error::other("missing runner directory"))?,
     );
     let executable = wide_path(exe);
-    let handles = [commands.as_raw_handle(), events.as_raw_handle()];
+    let controls = [commands.as_raw_handle(), events.as_raw_handle()];
     let jobs = [job.as_raw_handle()];
     let mut command = wide(&format!(
-        "cageforge-windows-command-runner.exe --cageforge-proxy-peer {port} {} {}",
-        handles[0] as usize, handles[1] as usize
+        "cageforge-windows-command-runner.exe {mode} {} {}",
+        controls[0] as usize, controls[1] as usize
     ));
-    let mut root = [0u16; 512];
-    let length =
-        unsafe { GetSystemWindowsDirectoryW(root.as_mut_ptr(), root.len() as u32) } as usize;
-    if length == 0 || length >= root.len() {
-        return Err(io::Error::other("cannot resolve the Windows directory"));
-    }
-    // Windows needs LOCALAPPDATA to initialize an AppContainer. Resolve it
-    // for the owner, without inheriting the caller's environment or grants.
-    let local = crate::setup::state_path::known_directory(
-        &windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData,
-    )
-    .map_err(io::Error::from_raw_os_error)?;
-    let mut env: Vec<_> = "LOCALAPPDATA=".encode_utf16().collect();
-    env.extend(local.as_os_str().encode_wide());
-    env.push(0);
-    env.extend("SystemRoot=".encode_utf16());
-    env.extend_from_slice(&root[..length]);
-    env.extend([0, 0]);
-    let mut attributes = Attributes::new()?;
-    let mut info = PROCESS_INFORMATION::default();
+    let env = environment(matches!(role, Role::Broker { .. }))?;
+    let mut handles = controls.to_vec();
+    let mut flags = CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
     let mut startup = STARTUPINFOEXW::default();
     startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-    // The Job is assigned atomically. Only the two control pipe ends cross
-    // the boundary, never the Job handle or the caller's standard streams.
+    // Keep private duplicates alive through creation. Never change inheritance
+    // on the host application's own standard handles.
+    let stdio = if matches!(
+        role,
+        Role::Broker {
+            inherit_stdio: true
+        }
+    ) {
+        let streams = [
+            duplicate_stdio(STD_INPUT_HANDLE)?,
+            duplicate_stdio(STD_OUTPUT_HANDLE)?,
+            duplicate_stdio(STD_ERROR_HANDLE)?,
+        ];
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = streams[0].as_raw_handle();
+        startup.StartupInfo.hStdOutput = streams[1].as_raw_handle();
+        startup.StartupInfo.hStdError = streams[2].as_raw_handle();
+        handles.extend(streams.iter().map(AsRawHandle::as_raw_handle));
+        Some(streams)
+    } else {
+        flags |= CREATE_NO_WINDOW;
+        None
+    };
+    let mut attributes = Attributes::new()?;
+    let mut info = PROCESS_INFORMATION::default();
+    // Install the Job before the first instruction. Neither the Job nor the
+    // host ends of the control pipes appear in the inheritance list.
     unsafe {
-        attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &security)?;
+        if let Role::Receiver { security, .. } = role {
+            attributes.add(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, security)?;
+        }
         attributes.add(PROC_THREAD_ATTRIBUTE_JOB_LIST, &jobs)?;
-        attributes.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &handles)?;
+        attributes.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.as_slice())?;
         startup.lpAttributeList = attributes.0.as_mut_ptr().cast();
-        for handle in handles {
+        for handle in controls {
             if SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) == 0 {
                 return Err(io::Error::last_os_error());
             }
@@ -227,10 +295,7 @@ pub(super) fn start(
             null(),
             null(),
             1,
-            CREATE_SUSPENDED
-                | CREATE_NO_WINDOW
-                | CREATE_UNICODE_ENVIRONMENT
-                | EXTENDED_STARTUPINFO_PRESENT,
+            flags,
             env.as_ptr().cast(),
             directory.as_ptr(),
             &startup.StartupInfo,
@@ -240,24 +305,84 @@ pub(super) fn start(
             return Err(io::Error::last_os_error());
         }
     }
-    drop((commands, events));
+    drop((attributes, stdio, commands, events));
     let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
     let thread = unsafe { OwnedHandle::from_raw_handle(info.hThread) };
     let boundary = BoundaryTerminator::new(job, &process).map_err(io::Error::other)?;
     boundary
         .verify_held_process(&process, info.dwProcessId)
         .map_err(io::Error::other)?;
-    if attribution::package_for_process(&process).map_err(io::Error::other)? != expected {
+    if let Role::Receiver { expected, .. } = role
+        && attribution::package_for_process(&process).map_err(io::Error::other)? != expected
+    {
         return Err(io::Error::other("unexpected MXC receiver identity"));
     }
     if unsafe { ResumeThread(thread.as_raw_handle()) } != 1 {
-        return Err(io::Error::other("cannot resume the verified MXC receiver"));
+        return Err(io::Error::other("cannot resume the verified MXC runner"));
     }
-    Ok((
-        Launch {
-            boundary: Arc::new(boundary),
-            _profile: registration,
-        },
-        process,
-    ))
+    Ok((Arc::new(boundary), process))
+}
+
+#[allow(unsafe_code)]
+fn duplicate_stdio(kind: u32) -> io::Result<OwnedHandle> {
+    let source = unsafe { GetStdHandle(kind) };
+    if source.is_null() || source == INVALID_HANDLE_VALUE {
+        return Err(io::Error::other("missing standard handle for MXC"));
+    }
+    let current = unsafe { GetCurrentProcess() };
+    let mut handle = null_mut();
+    if unsafe {
+        DuplicateHandle(
+            current,
+            source,
+            current,
+            &mut handle,
+            0,
+            1,
+            DUPLICATE_SAME_ACCESS,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: DuplicateHandle returned a new owned handle on success.
+    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+// The broker receives the command's environment only as SDK request data.
+// Derive its own bootstrap environment from Windows and the current account.
+#[allow(unsafe_code)]
+fn environment(broker: bool) -> io::Result<Vec<u16>> {
+    use crate::setup::state_path::known_directory;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Profile};
+
+    let mut root = [0u16; 512];
+    let length =
+        unsafe { GetSystemWindowsDirectoryW(root.as_mut_ptr(), root.len() as u32) } as usize;
+    if length == 0 || length >= root.len() {
+        return Err(io::Error::other("cannot resolve the Windows directory"));
+    }
+    let root = std::path::PathBuf::from(std::ffi::OsString::from_wide(&root[..length]));
+    let local = known_directory(&FOLDERID_LocalAppData).map_err(io::Error::from_raw_os_error)?;
+    let mut env = Vec::new();
+    let mut push = |name: &str, path: &std::path::Path| {
+        env.extend(name.encode_utf16());
+        env.extend(path.as_os_str().encode_wide());
+        env.push(0);
+    };
+    push("LOCALAPPDATA=", &local);
+    if broker {
+        push("PATH=", &root.join("System32"));
+    }
+    push("SystemRoot=", &root);
+    if broker {
+        let profile = known_directory(&FOLDERID_Profile).map_err(io::Error::from_raw_os_error)?;
+        let temp = local.join("Temp");
+        push("TEMP=", &temp);
+        push("TMP=", &temp);
+        push("USERPROFILE=", &profile);
+        push("WINDIR=", &root);
+    }
+    env.push(0);
+    Ok(env)
 }
