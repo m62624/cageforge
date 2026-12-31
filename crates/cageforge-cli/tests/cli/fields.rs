@@ -530,8 +530,11 @@ fn verify_conflicts(environment: bool) {
             // Each operand must parse on its own. Otherwise a syntax error could
             // obscure whether a source conflict is actually enforced.
             let base = parse(&mut parser, &[]).unwrap();
-            for source in [["--config", "not-opened.toml"], ["--profile", "read-only"]] {
-                let error = parse(&mut parser, &source).unwrap_err();
+            for source in [
+                &["--config", "not-opened.toml"][..],
+                &["--config", "not-opened.toml", "--profile", "read-only"],
+            ] {
+                let error = parse(&mut parser, source).unwrap_err();
                 assert_eq!(
                     error.kind(),
                     ErrorKind::ArgumentConflict,
@@ -545,17 +548,24 @@ fn verify_conflicts(environment: bool) {
                 else {
                     unreachable!();
                 };
-                if source[0] == "--config" {
-                    args.config = Some(source[1].into());
-                } else {
-                    args.profile = Some(source[1].into());
-                }
+                args.config = Some(source[1].into());
+                args.profile = source.get(3).map(|name| (*name).to_owned());
                 let result = execute(cli);
                 assert!(
                     matches!(result, Err(CliError::PolicyConflict)),
                     "{name} {source:?} {example:?}: {result:?}"
                 );
             }
+
+            // Supplying a name alone never chooses an example or falls back to inline rules.
+            let mut cli = Cli::from_arg_matches(&base).unwrap();
+            let (Command::Run(args) | Command::Check(args) | Command::Explain(args)) =
+                &mut cli.command
+            else {
+                unreachable!();
+            };
+            args.profile = Some("read-only".to_owned());
+            assert!(matches!(execute(cli), Err(CliError::ProfileRequiresConfig)));
         }
     }
 }

@@ -2,24 +2,22 @@
 source: crates/cageforge-cli/tests/cli/help.rs
 expression: text
 ---
-Read the offline manual for this operating system
+Read the offline guide or print a TOML example
 
-Usage: cageforge-cli manual [OPTIONS] [TOPIC]
+Usage: cageforge-cli manual [OPTIONS] [COMMAND]
 
-Arguments:
-  [TOPIC]
-          Show one topic. Omit it for the full manual
-
-          Possible values:
-          - network:    Choose the destinations a program can reach
-          - filesystem: Select paths and temporary storage
-          - approval:   Review a command or an access request
-          - ceiling:    Limit the permissions that can be granted
-          - gateway:    Set proxy deadlines and traffic limits
+Commands:
+  examples    List the TOML examples or print one complete document
+  network     Choose the destinations a program can reach
+  filesystem  Select paths and temporary storage
+  approval    Review a command or an access request
+  ceiling     Limit the permissions that can be granted
+  gateway     Set proxy deadlines and traffic limits
+  help        Print this message or the help of the given subcommand(s)
 
 Options:
       --format <FORMAT>
-          Select text for a terminal or man for a section 1 manual page
+          Format the guide, a topic or the catalog. Individual examples use plain TOML
 
           Possible values:
           - text: Plain text for terminals and pagers
@@ -30,30 +28,10 @@ Options:
   -h, --help
           Print help (see a summary with '-h')
 
-Diagnostics:
-      --diagnostic-format <FORMAT>
-          Report as human or json
-
-          [default: human]
-
-      --diagnostic-trace[=<MODE>]
-          Trace failures (compact) or all events (full)
-
-      --diagnostic-file <PATH>
-          Write reports to a new file instead of stderr
-
-      --diagnostic-log <PATH>
-          Append live events as JSON Lines
-
-      --color <COLOR>
-          Color (auto, always or never)
-
-          [default: auto]
-
-      --acl-warning <MODE>
-          Legacy Windows ACL warning (auto, always or never)
-
-          [default: auto]
-
-Try: cageforge-cli manual network
+Run cageforge-cli manual for the full offline guide.
 Use --format man for a section 1 manual page.
+
+List ready-to-use TOML files
+  cageforge-cli manual examples
+Save one in a new file
+  cmd.exe /d /c "cageforge-cli manual examples read-only > sandbox.toml"

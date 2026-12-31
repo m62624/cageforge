@@ -16,13 +16,14 @@
   "config.load": {
     "Cageforge.config_toml": "@staticmethod def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]]=None, system: typing.Optional[builtins.str]=None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]]=None, temp: builtins.str=..., description: typing.Optional[builtins.str]=None, windows_backend: builtins.str=..., windows_os_pipes: builtins.bool=..., windows_os_sockets: builtins.bool=...) -> builtins.str",
     "Cageforge.from_toml": "@staticmethod def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None, *, helpers: typing.Optional[NativeHelpers]=None) -> Cageforge",
-    "Cageforge.from_toml_file": "@staticmethod def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None, *, helpers: typing.Optional[NativeHelpers]=None) -> Cageforge",
-    "Cageforge.template_toml": "@staticmethod def template_toml(name: builtins.str) -> builtins.str"
+    "Cageforge.from_toml_file": "@staticmethod def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None, *, helpers: typing.Optional[NativeHelpers]=None) -> Cageforge"
   },
   "config.review": {
     "Cageforge.explain": "def explain(self) -> builtins.str",
     "Cageforge.profile_description": "@staticmethod def profile_description(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None) -> typing.Optional[builtins.str]",
     "Cageforge.profile_names": "@staticmethod def profile_names(toml: builtins.str) -> builtins.list[builtins.str]",
+    "Cageforge.template_names": "@staticmethod def template_names() -> builtins.list[builtins.str]",
+    "Cageforge.template_toml": "@staticmethod def template_toml(name: builtins.str) -> builtins.str",
     "Session.explain": "def explain(self) -> builtins.str"
   },
   "config.validate": {

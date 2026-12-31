@@ -8,7 +8,6 @@ import re
 import shlex
 import shutil
 import subprocess
-import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "crates/cageforge-cli/README.md"
@@ -16,8 +15,9 @@ EXAMPLES = ROOT / "crates/cageforge-config/examples"
 # Portable commands run once on Linux. Both Windows routes use the provisioned PSEC host.
 SCENARIOS = {
     "sources": ("linux", "offline", "--approval-persistence launch"),
-    "review-policy": ("linux", "offline", "[profiles.review]"),
-    "report": ("linux", "offline", "$PWD/reports/result.txt"),
+    "read-only": ("unix", "offline", "/bin/cat job.log"),
+    "windows-read-only": ("windows", "offline", "/d /c type job.log"),
+    "report": ("unix", "offline", "$PWD/reports/result.txt"),
     "sort": ("linux", "offline", "/usr/bin/sort"),
     "https": ("linux", "build", "/usr/bin/curl"),
     "cold-build": ("linux", "build", "prepare-native-helpers.py"),
@@ -25,12 +25,24 @@ SCENARIOS = {
     "windows-sort": ("windows", "network", "sort.exe"),
     "windows-proxy": ("windows", "network", "curl.exe"),
     "ceiling": ("linux", "offline", "permission-ceiling.toml"),
-    "templates": ("linux", "offline", "profile export"),
     "custom": ("linux", "offline", "[profiles.standard]"),
     "explain": ("linux", "offline", "--profile rust"),
     "review": ("linux", "offline", "permission-on-demand.toml"),
-    "help": ("linux", "offline", "cageforge-cli manual"),
+    "help": ("linux", "offline", "cageforge-cli run -h"),
     "helpers": ("linux", "offline", "helpers verify --directory"),
+}
+# Only these exact commands may be passed to a shell, in a fresh directory.
+READ_ONLY = {
+    "read-only": (
+        "cageforge-cli manual examples read-only > sandbox.toml",
+        "cageforge-cli explain --config sandbox.toml",
+        "cageforge-cli run --config sandbox.toml -- /bin/cat job.log",
+    ),
+    "windows-read-only": (
+        'cmd.exe /d /c "cageforge-cli manual examples read-only > sandbox.toml"',
+        "cageforge-cli explain --config sandbox.toml",
+        r'cageforge-cli run --config sandbox.toml -- "$env:SystemRoot\System32\cmd.exe" /d /c type job.log',
+    ),
 }
 # Prepare equivalent files directly, without running arbitrary shell text from a README.
 PREPARATION = {
@@ -77,9 +89,12 @@ def discover(text=None):
         if len(matches) != 1 or matches[0] in scripts:
             raise ValueError(f"Unclassified or duplicate CLI README block: {code!r}")
         name = matches[0]
-        expected = "toml" if name in ("custom", "review-policy") else "powershell" if name.startswith("windows-") else "sh"
+        expected = "toml" if name == "custom" else "powershell" if name.startswith("windows-") else "sh"
         lines = code.replace("\\\n", " ").splitlines()
-        if name == "cold-build" and language == "sh":
+        if name in READ_ONLY:
+            if language != expected or tuple(code.splitlines()) != READ_ONLY[name]:
+                raise ValueError(f"Review the shell commands in {name}")
+        elif name == "cold-build" and language == "sh":
             build_command(code, "sysroot", "cert", "workspace", "index", "archive")
         elif name == "report" and code.count('"$PWD/reports/result.txt"') != 2:
             raise ValueError("Quote the report path for both explain and run")
@@ -143,15 +158,17 @@ def first_search(cli, work, system):
 
 def expected(system, suite, scripts=None):
     scripts = discover() if scripts is None else scripts
-    backends = {"windows": ("acl", "mxc"), "linux": ("linux",), "macos": ("seatbelt",)}
+    backends = {"windows": ("auto",) if suite == "offline" else ("acl", "mxc"),
+                "linux": ("linux",), "macos": ("seatbelt",)}[system]
     rows = [{"id": name, "backend": backend, "result": "passed",
              "source": hashlib.sha256(scripts[name].encode()).hexdigest()}
-            for name, (os_name, group, _) in SCENARIOS.items() if (os_name, group) == (system, suite)
-            for backend in backends[system]]
+            for name, (os_name, group, _) in SCENARIOS.items()
+            if group == suite and (os_name == system or os_name == "unix" and system != "windows")
+            for backend in backends]
     if suite == "offline":
         checks, data, unix, windows = first_blocks()
         source = checks + data + (windows if system == "windows" else unix)
-        rows.append({"id": "first-search", "backend": "auto" if system == "windows" else backends[system][0],
+        rows.append({"id": "first-search", "backend": backends[0],
                      "result": "passed", "source": hashlib.sha256(source.encode()).hexdigest()})
     return rows
 
@@ -195,30 +212,64 @@ def approved(cli, work, args):
     return output
 
 
-def sources(cli, work, scripts):
+def read_only(cli, root, system):
+    """Run the exact redirection and launch in each supported shell, including paths with spaces."""
+    env = os.environ.copy()
+    env["PATH"] = str(Path(cli).resolve(strict=True).parent) + os.pathsep + env["PATH"]
+    env.pop("CAGEFORGE_CONFIG", None)
+    if system == "windows":
+        guard = "\nif ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n"
+        script = guard.join(READ_ONLY["windows-read-only"]) + guard
+        shells = [[shell, "-NoProfile", "-NonInteractive", "-Command", script]
+                  for shell in ("powershell.exe", "pwsh.exe")]
+    else:
+        shells = [["/bin/sh", "-ec", "\n".join(READ_ONLY["read-only"])]]
+    for shell in shells:
+        work = root / f"read only {Path(shell[0]).stem}"
+        work.mkdir()
+        (work / "job.log").write_bytes(b"ready\n")
+        result = subprocess.run(shell, env=env, cwd=work, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=120)
+        assert result.returncode == 0, result
+        assert b'TOML profile "read-only"' in result.stdout and result.stdout.splitlines()[-1] == b"ready", result
+        assert (work / "sandbox.toml").read_bytes() == (ROOT / "crates/cageforge-config/templates/read-only.toml").read_bytes()
+
+
+def report_request(cli, work, scripts, system):
     (work / "src").mkdir(parents=True)
     (work / "src/demo.txt").touch()
     (work / "reports").mkdir()
     (work / "reports/result.txt").write_text("ready\n", encoding="ascii")
-    (work / "sandbox.toml").write_text(scripts["review-policy"], encoding="utf-8")
-    template, configured, preflight = commands(scripts["sources"])
-    assert sorted(invoke(cli, work, template).stdout.splitlines()) == ["reports", "sandbox.toml", "src"]
-    assert invoke(cli, work, configured).stdout.splitlines() == ["demo.txt"]
-    subprocess.run(["git", "init", "-q"], cwd=work, check=True, timeout=30)
-    assert b"sandbox.toml" in approved(cli, work, preflight)
-    explain, run = ([arg.replace("$PWD", str(work)) for arg in args] for args in commands(scripts["report"]))
+    export, explain, run, rejected = (
+        [arg.replace("$PWD", str(work)) for arg in args] for args in commands(scripts["report"])
+    )
+    assert export == ["manual", "examples", "ceiling", ">", "ceiling.toml"]
+    with (work / "ceiling.toml").open("xb") as target:
+        subprocess.run([cli, *export[:-2]], cwd=work, stdout=target, check=True, timeout=30)
     preview = invoke(cli, work, explain)
     assert "Deny -> Read" in preview.stdout and "reports" in preview.stdout
     assert approved(cli, work, run) == b"ready\n"
+    # A new launch cannot reuse the previous approval.
+    request = run.index("--request-read")
+    without_grant = subprocess.run([cli, *run[:request], *run[request + 2:]], cwd=work,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+    assert without_grant.returncode == 1 and not without_grant.stdout, without_grant
+    assert b"result.txt" in without_grant.stderr, without_grant
     denied = ["--request-read-write" if arg == "--request-read" else arg for arg in run]
-    result = subprocess.run([cli, "--diagnostic-format", "json", *denied], cwd=work, capture_output=True,
-                            stdin=subprocess.DEVNULL, timeout=90)
-    assert result.returncode == 2 and not result.stdout, result
-    assert json.loads(result.stderr)["code"] == "approval_ceiling_exceeded", result
+    for args in (rejected, denied):
+        result = subprocess.run([cli, "--diagnostic-format", "json", *args], cwd=work, capture_output=True,
+                                stdin=subprocess.DEVNULL, timeout=90)
+        assert result.returncode == 2 and not result.stdout, result
+        assert json.loads(result.stderr)["code"] == "approval_ceiling_exceeded", result
+    if system == "linux":
+        inline, configured, preflight = commands(scripts["sources"])
+        assert sorted(invoke(cli, work, inline).stdout.splitlines()) == ["ceiling.toml", "reports", "src"]
+        assert invoke(cli, work, configured).stdout.splitlines() == ["demo.txt"]
+        subprocess.run(["git", "init", "-q"], cwd=work, check=True, timeout=30)
+        assert b"ceiling.toml" in approved(cli, work, preflight)
 
 
 def portable(cli, directory, scripts):
-    sources(cli, directory / "sources", scripts)
     selected_helpers(cli, directory, scripts["helpers"])
     policies = directory / "policies"
     for folder in ("app", "reports", "private"):
@@ -229,24 +280,17 @@ def portable(cli, directory, scripts):
     report = directory.parent / "outside.txt"
     report.write_text("sample\n", encoding="ascii")
     (directory / "target").mkdir()
-    for name in ("ceiling", "templates", "explain", "review", "help"):
+    for name in ("ceiling", "explain", "review", "help"):
         if name == "explain":
             (directory / "base.toml").write_text(scripts["custom"], encoding="utf-8")
         outputs = []
         for args in commands(scripts[name]):
-            redirect = args[-2:] == [">", "base.toml"]
             args = [str(report) if token == "$REPORT" else token for token in args]
-            result = invoke(cli, directory, args[:-2] if redirect else args)
-            if redirect:
-                (directory / "base.toml").write_text(result.stdout, encoding="utf-8")
-            outputs.append(result.stdout)
-        if name == "templates":
-            assert "read-only" in outputs[0] and "[profiles.build]" in outputs[1]
-            assert tomllib.loads(outputs[2])["default_profile"] == "read-only"
-        elif name == "help":
+            outputs.append(invoke(cli, directory, args).stdout)
+        if name == "help":
             brief, full, manual, *pages = outputs
-            assert "--read-write" in brief and "--read-write" in full and "BUILT-IN PROFILES" in manual
-            topics = ("NETWORK", "FILESYSTEM", "APPROVAL", "CEILING", "GATEWAY")
+            assert "--read-write" in brief and "--read-write" in full and "TOML EXAMPLES" in manual
+            topics = ("TOML EXAMPLES", "NETWORK", "FILESYSTEM", "APPROVAL", "CEILING", "GATEWAY")
             for topic, page in zip(topics, pages, strict=True):
                 assert page.splitlines()[2] == topic and page.split("\n", 1)[1] in manual
         elif name == "explain":
@@ -260,6 +304,9 @@ def offline(cli, root, system):
     work = root / "readme"
     work.mkdir()
     first_search(cli, work, system)
+    read_only(cli, work, system)
+    if system != "windows":
+        report_request(cli, work / "report example", scripts, system)
     (work / "out").mkdir()
     if system == "linux":
         portable(cli, work, scripts)

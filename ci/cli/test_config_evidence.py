@@ -36,9 +36,52 @@ class EvidenceChecks(unittest.TestCase):
             evidence.record(rows, name, None if profile == "@default" else profile, review, denial)
         report = {"build": evidence.build(binary), "inventory": inventory,
                   "documentation": evidence.readme_examples.expected(evidence.PLATFORM, group),
+                  "manual": evidence.expected_manual(evidence.PLATFORM, group),
                   "results": rows, "suite": group}
         evidence.validate(report, binary, group)
         return report
+
+    def test_manual_exports_require_the_source_and_native_result_for_each_backend(self):
+        for system in ("linux", "macos", "windows"):
+            with patch.object(evidence, "PLATFORM", system):
+                for suite in ("offline", "network"):
+                    report = self.report(suite)
+                    rows = report["manual"]
+                    for key in ("name", "document", "backend", "scenario", "outcome"):
+                        invalid = copy.deepcopy(report)
+                        invalid["manual"][0][key] = "invalid"
+                        with self.assertRaisesRegex(ValueError, "manual examples"):
+                            evidence.validate(invalid, Path(__file__), suite)
+                    if system == "windows" and suite == "network":
+                        self.assertEqual({r["name"] for r in rows if r["backend"] == "mxc"
+                                          and r["outcome"] == "expected-denial"}, {"read-write"})
+                    rows.pop()
+                    with self.assertRaisesRegex(ValueError, "manual examples"):
+                        evidence.validate(report, Path(__file__), suite)
+
+    def test_new_manual_example_requires_native_evidence_on_each_backend(self):
+        sources = evidence.manual_sources()
+        report = self.report()
+        with TemporaryDirectory() as directory, patch.object(evidence, "ROOT", Path(directory)):
+            templates = Path(directory) / "crates/cageforge-config/templates"
+            templates.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "No manual examples"):
+                evidence.manual_sources()
+            for name, data in sources.items():
+                (templates / f"{name}.toml").write_bytes(data)
+            (templates / "extra.toml").write_bytes(sources["read-only"])
+            with self.assertRaisesRegex(ValueError, "manual examples"):
+                evidence.validate_report(report, "offline", report["build"])
+            for system, backend in (("linux", "linux"), ("macos", "seatbelt"), ("windows", "acl")):
+                offline = evidence.expected_manual(system, "offline")
+                network = evidence.expected_manual(system, "network")
+                compact = evidence.expected_manual(system, "manual")
+                self.assertEqual(compact, offline + [r for r in network if r["backend"] == backend])
+                engines = {r["backend"] for r in offline + network if r["name"] == "extra"}
+                self.assertEqual(engines, {"acl", "mxc"} if system == "windows" else {backend})
+            (templates / "gateway.toml").unlink()
+            with self.assertRaisesRegex(ValueError, "gateway"):
+                evidence.expected_manual("windows", "manual")
 
     def test_doctor_warnings_do_not_hide_the_only_failure(self):
         failure_report = runpy.run_path(str(Path(__file__).with_name("config-examples.py")))["failure_report"]

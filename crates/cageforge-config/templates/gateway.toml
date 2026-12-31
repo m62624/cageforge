@@ -1,0 +1,26 @@
+default_profile = "gateway"
+
+# Set proxy timeouts and a 1 MiB limit per exchange or tunnel.
+[profiles.gateway]
+description = "Limit proxy timeouts and data per exchange or tunnel."
+filesystem.system = "standard"
+filesystem.paths = []
+
+[profiles.gateway.network]
+mode = "enabled"
+domain_mode = "restricted"
+local_network_access = "deny"
+domains = [{ pattern = "example.org:443", access = "allow" }]
+
+[profiles.gateway.network.gateway]
+dns_timeout_ms = 2000
+connect_timeout_ms = 5000
+relay_byte_limit = 1048576
+
+# Windows controls Unix sockets for proxy clients. Start the client directly on MXC.
+[profiles.gateway.platforms.windows.network]
+unix_socket_mode = "enabled"
+
+# On Windows the sandbox token and the pipe ACL control named pipes.
+[profiles.gateway.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

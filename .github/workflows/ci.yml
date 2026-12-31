@@ -211,6 +211,7 @@ jobs:
         run: |
           cargo build --locked -p cageforge-cli
           bash ci/cli/check-profile-launch.sh
+          python3 ci/cli/config-examples.py target/debug/cageforge-cli manual
           python3 ci/cli/service-startup-trace.py target/debug/cageforge-cli
       - name: Check service startup and child diagnostics on Windows
         if: runner.os == 'Windows'
@@ -219,6 +220,7 @@ jobs:
           cargo build --locked -p cageforge-windows --bins -p cageforge-cli
           target/debug/cageforge-cli.exe setup install
           bash ci/cli/check-profile-launch.sh
+          python ci/cli/config-examples.py target/debug/cageforge-cli.exe manual
           python ci/cli/service-startup-trace.py target/debug/cageforge-cli.exe
 
   workspace:

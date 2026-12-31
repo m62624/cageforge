@@ -6,20 +6,50 @@
 
 Use `preflight` with `persistence = "launch"` to review each command before it starts. For example, you can review each command an AI agent submits to Cageforge. If you approve a script, its child processes run under the same restrictions. Cageforge does not ask about each child separately.
 
-Assume the program can read the repository, the terminal is interactive and the caller supplies no approval in advance. Each command is a separate launch. The last row requests access to an additional directory within the owner's limits.
+Assume the program can read the repository, the terminal is interactive and there is no saved grant or `--approve`. Each command is a separate launch. The last row requests access to an additional directory within the owner's limits.
 
 | Command or request | disabled | preflight | on-demand | preflight-and-on-demand |
 | --- | --- | --- | --- | --- |
 | `ls` | Run | Ask | Run | Ask |
 | `cat README.md` | Run | Ask | Run | Ask |
 | `git status` | Run | Ask | Run | Ask |
-| `--request-read reports` | Reject | Reject | Ask | Ask |
+| `--request-read reports` | Reject | Reject | Ask about the addition | Review command and addition together |
 
 “Run” means the command can start without approval. The program can still fail. For example, if a program tries to open a blocked file, the OS denies the operation. Cageforge does not turn that failure into a permission request.
 
 With `preflight-and-on-demand`, review the command and its requested changes
 together. Keep the queue in the host. Build the request when the user can
 review it. Discard a denied request. Ask again if the request expires.
+
+### Grant access or ask first
+
+If you already intend to allow a connection, set `--net example.org:443`
+in the base policy. Preflight may still ask about the command. To start
+offline and ask for that destination for one launch, preview both choices.
+
+```sh
+cageforge-cli explain --net example.org:443
+cageforge-cli explain --approval-mode on-demand --request-net example.org:443
+```
+
+With a [trusted file](0009-config-model.md#choosing-a-profile), set
+`approval.mode = "on-demand"` in the profile and let the caller propose
+`--request-net example.org:443`. The host must control the base policy
+and the invocation to enforce a separate owner's limits. A caller who can
+replace the file or change the invocation can select different rules.
+
+An initial explicit denial or an [owner limit](#which-permissions-can-change)
+blocks the request before review. A ceiling on paths alone still permits
+network requests. Set `mode = "disabled"` under `[ceilings.owner.network]`
+to prevent them for a profile with `ceiling = "owner"`. Each launch must
+also meet the backend's requirements.
+
+`explain` and `check` neither start the program nor issue a grant. On
+`run`, `--approve` covers only the base preflight. An addition requires
+a decision or a matching [saved grant](0022-permission-store-management.md#cli-grants).
+For interactive review the CLI needs terminals on stdin and stderr.
+Refusal, missing terminals, end-of-file or expiry stops the launch.
+See [CLI approval](0019-cageforge-cli.md#approval) for persistence and deadlines.
 
 ## Which permissions can change?
 

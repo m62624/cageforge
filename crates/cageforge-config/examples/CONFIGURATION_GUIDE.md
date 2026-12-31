@@ -225,11 +225,17 @@ for the fields and defaults.
 
 ## Command settings
 
-With `--config FILE` or `CAGEFORGE_CONFIG`, the CLI looks up a profile
-only in that file. Without either, `cageforge-cli explain --profile read-only`
-previews a [built-in template](https://docs.rs/cageforge-cli/latest/cageforge_cli/#inspect-and-export-profiles).
-For a single command without a profile, you can also set command options
-such as `--cwd`, `--env` and `--timeout-ms` directly.
+`--config FILE` takes precedence over `CAGEFORGE_CONFIG`.
+`--profile NAME` selects a profile only in that file. Omit the name
+to use `default_profile`. Run `cageforge-cli explain --config FILE`
+to list profiles. Without a file, set options such as `--cwd`, `--env`
+and `--timeout-ms` directly.
+
+Choose a [shared example](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+with `cageforge-cli manual examples` or use the same name in a library.
+Save the document in the directory you want relative paths to refer to.
+For example, `cageforge-cli manual examples read-only` prints the `read-only`
+profile. With your own files, pass the profile name declared in the document.
 
 Use [environment filters](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/environment-order.toml) to control inherited variables.
 Use `command.timeout` to limit the lifetime of the process tree.

@@ -1,0 +1,16 @@
+default_profile = "on-demand"
+
+# Read src/ and request extra access. Create src/ and reports/.
+# Try requesting read access to reports/ for one launch.
+[profiles.on-demand]
+description = "Read src/ and ask before adding access."
+filesystem.system = "standard"
+filesystem.paths = [{ path = "src", access = "read" }]
+command.working_directory = "src"
+network.mode = "disabled"
+approval.mode = "on-demand"
+approval.persistence = "launch"
+
+# On Windows the sandbox token and the pipe ACL control named pipes.
+[profiles.on-demand.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

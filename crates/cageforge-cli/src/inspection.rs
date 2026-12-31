@@ -19,93 +19,26 @@ use std::io::{self, Write};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use cageforge::Cageforge;
-use cageforge::{CONFIG_TEMPLATES, FilesystemTarget, LaunchPlan};
+use cageforge::{FilesystemTarget, LaunchPlan};
 
+use crate::CliError;
 use crate::presentation::{MessageStyle, Presentation};
-use crate::{CliError, ProfileCommand};
 
-fn template(name: &str) -> Result<(&'static str, &'static str), CliError> {
-    CONFIG_TEMPLATES
-        .iter()
-        .copied()
-        .find(|(key, _)| *key == name)
-        .ok_or(CliError::UnknownTemplate)
-}
-
-fn template_description(document: &str) -> Result<String, CliError> {
-    let config = cageforge::Config::from_toml(document)?;
-    let profile = config.resolve_default()?;
-    Ok(profile.description().unwrap_or_default().to_owned())
-}
-
-pub(crate) fn profile(
-    command: Option<ProfileCommand>,
-    presentation: &Presentation,
-) -> Result<i32, CliError> {
-    let mut out = presentation.terminal_stdout().lock();
-    match command.unwrap_or(ProfileCommand::List) {
-        ProfileCommand::List => {
-            for (name, document) in CONFIG_TEMPLATES {
-                let description = template_description(document)?;
-                writeln!(
-                    out,
-                    "{} {}",
-                    MessageStyle::Info.paint(&format!("{name:<16}")),
-                    description
-                )?;
-            }
-        }
-        ProfileCommand::Show { name } => {
-            let (name, document) = template(&name)?;
-            let description = template_description(document)?;
-            writeln!(
-                out,
-                "{} · {}\n\n{}",
-                MessageStyle::Info.paint(name),
-                description,
-                document
-            )?;
-        }
-        ProfileCommand::Export { name } => write!(out, "{}", template(&name)?.1)?,
-    }
-    Ok(0)
-}
-
-/// A selected file is authoritative even when it contains no matching profile.
-pub(crate) fn document(
-    path: Option<&std::path::Path>,
-    name: Option<&str>,
-) -> Result<cageforge::Config, CliError> {
-    if let Some(path) = path {
-        return Ok(cageforge::Config::from_file_reported(path)?);
-    }
-    let (_, document) = template(name.ok_or(CliError::InvalidOptions)?)?;
-    Ok(cageforge::Config::from_toml(document)?)
-}
-
-pub(crate) fn select(
-    config: &cageforge::Config,
-    name: Option<&str>,
-    platform: cageforge::PlatformId,
-) -> Result<cageforge::ResolvedProfile, CliError> {
-    let resolved = match (config.base_directory(), name) {
-        (Some(_), Some(name)) => config.resolve_for_platform(name, platform),
-        _ => config.resolve_default_for_platform(platform),
-    };
-    resolved.map_err(|error| config.report_error(error).into())
-}
-
+/// Resolve both the name and the path base from the same file.
 pub(crate) fn select_with_base(
     config: &cageforge::Config,
     name: Option<&str>,
     platform: cageforge::PlatformId,
 ) -> Result<(cageforge::ResolvedProfile, std::path::PathBuf), CliError> {
-    let profile = select(config, name, platform)?;
-    let base = match config.base_directory() {
-        Some(path) => path.to_owned(),
-        None => std::env::current_dir()?,
-    };
-    Ok((profile, base))
+    let base = config
+        .base_directory()
+        .ok_or(CliError::ProfileRequiresConfig)?;
+    let profile = match name {
+        Some(name) => config.resolve_for_platform(name, platform),
+        None => config.resolve_default_for_platform(platform),
+    }
+    .map_err(|error| config.report_error(error))?;
+    Ok((profile, base.to_owned()))
 }
 
 pub(crate) fn probe_program() -> Result<OsString, CliError> {
@@ -166,22 +99,13 @@ pub(crate) fn explain(
     request: Option<&cageforge::LaunchRequest>,
     policy_only: bool,
     source: Option<&cageforge::ResolvedProfile>,
-    template_name: Option<&str>,
     presentation: &Presentation,
 ) -> Result<i32, CliError> {
     let mut out = presentation.terminal_stdout().lock();
     let label = MessageStyle::Info.paint("Source");
     if let Some(profile) = source {
         let source = profile.source_context();
-        if let Some(name) = template_name {
-            write!(
-                out,
-                "{label}        Built-in {name:?}, TOML profile {:?}",
-                source.profile()
-            )?;
-        } else {
-            write!(out, "{label}        TOML profile {:?}", source.profile())?;
-        }
+        write!(out, "{label}        TOML profile {:?}", source.profile())?;
         if let Some(path) = source.config_path() {
             write!(out, " in {path:?}")?;
         }
@@ -451,29 +375,37 @@ pub(crate) fn check(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+fn doctor_profile(
+    explicit: Option<&std::path::Path>,
+    name: Option<&str>,
+    environment: Option<&std::path::Path>,
+) -> Result<(cageforge::ResolvedProfile, Option<std::path::PathBuf>), CliError> {
+    // A bare doctor inspects the host, even when a launch config is set in the environment.
+    let path = match (explicit, name) {
+        (Some(path), _) => path,
+        (None, Some(_)) => environment.ok_or(CliError::ProfileRequiresConfig)?,
+        (None, None) => {
+            let profile = cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?;
+            return Ok((profile, None));
+        }
+    };
+    let config = cageforge::Config::from_file_reported(path)?;
+    let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
+    let (profile, base) = select_with_base(&config, name, platform)?;
+    Ok((profile, Some(base)))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn doctor(
     presentation: &Presentation,
     args: &crate::cli::DoctorArgs,
 ) -> Result<i32, CliError> {
-    let from_env = args
-        .profile
-        .as_ref()
-        .and_then(|_| std::env::var_os("CAGEFORGE_CONFIG"));
-    let file = args
-        .config
-        .as_deref()
-        .or_else(|| from_env.as_deref().map(std::path::Path::new));
-    let (profile, base) = if file.is_some() || args.profile.is_some() {
-        let config = document(file, args.profile.as_deref())?;
-        let platform = cageforge::PlatformId::current().map_err(cageforge::PreflightError::from)?;
-        let (profile, base) = select_with_base(&config, args.profile.as_deref(), platform)?;
-        (profile, Some(base))
-    } else {
-        (
-            cageforge::Config::from_toml("[profiles.default]")?.resolve("default")?,
-            None,
-        )
-    };
+    let environment = std::env::var_os("CAGEFORGE_CONFIG").map(std::path::PathBuf::from);
+    let (profile, base) = doctor_profile(
+        args.config.as_deref(),
+        args.profile.as_deref(),
+        environment.as_deref(),
+    )?;
     let helpers = args.helpers.selected()?;
     let mut out = presentation.terminal_stdout().lock();
     writeln!(
@@ -540,6 +472,58 @@ fn unsupported_platform(_: &Presentation) -> Result<i32, CliError> {
 mod tests {
     use cageforge::{Config, PlatformId, Sandbox, StdioMode, StdioSpec};
     use clap::Parser;
+
+    // Cover file choice without rescanning installed binaries for each input.
+    #[test]
+    fn doctor_uses_the_environment_only_for_an_explicit_name_without_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("profiles.toml");
+        let bad = dir.path().join("broken.toml");
+        let missing = dir.path().join("missing.toml");
+        let unnamed = dir.path().join("unnamed.toml");
+        std::fs::write(
+            &good,
+            "default_profile='tool'\n[profiles.tool]\n[profiles.network]",
+        )
+        .unwrap();
+        std::fs::write(&bad, "invalid").unwrap();
+        std::fs::write(&unnamed, "[profiles.network]").unwrap();
+        let (host, base) = super::doctor_profile(None, None, Some(&bad)).unwrap();
+        assert!(host.source_context().config_path().is_none() && base.is_none());
+        for (file, name, env, expected, source) in [
+            (Some(&good), None, &bad, "tool", &good),
+            (Some(&good), Some("network"), &bad, "network", &good),
+            (None, Some("network"), &unnamed, "network", &unnamed),
+        ] {
+            let (selected, base) =
+                super::doctor_profile(file.map(|p| p.as_path()), name, Some(env)).unwrap();
+            assert_eq!(selected.source_context().profile(), expected);
+            assert_eq!(
+                selected.source_context().config_path(),
+                Some(source.as_path())
+            );
+            assert_eq!(base.as_deref(), Some(dir.path()));
+        }
+        for (path, name, env, code) in [
+            (None, Some("network"), None, "cli_usage_error"),
+            (
+                None,
+                Some("network"),
+                Some(&missing),
+                "config_file_unreadable",
+            ),
+            (None, Some("network"), Some(&bad), "invalid_toml"),
+            (Some(&bad), None, Some(&good), "invalid_toml"),
+            (Some(&missing), None, Some(&good), "config_file_unreadable"),
+            (Some(&unnamed), None, Some(&good), "missing_default_profile"),
+            (Some(&unnamed), Some("tool"), Some(&good), "unknown_profile"),
+        ] {
+            let error =
+                super::doctor_profile(path.map(|p| p.as_path()), name, env.map(|p| p.as_path()))
+                    .unwrap_err();
+            assert_eq!(error.diagnostic_report().code, code);
+        }
+    }
 
     // Exercise the same formatter as explain without launching a CLI process
     // for every platform, source and replacement argv.

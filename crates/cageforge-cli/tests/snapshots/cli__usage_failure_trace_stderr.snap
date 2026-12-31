@@ -5,7 +5,7 @@ expression: "serde_json::to_string_pretty(&report).unwrap()"
 {
   "category": "configuration",
   "code": "cli_usage_error",
-  "message": "An unrecognized command was supplied. Consult --help for available commands.",
+  "message": "Unknown command.",
   "operation": "parse_arguments",
   "schema_version": 1,
   "severity": "error",

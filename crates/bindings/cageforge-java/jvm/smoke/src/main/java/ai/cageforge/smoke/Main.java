@@ -261,13 +261,7 @@ public final class Main {
                 }
             }
         }
-        for (String name : List.of("read-only", "development", "direct", "proxy", "build")) {
-            String source = Cageforge.templateToml(name);
-            if (Cageforge.profileDescription(source) == null) {
-                throw new AssertionError("missing template description " + name);
-            }
-            Cageforge.checkToml(source, null, context);
-        }
+        ReviewContract.checkTemplates(context);
         if (!"Native smoke".equals(Cageforge.profileDescription(toml))
                 || Cageforge.profileDescription(toml, "base") != null) {
             throw new AssertionError("profile selection ignored default_profile");

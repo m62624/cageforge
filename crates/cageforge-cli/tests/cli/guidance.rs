@@ -24,12 +24,10 @@ fn empty_permission_list_keeps_redirected_output_empty() {
 #[test]
 fn usage_guidance_follows_the_command_without_repeating_values() {
     for (args, hint) in [
-        ("run", "-- before a program"),
-        ("check", "--config sandbox.toml"),
-        ("explain", "--config sandbox.toml"),
-        ("profile show", "profile show read-only"),
-        ("profile export", "profile export read-only"),
-        ("permissions revoke", "permissions revoke --id GRANT_ID"),
+        ("run", "run --help"),
+        ("check", "check --help"),
+        ("explain", "explain --help"),
+        ("permissions revoke", "permissions revoke --help"),
         ("manual", "manual --help"),
         ("doctor", "doctor --help"),
         ("schema", "schema --help"),
@@ -48,6 +46,24 @@ fn usage_guidance_follows_the_command_without_repeating_values() {
     }
 }
 
+#[test]
+fn missing_input_names_the_required_argument() {
+    for (args, hint) in [
+        (&["run"][..], "-- before a program"),
+        (&["permissions", "revoke"], "--id GRANT_ID"),
+    ] {
+        let result = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
+            .env_remove("CAGEFORGE_CONFIG")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(2), "{args:?}: {result:?}");
+        assert!(result.stdout.is_empty(), "{args:?}: {result:?}");
+        let text = String::from_utf8(result.stderr).unwrap();
+        assert!(text.contains(hint), "{args:?}: {text}");
+    }
+}
+
 #[cfg(feature = "config")]
 #[test]
 fn inspection_colors_are_optional_and_exports_stay_plain() {
@@ -61,20 +77,16 @@ fn inspection_colors_are_optional_and_exports_stay_plain() {
         assert!(result.status.success(), "{result:?}");
         String::from_utf8(result.stdout).unwrap()
     };
+    let args = &["explain", "--system", "minimal"];
+    let colored = render(args, "always", "human");
+    assert!(colored.contains("\x1b[36m"), "{colored:?}");
+    let plain = render(args, "never", "human");
+    assert_eq!(anstream::adapter::strip_str(&colored).to_string(), plain);
+    assert_eq!(render(args, "auto", "human"), plain);
+    assert_eq!(render(args, "always", "json"), plain);
     for args in [
-        &["explain", "--system", "minimal"][..],
-        &["profile", "list"],
-        &["profile", "show", "build"],
-    ] {
-        let colored = render(args, "always", "human");
-        assert!(colored.contains("\x1b[36m"), "{colored:?}");
-        let plain = render(args, "never", "human");
-        assert_eq!(anstream::adapter::strip_str(&colored).to_string(), plain);
-        assert_eq!(render(args, "auto", "human"), plain);
-        assert_eq!(render(args, "always", "json"), plain);
-    }
-    for args in [
-        &["profile", "export", "build"][..],
+        &["manual", "examples", "read-only"][..],
+        &["manual", "examples"],
         &["manual"],
         &["manual", "--format", "man"],
         &["schema"],
@@ -119,18 +131,20 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
             "{text}"
         );
     }
+    for folder in ["out", "src", "reports"] {
+        std::fs::create_dir(temp.path().join(folder)).unwrap();
+    }
     for &(name, source) in cageforge::CONFIG_TEMPLATES {
-        let export = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-            .args(["profile", "export", name])
-            .output()
-            .unwrap();
-        assert!(export.status.success(), "{name}: {export:?}");
-        assert_eq!(
-            String::from_utf8(export.stdout)
-                .unwrap()
-                .replace("\r\n", "\n")
-                .trim(),
-            source.replace("\r\n", "\n").trim()
+        let saved = temp.path().join(format!("{name}.toml"));
+        std::fs::write(&saved, source).unwrap();
+        let config = Config::from_toml(source).unwrap();
+        let profile = config.default_profile_name().unwrap();
+        let exported = explain().arg("--config").arg(&saved).output().unwrap();
+        assert!(exported.status.success(), "{name}: {exported:?}");
+        let summary = String::from_utf8(exported.stdout).unwrap();
+        assert!(
+            summary.contains(&format!("TOML profile \"{profile}\"")),
+            "{summary}"
         );
     }
     let file = explain().arg("--config").arg(&path).output().unwrap();
@@ -148,7 +162,7 @@ fn explain_identifies_the_policy_source_and_requires_explicit_file_selection() {
     let implicit = explain().arg(&path).output().unwrap();
     assert_eq!(implicit.status.code(), Some(2));
     let error = String::from_utf8_lossy(&implicit.stderr);
-    assert!(error.contains("explain --config sandbox.toml"));
+    assert!(error.contains("explain --help"));
     assert!(!error.contains("cageforge.toml"));
 }
 

@@ -38,7 +38,8 @@ DEV = {
 }
 OPTIONAL = {
     ("network-proxy", "policy"): "runtime", ("network-proxy", "policy-compose"): "runtime",
-    ("facade", "config"): "config", ("linux", "bwrap"): "bundled-bubblewrap",
+    **{("config", role): "parser" for role in NORMAL["config"]},
+    ("facade", "config"): "config-templates", ("linux", "bwrap"): "bundled-bubblewrap",
 }
 OWNERS = {
     "clap": {"cli", "upstream-review"},
@@ -81,6 +82,12 @@ def check_features(package, dep, owner, role):
     enabled = set(dep["features"])
     forwarded = {item.split("/", 1)[1] for items in features.values() for item in items
                  if item.startswith((f"{alias}/", f"{alias}?/"))}
+    if owner == "facade" and role == "config":
+        parser = f"{alias}?/parser"
+        if (dep["uses_default_features"] or enabled or "config-templates" not in features.get("config", ())
+                or parser not in features["config"] or any(
+                    feature != "config" and parser in items for feature, items in features.items())):
+            raise ValueError("only the facade config feature can enable the TOML parser")
     if role in {"facade", "network-proxy", "bwrap"} and dep["uses_default_features"]:
         raise ValueError("disable default features on this edge")
     if owner == "config" and role == "network-proxy" and (enabled | forwarded) & {"runtime", "default"}:
@@ -182,11 +189,17 @@ def check_cli(target, variants):
         # Inspect Cargo's active graph. No target SDK, executable scan or new build.
         tree = subprocess.check_output([
             "cargo", "tree", "--locked", "--offline", "--edges", "normal,build",
-            "--prefix", "none", "--format", "{p}", "-p", "cageforge-cli", "--target", target, *args,
+            "--prefix", "none", "--format", "{p}|{f}", "-p", "cageforge-cli", "--target", target, *args,
         ], text=True, cwd=ROOT)
         active = {ROLES.get(line.split()[0]) for line in tree.splitlines() if line.strip()} & BACKENDS
         if active != {system}:
             raise ValueError(f"cageforge-cli ({target}, {variant}): expected {system}, got {sorted(active)}")
+        # Check the resolved features too. Cargo unifies them across incoming edges.
+        catalog = [line.rsplit("|", 1)[-1].removesuffix(" (*)").split(",")
+                   for line in tree.splitlines() if line.startswith("cageforge-config ")]
+        parser = variant in {"default", "config", "all", "linux-bundled-bubblewrap"}
+        if not catalog or any(("parser" in features) != parser for features in catalog):
+            raise ValueError(f"cageforge-cli ({target}, {variant}): wrong catalog or parser features {catalog}")
         print(f"cageforge-cli ({target}, {variant}): {system} only")
 
 

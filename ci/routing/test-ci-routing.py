@@ -94,9 +94,14 @@ def main():
             check_route(repo, [path], FULL)
         check_route(repo, ["specs/0001-project-charter-and-licensing.md"], set())
         for path in ("crates/cageforge-policy/README.md", "README.md", "INSTALL.md",
-                     "specs/0009-config-model.md", "ci/api/capabilities.toml", "ci/bindings/jvm-examples.py"):
+                     "specs/0009-config-model.md", "specs/0019-cageforge-cli.md", "ci/cli/cli-manual.py",
+                     "ci/api/capabilities.toml", "ci/bindings/jvm-examples.py"):
             check_route(repo, [path], FULL)
         check_route(repo, ["INSTALL.md", CLI + "src/lib.rs"], FULL)
+        shared = "crates/cageforge-config/templates/gateway.toml"
+        check_route(repo, [shared], FULL)
+        check_route(repo, [shared, CLI + "src/manual.rs",
+                           "specs/0019-cageforge-cli.md", "ci/cli/cli-manual.py", "README.md"], FULL)
         check_route(repo, [CLI + "src/lib.rs", "crates/cageforge-windows/src/lib.rs"],
                     {"cli_only", "common_components", "cli_build", "windows_sandbox"} | BINDINGS)
         check_route(repo, [*changes.PROJECT_NOTES, "crates/cageforge-windows/src/lib.rs"], FULL, event="push")

@@ -101,8 +101,13 @@ with an absolute base. Pass `context` to the file loader to override its base.
 Validate profiles with `check_toml` or `check_toml_file`.
 When building a sandbox in Python, use `builder.current_dir(path)` and
 `builder.env(name, value)` to set defaults for its commands.
-Use `Cageforge.template_toml("read-only")` for a sample profile or
-`Cageforge.config_toml` to export an offline policy.
+Use `Cageforge.config_toml` to export an offline policy.
+
+Call `Cageforge.template_names()` to list the [TOML examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples)
+in the installed wheel. Use `Cageforge.template_toml("read-only")` to get a
+complete document. Both calls work offline without starting a sandbox.
+Use `Cageforge.profile_names(text)` to list the profiles in a particular
+document. Unknown example names raise `CageforgeConfigurationError`.
 
 ## Approve a read
 

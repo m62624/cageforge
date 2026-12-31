@@ -59,7 +59,8 @@ python3 ci/checks/crate_boundaries.py --cli default none all
 ```
 
 This runs offline on the build host. The active graph must include only
-the target's backend. A separate check covers platform module guards.
+the target's backend. Every CLI includes the TOML catalog. The minimal CLI
+omits the parser. A separate check covers platform module guards.
 Native tests check the behavior of the resulting commands and diagnostics.
 
 ## Check a change locally
@@ -95,8 +96,15 @@ python3 -m unittest discover -s ci/api
 ```
 
 The offline CLI suites run the first search in the root README and verify a denied read.
-On Linux, the [CLI examples](https://github.com/m62624/cageforge/blob/main/ci/cli/readme_examples.py)
-also check direct profile selection and approval in a terminal. The
+They also export the read-only TOML and run it, including both PowerShell versions on Windows.
+Check the CLI, installed wheel and JVM consumer against the files in
+[the shared catalog](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/templates).
+The package check verifies the TOML bytes in the `cageforge-config` archive.
+The native reports include the digest of each TOML printed by `manual examples`,
+the backend and the outcome. Network tests replace the sample destination with
+a local server and check both the hostname and the port.
+The [CLI examples](https://github.com/m62624/cageforge/blob/main/ci/cli/readme_examples.py)
+check a request against an owner ceiling and verify file selection and approval in a terminal. The
 [build test](https://github.com/m62624/cageforge/blob/main/ci/cli/build-profile.py)
 uses two local TLS servers and one test dependency. It denies each server
 in turn, builds with an empty cache and rebuilds offline. The

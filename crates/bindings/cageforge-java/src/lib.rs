@@ -289,6 +289,20 @@ fn string_values<'local>(
     Ok(result)
 }
 
+/// List the names of the shared TOML examples in catalog order.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTemplateNames<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> jobjectArray {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Configuration, |env| {
+        let names = cageforge::CONFIG_TEMPLATES
+            .iter()
+            .map(|&(name, _)| name.to_owned());
+        java_string_array(env, names)
+    })
+}
+
 /// Return one published configuration template without starting a backend.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeTemplateToml<'caller>(

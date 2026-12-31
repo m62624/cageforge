@@ -39,29 +39,66 @@ input. See [profile binding](0018-cageforge-facade.md#resolve-a-profile).
 
 ## Choosing a profile
 
-By default the CLI allows standard system files and blocks IP access.
-Choose one policy for each run. The CLI never searches the project for a file.
+Choose one source. Without a file, use `--read .` to read the current directory.
+The CLI starts with standard system paths, no project access, no private
+temp, no IP access and no approval prompts. It never searches the project
+for a file.
 
-An explicit `--config PATH` selects a trusted TOML file. Otherwise
-`CAGEFORGE_CONFIG`, when set, selects the file. With a file,
-`--profile NAME` searches only that file. A missing name, unreadable file
-or invalid document stops the command. Omit the name to use the file's
-`default_profile`. If there is no default, `explain` lists the profiles
-and `check` and `run` require a name.
+`--config PATH` selects a trusted TOML file. Otherwise the CLI uses
+`CAGEFORGE_CONFIG` if set. With either source, `--profile NAME` selects
+that exact name in the file, overriding `default_profile`. Without a name,
+`explain` lists the profiles and previews the default if present. The
+`check` and `run` commands require a name or a declared default, even in a
+file with just one profile.
 
-Without a file, `--profile NAME` selects a built-in TOML template.
-Without either, supply rules such as `--read .` directly. A file or
-template already supplies the base policy. Use `--request-read PATH`
-with on-demand approval to ask for extra access for one command.
+A missing file, invalid document or unknown name stops the command.
+`--profile` always requires a file. To start from an example, choose one
+with `cageforge-cli manual examples` and save its TOML first.
 
-Relative paths and requests start in the selected file's directory.
-For built-in profiles and inline rules they start in the launch directory.
-Changing the command's working directory grants no access and leaves
-this base unchanged.
+With a file, set base permissions and approval in the document. Flags
+such as `--read`, `--net` and `--approval-mode` conflict even when the
+values agree. Supply a different program after `--` or use
+`--request-read PATH` to ask for extra access with on-demand approval.
 
-Use `cageforge-cli schema` to get the JSON Schema for your installed version.
-Check field names against it. A matching schema does not guarantee that
-the host can enforce the selected policy.
+Relative paths and requests start in the file's directory. Inline rules
+use the original launch directory. Changing the command's working
+directory grants no access and leaves this base unchanged.
+
+Use `cageforge-cli schema` to print the JSON Schema. An editor can use it
+to check field names and types. Use `explain` to review the resolved policy
+and `check` to test compatibility with the host before launch.
+
+## Shared TOML examples
+
+[`cageforge-config/templates`](https://github.com/m62624/cageforge/tree/main/crates/cageforge-config/templates)
+owns seven complete documents. The [catalog and prerequisites](0019-cageforge-cli.md#toml-examples)
+cover `read-only`, `read-write`, `network`, `on-demand`, `preflight`,
+`ceiling` and `gateway`. Each document has a single profile. Its name and
+`default_profile` match the exact, case-sensitive key.
+
+| Consumer | List examples | Get the `read-only` document |
+| --- | --- | --- |
+| Rust | Iterate over `cageforge_config::CONFIG_TEMPLATES` or `cageforge::CONFIG_TEMPLATES` | Use the second element of the pair named `read-only`. |
+| CLI | `cageforge-cli manual examples` | `cageforge-cli manual examples read-only` |
+| Python | `Cageforge.template_names()` | `Cageforge.template_toml("read-only")` |
+| Java / Kotlin | `Cageforge.templateNames()` | `Cageforge.templateToml("read-only")` |
+
+All consumers list the names in the order defined by `CONFIG_TEMPLATES`.
+Each bundled file has a one-line summary in its first `# ` comment before
+the first table. The CLI uses it in the catalog, help and man page even
+without the TOML parser. This convention applies only to bundled examples.
+The profile's `description` remains available when resolving a saved file.
+
+Each returns the same UTF-8 document with LF endings and one final newline.
+Retrieval is offline and starts no sandbox. Load the text with a base for
+relative paths or save it and select the file. A failed lookup never
+falls back to another example. User-defined profiles have their own names.
+
+The catalog has no `development`, `build`, `direct` or `proxy` aliases.
+A saved file keeps its declared settings. A fresh `read-only` example
+uses standard system paths. Set `filesystem.system = "minimal"` if you
+need the smaller set. The `parser` feature of `cageforge-config` is on
+by default. With default features disabled only the catalog is available.
 
 ## TOML shape
 

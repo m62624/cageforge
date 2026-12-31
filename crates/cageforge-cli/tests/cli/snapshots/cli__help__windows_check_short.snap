@@ -17,7 +17,7 @@ Profiles:
       --config <PATH>
           Load trusted TOML. Relative rules start in the file's directory [env: CAGEFORGE_CONFIG]
       --profile <NAME>
-          Select a profile in the file, or a built-in template without a file
+          Select a profile from the chosen TOML file. Defaults to its default_profile
       --windows-backend <WINDOWS_BACKEND>
           Choose the Windows engine for this invocation (default auto) [possible values: auto, mxc, acl]
 
@@ -41,5 +41,6 @@ Command:
 Local IPC:
       --windows-os-pipes  Delegate named pipes to the Windows token and pipe ACLs
 
-IP access is off by default.
-Use --help for all options or cageforge-cli manual -h for help by topic.
+Use --profile NAME with --config PATH or CAGEFORGE_CONFIG.
+Without a file, use flags such as --read . to grant access. IP access is off by default.
+Use cageforge-cli check --help for all launch options or cageforge-cli manual for the full guide.

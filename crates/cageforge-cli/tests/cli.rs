@@ -51,6 +51,9 @@ fn parses_explicit_argv_without_shell_interpretation() {
         "untrusted-program",
         "--script",
         "$(touch escaped)",
+        "--diagnostic-format=json",
+        "--profile",
+        "profile",
     ])
     .expect("valid CLI");
 
@@ -63,6 +66,9 @@ fn parses_explicit_argv_without_shell_interpretation() {
             OsString::from("untrusted-program"),
             OsString::from("--script"),
             OsString::from("$(touch escaped)"),
+            OsString::from("--diagnostic-format=json"),
+            OsString::from("--profile"),
+            OsString::from("profile"),
         ]
     );
 }
@@ -93,18 +99,8 @@ fn root_is_not_an_implicit_grant_and_cannot_be_enabled_with_dot() {
 }
 
 #[test]
-fn profile_without_file_selects_a_template_and_programs_need_the_separator() {
+fn programs_need_the_separator() {
     assert!(Cli::try_parse_from(["cageforge-cli", "run", "true"]).is_err());
-    // Resolution checks the template catalogue after parsing.
-    let result = Cli::try_parse_from([
-        "cageforge-cli",
-        "run",
-        "--profile",
-        "isolated",
-        "--",
-        "true",
-    ]);
-    assert!(result.is_ok());
     let cli = Cli::try_parse_from(["cageforge-cli", "run", "--", "true"]).unwrap();
     assert!(matches!(
         cli.command,
@@ -122,7 +118,7 @@ fn help_and_version_succeed() {
     let help_text = String::from_utf8_lossy(&help.stdout);
     for expected in [
         "cageforge-cli explain --config sandbox.toml",
-        "cageforge-cli profile list",
+        "cageforge-cli manual examples",
         "cageforge-cli manual",
     ] {
         assert!(help_text.contains(expected), "help is missing {expected:?}");
@@ -219,7 +215,7 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     }
     for section in [
         "PROFILES",
-        "BUILT-IN PROFILES",
+        "TOML EXAMPLES",
         "NATIVE HELPERS",
         "CUSTOM HELPERS",
         "SOURCE BUILDS",
@@ -248,9 +244,7 @@ fn manual_covers_the_compiled_commands_without_loading_a_profile() {
     cli.build();
     assert_manual_commands(&cli, "", &text);
     assert_eq!(
-        text.split_whitespace()
-            .filter(|word| *word == "--help")
-            .count(),
+        text.lines().filter(|line| line.trim() == "--help").count(),
         1
     );
     // Run, check and doctor accept both flags. Windows also has six setup
@@ -366,9 +360,15 @@ fn manual_exports_a_section_one_page_with_literal_option_names() {
         page.contains(".SS setup maintenance\n"),
         cfg!(target_os = "windows")
     );
-    let table = page.split_once(".nf\n");
+    assert!(page.contains("Save an example in a new file\n.nf\n"));
+    let mut tables = page
+        .split(".nf\n")
+        .skip(1)
+        .filter(|block| block.starts_with(r"\&  Event  "));
+    let table = tables.next();
     assert_eq!(table.is_some(), cfg!(target_os = "windows"));
-    if let Some((_, body)) = table {
+    assert!(tables.next().is_none());
+    if let Some(body) = table {
         let (rows, rest) = body.split_once("\n.fi\n").expect("end of audit table");
         let mut lines = rows.lines();
         let header = lines.next().expect("audit table header");
@@ -646,7 +646,7 @@ fn no_command_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(2));
     let help = String::from_utf8_lossy(&output.stderr);
     assert!(help.contains("Usage:"));
-    assert!(help.contains("cageforge-cli profile list"));
+    assert!(help.contains("cageforge-cli manual examples"));
 }
 
 #[cfg(target_os = "windows")]
@@ -1058,12 +1058,18 @@ fn linux_cli_starts_a_sandbox_with_its_embedded_native_helper() {
 #[test]
 fn schema_is_valid_json() {
     let output = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-        .arg("schema")
+        .env("CAGEFORGE_CONFIG", "must-not-open.toml")
+        .args(["schema", "--color", "always"])
         .output()
         .expect("run cageforge-cli schema");
-    assert!(output.status.success());
-    let _: serde_json::Value =
+    assert!(output.status.success() && output.stderr.is_empty());
+    let schema: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("schema output should be JSON");
+    let expected: serde_json::Value =
+        serde_json::from_str(&cageforge::config_schema_json().unwrap()).unwrap();
+    assert_eq!(schema, expected);
+    assert_eq!(schema["properties"]["profiles"]["type"], "object");
+    assert!(Config::from_toml("profiles = 1").is_err());
 }
 
 #[cfg(feature = "config")]
@@ -1787,45 +1793,6 @@ fn live_log_appends_independent_runs_and_preserves_terminal_output() {
         .collect::<Vec<_>>()
         .join("\n");
     insta::assert_snapshot!("live_trace_jsonl", lines);
-}
-
-#[cfg(feature = "config")]
-#[test]
-fn profiles_export_the_exact_document_used_by_the_resolver() {
-    let profile = |args: &[&str]| {
-        let result = ProcessCommand::new(env!("CARGO_BIN_EXE_cageforge-cli"))
-            .env("CAGEFORGE_CONFIG", "absent.toml")
-            .arg("profile")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
-        String::from_utf8(result.stdout).unwrap()
-    };
-    let list = profile(&["list"]);
-    insta::assert_snapshot!("builtin_profiles", list);
-    for &(name, source) in cageforge::CONFIG_TEMPLATES {
-        let exported = profile(&["export", name]);
-        assert_eq!(exported, source);
-        let parsed = Config::from_toml(&exported)
-            .unwrap()
-            .resolve_default_for_platform(PlatformId::current().unwrap())
-            .unwrap();
-        assert_eq!(
-            parsed.policy(),
-            Config::from_toml(source)
-                .unwrap()
-                .resolve_default_for_platform(PlatformId::current().unwrap())
-                .unwrap()
-                .policy()
-        );
-        let shown = profile(&["show", name]);
-        assert!(shown.contains(parsed.description().unwrap()));
-        assert!(shown.contains(&exported));
-        if name == "build" {
-            insta::assert_snapshot!("export_build", exported);
-        }
-    }
 }
 
 #[cfg(feature = "config")]

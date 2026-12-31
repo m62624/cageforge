@@ -46,7 +46,7 @@ pub struct PolicyArgs {
 
 /// File and directory rules.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_files", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_files", multiple = true, conflicts_with = "config")]
 pub struct FileArgs {
     /// Select file access (default restricted).
     #[arg(long, help_heading = "Filesystem", hide_short_help = true, value_name = "MODE", value_parser = ["restricted","unrestricted"])]
@@ -111,7 +111,7 @@ pub struct FileArgs {
 
 /// IP access and launch budgets.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_network", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_network", multiple = true, conflicts_with = "config")]
 pub struct NetworkArgs {
     /// Select IP access (default disabled). Enabling alone allows public domains, denies local IPs and keeps Unix sockets off.
     #[arg(long, help_heading = "Network", hide_short_help = true, value_name = "MODE", value_parser = ["disabled","enabled"])]
@@ -148,7 +148,7 @@ pub struct NetworkArgs {
 
 /// Proxy transport settings.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_gateway", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_gateway", multiple = true, conflicts_with = "config")]
 pub struct GatewayArgs {
     /// Protocol handshake timeout in ms (10000).
     #[arg(
@@ -234,7 +234,7 @@ pub struct GatewayArgs {
 
 /// Environment, streams and command timeout.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_command", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_command", multiple = true, conflicts_with = "config")]
 pub struct CommandArgs {
     /// Choose the inherited environment (default core).
     #[arg(long, help_heading = "Environment", hide_short_help = true, value_name = "MODE", value_parser = ["core","all","none"])]
@@ -288,7 +288,7 @@ pub struct CommandArgs {
 
 /// Approval policy.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_approval", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_approval", multiple = true, conflicts_with = "config")]
 pub struct ApprovalArgs {
     /// Require approval for the command, extra permissions or both (default disabled).
     #[arg(long, help_heading = "Approval", hide_short_help = true, value_name = "MODE", value_parser = ["disabled","preflight","on-demand","preflight-and-on-demand"])]
@@ -308,7 +308,7 @@ pub struct ApprovalArgs {
 
 /// Local IPC policy.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_ipc", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_ipc", multiple = true, conflicts_with = "config")]
 pub struct IpcArgs {
     /// Select pathname socket access (default disabled).
     #[arg(long, help_heading = "Local IPC", hide_short_help = true, value_name = "MODE", value_parser = ["disabled","restricted","enabled"])]
@@ -354,7 +354,7 @@ pub struct IpcArgs {
 
 /// File and directory limits set by the owner.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_owner_files", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_owner_files", multiple = true, conflicts_with = "config")]
 pub struct OwnerFileArgs {
     /// Limit the command to the listed paths. An empty list grants no project paths.
     #[arg(long, help_heading = "Owner limits", hide_short_help = true, value_name = "MODE", value_parser = ["restricted"])]
@@ -434,7 +434,11 @@ pub struct OwnerFileArgs {
 
 /// Network limits set by the owner.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_owner_network", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(
+    id = "inline_owner_network",
+    multiple = true,
+    conflicts_with = "config"
+)]
 pub struct OwnerNetworkArgs {
     /// Require offline execution with disabled, or limit IP access with enabled.
     #[arg(long, help_heading = "Owner limits", hide_short_help = true, value_name = "MODE", value_parser = ["disabled","enabled"])]
@@ -481,7 +485,7 @@ pub struct OwnerNetworkArgs {
 
 /// Environment limits set by the owner.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_owner_env", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_owner_env", multiple = true, conflicts_with = "config")]
 pub struct OwnerEnvironmentArgs {
     /// Set the maximum inherited environment.
     #[arg(long, help_heading = "Owner limits", hide_short_help = true, value_name = "MODE", value_parser = ["core","all","none"])]
@@ -514,7 +518,7 @@ pub struct OwnerEnvironmentArgs {
 
 /// Local IPC limits set by the owner.
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
-#[group(id = "inline_owner_ipc", multiple = true, conflicts_with_all = ["config", "profile"])]
+#[group(id = "inline_owner_ipc", multiple = true, conflicts_with = "config")]
 pub struct OwnerIpcArgs {
     /// Limit pathname socket access.
     #[arg(long, help_heading = "Owner limits", hide_short_help = true, value_name = "MODE", value_parser = ["disabled","restricted","enabled"])]

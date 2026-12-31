@@ -13,7 +13,7 @@ pub use windows::{AclWarning, MaintenanceArgs, SetupCommand};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand};
 
 use crate::CLI_NAME;
 
@@ -25,6 +25,7 @@ use crate::CLI_NAME;
     version,
     about = "Run a program with system files only and no network by default",
     after_help = after_help(),
+    defer(|root| root.mut_subcommands(|sub| sub.defer(local_help))),
     subcommand_required = true,
     arg_required_else_help = true
 )]
@@ -70,16 +71,16 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Run a program in a sandbox.
-    #[command(group(launch_input()), after_help = short_launch_help(), after_long_help = launch_help("run"),
+    #[command(group(launch_input()), after_help = short_launch_help("run"), after_long_help = launch_help("run"),
         override_usage = format!("{CLI_NAME} run [OPTIONS] -- PROGRAM [ARGS...]\n       {CLI_NAME} run --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"))]
     Run(RunArgs),
     /// Check sandbox support for a policy without launching.
-    #[command(after_help = short_launch_help(), after_long_help = launch_help("check"),
+    #[command(after_help = short_launch_help("check"), after_long_help = launch_help("check"),
         override_usage = format!("{CLI_NAME} check [OPTIONS] [-- PROGRAM [ARGS...]]\n       {CLI_NAME} check --config PATH [--profile NAME] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)))]
     Check(RunArgs),
-    /// Show permissions and limits. Omit --profile to list profiles too.
-    #[command(after_help = short_launch_help(), after_long_help = launch_help("explain"),
+    /// Show effective permissions and limits. Omit --profile to list file profiles.
+    #[command(after_help = short_launch_help("explain"), after_long_help = launch_help("explain"),
         override_usage = format!("{CLI_NAME} explain [OPTIONS] [-- PROGRAM [ARGS...]]"),
         mut_arg("approve", |a| a.hide(true)), mut_arg("permission_store", |a| a.hide(true)),
         mut_arg("helpers_dir", |a| a.hide(true)), mut_arg("trusted_manifest", |a| a.hide(true)))]
@@ -89,37 +90,31 @@ pub enum Command {
         after_help = format!("Check which CLI is running and look for other installations on PATH.\nIf an older copy starts, run the new executable by its full path with doctor.\nOptional features matter only when a profile requests them.")
     )]
     Doctor(DoctorArgs),
-    /// List, inspect or export TOML templates.
-    Profile {
-        /// Omit the subcommand to list templates.
-        #[command(subcommand)]
-        command: Option<ProfileCommand>,
-    },
-    /// Print the JSON schema for Cageforge TOML profiles.
+    /// Print the JSON Schema for Cageforge TOML files.
     #[command(
-        after_help = format!("Try: {CLI_NAME} schema\nUse the schema to check TOML field names and types.")
+        after_help = format!("Save the schema for an editor that supports TOML validation.\n  {CLI_NAME} schema > cageforge.schema.json\n\nUse {CLI_NAME} manual examples to get a sample TOML file.")
     )]
     Schema,
-    /// Read the offline manual for this operating system.
+    /// Read the offline guide or print a TOML example.
     #[command(
-        after_help = format!("Try: {CLI_NAME} manual network\nUse --format man for a section 1 manual page.")
+        after_help = format!("Run {CLI_NAME} manual for the full offline guide.\nUse --format man for a section 1 manual page.\n\nList ready-to-use TOML files\n  {CLI_NAME} manual examples\nSave one in a new file\n  {}", crate::manual::SAVE_EXAMPLE)
     )]
     Manual {
-        /// Show one topic. Omit it for the full manual.
-        #[arg(value_enum)]
+        /// Show one topic, or omit it for the full guide.
+        #[command(subcommand)]
         topic: Option<ManualTopic>,
-        /// Select text for a terminal or man for a section 1 manual page.
-        #[arg(long, value_enum, default_value_t = ManualFormat::Text)]
+        /// Format the guide, a topic or the catalog. Individual examples use plain TOML.
+        #[arg(long, global = true, value_enum, default_value_t = ManualFormat::Text)]
         format: ManualFormat,
     },
     /// Inspect and revoke host-owned persistent permission grants.
     #[command(
         subcommand,
-        after_help = format!("Try: {CLI_NAME} permissions list\nUse `permissions revoke-all --yes` to remove all persistent approvals.")
+        after_help = format!("Use `{CLI_NAME} permissions list` to review persistent approvals.\nUse `{CLI_NAME} permissions revoke-all --yes` to remove them all.")
     )]
     Permissions(PermissionsCommand),
     /// Inspect, verify or prepare native sandbox helpers.
-    #[command(after_help=format!("Try: {CLI_NAME} helpers status"))]
+    #[command(after_help = "Omit the command to check helper status.")]
     Helpers {
         /// Use this absolute directory for this invocation only.
         #[arg(long, global = true, value_name = "PATH")]
@@ -135,7 +130,7 @@ pub enum Command {
     #[cfg(target_os = "windows")]
     #[command(
         subcommand,
-        after_help = format!("Try: {CLI_NAME} setup status\nUse setup install for ACL or MXC Proxy. Offline and Direct on MXC need no setup.")
+        after_help = format!("Check the installation with {CLI_NAME} setup status.\nUse setup install for ACL or MXC Proxy. Offline and Direct on MXC need no setup.")
     )]
     Setup(SetupCommand),
 }
@@ -144,7 +139,7 @@ pub enum Command {
 #[derive(Debug, Subcommand)]
 pub enum PermissionsCommand {
     /// List one page of safe grant summaries.
-    #[command(after_help = format!("Try: {CLI_NAME} permissions list --page-size 10"))]
+    #[command(after_help = format!("Example\n  {CLI_NAME} permissions list --page-size 10"))]
     List(PermissionsListArgs),
     /// Revoke one grant for future launches.
     #[command(
@@ -189,8 +184,8 @@ pub struct DoctorArgs {
     /// Inspect a TOML configuration without preparing or launching a command.
     #[arg(long)]
     pub config: Option<PathBuf>,
-    /// Select a file profile, or a built-in template without a file.
-    #[arg(long)]
+    /// Select a profile from --config PATH or CAGEFORGE_CONFIG.
+    #[arg(long, value_name = "NAME")]
     pub profile: Option<String>,
     /// Select the Windows engine to inspect.
     #[cfg(target_os = "windows")]
@@ -200,29 +195,6 @@ pub struct DoctorArgs {
     #[cfg(target_os = "windows")]
     #[arg(long, value_name = "PATH")]
     pub state_dir: Option<PathBuf>,
-}
-
-/// Exportable TOML templates.
-#[derive(Debug, Subcommand)]
-pub enum ProfileCommand {
-    /// List template names and descriptions.
-    List,
-    /// Describe a configuration template and its rules.
-    #[command(
-        after_help = format!("Try: {CLI_NAME} profile show read-only\nUse profile list to see the template names.")
-    )]
-    Show {
-        /// Template name.
-        name: String,
-    },
-    /// Write a standalone TOML document to stdout.
-    #[command(
-        after_help = format!("Try: {CLI_NAME} profile export read-only\nSave the output to a new TOML file to customize it.")
-    )]
-    Export {
-        /// Template name.
-        name: String,
-    },
 }
 
 /// Output format for the offline command reference.
@@ -235,8 +207,15 @@ pub enum ManualFormat {
 }
 
 /// Standalone sections of the offline reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum ManualTopic {
+    /// List the TOML examples or print one complete document.
+    #[command(after_help = format!("Save an example in a new file\n  {}", crate::manual::SAVE_EXAMPLE))]
+    Examples {
+        /// Omit the name to list the examples.
+        #[arg(value_parser = crate::manual::example_parser())]
+        name: Option<String>,
+    },
     /// Choose the destinations a program can reach.
     Network,
     /// Select paths and temporary storage.
@@ -263,7 +242,7 @@ pub enum TraceDetail {
 pub enum DiagnosticFormat {
     /// Concise diagnostic with source context.
     Human,
-    /// One machine-readable JSON object.
+    /// One JSON object per diagnostic, one per line.
     Json,
 }
 
@@ -327,7 +306,7 @@ pub struct RunArgs {
     )]
     pub config: Option<PathBuf>,
 
-    /// Select a profile in the file, or a built-in template without a file.
+    /// Select a profile from the chosen TOML file. Defaults to its default_profile.
     #[arg(long, help_heading = "Profiles", value_name = "NAME")]
     pub profile: Option<String>,
 
@@ -336,7 +315,7 @@ pub struct RunArgs {
     #[arg(long, help_heading = "Profiles", value_parser=["auto","mxc","acl"])]
     pub windows_backend: Option<String>,
 
-    /// Base rules for a single invocation without a file or template.
+    /// Base rules for a single invocation without a file.
     #[command(flatten)]
     pub policy: Box<PolicyArgs>,
 
@@ -403,6 +382,19 @@ pub struct RunArgs {
     pub command: Vec<OsString>,
 }
 
+// Clap passes global arguments to a subcommand before building it. Hide the
+// inherited diagnostics here so descendants still parse them. Helpers and
+// manual have their own global options that belong in their local help.
+fn local_help(command: clap::Command) -> clap::Command {
+    command.mut_args(|arg| {
+        if arg.is_global_set() && arg.get_help_heading() == Some("Diagnostics") {
+            arg.hide(true)
+        } else {
+            arg
+        }
+    })
+}
+
 fn after_help() -> String {
     #[cfg(target_os = "windows")]
     let (setup_example, setup_note) = (
@@ -439,9 +431,9 @@ pub(crate) fn example_command() -> String {
     format!("{CLI_NAME} run -- echo hello")
 }
 
-fn short_launch_help() -> String {
+fn short_launch_help(action: &str) -> String {
     format!(
-        "IP access is off by default.\nUse --help for all options or {CLI_NAME} manual -h for help by topic."
+        "Use --profile NAME with --config PATH or CAGEFORGE_CONFIG.\nWithout a file, use flags such as --read . to grant access. IP access is off by default.\nUse {CLI_NAME} {action} --help for all launch options or {CLI_NAME} manual for the full guide."
     )
 }
 
@@ -488,67 +480,66 @@ pub(crate) fn policy_conflict_hint(arguments: &[OsString]) -> Option<&'static st
             "CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inline rules to keep the file.",
         ),
         Some(ValueSource::CommandLine) => Some(
-            "Choose --config or inline rules. Use --request-read, --request-read-write or --request-net for an on-demand profile.",
-        ),
-        _ if args.contains_id("profile") => Some(
-            "Choose --profile or inline rules. To change a built-in profile, use profile export and edit the saved file.",
+            "Choose --config or inline rules. To request additional access, use an on-demand profile and --request-read, --request-read-write or --request-net.",
         ),
         _ => None,
     }
 }
 
 pub(crate) fn usage_text(report: &cageforge::DiagnosticReport, arguments: &[OsString]) -> String {
-    format!(
-        "[{}] {}\n\n{}",
-        report.code,
-        report.message,
-        report
-            .hint
-            .clone()
-            .unwrap_or_else(|| usage_guide(arguments))
-    )
+    let guide = report
+        .hint
+        .clone()
+        .unwrap_or_else(|| usage_guide(arguments));
+    format!("[{}] {}\n\n{guide}", report.code, report.message)
+}
+
+pub(crate) fn is_root_error(arguments: &[OsString]) -> bool {
+    Cli::command()
+        .ignore_errors(true)
+        .try_get_matches_from(arguments)
+        .is_ok_and(|matches| matches.subcommand().is_none())
+}
+
+pub(crate) fn missing_argument_hint(arguments: &[OsString]) -> Option<&'static str> {
+    let partial = Cli::command()
+        .ignore_errors(true)
+        .try_get_matches_from(arguments)
+        .ok()?;
+    match partial.subcommand()? {
+        ("run", _) => Some(
+            "Use -- before a program and its arguments. See 'cageforge-cli run --help' for launch options.",
+        ),
+        ("permissions", args) if args.subcommand_name() == Some("revoke") => {
+            Some("Pass --id GRANT_ID. Find the ID with 'cageforge-cli permissions list'.")
+        }
+        _ => None,
+    }
 }
 
 fn usage_guide(arguments: &[OsString]) -> String {
     let mut root = Cli::command().ignore_errors(true);
     let partial = root.try_get_matches_from_mut(arguments);
     let mut path = root.get_name().to_owned();
-    let Some(mut current) = partial.as_ref().ok().and_then(|m| m.subcommand()) else {
-        return format!("Try: {path} profile list\nSee {path} --help for all commands.");
-    };
+    let mut current = partial
+        .as_ref()
+        .ok()
+        .and_then(|matches| matches.subcommand());
     let mut command = &root;
-    while let Some(child) = command.find_subcommand(current.0) {
+    while let Some((name, args)) = current {
+        let Some(child) = command.find_subcommand(name) else {
+            break;
+        };
         command = child;
         path.push(' ');
         path.push_str(child.get_name());
-        let Some(next) = current.1.subcommand() else {
-            break;
-        };
-        current = next;
+        current = args.subcommand();
     }
-    let mut guide = match command.get_name() {
-        "manual" => {
-            let topics = ManualTopic::value_variants()
-                .iter()
-                .filter_map(ManualTopic::to_possible_value)
-                .map(|topic| topic.get_name().to_owned())
-                .collect::<Vec<_>>();
-            format!(
-                "Choose a topic from {} or omit it for the full manual.",
-                topics.join(", ")
-            )
-        }
-        "run" | "check" | "explain" => format!(
-            "Use --config or CAGEFORGE_CONFIG for a file. Without a file, choose --profile or inline rules.\nPut -- before a program.\n  {path} --config sandbox.toml\n  {path} -- PROGRAM [ARGS...]\nUse --read . or --read-write . to share the launch directory."
-        ),
-        _ => command
-            .get_after_help()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
-    };
-    if !guide.is_empty() {
-        guide.push('\n');
+    match command.get_name() {
+        "manual" => format!("See '{path} --help' for available topics."),
+        "examples" => format!("Use '{path}' to list available examples."),
+        "run" | "check" | "explain" => format!("See '{path} --help' for launch options."),
+        _ if command.has_subcommands() => format!("See '{path} --help' for available commands."),
+        _ => format!("See '{path} --help' for options."),
     }
-    guide.push_str(&format!("See {path} --help for options."));
-    guide
 }

@@ -65,6 +65,8 @@ final class NativeBridge {
             String nativeDirectory,
             String minimalDirectory, long ceiling, long helpers);
 
+    static native String[] nativeTemplateNames();
+
     static native String nativeTemplateToml(String name);
 
     static native String nativeProfileDescription(String toml, String profile);

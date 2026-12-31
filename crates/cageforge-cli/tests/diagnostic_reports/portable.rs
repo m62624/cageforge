@@ -772,7 +772,14 @@ fn configuration_variants_have_named_reports() {
             assert_eq!(error.diagnostic().code(), "invalid_policy");
         }
         assert!(!report.to_json().unwrap().contains("untrusted fixture text"));
-        assert_eq!(CliError::Config(error).diagnostic_report(), report);
+        let mut cli = CliError::Config(error).diagnostic_report();
+        if report.code == "unknown_profile" {
+            assert_eq!(
+                cli.hint.take().as_deref(),
+                Some("List profiles with 'cageforge-cli explain --config PATH'.")
+            );
+        }
+        assert_eq!(cli, report);
         snapshot(name, &report);
     }
 }

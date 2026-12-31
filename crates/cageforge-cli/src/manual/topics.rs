@@ -8,11 +8,6 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "PROFILES",
         include_str!("../../assets/manual/0009-choosing-a-profile.txt"),
     ),
-    // 0019 - Built-in profiles
-    (
-        "BUILT-IN PROFILES",
-        include_str!("../../assets/manual/0019-built-in-profiles.txt"),
-    ),
     // 0019 - Filesystem
     (
         "FILESYSTEM",

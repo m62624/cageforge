@@ -59,6 +59,8 @@
       "Sandbox.explain",
       "Session.explain",
       "LaunchPlan.explain",
+      "CONFIG_TEMPLATES",
+      "cageforge_config::CONFIG_TEMPLATES",
       "cageforge_config::Config.profile_descriptions",
       "LaunchPlan.ceiling_sources",
       "LaunchPlan.context",
@@ -75,10 +77,10 @@
       "Sandbox.environment",
       "Sandbox.policy"
     ],
-    "inputs": "resolved profile",
-    "default": "selected platform",
-    "result": "effective policy, no process",
-    "errors": "closed session",
+    "inputs": "catalog, example name or resolved profile",
+    "default": "catalog order or selected platform",
+    "result": "example names, TOML or effective policy without launching a process",
+    "errors": "unknown example or closed session",
     "test": "profile"
   },
   "config.validate": {

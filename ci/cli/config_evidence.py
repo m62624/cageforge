@@ -233,6 +233,45 @@ def record(rows, name, selected, review, outcome=None):
     })
 
 
+def manual_results(documents, backend, scenario, *, denied=()):
+    """Record the raw exports, before replacing the destination for the local proxy test."""
+    return [
+        {"name": name, "document": hashlib.sha256(data).hexdigest(), "backend": backend,
+         "scenario": scenario, "outcome": "expected-denial" if name in denied else "passed"}
+        for name, data in sorted(documents.items())
+    ]
+
+
+def manual_sources():
+    directory = ROOT / "crates/cageforge-config/templates"
+    sources = {path.stem: path.read_bytes() for path in directory.glob("*.toml")}
+    if not sources:
+        raise ValueError(f"No manual examples in {directory}")
+    return sources
+
+
+def expected_manual(system, suite):
+    if suite == "build":
+        return []
+    sources = manual_sources()
+    # Every new template needs native coverage. The read-only control runs in both suites.
+    network_names = {"network", "gateway", "read-only"}
+    if missing := network_names - sources.keys():
+        raise ValueError(f"Missing manual examples for network checks: {sorted(missing)}")
+    network = {name: sources[name] for name in network_names}
+    files = {name: data for name, data in sources.items() if name not in network or name == "read-only"}
+    backend = {"windows": "acl", "linux": "linux", "macos": "seatbelt"}[system]
+    if suite == "manual":
+        return manual_results(files, backend, "files") + manual_results(network, backend, "network")
+    if suite == "offline":
+        return manual_results(files, backend, "files")
+    # Windows runs the offline suite on Server and the network suite on Windows 11.
+    rows = manual_results(files, "mxc", "files", denied={"read-write"}) if system == "windows" else []
+    for engine in (("acl", "mxc") if system == "windows" else (backend,)):
+        rows.extend(manual_results(network, engine, "network"))
+    return rows
+
+
 def validate(report, cli, suite):
     validate_report(report, suite, build(cli))
 
@@ -243,6 +282,8 @@ def validate_report(report, suite, expected_build):
         raise ValueError(f"Wrong build or suite for {suite}")
     if report.get("documentation") != readme_examples.expected(system, suite):
         raise ValueError(f"Missing, stale or failed CLI README examples for {system} {suite}")
+    if report.get("manual") != expected_manual(system, suite):
+        raise ValueError(f"Missing, stale or failed manual examples for {system} {suite}")
     expected = list(inventory(suite, system))
     if not expected or report.get("inventory") != expected:
         raise ValueError(f"Stale TOML inventory for {suite}")
@@ -274,9 +315,9 @@ def validate_report(report, suite, expected_build):
             raise ValueError(f"{op}: incomplete native scenario")
 
 
-def save(cli, suite, rows, documentation):
+def save(cli, suite, rows, documentation, *, manual=()):
     report = {"suite": suite, "build": build(cli), "inventory": list(inventory(suite)),
-              "documentation": documentation, "results": rows}
+              "documentation": documentation, "manual": list(manual), "results": rows}
     validate(report, cli, suite)
     default = ROOT / ("target/api-coverage" if os.getenv("CAGEFORGE_SOURCE_ROOT") else "target/cli-evidence")
     directory = Path(os.environ.get("CAGEFORGE_CLI_EVIDENCE_DIR", default))

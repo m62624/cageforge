@@ -1156,31 +1156,45 @@ fn custom_system_paths_preserve_native_names_and_windows_overlays() {
 
 #[cfg(feature = "config")]
 #[test]
-fn exported_templates_use_the_same_permissions_as_the_files() {
-    use cageforge::{Config, PlatformId};
-    for (name, source) in cageforge::CONFIG_TEMPLATES {
-        let profile = Config::from_toml(source)
-            .unwrap()
-            .resolve_default_for_platform(PlatformId::current().unwrap())
-            .unwrap();
-        assert!(
-            profile
-                .policy()
-                .filesystem()
-                .entries()
-                .iter()
-                .any(|r| r.access().can_read()),
-            "{name}"
-        );
-        if *name != "build" {
-            assert!(
-                profile
-                    .policy()
-                    .filesystem()
-                    .protected_relative_paths()
-                    .contains(&".git".into()),
-                "{name}"
-            );
+fn catalog_exports_resolve_to_the_same_profile_as_saved_files() {
+    use cageforge::FilesystemDecision::{Deny, Read, Write};
+    use cageforge::{CONFIG_TEMPLATES, Config, PathResolutionContext, PlatformId, SystemPaths};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = PathResolutionContext::new()
+        .with_workspace_root(dir.path())
+        .unwrap();
+    for &(name, source) in CONFIG_TEMPLATES {
+        let path = dir.path().join(format!("{name}.toml"));
+        std::fs::write(&path, source).unwrap();
+        let file = Config::from_file(&path).unwrap();
+        let config = Config::from_toml(source).unwrap();
+        assert_eq!(config.default_profile_name(), Some(name));
+        for platform in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+            let profile = config.resolve_default_for_platform(platform).unwrap();
+            assert_eq!(file.resolve_for_platform(name, platform).unwrap(), profile);
+            assert_eq!(profile.system(), &SystemPaths::Standard);
+            let net = matches!(name, "network" | "gateway");
+            let mode = if net {
+                cageforge::NetworkMode::Enabled
+            } else {
+                cageforge::NetworkMode::Disabled
+            };
+            assert_eq!(profile.policy().network().mode(), mode, "{name}");
+            let files = profile.policy().filesystem();
+            let decisions = ["src/input", "out/result"].map(|path| {
+                files
+                    .access_for_path(&dir.path().join(path), &paths)
+                    .unwrap()
+            });
+            let expected = match name {
+                "read-only" | "preflight" => [Read, Read],
+                "read-write" => [Read, Write],
+                "network" | "gateway" => [Deny, Deny],
+                "on-demand" | "ceiling" => [Read, Deny],
+                _ => panic!("missing coverage for {name}"),
+            };
+            assert_eq!(decisions, expected, "{name}");
         }
     }
 }

@@ -2,11 +2,6 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: text
 ---
-cageforge-cli: [cli_usage_error] A required command-line argument is missing. Consult the command help.
+cageforge-cli: [cli_usage_error] A required argument is missing.
 
-Use --config or CAGEFORGE_CONFIG for a file. Without a file, choose --profile or inline rules.
-Put -- before a program.
-  cageforge-cli run --config sandbox.toml
-  cageforge-cli run -- PROGRAM [ARGS...]
-Use --read . or --read-write . to share the launch directory.
-See cageforge-cli run --help for options.
+Use -- before a program and its arguments. See 'cageforge-cli run --help' for launch options.

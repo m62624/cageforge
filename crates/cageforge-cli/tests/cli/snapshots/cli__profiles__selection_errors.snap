@@ -3,7 +3,7 @@ source: crates/cageforge-cli/tests/cli/profiles.rs
 expression: "diagnostics.join(\"\\n\")"
 ---
 inline and environment
-cageforge-cli: [cli_usage_error] The selected command-line arguments conflict. Consult the command help.
+cageforge-cli: [cli_usage_error] The selected command-line arguments conflict.
 
 CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inline rules to keep the file.
 
@@ -11,53 +11,56 @@ CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inli
   "category": "configuration",
   "code": "cli_usage_error",
   "hint": "CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inline rules to keep the file.",
-  "message": "The selected command-line arguments conflict. Consult the command help.",
+  "message": "The selected command-line arguments conflict.",
   "operation": "parse_arguments",
   "schema_version": 1,
   "severity": "error",
   "stage": "config_load"
 }
 inline and file
-cageforge-cli: [cli_usage_error] The selected command-line arguments conflict. Consult the command help.
+cageforge-cli: [cli_usage_error] The selected command-line arguments conflict.
 
-Choose --config or inline rules. Use --request-read, --request-read-write or --request-net for an on-demand profile.
+Choose --config or inline rules. To request additional access, use an on-demand profile and --request-read, --request-read-write or --request-net.
 
 {
   "category": "configuration",
   "code": "cli_usage_error",
-  "hint": "Choose --config or inline rules. Use --request-read, --request-read-write or --request-net for an on-demand profile.",
-  "message": "The selected command-line arguments conflict. Consult the command help.",
+  "hint": "Choose --config or inline rules. To request additional access, use an on-demand profile and --request-read, --request-read-write or --request-net.",
+  "message": "The selected command-line arguments conflict.",
   "operation": "parse_arguments",
   "schema_version": 1,
   "severity": "error",
   "stage": "config_load"
 }
-inline and builtin
-cageforge-cli: [cli_usage_error] The selected command-line arguments conflict. Consult the command help.
+inline and profile without a file
+cageforge-cli: [cli_usage_error] --profile requires a TOML file.
 
-Choose --profile or inline rules. To change a built-in profile, use profile export and edit the saved file.
+Select a file with --config PATH or CAGEFORGE_CONFIG. For a sample, run 'cageforge-cli manual examples'.
 
 {
   "category": "configuration",
   "code": "cli_usage_error",
-  "hint": "Choose --profile or inline rules. To change a built-in profile, use profile export and edit the saved file.",
-  "message": "The selected command-line arguments conflict. Consult the command help.",
+  "hint": "Select a file with --config PATH or CAGEFORGE_CONFIG. For a sample, run 'cageforge-cli manual examples'.",
+  "message": "--profile requires a TOML file.",
   "operation": "parse_arguments",
   "schema_version": 1,
   "severity": "error",
   "stage": "config_load"
 }
-missing profile
-cageforge-cli: [cli_unknown_template] Use profile list to see built-in profiles, or --config PATH to select a profile from a file.
-  stage: resolve profile
+profile without a file
+cageforge-cli: [cli_usage_error] --profile requires a TOML file.
+
+Select a file with --config PATH or CAGEFORGE_CONFIG. For a sample, run 'cageforge-cli manual examples'.
 
 {
   "category": "configuration",
-  "code": "cli_unknown_template",
-  "message": "Use profile list to see built-in profiles, or --config PATH to select a profile from a file.",
+  "code": "cli_usage_error",
+  "hint": "Select a file with --config PATH or CAGEFORGE_CONFIG. For a sample, run 'cageforge-cli manual examples'.",
+  "message": "--profile requires a TOML file.",
+  "operation": "parse_arguments",
   "schema_version": 1,
   "severity": "error",
-  "stage": "config_resolve"
+  "stage": "config_load"
 }
 external
 cageforge-cli: [composition_external_owner_mismatch] The requested external enforcement has no matching shared owner declaration.

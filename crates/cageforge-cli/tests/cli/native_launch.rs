@@ -70,7 +70,11 @@ fn command_and_facade() {
     Cageforge::helpers()
         .embedded()
         .expect("provision before read-only diagnostics");
-    let doctor = cli("doctor").output().unwrap();
+    // Host diagnostics ignore a broken launch config unless a profile is requested.
+    let doctor = cli("doctor")
+        .env("CAGEFORGE_CONFIG", path.join("sandbox.toml"))
+        .output()
+        .unwrap();
     assert!(doctor.status.success(), "{doctor:?}");
     assert!(String::from_utf8_lossy(&doctor.stdout).contains(std::env::consts::OS));
     assert!(!doctor.stdout.contains(&0x1b));
@@ -204,6 +208,7 @@ fn command_and_facade() {
     .unwrap();
     for action in ["check", "run"] {
         let result = cli(action)
+            .env("CAGEFORGE_CONFIG", path.join("sandbox.toml"))
             .arg("--config")
             .arg(&config)
             .args(["--", PROGRAM])
@@ -236,8 +241,14 @@ fn command_and_facade() {
             .arg(&pins);
         command
     };
-    let result = selected_cli("doctor").output().unwrap();
+    let result = selected_cli("doctor")
+        .env("CAGEFORGE_CONFIG", path.join("sandbox.toml"))
+        .arg("--config")
+        .arg(&config)
+        .output()
+        .unwrap();
     assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("System files: Minimal"));
     assert!(
         String::from_utf8_lossy(&result.stdout).contains(selected.directory().to_str().unwrap()),
         "{result:?}"
@@ -252,8 +263,8 @@ fn command_and_facade() {
     )
     .unwrap();
     let result = selected_cli("check")
-        .arg("--config")
-        .arg(&review)
+        .env("CAGEFORGE_CONFIG", &review)
+        .args(["--profile", "read-only"])
         .arg("--request-read")
         .arg(path.join("input"))
         .args(["--", PROGRAM])
@@ -263,8 +274,10 @@ fn command_and_facade() {
     assert!(result.status.success(), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stdout).contains("No workload started"));
     let result = selected_cli("run")
+        .env("CAGEFORGE_CONFIG", path.join("sandbox.toml"))
         .arg("--config")
         .arg(&config)
+        .args(["--profile", "read-only"])
         .args(["--", PROGRAM])
         .args(read)
         .output()
@@ -294,6 +307,16 @@ fn command_and_facade() {
         .unwrap();
     assert!(!denied_write.status.success(), "{denied_write:?}");
     assert!(!settings.path().join("dist/result").exists());
+    assert!(!marker.exists());
+
+    // The same argv writes the marker in the positive control below.
+    let no_file = cli("run")
+        .args(["--profile", "read-write", "--", PROGRAM])
+        .args(COPY)
+        .output()
+        .unwrap();
+    assert_eq!(no_file.status.code(), Some(2), "{no_file:?}");
+    assert!(String::from_utf8_lossy(&no_file.stderr).contains("CAGEFORGE_CONFIG"));
     assert!(!marker.exists());
 
     #[cfg(windows)]

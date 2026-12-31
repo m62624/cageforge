@@ -422,6 +422,10 @@ fn run(url: &str) -> Result<(), Box<dyn std::error::Error>> {
 ## Load a log profile
 
 Enable `config` with `cargo add cageforge --features config`.
+To start from one of the [seven shared examples](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples),
+look up its name in [`cageforge::CONFIG_TEMPLATES`](https://docs.rs/cageforge/latest/cageforge/constant.CONFIG_TEMPLATES.html).
+Each entry holds the name and the complete TOML. For export alone, enable `config-templates`.
+
 Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) beside `job.log`.
 From that directory, use `cageforge::Cageforge::from_file("search.toml")?.default_profile()?` to load `search`.
 Start a session and call `session.template_command()?.output()?` to run the configured search.

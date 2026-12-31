@@ -2,7 +2,6 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: text
 ---
-cageforge-cli: [cli_usage_error] A command-line value is invalid. Consult the command help for accepted values.
+cageforge-cli: [cli_usage_error] Invalid argument value.
 
-Try: cageforge-cli permissions list --page-size 10
-See cageforge-cli permissions list --help for options.
+See 'cageforge-cli permissions list --help' for options.

@@ -423,29 +423,37 @@ fn invalid_or_contradictory_settings_fail_before_launch() {
 }
 
 #[test]
-fn templates_match_their_export_including_overlays() {
+fn catalog_exports_resolve_by_name_including_platform_overlays() {
+    use crate::inspection::select_with_base;
+
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("export.toml");
-    for (template, source) in cageforge::CONFIG_TEMPLATES {
+    for &(name, source) in cageforge::CONFIG_TEMPLATES {
+        assert!(
+            !source.contains('\r'),
+            "{name} must use LF on every platform"
+        );
         std::fs::write(&path, source).unwrap();
         let file = Config::from_file(&path).unwrap();
-        let builtin = crate::inspection::document(None, Some(template)).unwrap();
-        let name = match *template {
-            "development" => "workspace-dev",
-            "proxy" => "restricted-network",
-            other => other,
-        };
+        let document = Config::from_toml(source).unwrap();
+        assert_eq!(document.default_profile_name(), Some(name));
         for os in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
-            let exported = file.resolve_default_for_platform(os).unwrap();
-            let selected = crate::inspection::select(&builtin, Some(template), os).unwrap();
+            let exported = document.resolve_default_for_platform(os).unwrap();
+            let (selected, base) = select_with_base(&file, Some(name), os).unwrap();
+            assert_eq!(base, root.path());
+            assert_eq!(
+                selected.source_context().config_path(),
+                Some(path.as_path())
+            );
             assert_eq!(name, selected.source_context().profile());
+            assert_eq!(select_with_base(&file, None, os).unwrap().0, selected);
             assert_eq!(selected, exported);
             assert_eq!(
                 selected.ceiling(root.path()).unwrap(),
                 exported.ceiling(root.path()).unwrap()
             );
             assert_eq!(selected.document_digest(), exported.document_digest());
-            assert!(selected.source_context().config_path().is_none());
+            assert!(exported.source_context().config_path().is_none());
         }
     }
 }

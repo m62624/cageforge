@@ -23,6 +23,25 @@ def package_command(packages):
     return command
 
 
+def check_config_templates(release, registry):
+    """Only cageforge-config owns the TOML embedded in the CLI and both bindings."""
+    root = ROOT / "crates/cageforge-config"
+    expected = {p.relative_to(root).as_posix(): p.read_bytes() for p in (root / "templates").glob("*.toml")}
+    if not expected:
+        raise ValueError(f"No TOML examples in {root / 'templates'}")
+    stem = f"cageforge-config-{release}"
+    with tarfile.open(registry / f"{stem}.crate") as package:
+        paths = {p.removeprefix(stem + "/") for p in package.getnames() if p.startswith(stem + "/templates/")}
+        if paths != expected.keys():
+            raise ValueError(f"Wrong template inventory: {sorted(paths ^ expected.keys())}")
+        for path, source in expected.items():
+            if package.extractfile(f"{stem}/{path}").read() != source:
+                raise ValueError(f"Changed template: {path}")
+    with tarfile.open(registry / f"cageforge-cli-{release}.crate") as cli:
+        if any("/assets/examples/" in path for path in cli.getnames()):
+            raise ValueError("The CLI package includes its own template catalog")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compare", type=Path)
@@ -43,6 +62,7 @@ def main():
             found = {path.name for path in directory.glob("*.crate")}
             if found != expected:
                 raise ValueError(f"Cargo package set mismatch in {directory}: {found ^ expected}")
+    check_config_templates(release, registry)
     for archive in registry.glob("*.crate"):
         name = archive.name.removesuffix(f"-{release}.crate")
         index = json.loads((registry / "index/ca/ge" / name).read_text())

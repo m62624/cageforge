@@ -55,8 +55,10 @@ cageforge-cli run --read . --windows-os-pipes -- "$env:SystemRoot\System32\finds
 
 The command prints `2:ready` and exits with code 0. The `2` is the line number.
 Each `run` starts a separate `OneShot` sandbox.
-To reuse a set of rules without saving a file, start with the
-[built-in profiles](https://docs.rs/cageforge-cli/latest/cageforge_cli/#inspect-and-export-profiles).
+Run `cageforge-cli manual examples` to choose a [TOML example](https://docs.rs/cageforge-cli/latest/cageforge_cli/#start-from-an-offline-example)
+you can save and edit. Rust, Python and Java/Kotlin expose the same
+[seven documents](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples).
+Use `--profile NAME` to select a profile in a file.
 Use `cageforge-cli manual network` to check how to allow a destination.
 
 **Block access to one file.** Copy `job.log` to `private.log` and search the copy.

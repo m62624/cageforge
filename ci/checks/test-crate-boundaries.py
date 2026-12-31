@@ -53,8 +53,8 @@ class Declarations(unittest.TestCase):
             ("cageforge-command", "cageforge-path", {"path": "/wrong"}),
             ("cageforge-command", "cageforge-path", {"req": "^0.0.1"}),
             ("cageforge-policy", "cageforge-path", {"optional": True}),
-            ("cageforge-config", "cageforge-network-proxy", {"features": ["runtime"]}),
-            ("cageforge-config", "cageforge-network-proxy", {"uses_default_features": True}),
+            ("cageforge-config", "cageforge-network-proxy", {"optional": True, "features": ["runtime"]}),
+            ("cageforge-config", "cageforge-network-proxy", {"optional": True, "uses_default_features": True}),
             ("cageforge-bindings-core", "cageforge", {"features": []}),
         ):
             with self.subTest(owner=owner, dependency=dependency, detail=detail):
@@ -75,9 +75,19 @@ class Declarations(unittest.TestCase):
         checks.check_edge(package, edge, self.packages)
 
     def test_forwarding_runtime_through_a_renamed_edge(self):
-        package, edge = self.edge("cageforge-config", "cageforge-network-proxy", rename="gateway")
-        with patch.dict(package["features"], {"extra": ["gateway/runtime"]}):
+        package, edge = self.edge("cageforge-config", "cageforge-network-proxy", optional=True, rename="gateway")
+        with patch.dict(package["features"], {"parser": ["dep:gateway", "gateway/runtime"]}):
             with self.assertRaisesRegex(ValueError, "proxy runtime"):
+                checks.check_edge(package, edge, self.packages)
+
+    def test_catalog_cannot_enable_the_parser(self):
+        package, edge = self.edge("cageforge", "cageforge-config", optional=True)
+        checks.check_edge(package, edge, self.packages)
+        for override in ({"uses_default_features": True}, {"features": ["parser"]}):
+            with self.assertRaisesRegex(ValueError, "TOML parser"):
+                checks.check_edge(package, edge | override, self.packages)
+        with patch.dict(package["features"], {"config-templates": ["dep:cageforge-config", "cageforge-config?/parser"]}):
+            with self.assertRaisesRegex(ValueError, "TOML parser"):
                 checks.check_edge(package, edge, self.packages)
 
     def test_optional_edges_stay_behind_their_feature(self):
@@ -165,7 +175,13 @@ class ActiveCli(unittest.TestCase):
             with self.subTest(tree=tree), patch.object(subprocess, "check_output", return_value=tree):
                 with self.assertRaisesRegex(ValueError, "expected linux"):
                     checks.check_cli("x86_64-unknown-linux-gnu", ["default"])
-        with patch.object(subprocess, "check_output", return_value=windows) as tree:
+        config = "cageforge-config v1.0.0|parser\n"
+        for variant, packages in (("config", windows), ("none", windows + config),
+                                  ("all", windows + config.replace("parser", ""))):
+            with patch.object(subprocess, "check_output", return_value=packages):
+                with self.assertRaisesRegex(ValueError, "catalog or parser"):
+                    checks.check_cli("aarch64-pc-windows-msvc", [variant])
+        with patch.object(subprocess, "check_output", return_value=windows + config) as tree:
             checks.check_cli("aarch64-pc-windows-msvc", ["config"])
             args = tree.call_args.args[0]
             for flag in ("--offline", "--locked", "normal,build", "--no-default-features",

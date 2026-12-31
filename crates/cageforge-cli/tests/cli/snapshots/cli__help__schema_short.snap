@@ -1,0 +1,15 @@
+---
+source: crates/cageforge-cli/tests/cli/help.rs
+expression: text
+---
+Print the JSON Schema for Cageforge TOML files
+
+Usage: cageforge-cli schema
+
+Options:
+  -h, --help  Print help
+
+Save the schema for an editor that supports TOML validation.
+  cageforge-cli schema > cageforge.schema.json
+
+Use cageforge-cli manual examples to get a sample TOML file.

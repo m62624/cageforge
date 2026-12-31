@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg(feature = "parser")]
+
 use cageforge_config::{Config, ConfigError};
 use cageforge_permissions::PlatformId;
 use cageforge_permissions::{ApprovalPersistence, PermissionMode};

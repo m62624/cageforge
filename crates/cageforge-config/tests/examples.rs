@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+#![cfg(feature = "parser")]
+
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use cageforge_command::{CoreEnvironment, EnvironmentInput};
-use cageforge_config::Config;
+use cageforge_config::{CONFIG_TEMPLATES, Config};
 use cageforge_permissions::PlatformId;
 use cageforge_policy::FilesystemTarget;
 
@@ -47,6 +49,42 @@ fn is_host_compatible(path: &Path) -> bool {
 
 fn is_runnable_example(path: &Path) -> bool {
     path.components().any(|part| part.as_os_str() == "runnable")
+}
+
+#[test]
+fn templates_match_the_packaged_catalog_and_their_default_profiles() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates");
+    let names = [
+        "read-only",
+        "read-write",
+        "network",
+        "on-demand",
+        "preflight",
+        "ceiling",
+        "gateway",
+    ];
+    assert_eq!(toml_examples(&directory).len(), names.len());
+    assert_eq!(CONFIG_TEMPLATES.len(), names.len());
+    for (expected, &(name, source)) in names.into_iter().zip(CONFIG_TEMPLATES) {
+        assert_eq!(name, expected);
+        let summary = source
+            .lines()
+            .take_while(|line| !line.starts_with('['))
+            .find_map(|line| line.strip_prefix("# "))
+            .unwrap_or_else(|| panic!("missing summary in {name}"));
+        assert!(!summary.trim().is_empty(), "{name}");
+        assert_eq!(summary, summary.trim(), "{name}");
+        assert_eq!(
+            fs::read(directory.join(format!("{name}.toml"))).unwrap(),
+            source.as_bytes()
+        );
+        let config = Config::from_toml(source).unwrap();
+        assert_eq!(config.default_profile_name(), Some(name));
+        for target in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+            let profile = config.resolve_default_for_platform(target).unwrap();
+            assert_eq!(profile, config.resolve_for_platform(name, target).unwrap());
+        }
+    }
 }
 
 #[test]

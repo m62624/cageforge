@@ -14,7 +14,6 @@ ASSETS = CLI / "assets/manual"
 # Specification, exact heading, manual section, optional compilation target.
 TOPICS = (
     (9, "Choosing a profile", "PROFILES", None),
-    (19, "Built-in profiles", "BUILT-IN PROFILES", None),
     (19, "Filesystem", "FILESYSTEM", None),
     (19, "Network", "NETWORK", None),
     (19, "Gateway", "GATEWAY", None),

@@ -124,9 +124,11 @@ pub use preflight::{
 pub use profile::{ProfileFile, ProfileInputs};
 pub use session::{BackendSession, OneShot, Session};
 
+#[cfg(feature = "config-templates")]
+pub use cageforge_config::CONFIG_TEMPLATES;
 #[cfg(feature = "config")]
 pub use cageforge_config::{
-    CONFIG_TEMPLATES, Config, ConfigDiagnostic, ConfigError, ConfigErrorContext, ConfigSchemaError,
+    Config, ConfigDiagnostic, ConfigError, ConfigErrorContext, ConfigSchemaError,
     DiagnosticSeverity, LoadPolicyCeiling, MAX_DESCRIPTION_CHARS, NativePaths,
     ProfileSourceContext, ReportedConfigError, ResolvedProfile, SourceLocation, config_schema_json,
 };

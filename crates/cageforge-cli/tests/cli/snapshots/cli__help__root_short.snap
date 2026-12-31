@@ -9,11 +9,10 @@ Usage: cageforge-cli [OPTIONS] <COMMAND>
 Commands:
   run          Run a program in a sandbox
   check        Check sandbox support for a policy without launching
-  explain      Show permissions and limits. Omit --profile to list profiles too
+  explain      Show effective permissions and limits. Omit --profile to list file profiles
   doctor       Check the native backend and host prerequisites
-  profile      List, inspect or export TOML templates
-  schema       Print the JSON schema for Cageforge TOML profiles
-  manual       Read the offline manual for this operating system
+  schema       Print the JSON Schema for Cageforge TOML files
+  manual       Read the offline guide or print a TOML example
   permissions  Inspect and revoke host-owned persistent permission grants
   helpers      Inspect, verify or prepare native sandbox helpers
   help         Print this message or the help of the given subcommand(s)
@@ -25,7 +24,7 @@ Options:
 Examples:
   cageforge-cli run -- echo hello
   cageforge-cli explain --config sandbox.toml
-  cageforge-cli profile list
 
 Use cageforge-cli run --help for all launch options.
-Use cageforge-cli manual -h to browse topics and examples.
+Use cageforge-cli manual for the full offline guide.
+Use cageforge-cli manual examples for ready-to-use TOML files.

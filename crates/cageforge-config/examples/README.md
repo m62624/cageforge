@@ -2,6 +2,9 @@
 
 > **Independent project:** Cageforge is not affiliated with, sponsored by, or endorsed by OpenAI.
 
+For a starting policy, choose a [shared TOML example](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#shared-toml-examples).
+The files below demonstrate additional settings and can be loaded by path.
+
 Start with [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/search.toml) and the
 [sample log](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#search-a-log).
 On Windows, use the profile only if you accept Windows permissions for named pipes.

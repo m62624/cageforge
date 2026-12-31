@@ -2,7 +2,6 @@
 source: crates/cageforge-cli/tests/cli.rs
 expression: text
 ---
-cageforge-cli: [cli_usage_error] An unrecognized command was supplied. Consult --help for available commands.
+cageforge-cli: [cli_usage_error] Unknown command.
 
-Try: cageforge-cli profile list
-See cageforge-cli --help for all commands.
+See 'cageforge-cli --help' for available commands.

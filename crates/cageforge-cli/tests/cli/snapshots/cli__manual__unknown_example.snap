@@ -1,0 +1,7 @@
+---
+source: crates/cageforge-cli/tests/cli/manual.rs
+expression: unknown_example
+---
+cageforge-cli: [cli_usage_error] Invalid argument value.
+
+Use 'cageforge-cli manual examples' to list available examples.

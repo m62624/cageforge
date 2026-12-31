@@ -118,6 +118,7 @@ Cageforge  public static final java.lang.String profileDescription(java.lang.Str
 Cageforge  public static final java.lang.String templateToml(java.lang.String) [return!,0!]
 Cageforge  public static final java.lang.String traceSupportJson() [return!]
 Cageforge  public static final java.util.List<java.lang.String> profileNames(java.lang.String) [return!,0!]
+Cageforge  public static final java.util.List<java.lang.String> templateNames() [return!]
 Cageforge  public static final void checkToml(java.lang.String) [0!]
 Cageforge  public static final void checkToml(java.lang.String, java.lang.String) [0!,1?]
 Cageforge  public static final void checkToml(java.lang.String, java.lang.String, RuntimeContext) [0!,1?,2?]
@@ -154,6 +155,7 @@ Cageforge$Companion  public final java.lang.String profileDescription(java.lang.
 Cageforge$Companion  public final java.lang.String templateToml(java.lang.String) [return!,0!]
 Cageforge$Companion  public final java.lang.String traceSupportJson() [return!]
 Cageforge$Companion  public final java.util.List<java.lang.String> profileNames(java.lang.String) [return!,0!]
+Cageforge$Companion  public final java.util.List<java.lang.String> templateNames() [return!]
 Cageforge$Companion  public final void checkToml(java.lang.String) [0!]
 Cageforge$Companion  public final void checkToml(java.lang.String, java.lang.String) [0!,1?]
 Cageforge$Companion  public final void checkToml(java.lang.String, java.lang.String, RuntimeContext) [0!,1?,2?]
@@ -597,6 +599,7 @@ NativeBridge  static native java.lang.String[] nativePermissionRequestFilesystem
 NativeBridge  static native java.lang.String[] nativePermissionRequestNetwork(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativePermissionStoreListPage(long, int, java.lang.String) (JILjava/lang/String;)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeProfileNames(java.lang.String) (Ljava/lang/String;)[Ljava/lang/String;
+NativeBridge  static native java.lang.String[] nativeTemplateNames() ()[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWarnings(long) (J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsMaintenance(java.lang.String, long) (Ljava/lang/String;J)[Ljava/lang/String;
 NativeBridge  static native java.lang.String[] nativeWindowsPrune(java.lang.String, long, java.lang.String, boolean, boolean) (Ljava/lang/String;JLjava/lang/String;ZZ)[Ljava/lang/String;

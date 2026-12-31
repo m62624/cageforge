@@ -46,7 +46,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-cageforge-config.workspace = true
+cageforge-config = { workspace = true, features = ["parser"] }
 
 [lints]
 workspace = true

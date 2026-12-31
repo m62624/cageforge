@@ -1,0 +1,21 @@
+default_profile = "read-write"
+
+# Read this directory and write only to out/. Create out/ first.
+# Keep the TOML outside the writable directory.
+[profiles.read-write]
+description = "Read this directory and write only inside out/."
+filesystem.system = "standard"
+filesystem.paths = [
+  { path = ".", access = "read" },
+  { path = "out", access = "read-write" },
+]
+command.working_directory = "."
+network.mode = "disabled"
+
+# Use ACL for offline writes while Unix sockets stay blocked.
+[profiles.read-write.platforms.windows]
+backend = "acl"
+
+# On Windows the sandbox token and the pipe ACL control named pipes.
+[profiles.read-write.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
