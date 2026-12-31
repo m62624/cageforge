@@ -522,6 +522,10 @@ Cageforge report from child output. If no exit code is available, the CLI
 returns 1. Use --diagnostic-trace=full to see whether the program exited on
 a signal or stopped without a reported status.
 
+doctor shows installation warnings before it checks the profile, helpers and
+backend. It returns 0 if those checks pass, even when it finds several
+copies of the CLI. A failed check returns 2.
+
 TRACE COVERAGE
 Linux: launch stages and exit status. Supervised commands can report file opens and socket calls with their results.
 

@@ -213,13 +213,6 @@ The helper ZIP contains `cageforge-windows-setup.exe` and
 `cageforge-windows-command-runner.exe`. Keep the pair from one release and
 architecture together. The portable CLI ZIP also includes `cageforge-cli.exe`.
 
-The MSI and PowerShell installer deliver the same three executables as
-the CLI ZIP. Cargo and binstall can install the CLI alone. In either
-layout the CLI can use the embedded pair. Files found beside the CLI or
-on `PATH` cannot override an explicit selection or establish trust.
-An [installation warning](0019-cageforge-cli.md#cli-installations)
-about a mixed directory does not identify the pair used for a launch.
-
 Prepare the cache as the user who will run Cageforge. A cache created by
 another account fails ownership checks, even if you can read the files.
 Choose an empty directory under your own account to recover. Cageforge
@@ -232,6 +225,13 @@ and manifest for checks, updates and removal. Later calls that omit your
 selection expect the official hashes.
 
 ## Installed packages
+
+On Windows, the MSI and PowerShell installer deliver the same three executables as
+the CLI ZIP. Cargo and binstall can install the CLI alone. In either
+layout the CLI can use the embedded pair. Files found beside the CLI or
+on `PATH` cannot override an explicit selection or establish trust.
+An [installation warning](0019-cageforge-cli.md#cli-installations)
+about a mixed directory does not identify the pair used for a launch.
 
 The Python wheel and JVM package use release hashes embedded in the
 native library. Creating a backend verifies its selection even if the

@@ -54,11 +54,9 @@ permissions unchanged and prevents further retries. Add --dry-run to either
 command to count records first. On error, keep the CLI and permissions
 journal.
 
-To clear the current cache, run {cli} helpers remove --yes. Finally
-uninstall the MSI to remove its three executables, delete the three files
-installed by PowerShell or ZIP, or use cargo uninstall {cli} for a
-Cargo installation. Removing the program files alone leaves the protected
-installation intact.
+setup uninstall keeps the CLI and the user cache. To clear the cache for
+this version, run {cli} helpers remove --yes. If you have several
+copies of the CLI, run {cli} doctor before removing one.
 
 With ACL, Direct and Proxy require a compatible process security environment
 (PSEC). If the host reports windows_psec_unavailable, choose a compatible

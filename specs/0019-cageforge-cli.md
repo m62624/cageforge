@@ -492,9 +492,9 @@ Cageforge report from child output. If no exit code is available, the CLI
 returns 1. Use `--diagnostic-trace=full` to see whether the program exited
 on a signal or stopped without a reported status.
 
-An installation warning alone leaves `doctor` at 0. A profile, helper or
-backend error still returns 2. Report installation warnings before those
-checks so the reason for a stale selection is available even on failure.
+`doctor` shows installation warnings before it checks the profile, helpers
+and backend. It returns 0 if those checks pass, even when it finds several
+copies of the CLI. A failed check returns 2.
 
 ## CLI installations
 
