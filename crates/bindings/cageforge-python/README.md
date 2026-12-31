@@ -222,6 +222,8 @@ It creates temporary logs and prints checks ending in `=ok`.
 without connecting to the example network. The session starts offline.
 Its owner can approve `192.168.0.16/28:443`, close it and reopen it.
 A /16 request exceeds the /24 ceiling and fails before approval.
+On Windows without PSEC, `apply()` rejects the change and the example
+prints `session-subnet=offline`. The session keeps its original rules.
 
 ## Manage a process
 

@@ -268,6 +268,8 @@ The same programs review a [CIDR rule](https://github.com/m62624/cageforge/blob/
 without connecting to the example network. Start with
 `net("192.168.0.0/24:443", DomainAccess.ALLOW)` and exclude one host with
 `net("192.168.0.42/32:443", DomainAccess.DENY)`.
+On Windows without PSEC, `apply()` rejects the change and the example
+prints `session-subnet=offline`. The session keeps its original rules.
 See `Cageforge.templateToml("network-cidr")` and the prefix notation for
 [IPv4](https://www.rfc-editor.org/rfc/rfc4632.html#section-3.1) and
 [IPv6](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.3).

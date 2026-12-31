@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from cageforge import (
     Access,
     Cageforge,
+    CageforgeLaunchError,
     CageforgePermissionError,
     CommandRequest,
     DomainAccess,
@@ -126,7 +127,17 @@ def review_subnet(context: RuntimeContext, tool: str) -> None:
             grant = host.approve(request, PermissionScope.SESSION)
             # Approval alone leaves the policy of the next command unchanged.
             assert session.command([tool]).request().build().current().requested_domains == before
-            session.apply(grant)
+            try:
+                session.apply(grant)
+            except CageforgeLaunchError as error:
+                # Some Windows hosts cannot enforce a proxy. The failed grant changes nothing.
+                if os.name != "nt" or error.code != "windows_psec_unavailable" or before:
+                    raise
+                assert error.category == "unsupported"
+                assert session.network_route is NetworkRoute.OFFLINE
+                assert session.command([tool]).request().build().current().requested_domains == before
+                print("session-subnet=offline")
+                return
             assert session.command([tool]).request().build().current().requested_domains == after
     print("session-subnet=ok")
 

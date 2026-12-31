@@ -283,12 +283,24 @@ public final class SessionPolicy {
                     try (var grant = host.approve(request, PermissionScope.SESSION)) {
                         // Only apply changes the next command's policy.
                         require(nextRules(session, command).equals(before));
-                        session.apply(grant);
+                        try {
+                            session.apply(grant);
+                        } catch (CageforgeLaunchException error) {
+                            // Windows without PSEC must leave the session offline.
+                            if (!WindowsSetup.isSupported() || !before.isEmpty()
+                                    || !"windows_psec_unavailable".equals(error.getCode())) throw error;
+                            require("unsupported".equals(error.getCategory()));
+                            require(session.getNetworkRoute() == NetworkRoute.OFFLINE);
+                            require(nextRules(session, command).equals(before));
+                            System.out.println("session-subnet=offline");
+                            return;
+                        }
                         require(nextRules(session, command).equals(after));
                     }
                 }
             }
         }
+        System.out.println("session-subnet=ok");
     }
 
     private static List<DomainRule> nextRules(Session session, List<String> command) {

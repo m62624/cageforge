@@ -5,6 +5,7 @@ package ai.cageforge.examples
 import ai.cageforge.Access
 import ai.cageforge.Cageforge
 import ai.cageforge.CageforgeConfigurationException
+import ai.cageforge.CageforgeLaunchException
 import ai.cageforge.CageforgePermissionException
 import ai.cageforge.CommandRequest
 import ai.cageforge.DomainAccess
@@ -241,13 +242,26 @@ private fun reviewSubnet(context: RuntimeContext, command: List<String>) {
                     host.approve(request, PermissionScope.SESSION).use { grant ->
                         // Only apply changes the next command's policy.
                         check(nextRules() == before)
-                        session.apply(grant)
+                        try {
+                            session.apply(grant)
+                        } catch (failure: CageforgeLaunchException) {
+                            // Windows without PSEC must leave the session offline.
+                            if (!WindowsSetup.isSupported() || before.isNotEmpty() ||
+                                failure.code != "windows_psec_unavailable"
+                            ) throw failure
+                            check(failure.category == "unsupported")
+                            check(session.networkRoute == NetworkRoute.OFFLINE)
+                            check(nextRules() == before)
+                            println("session-subnet=offline")
+                            return
+                        }
                         check(nextRules() == after)
                     }
                 }
             }
         }
     }
+    println("session-subnet=ok")
 }
 
 private fun Session.change(host: PermissionApprover, path: Path, before: Access, after: Access) {
