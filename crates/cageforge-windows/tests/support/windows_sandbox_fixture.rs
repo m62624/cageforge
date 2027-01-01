@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #[cfg(target_os = "windows")]
+mod gui;
+#[cfg(target_os = "windows")]
 mod nested_cmd;
 
 use std::ffi::OsString;
@@ -89,6 +91,20 @@ fn main() -> ExitCode {
         Some(argument) if argument == "--desktop-name" => {
             current_desktop_name().map(|name| println!("{name}"))
         }
+        #[cfg(target_os = "windows")]
+        Some(argument) if argument == "--assert-desktop" => {
+            current_desktop_name().and_then(|name| {
+                if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new(&name)) {
+                    Ok(())
+                } else {
+                    Err("child desktop differs from parent".to_string())
+                }
+            })
+        }
+        #[cfg(target_os = "windows")]
+        Some(argument) if argument == "--gui-smoke" => gui::smoke(false),
+        #[cfg(target_os = "windows")]
+        Some(argument) if argument == "--gui-window" => gui::interactive(),
         #[cfg(target_os = "windows")]
         Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
         Some(argument) if argument == "--tree-reader" => tree_reader(),
@@ -393,7 +409,8 @@ fn run() -> Result<(), String> {
         "http-proxy-denied" => http_proxy(true),
         "socks5" => socks5(false),
         "socks5-denied" => socks5(true),
-        "private-desktop" => private_desktop(),
+        #[cfg(target_os = "windows")]
+        "private-desktop" => gui::smoke(true),
         "process-broker" => process_broker(),
         "shell-activation" => shell_activation(),
         "unrelated-handle" => wait_for_release(),
@@ -654,11 +671,6 @@ fn process_broker_child() -> Result<(), String> {
 #[cfg(not(target_os = "windows"))]
 fn shell_activation_child() -> Result<(), String> {
     Err("shell-activation child probe requires Windows".to_string())
-}
-
-#[cfg(not(target_os = "windows"))]
-fn private_desktop() -> Result<(), String> {
-    Err("private desktop probe requires Windows".to_string())
 }
 
 #[cfg(not(target_os = "windows"))]
