@@ -619,3 +619,31 @@ fn native_literals_survive_resolution_and_are_part_of_the_document_identity() {
     policy.files.deny.push("\0ff".into());
     assert!(policy.resolve(&root, os, Some(&leaf)).is_err());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_display_uses_the_typed_linux_profile_and_reaches_launch_plans() {
+    use cageforge::LinuxGuiMode;
+    let cwd = std::env::current_dir().unwrap();
+    for mode in [
+        LinuxGuiMode::Auto,
+        LinuxGuiMode::X11,
+        LinuxGuiMode::Wayland,
+        LinuxGuiMode::Disabled,
+    ] {
+        let name = mode.as_str();
+        let profile = equivalent(
+            &["--gui", name],
+            &format!("[profiles.test.platforms.linux.gui]\nmode='{name}'"),
+        );
+        let plan = Sandbox::from_profile(&profile, &cwd, None)
+            .unwrap()
+            .one_shot()
+            .command("program")
+            .plan()
+            .unwrap()
+            .terminal();
+        assert_eq!(plan.linux_gui(), mode);
+        assert_eq!(plan.policy().linux_gui(), mode);
+    }
+}

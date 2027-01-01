@@ -49,6 +49,13 @@ pub(super) fn validate_raw_config(config: &RawConfig) -> Result<(), ConfigError>
         validate_network_limits(name, profile.network_limits)?;
         for (platform, overlay) in &profile.platforms {
             validate_description(name, overlay.description.as_deref())?;
+            if overlay.gui.is_some() && *platform != PlatformId::Linux {
+                return Err(invalid_value(
+                    name,
+                    &format!("platforms.{}.gui", platform.as_str()),
+                    "gui is only valid under platforms.linux",
+                ));
+            }
             if overlay.backend.is_some() && *platform != PlatformId::Windows {
                 return Err(invalid_value(
                     name,

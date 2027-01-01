@@ -87,6 +87,12 @@ pub(super) const TOPICS: &[(&str, &str)] = &[
         "LINUX",
         include_str!("../../assets/manual/0014-first-run.txt"),
     ),
+    // 0019 - Private displays on Linux
+    #[cfg(target_os = "linux")]
+    (
+        "PRIVATE DISPLAYS",
+        include_str!("../../assets/manual/0019-private-displays-on-linux.txt"),
+    ),
     // 0017 - First run
     #[cfg(target_os = "macos")]
     (

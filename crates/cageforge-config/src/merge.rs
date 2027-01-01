@@ -51,6 +51,7 @@ pub(crate) enum FilesystemRuleKey {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MergedProfile {
     pub(crate) ceilings: Vec<String>,
+    pub(crate) linux_gui: cageforge_policy::LinuxGuiMode,
     pub(crate) windows_backend: cageforge_policy::WindowsBackendMode,
     pub(crate) description: Option<String>,
     pub(crate) filesystem: Option<RawFilesystem>,
@@ -127,6 +128,16 @@ impl ProfileMerger {
     }
 
     fn apply_platform_overlay(&mut self, overlay: &RawPlatformProfile) {
+        if let Some(gui) = overlay.gui {
+            use crate::model::RawLinuxGuiMode;
+            use cageforge_policy::LinuxGuiMode;
+            self.merged.linux_gui = match gui.mode {
+                RawLinuxGuiMode::Disabled => LinuxGuiMode::Disabled,
+                RawLinuxGuiMode::Auto => LinuxGuiMode::Auto,
+                RawLinuxGuiMode::X11 => LinuxGuiMode::X11,
+                RawLinuxGuiMode::Wayland => LinuxGuiMode::Wayland,
+            };
+        }
         if let Some(mode) = overlay.backend {
             use crate::model::RawWindowsBackend;
             use cageforge_policy::WindowsBackendMode;

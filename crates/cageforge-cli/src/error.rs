@@ -2,6 +2,8 @@
 
 //! Typed failures at the CLI adapter boundary.
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -551,10 +553,7 @@ fn platform_advice(report: &mut DiagnosticReport) {
     #[cfg(target_os = "windows")]
     windows::advise(report);
     #[cfg(target_os = "linux")]
-    if report.code == "linux_bubblewrap_incompatible" {
-        report.hint =
-            Some("Check the selected Bubblewrap version and its supported options.".into());
-    }
+    linux::advise(report);
     #[cfg(target_os = "macos")]
     if report.code == "macos_seatbelt_executable" {
         report.hint =
@@ -572,6 +571,12 @@ mod platform_tests {
     fn advice_is_built_only_for_the_target_launcher() {
         for (os, code, expected) in [
             ("linux", "linux_bubblewrap_incompatible", "Bubblewrap"),
+            ("linux", "linux_gui_network_conflict", "network"),
+            ("linux", "linux_gui_ipc_conflict", "socket"),
+            ("linux", "linux_gui_unavailable", "Xvfb"),
+            ("linux", "linux_gui_helper_incompatible", "helpers"),
+            ("linux", "linux_gui_channel_lost", "desktop"),
+            ("linux", "linux_gui_isolation", "doctor"),
             ("macos", "macos_seatbelt_executable", "sandbox-exec"),
             (
                 "windows",

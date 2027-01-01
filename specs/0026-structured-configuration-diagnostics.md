@@ -233,6 +233,18 @@ host-language adapters may wrap the typed native cause in a source-aware
 diagnostic, but must retain the original typed error for programmatic
 inspection.
 
+A [private Linux display](0014-linux-backend-implementation.md#private-display-boundary)
+requires offline networking and no external local IPC. Policy validation
+distinguishes `linux_gui_network_conflict` from `linux_gui_ipc_conflict`.
+A direct request on another OS reports `backend_unsupported_capability`
+for `platforms.linux.gui.mode`. A Linux profile block stays inactive there.
+
+On Linux, `check()` prepares the selected protocols and viewer without
+opening a visible window. Keep preparation failures, loss of a display
+channel and an application's exit status distinct. Reports can show the
+requested mode and protocol names. Never include X11 cookies, descriptor
+numbers, frame contents, keystrokes or private environment values.
+
 The portable `cageforge-backend-api` crate defines the minimal
 `BackendDiagnostic` trait and `BackendDiagnosticMetadata` value used by
 adapters. Each native backend implements that trait for its own public typed

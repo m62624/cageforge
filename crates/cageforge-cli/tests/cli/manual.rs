@@ -63,6 +63,17 @@ fn manual_topics_are_the_same_sections_in_both_formats() {
     }
     for format in ["text", "man"] {
         let full = page(format, None);
+        #[cfg(target_os = "linux")]
+        assert!(
+            full.contains("PRIVATE DISPLAYS")
+                && (full.contains("--gui") || full.contains(r"\-\-gui"))
+        );
+        #[cfg(not(target_os = "linux"))]
+        assert!(
+            !full.contains("PRIVATE DISPLAYS")
+                && !full.contains("--gui")
+                && !full.contains(r"\-\-gui")
+        );
         let (_, globals) = full.split_once("GLOBAL OPTIONS\n").unwrap();
         for arg in cli.get_arguments().filter(|arg| arg.is_global_set()) {
             let flag = format!("--{}", arg.get_long().unwrap());

@@ -135,6 +135,10 @@ fn help_output_is_snapshotted() {
                     text.contains("--read-write") && text.contains("IP access is off by default")
                 );
                 assert_eq!(text.contains("--gateway-"), long);
+                #[cfg(target_os = "linux")]
+                assert_eq!(text.contains("--gui"), long);
+                #[cfg(not(target_os = "linux"))]
+                assert!(!text.contains("--gui"));
                 if long && name == "run" {
                     run.clone_from(&text);
                 } else if long {
@@ -145,6 +149,12 @@ fn help_output_is_snapshotted() {
                 "windows_"
             } else {
                 ""
+            };
+            #[cfg(target_os = "linux")]
+            let platform = if long && name == "run" {
+                "linux_"
+            } else {
+                platform
             };
             let name = name.replace(' ', "_");
             let form = if long { "long" } else { "short" };
@@ -252,4 +262,74 @@ fn global_options_still_parse_before_and_after_nested_commands() {
         #[cfg(target_os = "windows")]
         assert_eq!(cli.acl_warning, cageforge_cli::AclWarning::Never);
     }
+}
+
+#[test]
+fn private_display_is_a_linux_launch_option_and_never_consumes_child_arguments() {
+    use cageforge_cli::Command::{Check, Explain, Run};
+    use clap::error::ErrorKind;
+    use std::ffi::OsString;
+    for action in ["run", "check", "explain"] {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(
+                ["cageforge-cli", action]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+        };
+        let (Run(plain) | Check(plain) | Explain(plain)) =
+            parse(&["--", "program", "--gui", "foreign"])
+                .unwrap()
+                .command
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            plain.command,
+            ["program", "--gui", "foreign"].map(OsString::from)
+        );
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(plain.policy.display.gui, None);
+            for mode in ["disabled", "auto", "wayland", "x11"] {
+                let (Run(args) | Check(args) | Explain(args)) =
+                    parse(&["--gui", mode, "--", "program"]).unwrap().command
+                else {
+                    unreachable!()
+                };
+                assert_eq!(args.policy.display.gui.as_deref(), Some(mode));
+                assert_eq!(
+                    parse(&["--config", "test.toml", "--gui", mode, "--", "program"])
+                        .unwrap_err()
+                        .kind(),
+                    ErrorKind::ArgumentConflict
+                );
+            }
+            assert_eq!(
+                parse(&["--gui", "host", "--", "program"])
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::InvalidValue
+            );
+            assert_eq!(
+                parse(&["--gui", "auto", "--gui", "x11", "--", "program"])
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::ArgumentConflict
+            );
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(
+            parse(&["--gui", "auto", "--", "program"])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::UnknownArgument
+        );
+    }
+    assert_eq!(
+        Cli::try_parse_from(["cli", "doctor", "--gui", "auto"])
+            .unwrap_err()
+            .kind(),
+        ErrorKind::UnknownArgument
+    );
 }

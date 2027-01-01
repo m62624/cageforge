@@ -336,12 +336,15 @@ impl ConfigError {
             }
             Self::Policy {
                 profile,
-                source: cageforge_policy::PolicyError::CidrHostBits,
+                source:
+                    cageforge_policy::PolicyError::CidrHostBits
+                    | cageforge_policy::PolicyError::LinuxGuiNetworkConflict
+                    | cageforge_policy::PolicyError::LinuxGuiIpcConflict,
                 ..
             } => (
                 "invalid_policy",
                 Some(profile.clone()),
-                Some("network.domains".to_owned()),
+                self.profile_field().1.map(str::to_owned),
                 None,
             ),
             Self::Policy { profile, .. } => ("invalid_policy", Some(profile.clone()), None, None),

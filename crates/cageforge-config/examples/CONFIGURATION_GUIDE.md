@@ -50,9 +50,87 @@ Restore `ready` before you use the library examples.
 Set `description` on each profile to describe its use in one line of up to 160 characters.
 A file can omit the command. Supply the program and its arguments after `--`.
 This also replaces a command in the file. The permissions and time limit still apply.
-For [multiple profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml), `inherits` selects parent profiles.
-Cageforge reads parents from left to right, then the child. For each profile,
-it applies common settings first and the selected system's settings next.
+
+#### Profiles and platform settings
+
+A profile names the settings for one task. You choose the name after
+`profiles`. One file can describe several tasks. Select one with
+`--profile NAME` or let the CLI use `default_profile`.
+
+Within that profile, Cageforge picks the `platforms` section for the
+target operating system. These sections create no extra profiles.
+The CLI runs locally. You cannot use `--profile` to switch systems or run
+a command on another computer.
+
+Save this example as `inspect.toml`.
+
+```toml
+default_profile = "inspect"
+
+[profiles.inspect.network]
+mode = "disabled"
+
+[profiles.inspect.platforms.linux.filesystem]
+paths = [{ path = "/etc/os-release", access = "read" }]
+
+[profiles.inspect.platforms.macos.filesystem]
+paths = [{ path = "/System/Library/CoreServices/SystemVersion.plist", access = "read" }]
+
+[profiles.inspect.platforms.windows]
+backend = "auto"
+```
+
+Run `cageforge-cli explain --config inspect.toml --profile inspect`.
+You can omit `--profile inspect` because the file selects it by default.
+The same profile disables IP connections on every system.
+
+| System | What the platform section adds |
+| --- | --- |
+| Linux | Read access to `/etc/os-release`. |
+| macOS | Read access to `/System/Library/CoreServices/SystemVersion.plist`. |
+| Windows | Automatic selection of ACL or MXC. No extra file access. |
+
+This preview resolves the rules. Check file availability, permission to run
+the program and the [required platform setup](https://github.com/m62624/cageforge/blob/main/INSTALL.md) separately before launch.
+
+When a profile [inherits settings](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/profile-inheritance.toml),
+Cageforge reads the parents from left to right, then the child. For each
+profile it applies common settings first, then the matching platform
+section. If that section is absent, the common and inherited settings
+still apply. [Merge rules](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#resolution-rules)
+vary by field. Explicit denials and owner limits stay in force. Cageforge
+rejects unknown system names and misspelled keys.
+
+Owners can also use `ceilings.<name>.platforms.<os>`. In
+[ceiling-platforms.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/ceiling-platforms.toml),
+the `search` profile selects the `audit` ceiling. It denies access to
+`private` on every system. This section also excludes environment variables
+whose names start with `DEMO_SECRET` on Linux.
+
+```toml
+[ceilings.audit.platforms.linux.environment]
+filters = { "DEMO_SECRET*" = "exclude" }
+```
+
+### A private display on Linux
+
+In [linux-desktop.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/linux-desktop.toml),
+`desktop` is the profile, `linux` selects the operating system and
+`gui` belongs to that platform.
+
+```toml
+[profiles.desktop.platforms.linux.gui]
+mode = "auto"
+```
+
+On Linux, `auto` offers the available private display protocols.
+Use `wayland` or `x11` to require one. A child profile can set
+`disabled` to turn off an inherited display. Windows and macOS ignore
+the Linux section. Neither needs a matching setting.
+
+Keep IP access off and omit external socket grants. File rules and
+[owner limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#owner-limits)
+still apply.
 
 ## Owner limits
 

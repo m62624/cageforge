@@ -1,0 +1,11 @@
+# Give Linux commands a private display. File and network rules still apply.
+default_profile = "desktop"
+
+[profiles.desktop.filesystem]
+system = "standard"
+
+[profiles.desktop.network]
+mode = "disabled"
+
+[profiles.desktop.platforms.linux.gui]
+mode = "auto"

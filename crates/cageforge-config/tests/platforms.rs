@@ -368,3 +368,166 @@ fn platform_file_command_network_and_local_ipc_are_selected_together() {
         );
     }
 }
+
+#[test]
+fn linux_display_selection_is_scoped_inherited_and_can_be_disabled() {
+    use cageforge_config::{Access, LinuxGuiMode, NetworkMode, WindowsBackendMode};
+
+    let source = r#"
+default_profile = "child"
+[profiles.base]
+filesystem.paths = [{path = "private", access = "deny"}]
+network.mode = "disabled"
+[profiles.base.platforms.linux.gui]
+mode = "auto"
+[profiles.base.platforms.macos]
+filesystem.paths = [{path = "manual", access = "read"}]
+[profiles.base.platforms.windows]
+backend = "acl"
+
+[profiles.child]
+inherits = ["base"]
+
+[profiles.override]
+inherits = ["child"]
+[profiles.override.platforms.linux.gui]
+mode = "wayland"
+
+[profiles.x11]
+inherits = ["override"]
+[profiles.x11.platforms.linux.gui]
+mode = "x11"
+
+[profiles.reset]
+inherits = ["x11"]
+[profiles.reset.platforms.linux.gui]
+mode = "disabled"
+
+[profiles.plain]
+"#;
+    let config = Config::from_toml(source).unwrap();
+    assert_eq!(
+        config.resolve_default().unwrap().policy().linux_gui(),
+        LinuxGuiMode::Disabled
+    );
+    for platform in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        let selected = config.resolve_default_for_platform(platform).unwrap();
+        assert_eq!(
+            selected,
+            config.resolve_for_platform("child", platform).unwrap()
+        );
+        assert_eq!(
+            selected.windows_backend(),
+            if platform == PlatformId::Windows {
+                WindowsBackendMode::Acl
+            } else {
+                WindowsBackendMode::Auto
+            }
+        );
+        for (name, linux) in [
+            ("base", LinuxGuiMode::Auto),
+            ("child", LinuxGuiMode::Auto),
+            ("override", LinuxGuiMode::Wayland),
+            ("x11", LinuxGuiMode::X11),
+            ("reset", LinuxGuiMode::Disabled),
+            ("plain", LinuxGuiMode::Disabled),
+        ] {
+            let profile = config.resolve_for_platform(name, platform).unwrap();
+            let location = profile.source_context().field_location("gui.mode");
+            if platform == PlatformId::Linux && name != "plain" {
+                let line = source.lines().nth(location.unwrap().line - 1).unwrap();
+                assert_eq!(line, format!("mode = \"{}\"", linux.as_str()));
+            } else {
+                assert_eq!(location, None);
+            }
+            let policy = profile.policy();
+            assert_eq!(
+                policy.linux_gui(),
+                if platform == PlatformId::Linux {
+                    linux
+                } else {
+                    LinuxGuiMode::Disabled
+                }
+            );
+            assert_eq!(policy.network().mode(), NetworkMode::Disabled);
+            if name != "plain" {
+                let files = policy.filesystem().entries();
+                assert_eq!(
+                    files.len(),
+                    if platform == PlatformId::Macos { 3 } else { 2 }
+                );
+                assert_eq!(files[1].access(), Access::Deny);
+            }
+        }
+    }
+}
+
+#[test]
+fn linux_gui_requires_a_valid_linux_overlay_in_the_parser_and_schema() {
+    let schema: serde_json::Value =
+        serde_json::from_str(&cageforge_config::config_schema_json().unwrap()).unwrap();
+    let validator = jsonschema::validator_for(&schema).unwrap();
+    for (section, contents) in [
+        ("profiles.demo.gui", "mode = 'auto'"),
+        ("profiles.demo.platforms.macos.gui", "mode = 'auto'"),
+        ("profiles.demo.platforms.windows.gui", "mode = 'disabled'"),
+        ("profiles.demo.platforms.linux.gui", "mode = 'host'"),
+        (
+            "profiles.demo.platforms.linux.gui",
+            "mode = 'x11'\nextra = true",
+        ),
+        ("profiles.demo.platforms.linux.gui", ""),
+        ("profiles.demo.platforms.linux.gu", "mode = 'auto'"),
+        ("profiles.demo.platforms.unknown.gui", "mode = 'auto'"),
+        ("ceilings.owner.platforms.linux.gui", "mode = 'auto'"),
+    ] {
+        let text = format!("[{section}]\n{contents}\n");
+        let err = Config::from_toml(&text).unwrap_err();
+        assert!(err.diagnostic().location().is_some(), "{text}: {err:?}");
+        let value = serde_json::to_value(toml::from_str::<toml::Value>(&text).unwrap()).unwrap();
+        assert!(!validator.is_valid(&value), "{text}");
+    }
+    let duplicate = "[profiles.demo.platforms.linux.gui]\nmode='auto'\nmode='x11'";
+    assert!(
+        Config::from_toml(duplicate)
+            .unwrap_err()
+            .diagnostic()
+            .location()
+            .is_some()
+    );
+}
+
+#[test]
+fn gui_conflicts_are_checked_after_resolving_the_chosen_platform() {
+    use cageforge_config::PolicyError;
+
+    for (policy, network) in [
+        ("network.mode = 'enabled'", true),
+        ("local_ipc.unix_sockets = ['/run/example.sock']", false),
+    ] {
+        let text = format!(
+            "[profiles.parent.platforms.linux.gui]\nmode='auto'\n[profiles.child]\ninherits=['parent']\n{policy}"
+        );
+        let config = Config::from_toml(&text).unwrap();
+        let error = config
+            .resolve_for_platform("child", PlatformId::Linux)
+            .unwrap_err();
+        assert_eq!(error.diagnostic().field(), Some("gui.mode"));
+        assert_eq!(error.diagnostic().location().unwrap().line, 2);
+        match error {
+            ConfigError::Policy {
+                source: PolicyError::LinuxGuiNetworkConflict,
+                ..
+            } => assert!(network),
+            ConfigError::Policy {
+                source: PolicyError::LinuxGuiIpcConflict,
+                ..
+            } => assert!(!network),
+            other => panic!("wrong error: {other:?}"),
+        }
+        #[cfg(unix)]
+        config
+            .resolve_for_platform("child", PlatformId::Macos)
+            .unwrap();
+    }
+}

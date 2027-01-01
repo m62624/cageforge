@@ -22,11 +22,12 @@ pub(crate) fn build_policy(
     network: Option<&RawNetwork>,
     network_limits: NetworkLimits,
     local_ipc: Option<&RawLocalIpc>,
+    linux_gui: cageforge_policy::LinuxGuiMode,
     profile: &str,
 ) -> Result<SandboxPolicy, ConfigError> {
     let filesystem = build_filesystem(filesystem, profile, true, None)?;
     let network = build_network(network, local_ipc, profile)?.with_network_limits(network_limits);
-    let policy = SandboxPolicy::new(filesystem, network);
+    let policy = SandboxPolicy::new(filesystem, network).with_linux_gui(linux_gui);
     policy.validate().map_err(|source| ConfigError::Policy {
         profile: profile.to_owned(),
         source,

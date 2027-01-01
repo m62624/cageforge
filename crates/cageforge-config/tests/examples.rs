@@ -94,6 +94,50 @@ fn templates_match_the_packaged_catalog_and_their_default_profiles() {
 }
 
 #[test]
+fn guide_inspect_profile_applies_only_the_target_platform_settings() {
+    use cageforge_policy::{Access, NetworkMode, PathSelector, WindowsBackendMode};
+
+    let guide = include_str!("../examples/CONFIGURATION_GUIDE.md").replace("\r\n", "\n");
+    let source = guide
+        .split("```toml\n")
+        .find(|block| block.starts_with("default_profile = \"inspect\""))
+        .and_then(|block| block.split_once("\n```"))
+        .expect("inspect.toml in the configuration guide")
+        .0;
+    let config = Config::from_toml(source).unwrap();
+    assert_eq!(config.default_profile_name(), Some("inspect"));
+    assert_eq!(config.profile_names().collect::<Vec<_>>(), ["inspect"]);
+
+    let check = |target, path: Option<&str>| {
+        let profile = config.resolve_default_for_platform(target).unwrap();
+        assert_eq!(
+            profile,
+            config.resolve_for_platform("inspect", target).unwrap()
+        );
+        assert_eq!(profile.policy().network().mode(), NetworkMode::Disabled);
+        assert_eq!(profile.windows_backend(), WindowsBackendMode::Auto);
+        let entries = profile.policy().filesystem().entries();
+        assert_eq!(entries.len(), 1 + usize::from(path.is_some()), "{target:?}");
+        assert!(matches!(entries[0].target(), FilesystemTarget::Scope(s) if s.is_runtime_scope()));
+        if let Some(path) = path {
+            let expected = FilesystemTarget::Scope(PathSelector::absolute(path).unwrap());
+            assert_eq!(entries[1].target(), &expected);
+            assert_eq!(entries[1].access(), Access::Read);
+        }
+    };
+    check(PlatformId::Windows, None);
+    // Resolving POSIX absolute paths needs a Unix host.
+    #[cfg(unix)]
+    {
+        check(PlatformId::Linux, Some("/etc/os-release"));
+        check(
+            PlatformId::Macos,
+            Some("/System/Library/CoreServices/SystemVersion.plist"),
+        );
+    }
+}
+
+#[test]
 fn every_checked_in_toml_example_parses_and_host_examples_resolve() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let examples = toml_examples(&directory);

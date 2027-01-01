@@ -40,6 +40,8 @@ use clap::{CommandFactory, FromArgMatches};
 
 use cageforge::{TraceOperation, TraceOutcome};
 
+#[cfg(target_os = "linux")]
+pub use cli::DisplayArgs;
 #[cfg(target_os = "windows")]
 pub use cli::{AclWarning, MaintenanceArgs, SetupCommand};
 pub use cli::{

@@ -513,6 +513,16 @@ impl PolicyArgs {
         let mut document = Table::new();
         let mut native = NativePaths::default();
         let mut profile = self.base_table(base, program, &mut native)?;
+        #[cfg(target_os = "linux")]
+        if let Some(mode) = &self.display.gui {
+            let mut gui = Table::new();
+            put(&mut gui, "mode", mode.as_str());
+            let mut linux = Table::new();
+            section(&mut linux, "gui", gui);
+            let mut platforms = Table::new();
+            section(&mut platforms, "linux", linux);
+            section(&mut profile, "platforms", platforms);
+        }
         let ceiling = self.ceiling_table(base, &mut native)?;
         if !ceiling.is_empty() {
             put(&mut profile, "ceiling", "owner");

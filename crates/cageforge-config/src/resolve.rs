@@ -276,16 +276,30 @@ impl Config {
         name: &str,
         platform: Option<PlatformId>,
     ) -> Result<ResolvedProfile, ConfigError> {
-        self.resolve_with_platform_inner(name, platform)
-            .map_err(|error| self.decorate(error, platform))
+        let (merged, gui_location) = self
+            .resolve_raw(name, platform)
+            .map_err(|error| self.decorate(error, platform))?;
+        self.resolve_with_platform_inner(name, platform, merged, gui_location)
+            .map_err(|error| {
+                if gui_location.is_some() && error.profile_field().1 == Some("gui.mode") {
+                    error.with_context(ConfigErrorContext {
+                        config_path: self.source.path.clone(),
+                        platform,
+                        location: gui_location,
+                    })
+                } else {
+                    self.decorate(error, platform)
+                }
+            })
     }
 
     fn resolve_with_platform_inner(
         &self,
         name: &str,
         platform: Option<PlatformId>,
+        merged: MergedProfile,
+        gui_location: Option<SourceLocation>,
     ) -> Result<ResolvedProfile, ConfigError> {
-        let merged = self.resolve_raw(name, platform)?;
         if merged
             .local_ipc
             .as_ref()
@@ -302,6 +316,7 @@ impl Config {
             merged.network.as_ref(),
             merged.network_limits.into(),
             merged.local_ipc.as_ref(),
+            merged.linux_gui,
             name,
         )?;
         let command = build::build_command(merged.command.as_ref(), name)?;
@@ -317,7 +332,7 @@ impl Config {
             name,
         )?;
         let approval = build_approval(merged.approval.as_ref(), name)?;
-        let source_context = self.source_context(name, platform, command.template());
+        let source_context = self.source_context(name, platform, command.template(), gui_location);
         let ceilings = merged
             .ceilings
             .iter()
@@ -378,7 +393,7 @@ impl Config {
         &self,
         name: &str,
         platform: Option<PlatformId>,
-    ) -> Result<MergedProfile, ConfigError> {
+    ) -> Result<(MergedProfile, Option<SourceLocation>), ConfigError> {
         if !self.raw.profiles.contains_key(name) {
             return Err(ConfigError::UnknownProfile {
                 name: name.to_owned(),
@@ -451,6 +466,7 @@ impl Config {
         }
 
         let mut merger = ProfileMerger::new(path_dialect(platform));
+        let mut gui_profile = None;
         for profile_name in order {
             let Some(profile) = self.raw.profiles.get(&profile_name) else {
                 return Err(ConfigError::UnknownProfile {
@@ -459,8 +475,21 @@ impl Config {
                 });
             };
             merger.apply(profile, platform);
+            if let Some(id) = platform
+                && profile
+                    .platforms
+                    .get(&id)
+                    .is_some_and(|overlay| overlay.gui.is_some())
+            {
+                gui_profile = Some(profile_name);
+            }
         }
-        Ok(merger.finish())
+        // A conflict in a child must point to the last mode it inherited.
+        let gui_location = gui_profile.as_deref().and_then(|profile| {
+            self.source
+                .location_for(Some(profile), platform, Some("gui.mode"))
+        });
+        Ok((merger.finish(), gui_location))
     }
 
     fn source_context(
@@ -468,8 +497,9 @@ impl Config {
         profile: &str,
         platform: Option<PlatformId>,
         command: Option<&CommandRequest>,
+        gui_location: Option<SourceLocation>,
     ) -> ProfileSourceContext {
-        let fields = [
+        let mut fields: BTreeMap<_, _> = [
             "ceiling",
             "filesystem.paths",
             "filesystem",
@@ -491,6 +521,9 @@ impl Config {
                 .map(|location| (field.to_owned(), location))
         })
         .collect();
+        if let Some(location) = gui_location {
+            fields.insert("gui.mode".to_owned(), location);
+        }
         ProfileSourceContext {
             profile: profile.to_owned(),
             config_path: self.source.path.clone(),

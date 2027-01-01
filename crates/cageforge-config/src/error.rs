@@ -245,6 +245,11 @@ impl ConfigError {
                 source: PolicyError::CidrHostBits,
                 ..
             } => (Some(profile), Some("network.domains")),
+            Self::Policy {
+                profile,
+                source: PolicyError::LinuxGuiNetworkConflict | PolicyError::LinuxGuiIpcConflict,
+                ..
+            } => (Some(profile), Some("gui.mode")),
             Self::Policy { profile, .. } => (Some(profile), Some("filesystem")),
             Self::Command { profile, .. } => (Some(profile), Some("command")),
             Self::NetworkGateway { profile, .. } => (Some(profile), Some("network.gateway")),

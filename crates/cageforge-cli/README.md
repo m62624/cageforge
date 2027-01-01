@@ -204,6 +204,21 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 
 </details>
 
+## Run a graphical program (Linux only)
+
+With KDialog installed and no config file selected, try
+`cageforge-cli run --gui auto -- /usr/bin/kdialog --msgbox "Hello from Cageforge"`.
+Cageforge shows the program in a separate viewer. The command stays
+offline and has no access to your desktop clipboard. Use `--gui wayland`
+or `--gui x11` to require one protocol. With a file, set the
+[Linux display mode](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#a-private-display-on-linux)
+in the profile.
+
+See the programs tested on
+[Linux](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
+and [Windows](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#graphical-applications-tested-with-cageforge-on-windows).
+Windows and macOS have no `--gui` option.
+
 ## Allow a subnet with one exception
 
 With `CAGEFORGE_CONFIG` unset, preview the rules without opening a connection.
@@ -277,7 +292,7 @@ connections. Each `run` starts with a fresh allowance.
 Set `default_profile` at the top of your file. Use `--profile NAME` to override it.
 `explain` lists the profiles and describes the default. Select one name to see
 only its permissions. Each profile can have a one-line description of up to 160 characters.
-The CLI reads the file on each invocation and applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/specs/0019-cageforge-cli.md#execution-sequence).
+The CLI reads the file on each invocation and applies the [settings for your system](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#profiles-and-platform-settings).
 Edit the profile to change its base policy. For a single command, you can
 [request additional access](https://docs.rs/cageforge-cli/latest/cageforge_cli/#manage-approvals)
 when the profile allows requests.

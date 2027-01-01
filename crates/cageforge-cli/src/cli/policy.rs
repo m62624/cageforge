@@ -30,6 +30,10 @@ pub struct PolicyArgs {
     /// Local IPC policy.
     #[command(flatten)]
     pub ipc: IpcArgs,
+    /// Private display for this command and its children.
+    #[cfg(target_os = "linux")]
+    #[command(flatten)]
+    pub display: DisplayArgs,
     /// File and directory limits set by the owner.
     #[command(flatten)]
     pub owner_files: OwnerFileArgs,
@@ -42,6 +46,16 @@ pub struct PolicyArgs {
     /// Local IPC limits set by the owner.
     #[command(flatten)]
     pub owner_ipc: OwnerIpcArgs,
+}
+
+/// Linux private display options.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default, PartialEq, Eq, clap::Args)]
+#[group(id = "inline_display", multiple = true, conflicts_with = "config")]
+pub struct DisplayArgs {
+    /// Offer a private display offline (default disabled). Auto lets the client choose.
+    #[arg(long, help_heading = "Private display", hide_short_help = true, value_name = "MODE", value_parser = ["disabled", "auto", "x11", "wayland"])]
+    pub gui: Option<String>,
 }
 
 /// File and directory rules.
