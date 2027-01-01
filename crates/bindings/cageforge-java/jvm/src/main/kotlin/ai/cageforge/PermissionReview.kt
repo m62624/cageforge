@@ -68,6 +68,7 @@ data class PolicyReview
         val requestedLocalNetworkAccess: LocalNetworkAccess,
         val requestedDomains: List<DomainRule>,
         val networkLimits: NetworkLimits = NetworkLimits(),
+        val linuxGui: LinuxGuiMode = LinuxGuiMode.DISABLED,
     )
 
 /** A change to one resource. Offline covers IP networking as a whole. */

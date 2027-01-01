@@ -24,6 +24,7 @@ import cageforge
 GATEWAY = Path(__file__).resolve().parents[2] / (
     "crates/cageforge-config/examples/network-gateway.toml"
 )
+DESKTOP = GATEWAY.with_name("linux-desktop.toml")
 
 # Independent expectations. Enum members must match even if runtime and stubs
 # are both updated to the same invalid spelling.
@@ -33,6 +34,7 @@ ENUMS = {
     "EnvironmentBase": "all core none",
     "EnvironmentFilterAction": "include exclude",
     "FilesystemMode": "restricted unrestricted external",
+    "LinuxGuiMode": "disabled auto wayland x11",
     "LocalNetworkAccess": "allow deny",
     "UnixSocketMode": "disabled enabled restricted",
     "WindowsNamedPipeMode": "strict os_policy",
@@ -214,6 +216,25 @@ def check_review() -> tuple:
             return mode, interval
 
 
+def check_linux_gui() -> None:
+    from cageforge import Cageforge, LinuxGuiMode, RuntimeContext
+
+    source = DESKTOP.read_text(encoding="utf-8")
+    linux = cageforge.native_target().startswith("linux-")
+    expected = LinuxGuiMode.AUTO if linux else LinuxGuiMode.DISABLED
+    with tempfile.TemporaryDirectory() as folder:
+        context = RuntimeContext(Path(folder).resolve())
+        request = Cageforge.permission_request(source, context=context)
+        expect("private display preflight", request.linux_gui(), expected)
+        # Defer native setup to the launch jobs. No window server is needed here.
+        source += '\n[profiles.desktop.approval]\nmode = "preflight"\n'
+        with Cageforge.from_toml(source, context=context) as sandbox:
+            expect("private display selection", sandbox.linux_gui, expected)
+            review = sandbox.command(["tool"]).request().build()
+            expect("private display review", review.current().linux_gui, expected)
+            expect("unchanged display", review.proposed().linux_gui, expected)
+
+
 def check_gateway() -> None:
     from cageforge import Cageforge, CageforgeConfigurationError, RuntimeContext
 
@@ -382,12 +403,14 @@ def main() -> None:
                 "package": wheel.name,
                 "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
                 "documents": {
-                    GATEWAY.name: hashlib.sha256(GATEWAY.read_bytes()).hexdigest()
+                    profile.name: hashlib.sha256(profile.read_bytes()).hexdigest()
+                    for profile in (GATEWAY, DESKTOP)
                 },
                 "operations": [
                     "python-installed-imports",
                     "python-typed-review",
                     "python-gateway-timeout",
+                    "python-linux-gui",
                     "python-negative-controls",
                 ],
             }
@@ -405,6 +428,7 @@ def main() -> None:
     check_docs(stub)
     timeout = check_review()
     check_gateway()
+    check_linux_gui()
     negative_controls(stub, exports, timeout)
     print(
         f"Python {cageforge.native_target()} {args.wheel.name} imports, types, review, gateway and controls passed"

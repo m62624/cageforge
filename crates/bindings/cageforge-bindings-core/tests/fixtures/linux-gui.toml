@@ -1,0 +1,16 @@
+default_profile = "desktop"
+
+[profiles.viewer.approval]
+mode = "preflight-and-on-demand"
+
+[profiles.viewer.platforms.linux.gui]
+mode = "wayland"
+
+[profiles.desktop]
+inherits = ["viewer"]
+
+[profiles.console]
+inherits = ["desktop"]
+
+[profiles.console.platforms.linux.gui]
+mode = "disabled"

@@ -64,7 +64,7 @@ pub(super) fn overrides(env: &EnvironmentSpec) -> Result<Vec<String>, BindingErr
     Ok(values)
 }
 
-fn network(
+fn policy_fields(
     policy: &SandboxPolicy,
     route: &str,
     limits: NetworkLimits,
@@ -77,6 +77,7 @@ fn network(
         format!("{:?}", net.local_network_access()),
     ];
     result.extend(limit_fields(limits)?);
+    result.push(policy.linux_gui().as_str().to_owned());
     result.extend(
         net.domains()
             .iter()
@@ -155,13 +156,13 @@ pub(super) fn fields(request: &Request, index: i32) -> Result<Vec<String>, Bindi
         7 => permissions(request.additional()),
         8 => permissions(request.revoked()),
         9 => permissions(&request.current_permissions().map_err(runtime_error)?),
-        10 => network(
+        10 => policy_fields(
             request.current(),
             request.current_route().as_str(),
             request.current_network_limits(),
         )?,
         11 => permissions(&request.proposed_permissions().map_err(runtime_error)?),
-        12 => network(
+        12 => policy_fields(
             request.proposed(),
             request.proposed_route().as_str(),
             request.proposed_network_limits(),

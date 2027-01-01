@@ -181,17 +181,18 @@ sealed class AccessRequest<T> protected constructor(
 
     private fun policy(
         capabilities: Int,
-        network: Int,
+        settings: Int,
     ): PolicyReview {
-        val values = fields(network)
+        val values = fields(settings)
         return PolicyReview(
             fields(capabilities).permissionSet(),
             values[0].wireEnum(),
             values[1].wireEnum(),
             values[2].wireEnum(),
             values[3].wireEnum(),
-            values.drop(6).chunked(2).map { (domain, access) -> DomainRule(domain, access.wireEnum()) },
+            values.drop(7).chunked(2).map { (domain, access) -> DomainRule(domain, access.wireEnum()) },
             values.listIterator(4).readNetworkLimits(),
+            values[6].wireEnum(),
         )
     }
 

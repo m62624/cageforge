@@ -9,6 +9,15 @@ import kotlin.test.assertFailsWith
 
 class RuntimeContextTest {
     @Test
+    fun linuxGuiIsAnOwnerOption() {
+        val builder = Cageforge.builder()
+        assertEquals(builder, builder.linuxGui(LinuxGuiMode.WAYLAND))
+        if (!Cageforge.nativeTarget().startsWith("linux-")) {
+            assertFailsWith<UnsupportedPlatformException> { builder.build() }
+        }
+    }
+
+    @Test
     fun keepsAbsoluteRuntimeDirectory() {
         val runtimeDirectory = Path.of(System.getProperty("java.io.tmpdir"), "workspace")
         val minimalDirectory = runtimeDirectory.resolve("minimal")

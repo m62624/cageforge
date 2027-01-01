@@ -71,6 +71,12 @@ impl Session {
         self.runtime.gateway(py)
     }
 
+    /// The owner's private display mode. Each new command gets its own display.
+    #[getter]
+    fn linux_gui(&self, py: Python<'_>) -> PyResult<crate::options::LinuxGuiMode> {
+        self.runtime.linux_gui(py)
+    }
+
     /// Describe the effective session policy without launching a process.
     fn explain(&self, py: Python<'_>) -> PyResult<String> {
         self.runtime.explain(py)

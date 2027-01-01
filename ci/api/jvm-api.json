@@ -38,12 +38,14 @@
       "Cageforge.Companion.templateNames",
       "Cageforge.Companion.templateToml",
       "Cageforge.explain",
+      "Cageforge.getLinuxGui",
       "Cageforge.profileDescription",
       "Cageforge.profileNames",
       "Cageforge.templateNames",
       "Cageforge.templateToml",
       "SandboxBuilder.toToml",
-      "Session.explain"
+      "Session.explain",
+      "Session.getLinuxGui"
     ]
   },
   "config.validate": {
@@ -665,6 +667,7 @@
       "PermissionRequest.getConfigDigest",
       "PermissionRequest.getFilesystem",
       "PermissionRequest.getJson",
+      "PermissionRequest.getLinuxGui",
       "PermissionRequest.getLocalIpc",
       "PermissionRequest.getManifestDigest",
       "PermissionRequest.getNetwork",
@@ -692,8 +695,10 @@
       "PolicyReview.component4",
       "PolicyReview.component5",
       "PolicyReview.component6",
+      "PolicyReview.component8",
       "PolicyReview.copy",
       "PolicyReview.equals",
+      "PolicyReview.getLinuxGui",
       "PolicyReview.getPermissions",
       "PolicyReview.getRequestedDomainMode",
       "PolicyReview.getRequestedDomains",
@@ -1335,6 +1340,21 @@
       "Session.Companion",
       "SessionGrant.Companion",
       "SessionRequest.Companion"
+    ]
+  },
+  "platform.gui": {
+    "types": [
+      "LinuxGuiMode"
+    ],
+    "exports": [
+      "LinuxGuiMode.AUTO",
+      "LinuxGuiMode.DISABLED",
+      "LinuxGuiMode.WAYLAND",
+      "LinuxGuiMode.X11",
+      "LinuxGuiMode.getEntries",
+      "LinuxGuiMode.valueOf",
+      "LinuxGuiMode.values",
+      "SandboxBuilder.linuxGui"
     ]
   }
 }

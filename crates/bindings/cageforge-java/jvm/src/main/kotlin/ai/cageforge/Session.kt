@@ -37,6 +37,9 @@ class Session private constructor(runtime: Cageforge) : Closeable {
     /** Effective route for future commands, including approved changes. */
     val networkRoute: NetworkRoute get() = current().networkRoute
 
+    /** The owner's private display mode. Each new command gets its own display. */
+    val linuxGui: LinuxGuiMode get() = current().linuxGui
+
     /** The resolved gateway settings for this session. */
     val gateway: GatewayConfig get() = current().gateway
 

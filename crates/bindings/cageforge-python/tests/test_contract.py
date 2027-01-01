@@ -49,6 +49,56 @@ def test_template_names_are_an_independent_list_in_catalog_order() -> None:
     assert cageforge.Cageforge.template_names() == expected
 
 
+def test_linux_gui_controls_only_the_selected_platform(tmp_path: Path) -> None:
+    from cageforge import Cageforge, LinuxGuiMode, RuntimeContext
+
+    fixtures = Path(__file__).resolve().parents[2] / "cageforge-bindings-core/tests/fixtures"
+    source = (fixtures / "linux-gui.toml").read_text(encoding="utf-8")
+    file = tmp_path / "desktop.toml"
+    file.write_text(source, encoding="utf-8")
+    linux = sys.platform == "linux"
+    context = RuntimeContext(tmp_path)
+    for profile in (None, "desktop", "console"):
+        expected = LinuxGuiMode.WAYLAND if linux and profile != "console" else LinuxGuiMode.DISABLED
+        request = Cageforge.permission_request(source, profile, context, config_digest="f" * 64)
+        assert request.linux_gui() is expected
+        with (
+            Cageforge.from_toml(source, profile, context) as memory,
+            Cageforge.from_toml_file(file, profile) as disk,
+        ):
+            assert memory.linux_gui is disk.linux_gui is expected
+            assert memory.network_route is disk.network_route is cageforge.NetworkRoute.OFFLINE
+    for mode in LinuxGuiMode:
+        document = Cageforge.config_toml(linux_gui=mode)
+        Cageforge.check_toml(document)
+        if mode is LinuxGuiMode.DISABLED:
+            assert document == Cageforge.config_toml()
+        else:
+            assert f'[profiles.default.platforms.linux.gui]\nmode = "{mode.value}"' in document
+        builder = Cageforge.builder(context).approval(cageforge.PermissionMode.PREFLIGHT_AND_ON_DEMAND)
+        assert builder.linux_gui(mode) is builder
+        if not linux and mode is not LinuxGuiMode.DISABLED:
+            with pytest.raises(cageforge.UnsupportedPlatformError):
+                builder.build()
+            continue
+        with builder.build() as sandbox:
+            review = sandbox.command([sys.executable]).request().build()
+            assert sandbox.linux_gui is review.current().linux_gui is review.proposed().linux_gui is mode
+            base = json.loads(review.review_json())["base"]
+            if mode is LinuxGuiMode.DISABLED:
+                assert "linux_gui" not in base
+                continue
+            protocols = ["wayland", "x11"] if mode is LinuxGuiMode.AUTO else [mode.value]
+            assert base["linux_gui"] == {"mode": mode.value, "allowed_protocols": protocols}
+            proposal = sandbox.command([sys.executable]).request()
+            with pytest.raises(cageforge.CageforgeConfigurationError) as failure:
+                proposal.net("example.org:443", cageforge.DomainAccess.ALLOW).build()
+            assert failure.value.code == "linux_gui_network_conflict"
+            assert sandbox.linux_gui is mode
+    with pytest.raises(TypeError):
+        Cageforge.builder(context).linux_gui(cageforge.WindowsBackend.AUTO)  # type: ignore[arg-type]
+
+
 def test_network_limits_validate_and_round_trip_profiles(tmp_path: Path) -> None:
     from cageforge import (
         Cageforge,

@@ -20,10 +20,18 @@ request, rendered as lowercase hexadecimal. On macOS, hash the canonical
 pair `["macos-read-execute", request]` to distinguish approvals that cover
 loading code from earlier read-only decisions. Earlier macOS grants remain
 available for listing and revocation. A lookup requires a fresh approval.
-The Linux and Windows digest formats stay unchanged. A changed tool identity,
+Linux and Windows hash the canonical request directly. A changed tool identity,
 version, manifest/config digest, target, architecture, or capability set
 therefore selects a different grant. Random and sequential identifiers are not
 used.
+
+For a [private Linux display](0014-linux-backend-implementation.md#private-display-boundary),
+the request includes `private_display` with the value `wayland`, `x11` or
+`wayland-or-x11`. A disabled display omits the field and preserves existing
+console identities. A console approval cannot authorize a graphical launch.
+Changing the allowed protocols requires fresh approval even when the host
+supplies the same configuration digest. Display endpoints and cookies stay
+out of the request and grant store.
 
 For a [network change](0025-dynamic-permission-escalation.md#requesting-a-network-range)
 the facade binds the original and current network rules, the owner limits

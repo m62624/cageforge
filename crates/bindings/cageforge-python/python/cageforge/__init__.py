@@ -136,6 +136,15 @@ class StdioMode(_StringOption):
     INHERIT = "inherit"
 
 
+class LinuxGuiMode(_StringOption):
+    """Private display protocols for each offline command on Linux."""
+
+    DISABLED = "disabled"
+    AUTO = "auto"
+    WAYLAND = "wayland"
+    X11 = "x11"
+
+
 class WindowsBackend(_StringOption):
     """Select an execution engine before checking the policy."""
 
@@ -420,6 +429,7 @@ __all__ = [
     "LaunchGrant",
     "LaunchRequest",
     "LaunchWarning",
+    "LinuxGuiMode",
     "LocalIpcEndpoint",
     "LocalNetworkAccess",
     "NativeHelpers",

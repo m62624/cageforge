@@ -526,6 +526,15 @@ impl Cageforge {
             .map_err(access::runtime_error)
     }
 
+    /// The private display mode for future Linux commands. Disabled on other systems.
+    #[getter]
+    fn linux_gui(&self, py: Python<'_>) -> PyResult<options::LinuxGuiMode> {
+        let runtime = session::snapshot(self)?;
+        py.detach(|| runtime.linux_gui())
+            .map(options::LinuxGuiMode)
+            .map_err(access::runtime_error)
+    }
+
     /// The resolved gateway limits, including inherited values.
     #[getter]
     fn gateway(&self, py: Python<'_>) -> PyResult<review::GatewayConfig> {
@@ -681,7 +690,7 @@ impl Cageforge {
     /// A read-write rule for a shared temp path also exposes other files there.
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(*, paths=None, system=None, system_paths=None, temp="disabled", description=None, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false))]
+    #[pyo3(signature=(*, paths=None, system=None, system_paths=None, temp="disabled", description=None, windows_backend="auto", windows_os_pipes=false, windows_os_sockets=false, linux_gui=None))]
     fn config_toml(
         py: Python<'_>,
         paths: Option<Vec<(PathBuf, String)>>,
@@ -692,6 +701,7 @@ impl Cageforge {
         windows_backend: &str,
         windows_os_pipes: bool,
         windows_os_sockets: bool,
+        linux_gui: Option<options::LinuxGuiMode>,
     ) -> PyResult<String> {
         let profile = cageforge_bindings_core::BindingProfile {
             current_dir: None,
@@ -712,6 +722,10 @@ impl Cageforge {
                 .transpose()?,
             temp: temp.into(),
             description,
+            linux_gui: linux_gui
+                .unwrap_or(options::LinuxGuiMode(cageforge::LinuxGuiMode::Disabled))
+                .value()
+                .to_owned(),
             windows_backend: windows_backend.into(),
             windows_os_pipes,
             windows_os_sockets,

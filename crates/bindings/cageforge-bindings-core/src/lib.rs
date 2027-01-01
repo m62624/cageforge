@@ -8,7 +8,7 @@ mod profile;
 mod windows_setup;
 
 pub use command::{CommandOptions, OUTPUT, Operation, SPAWN, STATUS};
-pub use profile::{BindingProfile, profile_base, resolve_profile};
+pub use profile::{BindingProfile, profile_base, resolve_profile, review_linux_gui};
 pub use windows_setup::BindingWindowsSetupStatus;
 
 use std::{
@@ -203,6 +203,13 @@ impl Runtime {
         match &self.owner {
             Owner::Session(session) => Ok(session),
             Owner::Sandbox(..) => Err(RunError::SessionClosed),
+        }
+    }
+
+    pub fn linux_gui(&self) -> Result<cageforge::LinuxGuiMode, RunError> {
+        match &self.owner {
+            Owner::Sandbox(s) => Ok(s.linux_gui()),
+            Owner::Session(s) => s.linux_gui(),
         }
     }
 

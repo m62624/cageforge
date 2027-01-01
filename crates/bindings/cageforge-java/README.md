@@ -140,6 +140,15 @@ Use `Cageforge.profileNames(text)` to list the profiles in a particular
 document. For relative paths, pass a `RuntimeContext` to `checkToml` or
 save the text beside your files and call `checkTomlFile`.
 
+## Run a graphical application
+
+On Linux, use `builder.linuxGui(LinuxGuiMode.AUTO)` to give each offline
+command its own [private display](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux).
+Read the mode from the sandbox or session with `getLinuxGui()` in Java or
+`linuxGui` in Kotlin. The default is `DISABLED`. Only the host can choose a
+mode when building the sandbox. [Windows GUI results](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#graphical-applications-tested-with-cageforge-on-windows)
+cover ACL and MXC separately.
+
 ## Configure one command
 
 Set defaults with `builder.currentDir(path)` and `builder.env(name, value)`.

@@ -233,11 +233,15 @@ def check_python(reports, build, variant, meta, backend, cases):
         "backend": None,
         "package": wheel,
         "sha256": sha,
-        "documents": {profile.name: hashlib.sha256(profile.read_bytes()).hexdigest()},
+        "documents": {
+            item.name: hashlib.sha256(item.read_bytes()).hexdigest()
+            for item in (profile, profile.with_name("linux-desktop.toml"))
+        },
         "operations": [
             "python-installed-imports",
             "python-typed-review",
             "python-gateway-timeout",
+            "python-linux-gui",
             "python-negative-controls",
         ],
     }

@@ -23,6 +23,7 @@ from cageforge import (
     DomainAccess,
     EnvironmentFilterAction,
     LaunchRequest,
+    LinuxGuiMode,
     NetworkLimits,
     NetworkLimitsChange,
     NetworkRoute,
@@ -58,6 +59,7 @@ GATEWAY = {
 
 
 def check_gateway(source: Cageforge | Session) -> None:
+    assert source.linux_gui is LinuxGuiMode.DISABLED
     gateway = source.gateway
     actual = {key: getattr(gateway, key) for key in GATEWAY}
     explained = json.loads(source.explain())["gateway"]

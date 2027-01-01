@@ -75,7 +75,12 @@
       "NetworkRoute.as_str",
       "Sandbox.context",
       "Sandbox.environment",
-      "Sandbox.policy"
+      "Sandbox.policy",
+      "Sandbox.linux_gui",
+      "Session.linux_gui",
+      "LaunchPlan.linux_gui",
+      "cageforge_policy::SandboxPolicy.linux_gui",
+      "cageforge_policy_compose::EffectiveSandbox.linux_gui"
     ],
     "inputs": "catalog, example name or resolved profile",
     "default": "catalog order or selected platform",
@@ -527,7 +532,9 @@
       "ProfileInputs.inspect_windows",
       "cageforge_windows::WindowsBackend.check_compatibility",
       "cageforge_windows::WindowsBackend.select_from_probe",
-      "LaunchPlan.check"
+      "LaunchPlan.check",
+      "cageforge_backend_api::BackendCapability.LinuxPrivateDisplay",
+      "cageforge_linux::LinuxBackend.check_gui"
     ],
     "inputs": "bound plan, launch request or session update",
     "default": "use the selected runtime and verified helpers",
@@ -576,7 +583,14 @@
       "cageforge_config::Config.source_digest",
       "cageforge_permissions::PermissionRequest.architecture",
       "cageforge_permissions::PermissionRequest.config_digest",
-      "cageforge_permissions::PermissionRequest.manifest_digest"
+      "cageforge_permissions::PermissionRequest.manifest_digest",
+      "DisplayCapability",
+      "cageforge_permissions::DisplayCapability",
+      "cageforge_permissions::DisplayCapability.Wayland",
+      "cageforge_permissions::DisplayCapability.X11",
+      "cageforge_permissions::DisplayCapability.WaylandOrX11",
+      "cageforge_permissions::PermissionRequest.private_display",
+      "cageforge_permissions::PermissionRequest.with_private_display"
     ],
     "inputs": "pending request",
     "default": "redact values",
@@ -685,7 +699,8 @@
     "kind": "runtime",
     "rust": [
       "verify_owner_directory",
-      "open_owner_directory"
+      "open_owner_directory",
+      "cageforge_permissions::verify_owner_file"
     ],
     "inputs": "trusted directory",
     "default": "owner rules",
@@ -783,7 +798,15 @@
       "RuntimeInputError.Ceiling",
       "cageforge_policy_compose::CompositionError.EnvironmentOverrideDenied",
       "cageforge_policy_compose::CompositionError.PrivateTempDenied",
-      "PreflightError.PathEncoding"
+      "PreflightError.PathEncoding",
+      "RuntimeInputError.UnsupportedLinuxGui",
+      "cageforge_policy::PolicyError.LinuxGuiNetworkConflict",
+      "cageforge_policy::PolicyError.LinuxGuiIpcConflict",
+      "cageforge_linux::LinuxBackendError.DisplayIncompatible",
+      "cageforge_linux::LinuxBackendError.DisplayUnavailable",
+      "cageforge_linux::LinuxBackendError.DisplayHelperIncompatible",
+      "cageforge_linux::LinuxBackendError.DisplayIsolation",
+      "cageforge_linux::LinuxBackendError.DisplayChannelLost"
     ],
     "inputs": "failure",
     "default": "no sensitive data",
@@ -973,5 +996,28 @@
     "result": "released resource",
     "errors": "closed handle",
     "test": "close-retry"
+  },
+  "platform.gui": {
+    "kind": "configuration",
+    "rust": [
+      "SandboxBuilder.linux_gui",
+      "Command.linux_gui",
+      "LinuxGuiMode",
+      "cageforge_config::LinuxGuiMode",
+      "cageforge_linux::LinuxGuiMode",
+      "cageforge_policy::LinuxGuiMode",
+      "cageforge_policy::LinuxGuiMode.Disabled",
+      "cageforge_policy::LinuxGuiMode.Auto",
+      "cageforge_policy::LinuxGuiMode.Wayland",
+      "cageforge_policy::LinuxGuiMode.X11",
+      "cageforge_policy::LinuxGuiMode.as_str",
+      "cageforge_policy::SandboxPolicy.with_linux_gui"
+    ],
+    "inputs": "Linux client protocol selection",
+    "default": "disabled",
+    "result": "owner-selected private display mode on Linux, disabled on other TOML targets",
+    "errors": "unsupported explicit mode, network or IPC conflict",
+    "test": "linux-desktop.toml",
+    "toml": "linux-desktop.toml"
   }
 }

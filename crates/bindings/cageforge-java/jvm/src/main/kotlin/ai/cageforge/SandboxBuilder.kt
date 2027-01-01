@@ -61,6 +61,7 @@ class SandboxBuilder {
     private val environment = mutableListOf<String>()
     private var storage = Temp.DISABLED
     private var text: String? = null
+    private var display = LinuxGuiMode.DISABLED
     private var backend = WindowsBackendMode.AUTO
     private var pipes = false
     private var sockets = false
@@ -163,6 +164,12 @@ class SandboxBuilder {
 
     fun description(value: String) = apply { text = value }
 
+    /**
+     * Give each offline Linux command its own private display. Disabled by default.
+     * An explicit request on another OS raises [UnsupportedPlatformException] at [build].
+     */
+    fun linuxGui(mode: LinuxGuiMode) = apply { display = mode }
+
     fun windowsBackend(mode: WindowsBackendMode) = apply { backend = mode }
 
     fun windowsOsPipes() = apply { pipes = true }
@@ -186,6 +193,7 @@ class SandboxBuilder {
             environment.toTypedArray(),
             storage.name.lowercase(),
             text,
+            display.name.lowercase(),
             backend.name.lowercase(),
             pipes,
             sockets,
@@ -200,6 +208,10 @@ class SandboxBuilder {
 
     @JvmOverloads
     fun build(context: RuntimeContext = RuntimeContext()): Cageforge {
+        if (display != LinuxGuiMode.DISABLED && !NativeLoader.targetId().startsWith("linux-")) {
+            throw UnsupportedPlatformException("Private displays are available only on Linux.")
+        }
+
         fun open(ceiling: PolicyCeiling?) = Cageforge.fromToml(profile(), context = context, ceiling = ceiling, helpers = selectedHelpers)
         if (limits.size < 2) return open(limits.singleOrNull())
         return PolicyCeiling.intersection(limits).use(::open)

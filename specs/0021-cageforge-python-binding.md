@@ -291,6 +291,22 @@ See the [resource lifecycle](0027-native-helper-distribution.md).
 
 ## Policies and owner limits
 
+`SandboxBuilder.linux_gui(LinuxGuiMode.AUTO)` allows a
+[private display per command](0014-linux-backend-implementation.md#private-display-boundary).
+Choose `WAYLAND` or `X11` to limit the client protocol. The default is
+`DISABLED`. A display requires offline networking and no external IPC.
+`Cageforge.config_toml(linux_gui=...)` writes an enabled mode to
+`[profiles.default.platforms.linux.gui]`. Other platforms ignore this section
+when loading TOML. A builder with an explicit enabled mode raises
+`UnsupportedPlatformError` at `build()` outside Linux.
+
+Read the effective mode from `Cageforge.linux_gui`, `Session.linux_gui`,
+`PermissionRequest.linux_gui()` or `PolicyReview.linux_gui`. Review JSON
+includes the enabled mode and allowed protocols. The host sets the mode
+before launch and `apply()` cannot change it.
+[Stored approvals](0022-permission-store-management.md#stable-identities)
+bind the mode to the request.
+
 Start a policy with `Cageforge.builder(context=None)`. Use `path` for one path
 or `paths` for a collection. Supply `Access.READ`, `READ_WRITE` or `DENY`.
 Each `net(domain, access)` needs a `DomainAccess.ALLOW` or `DENY`.

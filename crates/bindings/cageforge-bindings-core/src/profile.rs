@@ -13,6 +13,7 @@ pub struct BindingProfile {
     pub system_paths: Option<Vec<String>>,
     pub temp: String,
     pub description: Option<String>,
+    pub linux_gui: String,
     pub windows_backend: String,
     pub windows_os_pipes: bool,
     pub windows_os_sockets: bool,
@@ -20,6 +21,17 @@ pub struct BindingProfile {
     pub network_limits: Option<cageforge::NetworkLimits>,
     pub approval: cageforge::ApprovalConfig,
     pub offline: bool,
+}
+
+/// Present the preflight capability with the same enum as the owning policy.
+pub fn review_linux_gui(display: Option<cageforge::DisplayCapability>) -> cageforge::LinuxGuiMode {
+    use cageforge::{DisplayCapability as Display, LinuxGuiMode as Mode};
+    match display {
+        None => Mode::Disabled,
+        Some(Display::WaylandOrX11) => Mode::Auto,
+        Some(Display::Wayland) => Mode::Wayland,
+        Some(Display::X11) => Mode::X11,
+    }
 }
 
 impl BindingProfile {
@@ -178,6 +190,14 @@ impl BindingProfile {
             }
         }
         let mut platforms = Table::new();
+        // Leave existing disabled profiles byte-for-byte unchanged.
+        if self.linux_gui != cageforge::LinuxGuiMode::Disabled.as_str() {
+            let mut gui = Table::new();
+            gui.insert("mode".into(), Value::String(self.linux_gui));
+            let mut linux = Table::new();
+            linux.insert("gui".into(), Value::Table(gui));
+            platforms.insert("linux".into(), Value::Table(linux));
+        }
         platforms.insert("windows".into(), Value::Table(windows));
         profile.insert("platforms".into(), Value::Table(platforms));
         let mut profiles = Table::new();

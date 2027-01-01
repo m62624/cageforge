@@ -19,8 +19,8 @@ use crate::{
         runtime_input_error,
     },
     options::{
-        Access, ApprovalPersistence, Builtin, DomainAccess, Integer, PermissionMode, SystemPaths,
-        Temp, WindowsBackend,
+        Access, ApprovalPersistence, Builtin, DomainAccess, Integer, LinuxGuiMode, PermissionMode,
+        SystemPaths, Temp, WindowsBackend,
     },
     review::NetworkLimits,
 };
@@ -33,6 +33,7 @@ pub(super) struct SandboxBuilder {
     current_dir: Option<PathBuf>,
     env: Vec<(String, String)>,
     approval: ApprovalConfig,
+    linux_gui: LinuxGuiMode,
     backend: WindowsBackend,
     ceiling: Option<PolicyCeiling>,
     helpers: Option<NativeHelpers>,
@@ -165,6 +166,7 @@ impl SandboxBuilder {
             current_dir: None,
             env: Vec::new(),
             approval: ApprovalConfig::default(),
+            linux_gui: LinuxGuiMode(cageforge::LinuxGuiMode::Disabled),
             backend: WindowsBackend(cageforge::WindowsBackendMode::Auto),
             ceiling: None,
             helpers: None,
@@ -182,6 +184,13 @@ declarations!(
     /// Set a default environment variable. A command can override or remove it.
     fn env(mut slf: PyRefMut<'_, Self>, name: String, value: String) -> PyRefMut<'_, Self> {
         slf.env.push((name, value));
+        slf
+    },
+    /// Give each offline Linux command a private display. Disabled by default.
+    /// AUTO offers the available protocols. WAYLAND or X11 requires that protocol.
+    /// An explicit request on another OS raises UnsupportedPlatformError at build().
+    fn linux_gui(mut slf: PyRefMut<'_, Self>, mode: LinuxGuiMode) -> PyRefMut<'_, Self> {
+        slf.linux_gui = mode;
         slf
     },
     /// Select Auto, ACL or MXC on Windows.
@@ -228,6 +237,11 @@ declarations!(
     },
     /// Resolve the policy and open a sandbox.
     fn build(&self, py: Python<'_>) -> PyResult<Cageforge> {
+        if !cfg!(target_os = "linux") && self.linux_gui.0 != cageforge::LinuxGuiMode::Disabled {
+            return Err(crate::UnsupportedPlatformError::new_err(
+                "Private displays are available only on Linux.",
+            ));
+        }
         let rules = &self.declarations;
         let profile = BindingProfile {
             current_dir: self
@@ -263,6 +277,7 @@ declarations!(
                 .value()
                 .to_owned(),
             description: None,
+            linux_gui: self.linux_gui.value().to_owned(),
             windows_backend: self.backend.value().to_owned(),
             windows_os_pipes: rules.pipes,
             windows_os_sockets: rules.sockets,

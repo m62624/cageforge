@@ -65,6 +65,14 @@ impl PermissionRequest {
         Ok(request_inner(self)?.config_digest())
     }
 
+    /// The owner's private Linux display mode covered by this request.
+    fn linux_gui(&self) -> PyResult<crate::options::LinuxGuiMode> {
+        let display = request_inner(self)?.private_display();
+        Ok(crate::options::LinuxGuiMode(
+            cageforge_bindings_core::review_linux_gui(display),
+        ))
+    }
+
     /// Returns the request digest.
     fn digest(&self) -> PyResult<String> {
         Ok(request_inner(self)?.digest())
