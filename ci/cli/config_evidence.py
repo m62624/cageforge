@@ -19,6 +19,11 @@ PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platfor
 NETWORK = {"direct-network.toml", "network-gateway.toml", "network-limits.toml", "permission-inheritance.toml",
            "profile-inheritance.toml", "platform-targets-windows.toml",
            "platform-targets-unix.toml", "network-deny.toml"}
+DESKTOP_DENIALS = {
+    "linux": {"code": "linux_gui_unavailable", "operation": "prepare_display"},
+    "windows": {"code": "windows_unsupported_capability", "field": "local_ipc.windows_named_pipe_mode",
+                "resource": {"kind": "capability", "value": "network_windows_named_pipe_rules"}},
+}
 
 
 def digest(path):
@@ -192,6 +197,15 @@ def verify_preview(text, document, profile, system=PLATFORM):
     return {"selected": selected, "mode": route[1]}
 
 
+def desktop_denial(report, system):
+    """Keep the reason shared by check and run, without recording paths or command arguments."""
+    expected = DESKTOP_DENIALS.get(system)
+    if (not expected or report.get("stage") != "prepare" or report.get("category") != "unsupported"
+            or any(report.get(key) != value for key, value in expected.items())):
+        raise ValueError(f"Unexpected linux-desktop.toml denial on {system}: {report}")
+    return {key: report[key] for key in expected}
+
+
 def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=False, env=None):
     """Use the same argv and selected backend as run. Check never approves a request."""
     args = ["--config", config]
@@ -212,6 +226,9 @@ def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=
         if output.returncode:
             assert denied and output.returncode == 2, (action, config, output)
             report = json.loads(output.stderr)
+            if config.name == "linux-desktop.toml":
+                assert action == "check", output
+                result["denial"] = desktop_denial(report, PLATFORM)
             result[action] = report["code"]
             continue
         if action == "check":
@@ -232,6 +249,8 @@ def record(rows, name, selected, review, outcome=None):
     operation = f"{name}#{selected or '@default'}"
     if outcome is not None:
         assert review["check"] == outcome["code"], (operation, review, outcome)
+        if name == "linux-desktop.toml":
+            assert review["denial"] == desktop_denial(outcome, PLATFORM), outcome
     rows.append({
         "operation": operation, "test": "build-profile.py" if name == "build.toml" else "config-examples.py",
         **review, "stage": "run" if outcome is None else outcome["stage"],
@@ -316,11 +335,15 @@ def validate_report(report, suite, expected_build):
             # Kernel support for this facility has its own mandatory ABI 9 job.
             continue
         else:
-            headless = system == "linux" and op == "linux-desktop.toml#@default"
-            expected_check = "linux_gui_unavailable" if headless else "passed"
-            expected_outcome = "expected-denial" if headless else "passed"
+            desktop = op == "linux-desktop.toml#@default"
+            denial = DESKTOP_DENIALS.get(system) if desktop else None
+            if desktop and system == "windows" and backend != "acl":
+                raise ValueError(f"{op}: wrong backend {backend}")
+            expected_check = denial["code"] if denial else "passed"
+            expected_outcome = "expected-denial" if denial else "passed"
             if (row.get("selected") != operations[op]["profile"] or row.get("mode") != operations[op]["expected_route"]
-                    or row.get("outcome") != expected_outcome or row.get("stage") != ("prepare" if headless else "run")
+                    or row.get("outcome") != expected_outcome or row.get("stage") != ("prepare" if denial else "run")
+                    or row.get("denial") != denial
                     or row.get("check") != expected_check or row.get("explain") != "passed"):
                 raise ValueError(f"{op}: incomplete native scenario")
 

@@ -114,9 +114,12 @@ impl Services {
     /// Static preparation opens only pinned runtime files. Graphical
     /// libraries load inside the viewer process, never in the calling SDK.
     pub(crate) fn prepare(mode: LinuxGuiMode) -> io::Result<Plan> {
+        if mode == LinuxGuiMode::Disabled {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         Ok(Plan {
-            runtime: Runtime::prepare(mode)?,
             desktop: Desktop::local()?,
+            runtime: Runtime::prepare(mode)?,
         })
     }
 

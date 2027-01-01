@@ -126,7 +126,9 @@ mode = "auto"
 On Linux, `auto` offers the available private display protocols.
 Use `wayland` or `x11` to require one. A child profile can set
 `disabled` to turn off an inherited display. Windows and macOS ignore
-the Linux section. Neither needs a matching setting.
+the Linux section. On Windows this example keeps the default
+[strict named-pipe policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy),
+so Cageforge rejects the command before it starts.
 
 Keep IP access off and omit external socket grants. File rules and
 [owner limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#owner-limits)

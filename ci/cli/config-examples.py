@@ -15,7 +15,7 @@ from threading import Thread
 
 import manual_examples
 import readme_examples
-from config_evidence import EXAMPLES, PLATFORM, expected_manual, manual_results, preview, record, save
+from config_evidence import DESKTOP_DENIALS, EXAMPLES, PLATFORM, expected_manual, manual_results, preview, record, save
 
 WINDOWS = sys.platform == "win32"
 RESULTS = []
@@ -74,7 +74,7 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
                             text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=90,
                             env=env)
     if denied:
-        assert result.returncode != 0 and not result.stdout.strip(), (name, result)
+        assert result.returncode == 2 and not result.stdout.strip(), (name, result)
         outcome = json.loads(result.stderr)
     else:
         assert result.returncode == 0 and result.stdout.strip() == expected, (name, result)
@@ -312,14 +312,11 @@ def check_platform_examples(cli, root):
     work = root / "tools"
     work.mkdir()
     run_example(cli, root, work, "permission-on-demand", "echo verified", "echo verified", approve=False)
-    # The file is portable. Only Linux selects the private display. Always
-    # exercise the no-desktop case here, even from a developer's GUI session.
-    linux = PLATFORM == "linux"
-    desktop = run_example(cli, root, work, "linux-desktop", "echo verified", "echo verified",
-                          approve=False, denied=linux, backend="acl" if WINDOWS else None,
-                          env=dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="") if linux else None)
-    if linux:
-        assert desktop["code"] == "linux_gui_unavailable" and desktop["stage"] == "prepare", desktop
+    # Only Linux selects the display. Force a headless host there. Windows
+    # retains strict named-pipe isolation because the file never opts out.
+    run_example(cli, root, work, "linux-desktop", "echo verified", "echo verified",
+                approve=False, denied=PLATFORM in DESKTOP_DENIALS, backend="acl" if WINDOWS else None,
+                env=dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="") if PLATFORM == "linux" else None)
     if WINDOWS:
         run_example(cli, root, work, "local-ipc-platforms", "", "echo verified")
     else:

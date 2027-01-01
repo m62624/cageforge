@@ -31,9 +31,6 @@ enum Kind {
 
 impl Runtime {
     pub(super) fn prepare(mode: LinuxGuiMode) -> io::Result<Self> {
-        if mode == LinuxGuiMode::Disabled {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
         let xkb = mode != LinuxGuiMode::X11 && keyboard_library()?;
         let xvfb = mode != LinuxGuiMode::Wayland && exists("/usr/bin/Xvfb")?;
         let (wayland, x11) = select(mode, xkb, xvfb)?;

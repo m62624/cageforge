@@ -10,7 +10,8 @@ use std::io::{self, Seek, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 
-use super::{DisplayGate, connect, gate, relay::socket, services::Services};
+use super::services::{Plan, Services};
+use super::{DisplayGate, connect, gate, relay::socket};
 use crate::LinuxGuiMode;
 use crate::error::{BubblewrapFlag, LinuxBackendError};
 
@@ -20,6 +21,14 @@ pub(crate) struct Display {
 }
 
 impl Display {
+    fn plan(mode: LinuxGuiMode) -> Result<Plan, LinuxBackendError> {
+        // A headless host has no display to isolate. Probe the kernel only
+        // after finding one, but before starting any display processes.
+        let plan = Services::prepare(mode).map_err(prepare)?;
+        connect::probe().map_err(isolation)?;
+        Ok(plan)
+    }
+
     pub(crate) fn check(
         mode: LinuxGuiMode,
         bwrap: &File,
@@ -28,8 +37,7 @@ impl Display {
         if mode == LinuxGuiMode::Disabled {
             return Ok((false, false));
         }
-        connect::probe().map_err(isolation)?;
-        let plan = Services::prepare(mode).map_err(prepare)?;
+        let plan = Self::plan(mode)?;
         plan.probe(bwrap, helper).map_err(start)?;
         Ok(plan.protocols())
     }
@@ -44,8 +52,7 @@ impl Display {
         if mode == LinuxGuiMode::Disabled {
             return Ok(None);
         }
-        connect::probe().map_err(isolation)?;
-        let plan = Services::prepare(mode).map_err(prepare)?;
+        let plan = Self::plan(mode)?;
         let label = getrandom::u32()
             .map_err(|_| isolation(io::Error::other("display label unavailable")))?;
         let services = plan.start(bwrap, helper).map_err(start)?;

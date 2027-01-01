@@ -124,6 +124,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_and_empty_display_variables_are_headless() {
+        for value in [None, Some(OsString::new())] {
+            assert!(matches!(
+                Desktop::read(|_| value.clone()),
+                Err(error) if error.kind() == io::ErrorKind::NotConnected
+            ));
+        }
+    }
+
+    #[test]
     fn only_local_displays_and_runtime_basenames_are_allowed() {
         for (name, number) in [(":0", 0), (":123.1", 123)] {
             assert_eq!(local_number(name).unwrap(), number);

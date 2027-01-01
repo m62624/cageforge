@@ -33,9 +33,14 @@ class EvidenceChecks(unittest.TestCase):
             if item["operation"].startswith("platform-targets-windows.toml#"):
                 review["check"] = "backend_unsupported_capability"
                 denial = {"code": review["check"], "stage": "prepare"}
-            if item["operation"] == "linux-desktop.toml#@default" and evidence.PLATFORM == "linux":
-                review["check"] = "linux_gui_unavailable"
-                denial = {"code": review["check"], "stage": "prepare"}
+            if item["operation"] == "linux-desktop.toml#@default" and evidence.PLATFORM != "macos":
+                reason = ({"code": "linux_gui_unavailable", "operation": "prepare_display"}
+                          if evidence.PLATFORM == "linux" else {
+                              "code": "windows_unsupported_capability", "field": "local_ipc.windows_named_pipe_mode",
+                              "resource": {"kind": "capability", "value": "network_windows_named_pipe_rules"},
+                          })
+                review.update(check=reason["code"], denial=reason)
+                denial = dict(reason, stage="prepare", category="unsupported")
             name, profile = item["operation"].split("#")
             evidence.record(rows, name, None if profile == "@default" else profile, review, denial)
         report = {"build": evidence.build(binary), "inventory": inventory,
@@ -153,11 +158,21 @@ class EvidenceChecks(unittest.TestCase):
                     evidence.verify_preview(summary + ("" if linux else display), document, None, system)
                 report = self.report()
                 row = next(r for r in report["results"] if r["operation"] == file + "#@default")
-                for key, value in (("check", "passed" if linux else "linux_gui_unavailable"),
-                                   ("stage", "run" if linux else "prepare"), ("outcome", "skipped"),
-                                   ("explain", "failed"), ("mode", "Proxy"), ("selected", "other")):
+                failures = {"check": "passed" if system != "macos" else "linux_gui_unavailable",
+                            "stage": "prepare" if system == "macos" else "run", "outcome": "skipped",
+                            "explain": "failed", "mode": "Proxy", "selected": "other", "denial": {}}
+                if system == "windows":
+                    failures["backend"] = "mxc"
+                for key, value in failures.items():
                     with patch.dict(row, {key: value}), self.assertRaisesRegex(ValueError, file):
                         evidence.validate(report, Path(__file__), "offline")
+                if system != "macos":
+                    denial = dict(row["denial"], stage="prepare", category="unsupported")
+                    invalid = ({"code": "linux_gui_isolation"} if linux else
+                               {"resource": {"kind": "capability", "value": "other"}})
+                    for change in (invalid, {"stage": "run"}, {"category": "setup"}):
+                        with self.assertRaisesRegex(ValueError, file):
+                            evidence.desktop_denial(dict(denial, **change), system)
                 report["results"].remove(row)
                 with self.assertRaisesRegex(ValueError, file):
                     evidence.validate(report, Path(__file__), "offline")
