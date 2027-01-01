@@ -83,6 +83,8 @@ pub struct BackendCapabilities {
 #[derive(Debug, Clone, Copy)]
 pub struct BackendRequest<'a> {
     pub(super) command: &'a CommandRequest,
+    #[cfg(target_os = "windows")]
+    pub(super) temp_entry: bool,
     pub(super) sandbox: &'a EffectiveSandbox,
 }
 

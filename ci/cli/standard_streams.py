@@ -23,6 +23,7 @@ CHECK_CASES = {
     (N, I, I), (I, P, P), (P, I, N), (N, P, N), (P, N, P),
 }
 LIMIT = 60
+BINARY = b"input:\0\xff\xfe\r\n"
 
 
 def flags(modes):
@@ -63,7 +64,8 @@ class Suite:
         self.backend = ["--windows-backend", backend] if backend else []
 
     def command(self, modes, *args, action="run", options=()):
-        return [*self.base, action, *self.backend, *self.policy, *flags(modes),
+        streams = flags(modes) if modes else []
+        return [*self.base, action, *self.backend, *self.policy, *streams,
                 *options, "--", self.probe, *args]
 
     def run(self, argv, data=b""):
@@ -80,11 +82,19 @@ class Suite:
                     proc.kill()
                     proc.wait(timeout=LIMIT)
 
-    def matrix(self):
-        (self.root / "out").mkdir()
+    def matrix(self, temp=None):
+        (self.root / "out").mkdir(exist_ok=True)
         marker = self.root / "out" / "started"
-        writable = ["--read-write", "out", "--windows-os-sockets"]
+        options = ["--temp", temp] if temp else []
         if self.mxc:
+            writable = [*options, "--read-write", "out", "--windows-os-sockets"]
+            if temp == "private":
+                # A write grant or private Temp needs an explicit socket policy on MXC.
+                for action in ("check", "run"):
+                    result = self.run(self.command((I, I, I), "echo", "7", action=action, options=options))
+                    assert result.returncode == 2 and not result.stdout, result
+                    assert json.loads(result.stderr)["code"] == "windows_mxc_private_temp_sockets", result
+                options.append("--windows-os-sockets")
             # A real launch with a compatible triple must be able to leave evidence.
             result = self.run(self.command((N, P, P), "mark", options=writable))
             assert result.returncode == 7 and marker.read_bytes() == b"yes", result
@@ -102,17 +112,26 @@ class Suite:
                 rejected += 1
                 continue
             if modes in CHECK_CASES:
-                result = self.run(self.command(modes, "echo", "7", action="check"))
+                result = self.run(self.command(modes, "echo", "7", action="check", options=options))
                 assert result.returncode == 0, result
-            result = self.run(self.command(modes, "echo", "7"), b"input")
+            if temp:
+                # The probe must also check input and EOF when both outputs are null.
+                args = ["matrix", temp, "empty" if modes[0] == N else "bytes"]
+                result = self.run(self.command(modes, *args, options=options), BINARY)
+                visible = b"out:\0\xff" + (b"" if modes[0] == N else BINARY)
+                error = b"err:\0\xfe"
+            else:
+                result = self.run(self.command(modes, "echo", "7"), b"input")
+                visible = b"out:" + (b"" if modes[0] == N else b"input")
+                error = b"err"
             assert result.returncode == 7, result
-            visible = b"out:" + (b"" if modes[0] == N else b"input")
             assert result.stdout == (b"" if modes[1] == N else visible), result
-            assert result.stderr == (b"" if modes[2] == N else b"err"), result
+            assert result.stderr == (b"" if modes[2] == N else error), result
             launched += 1
         expected = (9, 18) if self.mxc else (27, 0)
         assert (launched, rejected) == expected, (launched, rejected)
-        print(f"{self.engine} stream combinations: {launched} launched, {rejected} rejected before launch "
+        label = f"{self.engine} temp={temp}" if temp else self.engine
+        print(f"{label} stream combinations: {launched} launched, {rejected} rejected before launch "
               f"in {monotonic() - start:.2f}s", flush=True)
 
     @staticmethod
@@ -125,6 +144,38 @@ class Suite:
         assert " / ".join(modes) in report["message"], report
         assert "--windows-backend acl" in report["hint"], report
         assert ("command.stdio" if profile else "--stdin") in report["hint"], report
+
+    def windows_redirects(self):
+        # Compare the raw Windows command line and the parsed argv to a launch
+        # with three pipes. NUL + two inherited pipes takes the MXC adapter path.
+        inherited = (I, I, I)
+        args = ["arguments", "", "two words", 'a"b', "ends with \\", "Привет", "a\tb", "a&b"]
+        control = self.run(self.command(inherited, *args))
+        assert control.returncode == 7 and control.stderr == b"err" and control.stdout, control
+        with TemporaryDirectory(prefix="stream temp ") as temp:
+            env = dict(os.environ, TEMP=temp, TMP=temp)
+            for modes, environment in [(inherited, None), (inherited, env), (None, env)]:
+                result = subprocess.run(self.command(modes, *args), cwd=self.root, env=environment,
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=LIMIT)
+                assert (result.returncode, result.stdout, result.stderr) == (7, control.stdout, b"err"), result
+            # A literal null stream is distinct from inheriting an outer NUL.
+            for outputs in product((I, P) if not self.mxc else (P,), repeat=2):
+                result = subprocess.run(self.command((N, *outputs), *args), cwd=self.root, env=env,
+                                        input=BINARY, capture_output=True, timeout=LIMIT)
+                assert (result.returncode, result.stdout, result.stderr) == (7, control.stdout, b"err"), result
+            assert not list((Path(temp) / "Cageforge-Temp").glob("run-*"))
+
+        with TemporaryFile() as source:
+            source.write(BINARY)
+            source.seek(0)
+            command = self.command(inherited, "matrix", "private", "bytes")
+            result = subprocess.run(command, cwd=self.root, stdin=source,
+                                    capture_output=True, timeout=LIMIT)
+            assert (result.returncode, result.stdout, result.stderr) == (7, b"out:\0\xff" + BINARY, b"err:\0\xfe"), result
+        command = self.command(None, "matrix", "private", "empty")
+        result = subprocess.run(command, cwd=self.root, stdin=subprocess.DEVNULL,
+                                stderr=subprocess.STDOUT, stdout=subprocess.PIPE, timeout=LIMIT)
+        assert (result.returncode, result.stdout) == (7, b"out:\0\xfferr:\0\xfe"), result
 
     def configured(self):
         for modes in [(N, P, P), (N, I, I)]:
@@ -176,17 +227,18 @@ class Suite:
         if self.mxc:
             # The first call would need a prompt. The second can persist a
             # grant without a terminal, so also verify its positive control.
-            preflight_store = trace.parent / "preflight.json"
-            options = [*preflight, "--approval-persistence", "persistent",
-                       "--permission-store", preflight_store, *writable]
-            for approval in [[], ["--approve"]]:
-                result = self.run(self.command((N, I, I), "mark", options=options + approval))
-                self.reject(result, (N, I, I))
-                assert not marker.exists() and not preflight_store.exists(), result
-            control = self.run(self.command((N, P, P), "mark", options=[*options, "--approve"]))
-            assert control.returncode == 7 and marker.read_bytes() == b"yes", control
-            assert preflight_store.is_file(), control
-            marker.unlink()
+            for temp in ["disabled", "private"]:
+                preflight_store = trace.parent / f"preflight-{temp}.json"
+                options = [*preflight, "--approval-persistence", "persistent",
+                           "--permission-store", preflight_store, "--temp", temp, *writable]
+                for approval in [[], ["--approve"]]:
+                    result = self.run(self.command((N, I, I), "mark", options=options + approval))
+                    self.reject(result, (N, I, I))
+                    assert not marker.exists() and not preflight_store.exists(), result
+                control = self.run(self.command((N, P, P), "mark", options=[*options, "--approve"]))
+                assert control.returncode == 7 and marker.read_bytes() == b"yes", control
+                assert preflight_store.is_file(), control
+                marker.unlink()
         denied = self.command((N, P, N), "mark", options=[*review, *writable, "--approve"])
         result = self.run(denied, b"yes\n")
         assert result.returncode == 2 and not result.stdout, result
@@ -295,13 +347,21 @@ def main():
     cli = options.cli.resolve(strict=True)
     with TemporaryDirectory() as tmp, TemporaryDirectory() as logs:
         suite = Suite(cli, Path(tmp).resolve(), options.fixture, options.backend)
-        suite.matrix()
+        suite.matrix("disabled" if os.name == "nt" else None)
         suite.configured()
         suite.approval(Path(logs).resolve() / "result.json")
         suite.duplex()
         suite.lifecycle()
         if os.name == "posix":
             suite.merged_output(Path(logs).resolve() / "merged.json")
+        if os.name == "nt":
+            suite.matrix("private")
+            suite.policy += ["--temp", "private"]
+            if suite.mxc:
+                suite.policy.append("--windows-os-sockets")
+            suite.windows_redirects()
+            suite.duplex()
+            suite.lifecycle()
         print(f"{suite.engine}: CLI standard stream tests passed", flush=True)
 
 

@@ -98,8 +98,9 @@ The `config` feature adds parsing. Select a trusted file with
 `Cageforge::from_file(path)?.default_profile()?` or specify a name with `.profile(name)?`.
 
 `output` closes stdin, drains both pipes concurrently and retains at most
-1 MiB per stream. Report truncation separately for each stream. `status` uses
-terminal streams and respects explicitly closed input. `spawn` returns the
+1 MiB per stream. Report truncation separately for each stream. `status`
+[inherits the caller's streams](0008-command-model.md#standard-stream-compatibility)
+by default and respects explicitly closed input. `spawn` returns the
 native child handle. A nonzero exit status is a workload result. Every call
 uses the selected native backend and creates a new boundary.
 For a [live trace](0026-structured-configuration-diagnostics.md#recording-a-live-trace),

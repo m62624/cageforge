@@ -392,6 +392,30 @@ def close_retry(session: Session, tool: str) -> None:
     session.close(30_000)
 
 
+def windows_private_streams(program: Path, backend: str) -> None:
+    mode = WindowsBackend(backend)
+    builder = (
+        Cageforge.builder(RuntimeContext(program.parent)).windows_backend(mode)
+        .windows_os_pipes().temp(Temp.PRIVATE).path(program.parent, Access.READ)
+    )
+    if mode is WindowsBackend.MXC:
+        builder.windows_os_sockets()
+    with builder.build() as sandbox, sandbox.start() as session:
+        captured = session.command([str(program), "env", "TMPDIR"]).output()
+        assert captured.exit_code == 0 and captured.stdout
+        data = Path(captured.stdout.decode())
+        inherited = (
+            session.command([str(program), "private-temp"])
+            .stdin(StdioMode.INHERIT).stdout(StdioMode.INHERIT).stderr(StdioMode.INHERIT)
+            .timeout_ms(30_000)
+        )
+        with inherited.spawn() as child:
+            assert not (child.has_stdin() or child.has_stdout() or child.has_stderr())
+            assert child.wait().exit_code == 37
+        assert (data / "marker").read_bytes() == b"inherited"
+    assert not data.exists()
+
+
 def mxc_child_proxy(base: Path) -> None:
     requests: list[str] = []
 
@@ -497,6 +521,8 @@ def main(binary: Path, backend: str) -> None:
         report = reports / "job.log"
         report.write_bytes(MARKER)
         program = Path(shutil.copy2(binary, app / binary.name))
+        if sys.platform == "win32":
+            windows_private_streams(program, backend)
         profile = settings(program, backend)
         Cageforge.check_toml(profile, context=RuntimeContext(base))
         with (

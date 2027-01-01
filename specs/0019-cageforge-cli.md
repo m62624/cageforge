@@ -351,7 +351,7 @@ Use `--approval-timeout-ms` to change it for an inline policy.
 
 The CLI inherits each stream unless the caller specifies a mode.
 An explicit mode in a profile, parent or platform section survives
-program replacement. See [standard stream compatibility](0008-command-model.md#standard-stream-compatibility).
+program replacement. See [shell redirection and stream compatibility](0008-command-model.md#standard-stream-compatibility).
 Set `--stdin`, `--stdout` and `--stderr` independently in inline mode.
 `null` supplies EOF or discards that output. `inherit` passes the host
 stream through. `pipe` forwards bytes through a separate channel.

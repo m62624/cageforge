@@ -935,11 +935,22 @@ approval in the CLI and again when preparing the SDK request. The native
 policy error remains `windows_mxc_policy`. The CLI reports
 `windows_mxc_streams_unsupported` for this specific conflict.
 
-Windows can set TEMP and TMP to the AppContainer directory on entry.
-For private Temp, the facade creates a directory for each Session or OneShot.
-It pins the embedded `cageforge-temp.exe` in that directory until cleanup.
-The adapter runs inside the same sandbox. It sets TEMP and TMP from the
-private TMPDIR and starts the command without an implicit shell.
+Windows can set `TEMP` and `TMP` to the AppContainer directory on entry.
+For [private Temp](0018-cageforge-facade.md#session-lifetime), the facade
+pins the embedded `cageforge-temp.exe` in the private directory until cleanup.
+This adapter runs inside the same sandbox. It sets `TEMP` and `TMP` from
+`TMPDIR` and starts the command without an implicit shell. Keep the original
+command for approval. The location of the adapter must not affect quoting
+in the program's command line.
+
+The prepared MXC launch tells the adapter when all three streams are
+inherited. For an absolute path to an `.exe`, the adapter preserves the
+original handles when stdin is a character device without a console mode
+(such as `NUL`) and both outputs are pipes. Pass only those handles in an
+explicit list, counting a shared output once. Leave executable search and
+other stream combinations to the usual launcher. ACL keeps its own stream
+handling and private desktop.
+
 For a direct `.bat` or `.cmd` launch, the adapter exits with code 126
 and prints a hint to stderr. Run `cmd.exe /d /c script.bat` instead.
 The adapter forwards the exit code. It returns 126 if it cannot start the command.
@@ -962,11 +973,11 @@ case-insensitive Windows identity, contain no NUL values, and end with the
 required double NUL. Proxy variables are backend-owned overrides applied after
 portable transformation and cannot be removed by the user command request.
 
-Inherited, null, and piped stdio use an explicit handle list. No unrelated
-inheritable handle may cross the boundary. Pipe readers and writers are owned
-by `WindowsChild` and close deterministically on timeout and drop. Standard
-stream content is not part of the authenticated runner protocol: the protocol
-reports only spawn, typed failure, and exit lifecycle state.
+No unrelated inheritable handle may cross the boundary. The ACL runner uses
+an explicit handle list for inherited, null and piped streams.
+`WindowsChild` owns the pipe readers and writers and closes them on timeout
+and drop. The authenticated runner protocol reports only spawn, typed
+failure and exit state. Stream data travels separately.
 
 For piped stdin, the parent retains the write endpoint and duplicates only the
 read endpoint into the authenticated runner; for piped stdout and stderr, the
@@ -1039,6 +1050,7 @@ review includes:
 | `windows-sandbox-rs/src/uninstall_windows/principals.rs` and `elevated/runner_client.rs` | Remove the registered profile by SID before deleting the local user | ACL launches load a profile. Use the owner grant and the exclusive setup lease to identify and remove it. |
 | `windows-sandbox-rs/src/wfp.rs`, `wfp/loopback.rs` and setup firewall module | Offline-account firewall and WFP filters | WFP failure is fatal, all configured policy is read back, and every active firewall profile must itself be enabled. Cageforge permits only the verified IPv4 ingress and requires a block at the retired owner-scoped key. |
 | `mxc-sandbox/src/native.rs` | The frozen implementation calls the MXC SDK directly. | For Proxy, a verified broker invokes the same SDK inside a dedicated Job so Cageforge can attribute descendants. Offline and Direct keep the in-process SDK call. |
+| `mxc-sandbox/src/native.rs` and `policy.rs` | Inherit standard streams through the SDK and use the filtered environment for temporary paths. | Cageforge also supports null and piped streams. Its [private Temp adapter](#environment-and-standard-streams) restores the private paths inside the sandbox and preserves the selected streams. |
 | `network-proxy/src/windows_tcp_attribution.rs` and `windows_proxy_ingress.rs` | IPv4 four-tuple PID attribution | Cageforge verifies the AppContainer package and command Job before admitting each connection, including those from descendants. |
 | `windows-sandbox-rs/src/elevated/*` and command runner | Dedicated-user helper transport and lifecycle | Versioned minimal protocol with no Codex command/profile types |
 

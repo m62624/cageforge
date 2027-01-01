@@ -111,10 +111,15 @@ The backend or adapter handles PTY allocation and terminal resizing.
 
 #### Standard stream compatibility
 
-The CLI inherits all three streams by default, including any pipes or files
-your shell connected to them. A regular `spawn` in Rust, Python, Java or
-Kotlin defaults to `null / pipe / pipe`. These defaults are the same on
-Linux, macOS and Windows.
+The CLI defaults to `inherit / inherit / inherit`. A regular `spawn` in Rust,
+Python, Java or Kotlin defaults to `null / pipe / pipe`. These defaults are
+the same on Linux, macOS and Windows.
+
+`inherit` uses the stream the caller already has. For example, if your shell
+redirects stdout to a file or pipes it to another program, the CLI keeps
+all three default modes. MXC accepts this. Setting `--stdout pipe`
+alone asks Cageforge to create a separate channel and leaves stdin and stderr
+inherited. MXC rejects that combination.
 
 Apply the [CLI stream rules](0019-cageforge-cli.md#standard-input) before
 checking compatibility. The table covers all 27 final combinations.

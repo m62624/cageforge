@@ -89,7 +89,7 @@ use `command.spawn_with_journal(journal)?` or `request.spawn_with_journal(grant,
 | Method | Use |
 | --- | --- |
 | `output()` | Close input and capture up to 1 MiB per output stream. Check `stdout_truncated` and `stderr_truncated`. |
-| `status()` | Use the terminal and wait for the exit status. |
+| `status()` | [Inherit the caller's streams](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#standard-stream-compatibility) by default and wait for the exit status. |
 | `spawn()` | Manage the pipes and the child. For large results, read both output streams concurrently. |
 
 Use `.path(path, Access::Read)` for input or `.path(path, Access::ReadWrite)` for output.

@@ -332,6 +332,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+This example reads stdout through a pipe. Both engines support the default
+[stream settings](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#standard-stream-compatibility).
 Only the first command prints `demo`. The second exits with code 1.
 To check the exact reason for the failure, use the reader below.
 

@@ -567,25 +567,29 @@ pub(super) fn check_private_temp_batch_files(mode: WindowsBackendMode) {
 
 pub(super) fn check_private_temp(mode: WindowsBackendMode) {
     let sandbox = private_temp_builder(mode).build().unwrap();
-    let directory = |session: &Session| {
-        let output = session
-            .command(system_tool("cmd.exe"))
+    let cmd = system_tool("cmd.exe");
+    let directory = |command: cageforge::Command| {
+        let output = command
             .args(["/d", "/c", "echo", "%TMPDIR%"])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let path = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-        assert!(path.is_absolute() && path.is_dir());
+        assert!(path.is_absolute(), "{path:?}");
         path
     };
     let a = sandbox.start().unwrap();
     let b = sandbox.start().unwrap();
-    let first = directory(&a);
-    let second = directory(&b);
+    let first = directory(a.command(&cmd));
+    let second = directory(b.command(&cmd));
     assert_ne!(first, second);
+    let single = directory(sandbox.one_shot().command(&cmd));
+    assert!(single != first && single != second);
+    assert!(!single.exists());
+    assert!(first.is_dir() && second.is_dir());
     // The real child must use the lease, including on a second launch.
     let status = a
-        .command(system_tool("cmd.exe"))
+        .command(&cmd)
         .args([
             "/d",
             "/c",
@@ -597,18 +601,21 @@ pub(super) fn check_private_temp(mode: WindowsBackendMode) {
             "/b",
             "37",
         ])
-        .output()
-        .unwrap()
-        .status;
+        .status()
+        .unwrap();
     assert_eq!(status.code(), Some(37));
     let marker = first.join("marker.txt");
     assert!(marker.is_file());
     assert!(fs::write(first.join("cageforge-temp.exe"), b"busy").is_err());
+    let lease = first.parent().unwrap().join("lease");
+    assert!(lease.is_file());
+    assert_denied(read_file(&a, &lease));
     assert_read(read_file(&a, &marker), "private");
     assert_denied(read_file(&b, &marker));
     a.shutdown().unwrap();
     assert!(!first.exists());
-    assert_eq!(directory(&b), second);
+    assert_eq!(directory(b.command(&cmd)), second);
+    assert!(second.is_dir());
     b.shutdown().unwrap();
     assert!(!second.exists());
 }
