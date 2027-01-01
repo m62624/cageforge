@@ -62,8 +62,11 @@ The mode inherits as a scalar. With no inherited value it defaults to
 `disabled`. An explicit `disabled` replaces an inherited mode.
 
 The [desktop example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/linux-desktop.toml)
-keeps IP access off on every platform. Only Linux applies the display
-setting. A private display requires offline networking and no external
+keeps IP access off on every platform. Linux applies the display setting.
+Windows uses the example's explicit [named-pipe policy](0023-local-ipc-capability.md#windows-command-policy).
+macOS ignores both sections.
+
+A private display requires offline networking and no external
 local sockets. It grants no access to additional files. These requirements
 are checked after inheritance and platform selection. Reject unknown
 fields, an empty `gui` table, duplicate declarations and placement outside

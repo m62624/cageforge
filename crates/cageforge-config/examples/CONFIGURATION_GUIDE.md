@@ -121,14 +121,20 @@ In [linux-desktop.toml](https://github.com/m62624/cageforge/blob/main/crates/cag
 ```toml
 [profiles.desktop.platforms.linux.gui]
 mode = "auto"
+
+[profiles.desktop.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"
 ```
 
 On Linux, `auto` offers the available private display protocols.
 Use `wayland` or `x11` to require one. A child profile can set
 `disabled` to turn off an inherited display. Windows and macOS ignore
-the Linux section. On Windows this example keeps the default
-[strict named-pipe policy](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy),
-so Cageforge rejects the command before it starts.
+the Linux section.
+
+On Windows, the example lets Windows check local pipe access against
+the sandbox token and each pipe's permissions. Omit the Windows section
+if you require [strict pipe isolation](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy).
+In that case, both ACL and MXC refuse to start the command.
 
 Keep IP access off and omit external socket grants. File rules and
 [owner limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#owner-limits)

@@ -9,3 +9,7 @@ mode = "disabled"
 
 [profiles.desktop.platforms.linux.gui]
 mode = "auto"
+
+# On Windows, let the sandbox token and each pipe's ACL govern local access.
+[profiles.desktop.platforms.windows.local_ipc]
+windows_named_pipe_mode = "os_policy"

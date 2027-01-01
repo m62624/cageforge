@@ -245,6 +245,42 @@ fn windows_offline_write_examples_use_acl_with_unix_sockets_disabled() {
 }
 
 #[test]
+fn desktop_example_keeps_display_and_pipe_settings_on_their_own_platforms() {
+    use cageforge_policy::{LinuxGuiMode, NetworkMode, WindowsBackendMode, WindowsNamedPipeMode};
+
+    let config = Config::from_toml(include_str!("../examples/linux-desktop.toml")).unwrap();
+    assert_eq!(config.default_profile_name(), Some("desktop"));
+    for (platform, display, pipes) in [
+        (
+            PlatformId::Linux,
+            LinuxGuiMode::Auto,
+            WindowsNamedPipeMode::Strict,
+        ),
+        (
+            PlatformId::Macos,
+            LinuxGuiMode::Disabled,
+            WindowsNamedPipeMode::Strict,
+        ),
+        (
+            PlatformId::Windows,
+            LinuxGuiMode::Disabled,
+            WindowsNamedPipeMode::OsPolicy,
+        ),
+    ] {
+        let profile = config.resolve_for_platform("desktop", platform).unwrap();
+        let policy = profile.policy();
+        assert_eq!(policy.linux_gui(), display, "{platform:?}");
+        assert_eq!(
+            policy.network().windows_named_pipe_mode(),
+            pipes,
+            "{platform:?}"
+        );
+        assert_eq!(policy.network().mode(), NetworkMode::Disabled);
+        assert_eq!(profile.windows_backend(), WindowsBackendMode::Auto);
+    }
+}
+
+#[test]
 fn windows_network_profiles_share_one_proxy_allowlist() {
     use cageforge_policy::{
         NetworkDecision::{Allow, Deny},

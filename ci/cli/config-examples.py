@@ -15,7 +15,7 @@ from threading import Thread
 
 import manual_examples
 import readme_examples
-from config_evidence import DESKTOP_DENIALS, EXAMPLES, PLATFORM, expected_manual, manual_results, preview, record, save
+from config_evidence import EXAMPLES, PLATFORM, desktop_denial, expected_manual, manual_results, preview, record, save
 
 WINDOWS = sys.platform == "win32"
 RESULTS = []
@@ -308,15 +308,40 @@ def stage_macos_runtime(root):
     return runtime
 
 
+def check_desktop_example(cli, root, backend=None):
+    # The published profile runs on Windows and macOS. Only Linux needs a display.
+    work = root / f"desktop-{backend or PLATFORM}"
+    work.mkdir()
+    linux = PLATFORM == "linux"
+    run_example(cli, root, work, "linux-desktop", "echo verified", "echo verified",
+                approve=False, denied=linux, backend=backend,
+                env=dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="") if linux else None)
+    if not WINDOWS:
+        return
+
+    # Remove only the Windows opt-in. Never count this negative control as
+    # the result of running the published document.
+    source = (work / "linux-desktop.toml").read_text(encoding="utf-8")
+    opt_in = 'windows_named_pipe_mode = "os_policy"'
+    assert source.count(opt_in) == 1
+    strict = work / "strict-pipes.toml"
+    strict.write_text(source.replace(opt_in, ""), encoding="utf-8")
+    cmd = Path(os.environ["SystemRoot"]) / "System32/cmd.exe"
+    for action in ("check", "run"):
+        result = subprocess.run(
+            [cli, "--diagnostic-format", "json", action, "--config", strict, "--windows-backend", backend,
+             "--", cmd, "/d", "/c", "echo verified"],
+            cwd=work, stdin=subprocess.DEVNULL, text=True, capture_output=True, timeout=90,
+        )
+        assert result.returncode == 2 and not result.stdout.strip(), result
+        desktop_denial(failure_report(action, result.stderr), PLATFORM)
+
+
 def check_platform_examples(cli, root):
     work = root / "tools"
     work.mkdir()
     run_example(cli, root, work, "permission-on-demand", "echo verified", "echo verified", approve=False)
-    # Only Linux selects the display. Force a headless host there. Windows
-    # retains strict named-pipe isolation because the file never opts out.
-    run_example(cli, root, work, "linux-desktop", "echo verified", "echo verified",
-                approve=False, denied=PLATFORM in DESKTOP_DENIALS, backend="acl" if WINDOWS else None,
-                env=dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="") if PLATFORM == "linux" else None)
+    check_desktop_example(cli, root, backend="acl" if WINDOWS else None)
     if WINDOWS:
         run_example(cli, root, work, "local-ipc-platforms", "", "echo verified")
     else:
@@ -733,6 +758,7 @@ def network(cli, root, work):
         engines = ("acl", "mxc") if mxc else ("acl",)
         if mxc:
             check_windows_glob_ceiling(cli, root, mxc=True)
+            check_desktop_example(cli, root, backend="mxc")
             manual = manual_examples.check_filesystem(cli, root, expect_child_denial, backend="mxc")
     check_network_denials(cli, work)
     with local_origin() as origin:

@@ -33,14 +33,13 @@ class EvidenceChecks(unittest.TestCase):
             if item["operation"].startswith("platform-targets-windows.toml#"):
                 review["check"] = "backend_unsupported_capability"
                 denial = {"code": review["check"], "stage": "prepare"}
-            if item["operation"] == "linux-desktop.toml#@default" and evidence.PLATFORM != "macos":
-                reason = ({"code": "linux_gui_unavailable", "operation": "prepare_display"}
-                          if evidence.PLATFORM == "linux" else {
-                              "code": "windows_unsupported_capability", "field": "local_ipc.windows_named_pipe_mode",
-                              "resource": {"kind": "capability", "value": "network_windows_named_pipe_rules"},
-                          })
-                review.update(check=reason["code"], denial=reason)
-                denial = dict(reason, stage="prepare", category="unsupported")
+            if item["operation"] == "linux-desktop.toml#@default":
+                if evidence.PLATFORM == "linux":
+                    reason = {"code": "linux_gui_unavailable", "operation": "prepare_display"}
+                    review.update(check=reason["code"], denial=reason)
+                    denial = dict(reason, stage="prepare", category="unsupported")
+                elif evidence.PLATFORM == "windows" and group == "network":
+                    review["backend"] = "mxc"
             name, profile = item["operation"].split("#")
             evidence.record(rows, name, None if profile == "@default" else profile, review, denial)
         report = {"build": evidence.build(binary), "inventory": inventory,
@@ -150,32 +149,40 @@ class EvidenceChecks(unittest.TestCase):
         summary = ('Source  TOML profile "desktop"\nTemp  Disabled\nNetwork  Disabled\n'
                    'Approval  Disabled\nNetwork route Offline\n')
         display = "Private display  auto (Wayland and X11 where available)\n"
-        for system in ("linux", "macos", "windows"):
-            with self.subTest(system=system), patch.object(evidence, "PLATFORM", system):
+        for system, suite in (("linux", "offline"), ("macos", "offline"),
+                              ("windows", "offline"), ("windows", "network")):
+            with self.subTest(system=system, suite=suite), patch.object(evidence, "PLATFORM", system):
                 linux = system == "linux"
                 evidence.verify_preview(summary + (display if linux else ""), document, None, system)
                 with self.assertRaises(ValueError):
                     evidence.verify_preview(summary + ("" if linux else display), document, None, system)
-                report = self.report()
+                report = self.report(suite)
                 row = next(r for r in report["results"] if r["operation"] == file + "#@default")
-                failures = {"check": "passed" if system != "macos" else "linux_gui_unavailable",
-                            "stage": "prepare" if system == "macos" else "run", "outcome": "skipped",
+                failures = {"check": "passed" if linux else "linux_gui_unavailable",
+                            "stage": "run" if linux else "prepare", "outcome": "skipped",
                             "explain": "failed", "mode": "Proxy", "selected": "other", "denial": {}}
                 if system == "windows":
-                    failures["backend"] = "mxc"
+                    failures["backend"] = "mxc" if suite == "offline" else "acl"
+                    failures["check"] = "windows_unsupported_capability"
                 for key, value in failures.items():
                     with patch.dict(row, {key: value}), self.assertRaisesRegex(ValueError, file):
-                        evidence.validate(report, Path(__file__), "offline")
-                if system != "macos":
-                    denial = dict(row["denial"], stage="prepare", category="unsupported")
-                    invalid = ({"code": "linux_gui_isolation"} if linux else
-                               {"resource": {"kind": "capability", "value": "other"}})
-                    for change in (invalid, {"stage": "run"}, {"category": "setup"}):
-                        with self.assertRaisesRegex(ValueError, file):
-                            evidence.desktop_denial(dict(denial, **change), system)
+                        evidence.validate(report, Path(__file__), suite)
                 report["results"].remove(row)
                 with self.assertRaisesRegex(ValueError, file):
-                    evidence.validate(report, Path(__file__), "offline")
+                    evidence.validate(report, Path(__file__), suite)
+
+    def test_desktop_controls_require_the_specific_reason(self):
+        reasons = {
+            "linux": {"code": "linux_gui_unavailable", "operation": "prepare_display"},
+            "windows": {"code": "windows_unsupported_capability", "field": "local_ipc.windows_named_pipe_mode",
+                        "resource": {"kind": "capability", "value": "network_windows_named_pipe_rules"}},
+        }
+        for system, reason in reasons.items():
+            denial = dict(reason, stage="prepare", category="unsupported")
+            self.assertEqual(evidence.desktop_denial(denial, system), reason)
+            for field in denial:
+                with self.subTest(system=system, field=field), self.assertRaisesRegex(ValueError, "linux-desktop"):
+                    evidence.desktop_denial(dict(denial, **{field: "other"}), system)
 
     def test_missing_profile_even_if_another_profile_ran_twice(self):
         report = self.report()

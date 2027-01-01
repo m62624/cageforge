@@ -19,7 +19,8 @@ PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platfor
 NETWORK = {"direct-network.toml", "network-gateway.toml", "network-limits.toml", "permission-inheritance.toml",
            "profile-inheritance.toml", "platform-targets-windows.toml",
            "platform-targets-unix.toml", "network-deny.toml"}
-DESKTOP_DENIALS = {
+# Negative controls only. Windows runs the published document successfully.
+DESKTOP_CONTROL_DENIALS = {
     "linux": {"code": "linux_gui_unavailable", "operation": "prepare_display"},
     "windows": {"code": "windows_unsupported_capability", "field": "local_ipc.windows_named_pipe_mode",
                 "resource": {"kind": "capability", "value": "network_windows_named_pipe_rules"}},
@@ -84,6 +85,9 @@ def inventory(suite, system=None):
             profile = selection or default
             group = "build" if name == "build.toml" else "network" if name in NETWORK else "offline"
             if name == "runnable/windows/network.toml" and profile != "offline":
+                group = "network"
+            # The Windows 11 network job also runs this offline profile on MXC.
+            if name == "linux-desktop.toml" and system == "windows" and suite == "network":
                 group = "network"
             if suite != group:
                 continue
@@ -199,7 +203,7 @@ def verify_preview(text, document, profile, system=PLATFORM):
 
 def desktop_denial(report, system):
     """Keep the reason shared by check and run, without recording paths or command arguments."""
-    expected = DESKTOP_DENIALS.get(system)
+    expected = DESKTOP_CONTROL_DENIALS.get(system)
     if (not expected or report.get("stage") != "prepare" or report.get("category") != "unsupported"
             or any(report.get(key) != value for key, value in expected.items())):
         raise ValueError(f"Unexpected linux-desktop.toml denial on {system}: {report}")
@@ -336,8 +340,8 @@ def validate_report(report, suite, expected_build):
             continue
         else:
             desktop = op == "linux-desktop.toml#@default"
-            denial = DESKTOP_DENIALS.get(system) if desktop else None
-            if desktop and system == "windows" and backend != "acl":
+            denial = DESKTOP_CONTROL_DENIALS["linux"] if desktop and system == "linux" else None
+            if desktop and system == "windows" and backend != ("mxc" if suite == "network" else "acl"):
                 raise ValueError(f"{op}: wrong backend {backend}")
             expected_check = denial["code"] if denial else "passed"
             expected_outcome = "expected-denial" if denial else "passed"
