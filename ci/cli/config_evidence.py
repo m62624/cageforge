@@ -138,6 +138,7 @@ def route_for(values):
 def expected_fields(document, selected, system):
     """Read independent expectations from the actual staged file, including replacements."""
     values = {"network.mode": "disabled", "network.domain_mode": "enabled", "network.domains": [],
+              "gui.mode": None,
               "network_limits.bytes": None, "network_limits.connections": None,
               "network.local_network_access": "deny", "filesystem.temp": "disabled", "approval.mode": "disabled"}
     owners = set()
@@ -162,6 +163,11 @@ def verify_preview(text, document, profile, system=PLATFORM):
         observed = re.search(rf"^{label}\s+(\w+)", text, re.MULTILINE)
         if not observed or observed[1].casefold() != expected[key].replace("-", ""):
             raise ValueError(f"{selected}: {key} must be {expected[key]}, got {observed and observed[1]}")
+    display = re.search(r"^Private display\s+(\w+)", text, re.MULTILINE)
+    if system != "linux" and display:
+        raise ValueError(f"{selected}: unexpected private display on {system}")
+    if expected["gui.mode"] is not None and (not display or display[1] != expected["gui.mode"]):
+        raise ValueError(f"{selected}: expected gui.mode = {expected['gui.mode']}")
     for owner in owners:
         if not re.search(rf'^Ceiling\s+"{re.escape(owner)}(?:\.platforms\.{system})?"$', text, re.MULTILINE):
             raise ValueError(f"{selected}: missing owner limit {owner}")
@@ -186,7 +192,7 @@ def verify_preview(text, document, profile, system=PLATFORM):
     return {"selected": selected, "mode": route[1]}
 
 
-def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=False):
+def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=False, env=None):
     """Use the same argv and selected backend as run. Check never approves a request."""
     args = ["--config", config]
     if profile:
@@ -200,7 +206,7 @@ def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=
     for action in ["explain", "check"]:
         output = subprocess.run(
             [cli, "--color", "never", "--diagnostic-format", "json", action, *args],
-            cwd=cwd, text=True, capture_output=True, errors="replace", timeout=90,
+            cwd=cwd, text=True, capture_output=True, errors="replace", timeout=90, env=env,
             stdin=subprocess.DEVNULL,
         )
         if output.returncode:
@@ -211,7 +217,7 @@ def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=
         if action == "check":
             assert not denied and "native preparation" in output.stdout, output
         else:
-            result.update(verify_preview(output.stdout, document, profile))
+            result.update(verify_preview(output.stdout, document, profile, PLATFORM))
             if PLATFORM == "windows":
                 result["backend"] = re.search(r"Windows backend\s+(\w+)", output.stdout)[1].lower()
                 if backend in ("acl", "mxc"):
@@ -309,10 +315,14 @@ def validate_report(report, suite, expected_build):
               and row.get("check") == "linux_offline_unix_socket_unavailable"):
             # Kernel support for this facility has its own mandatory ABI 9 job.
             continue
-        elif (row.get("selected") != operations[op]["profile"] or row.get("mode") != operations[op]["expected_route"]
-              or row.get("outcome") != "passed" or row.get("stage") != "run"
-              or row.get("check") != "passed" or row.get("explain") != "passed"):
-            raise ValueError(f"{op}: incomplete native scenario")
+        else:
+            headless = system == "linux" and op == "linux-desktop.toml#@default"
+            expected_check = "linux_gui_unavailable" if headless else "passed"
+            expected_outcome = "expected-denial" if headless else "passed"
+            if (row.get("selected") != operations[op]["profile"] or row.get("mode") != operations[op]["expected_route"]
+                    or row.get("outcome") != expected_outcome or row.get("stage") != ("prepare" if headless else "run")
+                    or row.get("check") != expected_check or row.get("explain") != "passed"):
+                raise ValueError(f"{op}: incomplete native scenario")
 
 
 def save(cli, suite, rows, documentation, *, manual=()):

@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import runpy
+import tomllib
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
@@ -31,6 +32,9 @@ class EvidenceChecks(unittest.TestCase):
             denial = None
             if item["operation"].startswith("platform-targets-windows.toml#"):
                 review["check"] = "backend_unsupported_capability"
+                denial = {"code": review["check"], "stage": "prepare"}
+            if item["operation"] == "linux-desktop.toml#@default" and evidence.PLATFORM == "linux":
+                review["check"] = "linux_gui_unavailable"
                 denial = {"code": review["check"], "stage": "prepare"}
             name, profile = item["operation"].split("#")
             evidence.record(rows, name, None if profile == "@default" else profile, review, denial)
@@ -134,6 +138,29 @@ class EvidenceChecks(unittest.TestCase):
             with self.subTest(reports=reports, options=options):
                 with self.assertRaises((AssertionError, json.JSONDecodeError)):
                     run(*reports, **options)
+
+    def test_desktop_example_requires_the_target_specific_result(self):
+        file = "linux-desktop.toml"
+        document = tomllib.loads((evidence.EXAMPLES / file).read_text(encoding="utf-8"))
+        summary = ('Source  TOML profile "desktop"\nTemp  Disabled\nNetwork  Disabled\n'
+                   'Approval  Disabled\nNetwork route Offline\n')
+        display = "Private display  auto (Wayland and X11 where available)\n"
+        for system in ("linux", "macos", "windows"):
+            with self.subTest(system=system), patch.object(evidence, "PLATFORM", system):
+                linux = system == "linux"
+                evidence.verify_preview(summary + (display if linux else ""), document, None, system)
+                with self.assertRaises(ValueError):
+                    evidence.verify_preview(summary + ("" if linux else display), document, None, system)
+                report = self.report()
+                row = next(r for r in report["results"] if r["operation"] == file + "#@default")
+                for key, value in (("check", "passed" if linux else "linux_gui_unavailable"),
+                                   ("stage", "run" if linux else "prepare"), ("outcome", "skipped"),
+                                   ("explain", "failed"), ("mode", "Proxy"), ("selected", "other")):
+                    with patch.dict(row, {key: value}), self.assertRaisesRegex(ValueError, file):
+                        evidence.validate(report, Path(__file__), "offline")
+                report["results"].remove(row)
+                with self.assertRaisesRegex(ValueError, file):
+                    evidence.validate(report, Path(__file__), "offline")
 
     def test_missing_profile_even_if_another_profile_ran_twice(self):
         report = self.report()

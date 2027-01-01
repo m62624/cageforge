@@ -43,7 +43,8 @@ def stage(work, name):
 
 
 def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
-                expected="verified", stderr_marker=None, approve=True, profile=None, denied=False, backend=None):
+                expected="verified", stderr_marker=None, approve=True, profile=None, denied=False, backend=None,
+                env=None):
     source = (EXAMPLES / (name + ".toml")).read_text(encoding="utf-8")
     for original, value in replacements:
         assert original in source, (name, original)
@@ -64,8 +65,8 @@ def run_example(cli, root, workspace, name, posix, windows, *, replacements=(),
         command = [Path(os.environ["SystemRoot"]) / "System32" / program, *arguments]
     else:
         command = ["/bin/sh", "-c", posix]
-    review = preview(cli, workspace, config, command, profile, backend, denied=denied)
-    env = {**os.environ, "EXAMPLE_TOKEN": "excluded"}
+    review = preview(cli, workspace, config, command, profile, backend, denied=denied, env=env)
+    env = dict(os.environ if env is None else env, EXAMPLE_TOKEN="excluded")
     if WINDOWS and name == "environment-order":
         # cmd.exe can leave a hidden current-directory entry in the host block.
         env["=C:"] = os.environ["SystemRoot"]
@@ -311,6 +312,14 @@ def check_platform_examples(cli, root):
     work = root / "tools"
     work.mkdir()
     run_example(cli, root, work, "permission-on-demand", "echo verified", "echo verified", approve=False)
+    # The file is portable. Only Linux selects the private display. Always
+    # exercise the no-desktop case here, even from a developer's GUI session.
+    linux = PLATFORM == "linux"
+    desktop = run_example(cli, root, work, "linux-desktop", "echo verified", "echo verified",
+                          approve=False, denied=linux, backend="acl" if WINDOWS else None,
+                          env=dict(os.environ, DISPLAY="", WAYLAND_DISPLAY="") if linux else None)
+    if linux:
+        assert desktop["code"] == "linux_gui_unavailable" and desktop["stage"] == "prepare", desktop
     if WINDOWS:
         run_example(cli, root, work, "local-ipc-platforms", "", "echo verified")
     else:
