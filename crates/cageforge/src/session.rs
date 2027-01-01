@@ -984,14 +984,24 @@ mod tests {
                 .build()
                 .unwrap();
             assert_eq!(changes.proposed_policy().linux_gui(), mode);
-            let grant = GrantAuthority::new()
-                .approve(&changes, PermissionScope::Session)
+            let host = GrantAuthority::new();
+            let pending = session
+                .request()
+                .path(directory.path(), Access::ReadWrite)
+                .build()
                 .unwrap();
+            let stale = host.approve(&pending, PermissionScope::Session).unwrap();
+            let grant = host.approve(&changes, PermissionScope::Session).unwrap();
             session.apply(grant).unwrap();
             assert_eq!(session.linux_gui().unwrap(), mode);
             assert_eq!(first.linux_gui(), mode);
             assert!(matches!(first.check(), Err(RunError::StaleRequest)));
             let before = session.explain().unwrap();
+            let policy = session.policy().unwrap();
+            assert!(matches!(session.apply(stale), Err(RunError::StaleRequest)));
+            assert!(session.policy().unwrap().same_version(&policy));
+            assert_eq!(session.explain().unwrap(), before);
+            assert_eq!(session.linux_gui().unwrap(), mode);
             assert!(
                 session
                     .request()

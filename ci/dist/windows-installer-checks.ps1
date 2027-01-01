@@ -223,6 +223,18 @@ Invoke-Msi i $msi
 try {
     Assert-InstalledFiles $bin
     Assert-FreshCommand $cli $version
+    # All installed executables match the ZIP. Inspect the MSI copy once.
+    $page = (& $cli manual --format man | Out-String).Replace('\-', '-')
+    if ($LASTEXITCODE -or !$page.Contains('.TH CAGEFORGE-CLI 1 ') -or
+        $page.Contains('PRIVATE DISPLAYS') -or $page.Contains('--gui')) {
+        throw 'Expected the Windows manual without Linux display options'
+    }
+    foreach ($command in 'run', 'check', 'explain') {
+        $helpText = (& $cli $command --help | Out-String)
+        if ($LASTEXITCODE -or !$helpText.Contains('Usage:') -or $helpText.Contains('--gui')) {
+            throw "Unexpected Windows help for $command"
+        }
+    }
     $cache = "$work\verified"
     foreach ($directory in @("$work\zip", "$custom\bin", $userBin, $bin)) {
         $status = & "$directory\cageforge-cli.exe" --diagnostic-format=json helpers status --directory $cache |

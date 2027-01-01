@@ -115,6 +115,17 @@ class Installer(unittest.TestCase):
         self.addCleanup(faulthandler.cancel_dump_traceback_later)
         self.new_home()
 
+    def test_private_display_help_matches_archive_target(self):
+        linux = target.endswith("-linux-gnu")
+        page = self.invoke(binary, "manual", "--format", "man").stdout.replace(r"\-", "-")
+        self.assertIn(".TH CAGEFORGE-CLI 1 ", page)
+        self.assertEqual("PRIVATE DISPLAYS" in page, linux, target)
+        self.assertEqual("--gui" in page, linux, target)
+        for name in ("run", "check", "explain"):
+            help_text = self.invoke(binary, name, "--help").stdout
+            self.assertIn("Usage:", help_text)
+            self.assertEqual("--gui" in help_text, linux, (target, name))
+
     def test_terminal_drains_output_before_and_after_confirmation(self):
         # Fill more than a PTY buffer in both directions of the dialogue.
         script = """
