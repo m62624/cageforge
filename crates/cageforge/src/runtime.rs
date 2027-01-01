@@ -245,6 +245,10 @@ pub(crate) fn checked_context(
     explicit_cwd: bool,
 ) -> Result<PathResolutionContext, RuntimeInputError> {
     use crate::{FilesystemDecision, FilesystemTarget, is_within};
+    #[cfg(not(target_os = "linux"))]
+    if policy.linux_gui() != crate::LinuxGuiMode::Disabled {
+        return Err(RuntimeInputError::UnsupportedLinuxGui);
+    }
     let fs = policy.filesystem();
     for rule in fs.entries().iter().filter(|rule| rule.access().can_read()) {
         let FilesystemTarget::Scope(scope) = rule.target() else {

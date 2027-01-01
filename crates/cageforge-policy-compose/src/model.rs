@@ -37,6 +37,7 @@ pub struct CompositionRequest<'a> {
 /// The effective policy constraints after composition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EffectiveSandbox {
+    linux_gui: cageforge_policy::LinuxGuiMode,
     filesystem: EffectiveFilesystemPolicy,
     network: EffectiveNetworkPolicy,
     environment: EffectiveEnvironment,
@@ -130,6 +131,11 @@ impl<'a> CompositionRequest<'a> {
 }
 
 impl EffectiveSandbox {
+    /// Returns the owner's immutable private display choice for each command.
+    pub const fn linux_gui(&self) -> cageforge_policy::LinuxGuiMode {
+        self.linux_gui
+    }
+
     /// Bind a shared counter for all gateways of a session. A command keeps
     /// its original limits even if the controller later raises the total.
     /// An already bound policy always retains its original accounting.
@@ -148,8 +154,10 @@ impl EffectiveSandbox {
         workspace_roots: Option<Vec<PathBuf>>,
         workspace_root_limit: Option<Vec<PathBuf>>,
         private_temp_allowed: bool,
+        linux_gui: cageforge_policy::LinuxGuiMode,
     ) -> Self {
         Self {
+            linux_gui,
             filesystem,
             network,
             environment,

@@ -14,10 +14,39 @@ use crate::PathSelector;
 use crate::PolicyError;
 
 /// The complete platform-independent sandbox request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SandboxPolicy {
     filesystem: FilesystemPolicy,
     network: NetworkPolicy,
+    linux_gui: LinuxGuiMode,
+}
+
+/// Private display protocols selected by the owner for an offline command.
+/// The [Linux display boundary](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#private-display-boundary)
+/// applies independently to each command and its descendants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LinuxGuiMode {
+    /// Preserve the ordinary launch without a private display.
+    #[default]
+    Disabled,
+    /// Offer all available private protocols to the client.
+    Auto,
+    /// Require only the private X11 server.
+    X11,
+    /// Require only the private Wayland compositor.
+    Wayland,
+}
+
+impl LinuxGuiMode {
+    /// Returns the stable spelling used by portable configuration.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Auto => "auto",
+            Self::X11 => "x11",
+            Self::Wayland => "wayland",
+        }
+    }
 }
 
 impl SandboxPolicy {
@@ -26,6 +55,7 @@ impl SandboxPolicy {
         Self {
             filesystem,
             network,
+            linux_gui: LinuxGuiMode::Disabled,
         }
     }
 
@@ -82,6 +112,19 @@ impl SandboxPolicy {
         Ok(self)
     }
 
+    /// Selects a private display for each Linux command. Only offline
+    /// networking without additional external IPC is compatible.
+    #[must_use]
+    pub const fn with_linux_gui(mut self, mode: LinuxGuiMode) -> Self {
+        self.linux_gui = mode;
+        self
+    }
+
+    /// Returns the owner's display choice. It never contains a socket name or cookie.
+    pub const fn linux_gui(&self) -> LinuxGuiMode {
+        self.linux_gui
+    }
+
     /// Returns the filesystem boundary.
     pub const fn filesystem(&self) -> &FilesystemPolicy {
         &self.filesystem
@@ -96,6 +139,18 @@ impl SandboxPolicy {
     pub fn validate(&self) -> Result<(), PolicyError> {
         self.filesystem.validate()?;
         self.network.validate()?;
+        if self.linux_gui != LinuxGuiMode::Disabled {
+            if self.network.mode() != crate::NetworkMode::Disabled {
+                return Err(PolicyError::LinuxGuiNetworkConflict);
+            }
+            if self.network.unix_socket_mode() != crate::UnixSocketMode::Disabled
+                || !self.network.unix_sockets().is_empty()
+                || !self.network.local_ipc().is_empty()
+                || self.network.windows_named_pipe_mode() != crate::WindowsNamedPipeMode::Strict
+            {
+                return Err(PolicyError::LinuxGuiIpcConflict);
+            }
+        }
         Ok(())
     }
 
@@ -106,9 +161,25 @@ impl SandboxPolicy {
     /// the composition crate, instead of compiling raw filesystem entries with
     /// its own ordering rules.
     pub fn normalized(&self) -> Result<Self, PolicyError> {
-        Ok(Self::new(
-            self.filesystem.normalized()?,
-            self.network.normalized()?,
-        ))
+        self.validate()?;
+        Ok(
+            Self::new(self.filesystem.normalized()?, self.network.normalized()?)
+                .with_linux_gui(self.linux_gui),
+        )
+    }
+}
+
+// Stored preflight approvals include the debug form of the policy. Preserve
+// the historical representation of an ordinary, non-graphical command.
+impl std::fmt::Debug for SandboxPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut policy = f.debug_struct("SandboxPolicy");
+        policy
+            .field("filesystem", &self.filesystem)
+            .field("network", &self.network);
+        if self.linux_gui != LinuxGuiMode::Disabled {
+            policy.field("linux_gui", &self.linux_gui);
+        }
+        policy.finish()
     }
 }

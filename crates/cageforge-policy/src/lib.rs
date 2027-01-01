@@ -55,4 +55,4 @@ pub use network::{AuthorizedSocketAddr, ConnectionAuthorization, NetworkDecision
 pub use network::{UnixSocketMode, WindowsNamedPipeMode};
 pub use path::PathPattern;
 pub use path::PathSelector;
-pub use policy::SandboxPolicy;
+pub use policy::{LinuxGuiMode, SandboxPolicy};

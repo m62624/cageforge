@@ -476,3 +476,41 @@ fn batched_network_capabilities_keep_wire_identity_and_exact_scope() {
     assert!(!both.is_subset_of(&read));
     assert_eq!(read, batch);
 }
+
+#[test]
+fn old_console_grants_cannot_authorize_a_private_display() {
+    use cageforge_permissions::DisplayCapability::{Wayland, WaylandOrX11, X11};
+
+    let console = request();
+    // Serialize exactly the pre-display fields, in their original order.
+    let legacy = format!(
+        r#"{{"tool_id":"tool","tool_version":"1.0.0","manifest_digest":"{}","config_digest":"{}","platform":"linux","architecture":"x86_64","capabilities":{}}}"#,
+        "a".repeat(64),
+        "b".repeat(64),
+        serde_json::to_string(console.capabilities()).unwrap()
+    );
+    assert_eq!(serde_json::to_string(&console).unwrap(), legacy);
+    assert_eq!(
+        serde_json::from_str::<PermissionRequest>(&legacy).unwrap(),
+        console
+    );
+
+    let path = tempfile::tempdir().unwrap();
+    let store = PermissionStore::open(path.path().join("grants.json")).unwrap();
+    let authority = GrantAuthority::new();
+    for capability in [None, Some(Wayland), Some(X11), Some(WaylandOrX11)] {
+        let item = console.clone().with_private_display(capability);
+        assert_eq!(item.private_display(), capability);
+        assert!(store.get(&item).unwrap().is_none());
+        let grant = authority
+            .approve(&item, PermissionScope::Persistent)
+            .unwrap();
+        store.put(&grant, &item).unwrap();
+        assert_eq!(store.get(&item).unwrap(), Some(grant));
+        let extra = PermissionSet::new().with_filesystem(
+            FilesystemCapability::new(FilesystemOperation::Read, "/opt/application").unwrap(),
+        );
+        let expanded = PermissionEscalationRequest::new(item, extra, None).unwrap();
+        assert_eq!(expanded.request().private_display(), capability);
+    }
+}

@@ -59,6 +59,22 @@ pub struct PermissionRequest {
     platform: PlatformId,
     architecture: String,
     capabilities: PermissionSet,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    private_display: Option<DisplayCapability>,
+}
+
+/// Private client protocols fixed by the owner for this request.
+/// This is part of the request identity. It cannot be added to a
+/// [permission set](PermissionSet) during escalation or partial approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DisplayCapability {
+    /// Only the command's private Wayland compositor.
+    Wayland,
+    /// Only the command's private X server.
+    X11,
+    /// The client may use either or both available private protocols.
+    WaylandOrX11,
 }
 
 /// A decision the host can review before issuing a grant.
@@ -310,7 +326,8 @@ impl PermissionEscalationRequest {
             base.platform(),
             base.architecture(),
             capabilities,
-        )?;
+        )?
+        .with_private_display(base.private_display());
         Ok(Self {
             base,
             request,
@@ -374,7 +391,20 @@ impl PermissionRequest {
             platform,
             architecture: validate_identity(architecture.into(), "architecture")?,
             capabilities,
+            private_display: None,
         })
+    }
+
+    /// Bind the owner's private display choice to this descriptive request.
+    /// Changing it requires a new decision, even with identical command digests.
+    pub fn with_private_display(mut self, display: Option<DisplayCapability>) -> Self {
+        self.private_display = display;
+        self
+    }
+
+    /// Allowed private client protocols. No host display details are stored.
+    pub const fn private_display(&self) -> Option<DisplayCapability> {
+        self.private_display
     }
 
     /// Select a subset before asking for approval. Retain the original identity.

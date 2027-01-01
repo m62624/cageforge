@@ -64,6 +64,48 @@ pub(super) fn build_filter(
     }
     match mode {
         NetworkHardeningMode::None => {}
+        NetworkHardeningMode::DisplayServer { x11 } => {
+            // The server gets a separate mount and network namespace. Its
+            // private X11 listener is its only reason to open local sockets.
+            add_disabled_network_rules(&mut rules)?;
+            for syscall in [
+                libc::SYS_getpeername,
+                libc::SYS_getsockname,
+                libc::SYS_shutdown,
+                libc::SYS_getsockopt,
+                libc::SYS_setsockopt,
+                libc::SYS_sendto,
+            ] {
+                rules.remove(&syscall);
+            }
+            if x11 {
+                for syscall in [
+                    libc::SYS_connect,
+                    libc::SYS_accept,
+                    libc::SYS_accept4,
+                    libc::SYS_bind,
+                    libc::SYS_listen,
+                ] {
+                    rules.remove(&syscall);
+                }
+            } else {
+                deny_syscall(&mut rules, libc::SYS_socket);
+                deny_syscall(&mut rules, libc::SYS_execve);
+                deny_syscall(&mut rules, libc::SYS_execveat);
+            }
+            for syscall in [
+                libc::SYS_request_key,
+                libc::SYS_add_key,
+                libc::SYS_keyctl,
+                libc::SYS_pidfd_getfd,
+                libc::SYS_setns,
+                libc::SYS_unshare,
+                libc::SYS_mount,
+                libc::SYS_open_by_handle_at,
+            ] {
+                deny_syscall(&mut rules, syscall);
+            }
+        }
         NetworkHardeningMode::DirectWithoutUnixSockets => {
             add_unix_socket_isolation_rules(&mut rules)?;
         }
@@ -71,6 +113,17 @@ pub(super) fn build_filter(
             add_pathname_unix_socket_rules(&mut rules)?;
         }
         NetworkHardeningMode::Disabled => add_disabled_network_rules(&mut rules)?,
+        NetworkHardeningMode::PrivateDisplay { x11 } => {
+            add_disabled_network_rules(&mut rules)?;
+            // A mandatory second filter stops every connect. The helper
+            // substitutes a private connected stream, never a pathname.
+            rules.remove(&libc::SYS_connect);
+            if x11 {
+                // XCB asks for the local address during Xauthority selection.
+                rules.remove(&libc::SYS_getsockname);
+            }
+            deny_syscall(&mut rules, libc::SYS_pidfd_getfd);
+        }
         NetworkHardeningMode::DisabledWithUnixSockets => {
             add_disabled_network_rules(&mut rules)?;
             rules.remove(&libc::SYS_connect); // Landlock checks the resolved socket inode.
@@ -97,6 +150,7 @@ pub(super) fn build_filter(
     if matches!(
         mode,
         NetworkHardeningMode::Disabled
+            | NetworkHardeningMode::PrivateDisplay { .. }
             | NetworkHardeningMode::DisabledWithUnixSockets
             | NetworkHardeningMode::ProxyRouted
             | NetworkHardeningMode::ProxyRoutedWithUnixSockets
@@ -105,6 +159,86 @@ pub(super) fn build_filter(
         deny_syscall(&mut rules, libc::SYS_request_key);
     }
     compile(rules, SeccompAction::Errno(libc::EPERM as u32))
+}
+
+/// After the initial exec stop the display broker no longer needs to open
+/// files, mount resources, execute code, or create threads. This filter
+/// applies to the supervisor alone and has no trace/notification actions.
+pub(super) fn build_display_supervisor_filter() -> Result<BpfProgram, SeccompBuildError> {
+    let mut allowed = BTreeMap::new();
+    for syscall in [
+        libc::SYS_accept4,
+        libc::SYS_bind,
+        libc::SYS_brk,
+        libc::SYS_clock_gettime,
+        libc::SYS_close,
+        libc::SYS_connect,
+        libc::SYS_exit,
+        libc::SYS_exit_group,
+        libc::SYS_fcntl,
+        libc::SYS_futex,
+        libc::SYS_getpid,
+        libc::SYS_gettid,
+        libc::SYS_getrandom,
+        libc::SYS_getsockopt,
+        libc::SYS_kill,
+        libc::SYS_listen,
+        libc::SYS_madvise,
+        libc::SYS_mmap,
+        libc::SYS_mprotect,
+        libc::SYS_mremap,
+        libc::SYS_munmap,
+        libc::SYS_pidfd_getfd,
+        libc::SYS_pidfd_open,
+        libc::SYS_process_vm_readv,
+        libc::SYS_ptrace,
+        libc::SYS_read,
+        libc::SYS_recvfrom,
+        libc::SYS_restart_syscall,
+        libc::SYS_rt_sigaction,
+        libc::SYS_rt_sigprocmask,
+        libc::SYS_rt_sigreturn,
+        libc::SYS_sched_yield,
+        libc::SYS_sendmsg,
+        libc::SYS_sendto,
+        libc::SYS_sigaltstack,
+        libc::SYS_tgkill,
+        libc::SYS_wait4,
+        libc::SYS_write,
+        libc::SYS_writev,
+    ] {
+        allowed.insert(syscall, Vec::new());
+    }
+    let local = SeccompCondition::new(
+        0,
+        SeccompCmpArgLen::Dword,
+        SeccompCmpOp::Eq,
+        libc::AF_UNIX as u64,
+    )
+    .map_err(|source| SeccompBuildError::Condition { source })?;
+    let stream = SeccompCondition::new(
+        1,
+        SeccompCmpArgLen::Dword,
+        SeccompCmpOp::MaskedEq(LINUX_SOCKET_TYPE_MASK),
+        libc::SOCK_STREAM as u64,
+    )
+    .map_err(|source| SeccompBuildError::Condition { source })?;
+    allowed.insert(
+        libc::SYS_socket,
+        vec![
+            SeccompRule::new(vec![local, stream])
+                .map_err(|source| SeccompBuildError::Rule { source })?,
+        ],
+    );
+    SeccompFilter::new(
+        allowed,
+        SeccompAction::Errno(libc::EPERM as u32),
+        SeccompAction::Allow,
+        target_architecture()?,
+    )
+    .map_err(|source| SeccompBuildError::Filter { source })?
+    .try_into()
+    .map_err(|source| SeccompBuildError::BpfConversion { source })
 }
 
 pub(super) fn build_local_ipc_trace_filter() -> Result<BpfProgram, SeccompBuildError> {

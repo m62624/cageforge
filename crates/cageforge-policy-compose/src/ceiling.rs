@@ -259,7 +259,8 @@ impl PolicyCeiling {
                 let layer = Arc::make_mut(layer);
                 layer.system = None;
                 let filesystem = add_system_paths(layer.policy.filesystem().clone(), paths)?;
-                layer.policy = SandboxPolicy::new(filesystem, layer.policy.network().clone());
+                layer.policy = SandboxPolicy::new(filesystem, layer.policy.network().clone())
+                    .with_linux_gui(layer.policy.linux_gui());
             }
         }
         Ok(self)

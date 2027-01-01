@@ -98,7 +98,7 @@ impl Drop for TimeoutWatchdog {
 }
 
 #[allow(unsafe_code)]
-fn open_pidfd(pid: libc::pid_t) -> io::Result<OwnedFd> {
+pub(super) fn open_pidfd(pid: libc::pid_t) -> io::Result<OwnedFd> {
     let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0_u32) };
     if descriptor < 0 {
         Err(io::Error::last_os_error())
@@ -108,7 +108,7 @@ fn open_pidfd(pid: libc::pid_t) -> io::Result<OwnedFd> {
 }
 
 #[allow(unsafe_code)]
-fn send_kill(pidfd: &OwnedFd) -> io::Result<()> {
+pub(super) fn send_kill(pidfd: &OwnedFd) -> io::Result<()> {
     let result = unsafe {
         libc::syscall(
             libc::SYS_pidfd_send_signal,

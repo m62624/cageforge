@@ -35,6 +35,33 @@ use thiserror::Error;
 /// child-process failures.
 #[derive(Debug, Error)]
 pub enum LinuxBackendError {
+    /// A private display requires ordinary offline isolation.
+    #[error("private display requires offline networking without external IPC")]
+    DisplayIncompatible,
+    /// The requested protocol or local viewer is unavailable.
+    #[error("the private display is unavailable")]
+    DisplayUnavailable {
+        /// The native cause, without display addresses or credentials.
+        #[source]
+        source: io::Error,
+    },
+    /// The selected Linux helper lacks the required display protocol.
+    #[error("the Linux helper does not support the private display protocol")]
+    DisplayHelperIncompatible,
+    /// A private display could not be safely prepared.
+    #[error("private display isolation could not be established")]
+    DisplayIsolation {
+        /// The native failure.
+        #[source]
+        source: io::Error,
+    },
+    /// An established display service or its viewer stopped unexpectedly.
+    #[error("the private display channel was lost")]
+    DisplayChannelLost {
+        /// The native failure.
+        #[source]
+        source: io::Error,
+    },
     /// A managed helper failed authentication or installation.
     #[error(transparent)]
     NativeHelpers(#[from] crate::HelperError),

@@ -235,10 +235,15 @@ impl LinuxBackend {
         request: BackendRequest<'a>,
         context: &cageforge_policy::PathResolutionContext,
     ) -> Result<PreparedBackendRequest<'a, Self>, LinuxBackendError> {
-        let prepared = request.prepare_for(self, context)?;
-        let sandbox = prepared.sandbox(self)?;
-        validate_network_lowering(self, &prepared, sandbox)?;
+        let prepared = self.prepare_for_launch(request, context)?;
+        self.check_gui(prepared.sandbox(self)?.linux_gui())?;
         Ok(prepared)
+    }
+
+    /// Probes the selected private display without showing a window.
+    /// Returns availability of Wayland and X11, in that order.
+    pub fn check_gui(&self, mode: crate::LinuxGuiMode) -> Result<(bool, bool), LinuxBackendError> {
+        crate::gui::Display::check(mode, &self.bubblewrap_file, &self.hardening_helper_file)
     }
 
     /// Lowers a prepared request to an immutable Bubblewrap plan.
@@ -348,6 +353,13 @@ impl LinuxBackend {
             &prepared,
             gateway_runtime.as_ref().map(GatewayRuntime::mount_source),
         )?;
+        let mut display = crate::gui::Display::start(
+            sandbox.linux_gui(),
+            &self.bubblewrap_file,
+            &self.hardening_helper_file,
+            &mut plan.args,
+            &mut plan.filesystem.preserved_files,
+        )?;
         let protected_create_monitor =
             ProtectedCreateMonitor::start(plan.filesystem.take_protected_create_paths())?;
         let command = prepared.command_spec(self)?;
@@ -417,6 +429,12 @@ impl LinuxBackend {
             LinuxNetworkMode::DisabledWithUnixSockets => {
                 process.env(NETWORK_MODE_ENV, NETWORK_MODE_DISABLED_WITH_UNIX);
             }
+            LinuxNetworkMode::Disabled if display.is_some() => {
+                process.env(
+                    NETWORK_MODE_ENV,
+                    crate::helper_protocol::NETWORK_MODE_DISPLAY,
+                );
+            }
             LinuxNetworkMode::Disabled => {
                 process.env(NETWORK_MODE_ENV, NETWORK_MODE_DISABLED);
             }
@@ -462,6 +480,11 @@ impl LinuxBackend {
             return Err(setup_handshake_error(&mut child, source));
         }
         if let Err(source) = auth_writer.write_all(AUTH_TOKEN) {
+            return Err(setup_handshake_error(&mut child, source));
+        }
+        if let Some(display) = display.as_mut()
+            && let Err(source) = display.send(&mut auth_writer)
+        {
             return Err(setup_handshake_error(&mut child, source));
         }
         if let Some(runtime) = &gateway_runtime
@@ -519,6 +542,9 @@ impl LinuxBackend {
             gateway_runtime.take(),
             auth_writer,
         );
+        if let Some(display) = display {
+            child.watch_display(display.services())?;
+        }
         child.observe_access = trace;
         child.live_reader = reader;
         Ok(child)
@@ -571,6 +597,17 @@ impl PreparedExecution for LinuxBackend {
         LinuxBackend::prepare(self, request, context)
     }
 
+    fn prepare_for_launch<'a>(
+        &self,
+        request: BackendRequest<'a>,
+        context: &cageforge_policy::PathResolutionContext,
+    ) -> Result<PreparedBackendRequest<'a, Self>, Self::Error> {
+        let prepared = request.prepare_for(self, context)?;
+        let sandbox = prepared.sandbox(self)?;
+        validate_network_lowering(self, &prepared, sandbox)?;
+        Ok(prepared)
+    }
+
     fn spawn<'a>(
         &self,
         prepared: PreparedBackendRequest<'a, Self>,
@@ -619,6 +656,7 @@ impl SandboxBackend for LinuxBackend {
             BackendCapability::NetworkDomainRules,
             BackendCapability::NetworkLocalAddressRestrictions,
             BackendCapability::NetworkResolvedTargets,
+            BackendCapability::LinuxPrivateDisplay,
             BackendCapability::NetworkLocalIpcIsolation,
             BackendCapability::NetworkLocalIpcRules,
             BackendCapability::NetworkLocalIpcDenyRules,
@@ -686,6 +724,11 @@ fn validate_network_lowering<'a>(
         });
     }
     let mode = network_mode(sandbox)?;
+    if sandbox.linux_gui() != crate::LinuxGuiMode::Disabled
+        && (mode != LinuxNetworkMode::Disabled || requirements.local_ipc_deny_rules())
+    {
+        return Err(LinuxBackendError::DisplayIncompatible);
+    }
     if mode == LinuxNetworkMode::DisabledWithUnixSockets {
         crate::hardening::offline_ipc::check_support()
             .map_err(|source| LinuxBackendError::OfflineUnixSocketUnavailable { source })?;

@@ -2144,3 +2144,45 @@ fn scan_candidates_match_complete_component_semantics() {
         assert_eq!(actual, expected, "{path:?}");
     }
 }
+
+#[test]
+fn display_is_an_offline_owner_choice_and_preserves_legacy_approval_input() {
+    use cageforge_policy::LinuxGuiMode;
+    let base = SandboxPolicy::read_only();
+    let original = format!(
+        "SandboxPolicy {{ filesystem: {:?}, network: {:?} }}",
+        base.filesystem(),
+        base.network()
+    );
+    assert_eq!(base.linux_gui(), LinuxGuiMode::Disabled);
+    assert_eq!(format!("{base:?}"), original);
+    for mode in [LinuxGuiMode::Auto, LinuxGuiMode::X11, LinuxGuiMode::Wayland] {
+        let request = base.clone().with_linux_gui(mode);
+        assert_eq!(request.normalized().unwrap().linux_gui(), mode);
+        assert_ne!(format!("{request:?}"), original);
+        assert_eq!(request.with_linux_gui(LinuxGuiMode::Disabled), base);
+        for network in [
+            NetworkPolicy::enabled(),
+            NetworkPolicy::unrestricted(),
+            NetworkPolicy::external(),
+        ] {
+            let invalid =
+                SandboxPolicy::new(base.filesystem().clone(), network).with_linux_gui(mode);
+            assert_eq!(
+                invalid.normalized(),
+                Err(PolicyError::LinuxGuiNetworkConflict)
+            );
+        }
+        for ipc in [UnixSocketMode::Enabled, UnixSocketMode::Restricted] {
+            let policy = SandboxPolicy::new(
+                base.filesystem().clone(),
+                NetworkPolicy::disabled().with_unix_socket_mode(ipc),
+            );
+            assert_eq!(
+                policy.clone().with_linux_gui(mode).validate(),
+                Err(PolicyError::LinuxGuiIpcConflict)
+            );
+            policy.validate().unwrap();
+        }
+    }
+}

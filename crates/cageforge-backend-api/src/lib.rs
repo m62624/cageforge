@@ -187,6 +187,11 @@ impl<'a> BackendRequest<'a> {
     /// Computes the capabilities required by this request.
     pub fn required_capabilities(&self) -> BackendCapabilities {
         let mut required = BackendCapabilities::new().with(BackendCapability::CommandExecution);
+        if self.sandbox.linux_gui() != cageforge_policy::LinuxGuiMode::Disabled {
+            required
+                .capabilities
+                .insert(BackendCapability::LinuxPrivateDisplay);
+        }
         requirements::add_command_capabilities(&mut required, self.command);
         requirements::add_filesystem_capabilities(&mut required, self.sandbox);
         requirements::add_network_capabilities(&mut required, self.sandbox);

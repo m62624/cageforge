@@ -62,6 +62,11 @@ impl BackendDiagnostic for LinuxBackendError {
                 BackendDiagnosticMetadata::new(LINUX_NATIVE_ERROR, None)
                     .with_classification("linux_hardening_helper_unavailable", Category::Setup, Stage::Prepare, "The native Linux launcher could not be prepared. No authorization cause is established by this error.", Some(PLATFORM))
             },
+            Self::DisplayIncompatible => linux_report("linux_gui_incompatible", Category::Composition, Stage::Prepare, "validate_display", "A private display requires offline networking without external IPC."),
+            Self::DisplayUnavailable { source } => linux_io_report("linux_gui_unavailable", Category::Unsupported, Stage::Prepare, "prepare_display", "The local viewer or the requested private display protocol is unavailable.", source),
+            Self::DisplayIsolation { source } => linux_io_report("linux_gui_isolation", Category::Setup, Stage::Prepare, "isolate_display", "The private display could not be isolated.", source),
+            Self::DisplayHelperIncompatible => linux_report("linux_gui_helper_incompatible", Category::Setup, Stage::Prepare, "verify_display_helper", "The Linux helper does not support this private display protocol."),
+            Self::DisplayChannelLost { source } => linux_io_report("linux_gui_channel_lost", Category::Setup, Stage::Wait, "supervise_display", "The private display service or viewer stopped unexpectedly.", source),
             Self::OfflineUnixSocketUnavailable { .. } => {
                 BackendDiagnosticMetadata::new(LINUX_UNSUPPORTED_CAPABILITY, Some("capability"))
                     .with_classification("linux_offline_unix_socket_unavailable", Category::Unsupported, Stage::Prepare,

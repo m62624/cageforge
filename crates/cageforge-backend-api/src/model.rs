@@ -176,6 +176,8 @@ pub enum BackendCapability {
     FilesystemMissingPathBehavior,
     /// Enforce protected relative paths such as the default `.git` path.
     FilesystemProtectedPaths,
+    /// Provide an isolated Linux display scoped to one command tree.
+    LinuxPrivateDisplay,
     /// Disable outbound networking.
     NetworkDisabled,
     /// Enforce local outbound networking.

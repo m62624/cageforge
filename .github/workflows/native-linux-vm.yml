@@ -200,9 +200,12 @@ jobs:
           exec bash ci/cli/check-cli.sh
           GUEST
 
-      - name: Select the focused offline IPC suite for the newer kernel
+      - name: Select offline IPC and private display checks for the newer kernel
         if: inputs.offline_unix
         run: |
+          # Only this guest needs private display services. No desktop,
+          # browser, host socket or ambient Xauthority is required.
+          printf '%s\n' libxkbcommon0 xkb-data xauth xvfb >> ci/vm/suites/native/packages
           cat > ci/vm/suites/native/run.sh <<'GUEST'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -211,6 +214,17 @@ jobs:
           cd "${CAGEFORGE_SOURCE_ROOT:?}"
           cargo test --locked -p cageforge-linux --test linux_backend offline_only_connects_to_an_explicit_unix_socket -- --exact --color never --format pretty |
               awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
+          export CAGEFORGE_TEST_XVFB=/usr/bin/Xvfb
+          cargo test --locked -p cageforge-linux --lib --no-run
+          timeout -k 10s 90s cargo test --locked -p cageforge-linux --lib -- \
+            --ignored --exact --test-threads=1 --color never --format pretty \
+            hardening::display_tests::connect_is_emulated_for_every_thread_and_child \
+            gui::connect::tests::preserves_socket_flags_and_existing_duplicates \
+            gui::connect::tests::concurrent_replacement_after_capture_does_not_retarget_connection \
+            gui::connect::tests::rejects_other_file_kinds_and_short_or_invalid_addresses \
+            gui::compositor::tests::clients_with_identical_object_ids_have_independent_callbacks \
+            gui::x11::tests::private_windows_render_and_accept_focused_input |
+              awk '{ print } /^test result: ok[.] 6 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
           GUEST
 
       - name: Run native tests inside the guest

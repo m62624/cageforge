@@ -116,6 +116,10 @@ pub enum RunError {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RuntimeInputError {
+    /// The owner explicitly requested a Linux private display on another OS.
+    #[cfg(not(target_os = "linux"))]
+    #[error("private displays require Linux")]
+    UnsupportedLinuxGui,
     /// The selected Windows engine cannot enforce the resolved profile.
     #[cfg(target_os = "windows")]
     #[error("{0}")]
@@ -290,6 +294,15 @@ impl RuntimeInputError {
         match self {
             #[cfg(target_os = "windows")]
             Self::Windows(source) => source.diagnostic_report(),
+            #[cfg(not(target_os = "linux"))]
+            Self::UnsupportedLinuxGui => {
+                let mut report = crate::BackendContractError::UnsupportedCapability {
+                    capability: crate::BackendCapability::LinuxPrivateDisplay,
+                }
+                .diagnostic_report();
+                report.field = Some("platforms.linux.gui.mode".into());
+                report
+            }
             #[cfg(feature = "config")]
             Self::Ceiling(source) => source.diagnostic_report(),
             Self::FilesystemRoot | Self::SystemWrite => {
