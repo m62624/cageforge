@@ -8,11 +8,100 @@ use std::process::{Command, ExitCode, Stdio};
 
 const COUNT: usize = 300_000;
 
+#[cfg(target_os = "windows")]
+fn check_temp(mode: &str) -> io::Result<()> {
+    use std::{env, fs, path::Path};
+
+    let temp = env::temp_dir();
+    if mode == "private" {
+        for key in ["TEMP", "TMP", "TMPDIR"] {
+            assert_eq!(temp, Path::new(&env::var_os(key).unwrap()));
+        }
+        assert!(temp.ends_with("data"));
+        assert!(
+            temp.parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .ends_with("Cageforge-Temp")
+        );
+        let marker = temp.join("probe.tmp");
+        fs::write(&marker, b"private")?;
+        assert_eq!(fs::read(marker)?, b"private");
+    } else {
+        assert_eq!(mode, "disabled");
+        assert!(!temp.iter().any(|part| part == "Cageforge-Temp"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn raw_command_line() -> Vec<u8> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCommandLineW() -> *const u16;
+    }
+
+    let mut bytes = Vec::new();
+    // SAFETY: Windows owns the NUL-terminated UTF-16 buffer for the process lifetime.
+    unsafe {
+        let mut ptr = GetCommandLineW();
+        assert!(!ptr.is_null());
+        while *ptr != 0 {
+            bytes.extend_from_slice(&(*ptr).to_le_bytes());
+            ptr = ptr.add(1);
+        }
+    }
+    bytes
+}
+
 fn main() -> io::Result<ExitCode> {
     let mut args = std::env::args();
     let program = args.next().unwrap();
     let mode = args.next().unwrap();
     match mode.as_str() {
+        #[cfg(target_os = "windows")]
+        "matrix" => {
+            check_temp(&args.next().unwrap())?;
+            let mut input = Vec::new();
+            io::stdin().read_to_end(&mut input)?;
+            let expected: &[u8] = match args.next().unwrap().as_str() {
+                "empty" => b"",
+                "bytes" => b"input:\0\xff\xfe\r\n",
+                _ => panic!("unknown input"),
+            };
+            assert_eq!(input, expected);
+            let mut out = io::stdout().lock();
+            out.write_all(b"out:\0\xff")?;
+            out.write_all(&input)?;
+            out.flush()?;
+            io::stderr().write_all(b"err:\0\xfe")?;
+            return Ok(ExitCode::from(7));
+        }
+        #[cfg(target_os = "windows")]
+        "arguments" => {
+            check_temp("private")?;
+            assert_eq!(
+                args.collect::<Vec<_>>(),
+                [
+                    "",
+                    "two words",
+                    "a\"b",
+                    "ends with \\",
+                    "Привет",
+                    "a\tb",
+                    "a&b"
+                ]
+            );
+            let mut input = Vec::new();
+            io::stdin().read_to_end(&mut input)?;
+            assert!(input.is_empty());
+            let mut out = io::stdout().lock();
+            out.write_all(&raw_command_line())?;
+            out.flush()?;
+            io::stderr().write_all(b"err")?;
+            return Ok(ExitCode::from(7));
+        }
         "mark" => {
             std::fs::write("out/started", b"yes")?;
             return Ok(ExitCode::from(7));

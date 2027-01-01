@@ -94,6 +94,33 @@ final class RuntimeContract {
         }
     }
 
+    private static void checkPrivateStreams(Path tool, WindowsBackendMode mode) throws Exception {
+        var builder = Cageforge.builder().windowsBackend(mode).windowsOsPipes()
+                .temp(Temp.PRIVATE).path(tool.getParent(), Access.READ);
+        if (mode == WindowsBackendMode.MXC) builder.windowsOsSockets();
+        Path data;
+        try (var sandbox = builder.build(new RuntimeContext(tool.getParent()));
+             var session = sandbox.start()) {
+            var captured = session.command(List.of(tool.toString(), "env", "TMPDIR")).output();
+            if (captured.getExitCode() != 0 || captured.getStdout().length == 0) {
+                throw new AssertionError("Missing private Temp path");
+            }
+            data = Path.of(new String(captured.getStdout(), StandardCharsets.UTF_8));
+            try (var child = session.command(List.of(tool.toString(), "private-temp"))
+                    .stdin(StdioMode.INHERIT).stdout(StdioMode.INHERIT).stderr(StdioMode.INHERIT)
+                    .timeout(Duration.ofSeconds(30)).spawn()) {
+                if (child.getStdin() != null || child.getStdout() != null || child.getStderr() != null) {
+                    throw new AssertionError("Inherited streams exposed a pipe");
+                }
+                if (child.waitFor().getExitCode() != 37) throw new AssertionError("Missing child exit code");
+            }
+            if (!Files.readString(data.resolve("marker")).equals("inherited")) {
+                throw new AssertionError("Commands did not share private Temp");
+            }
+        }
+        if (Files.exists(data)) throw new AssertionError("Leaked private Temp");
+    }
+
     static void checkMxcChildProxy(RuntimeContext context, Path cmd) throws Exception {
         var requests = new AtomicInteger();
         var origin = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -295,7 +322,9 @@ final class RuntimeContract {
             Files.createDirectory(app);
             Files.createDirectory(reports);
             Files.copy(source, tool);
-            if (!WindowsSetup.isSupported() && !tool.toFile().setExecutable(true, true)) {
+            if (WindowsSetup.isSupported()) {
+                checkPrivateStreams(tool, "mxc".equals(backend) ? WindowsBackendMode.MXC : WindowsBackendMode.ACL);
+            } else if (!tool.toFile().setExecutable(true, true)) {
                 throw new AssertionError("Cannot prepare the binding fixture");
             }
             Files.writeString(app.resolve("job.log"), "application");

@@ -91,7 +91,10 @@ impl TempStorage {
         #[cfg(windows)]
         let entry = {
             let original = request.command().command();
+            // Reserve a mode slot before the user argv. Only the selected native
+            // backend can replace it, after validating the final streams.
             let arguments = std::iter::once(data.join(ENTRY).into_os_string())
+                .chain(std::iter::once("0".into()))
                 .chain(std::iter::once(original.program().to_owned()))
                 .chain(original.args().iter().cloned());
             request.command().with_argv(arguments).map_err(prepare)?
@@ -121,7 +124,7 @@ impl BoundTemp<'_> {
     pub(crate) fn request<'a>(&'a self, request: BackendRequest<'a>) -> BackendRequest<'a> {
         #[cfg(windows)]
         if let Some(entry) = &self.entry {
-            return BackendRequest::new(entry, request.sandbox());
+            return cageforge_backend_api::windows_temp::bind(request, entry);
         }
         request
     }

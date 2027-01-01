@@ -365,12 +365,30 @@ pub(super) fn failure(error: impl std::error::Error + Send + Sync + 'static) -> 
 
 // MXC takes one command line, including argv[0]. Preserve empty arguments
 // and double backslashes before quotes and the closing delimiter.
-pub(super) fn command_line(program: &OsStr, args: &[OsString]) -> Result<String, Error> {
+pub(super) fn command_line(
+    program: &OsStr,
+    args: &[OsString],
+    inherit_in_entry: bool,
+) -> Result<String, Error> {
     let program = text(program)?;
     if program.is_empty() || program.contains('"') {
         return Err(Error::MxcPolicy("Specify a valid executable name."));
     }
     let mut line = format!("\"{program}\"");
+    // The prepared request, not the contents of argv, selects this protocol.
+    // Replace only the reserved adapter mode, never a caller argument.
+    let args = if inherit_in_entry {
+        let [mode, tail @ ..] = args else {
+            return Err(Error::MxcPolicy("Missing private Temp entry mode."));
+        };
+        if mode != "0" || tail.is_empty() {
+            return Err(Error::MxcPolicy("Invalid private Temp entry command."));
+        }
+        line.push_str(" 1");
+        tail
+    } else {
+        args
+    };
     for arg in args {
         let value = text(arg)?;
         line.push(' ');
@@ -404,8 +422,25 @@ mod tests {
     fn preserve_arguments() {
         let args = ["", "ab", "ends with\\", "a\"b"].map(OsString::from);
         assert_eq!(
-            command_line(OsStr::new("a b.exe"), &args).unwrap(),
+            command_line(OsStr::new("a b.exe"), &args, false).unwrap(),
             r#""a b.exe" "" ab "ends with\\" "a\"b""#
         );
+    }
+
+    #[test]
+    fn only_a_bound_entry_consumes_the_mode_slot() {
+        let program = OsStr::new("app.exe");
+        let args = ["0", "user tool.exe", "0", "1", ""].map(OsString::from);
+        assert_eq!(
+            command_line(program, &args, false).unwrap(),
+            r#""app.exe" 0 "user tool.exe" 0 1 """#
+        );
+        assert_eq!(
+            command_line(program, &args, true).unwrap(),
+            r#""app.exe" 1 "user tool.exe" 0 1 """#
+        );
+        for invalid in [&args[..0], &args[..1], &args[1..]] {
+            assert!(command_line(program, invalid, true).is_err());
+        }
     }
 }

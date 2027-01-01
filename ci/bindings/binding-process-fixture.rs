@@ -53,6 +53,18 @@ fn main() -> ExitCode {
             worker.join().unwrap().unwrap();
             ExitCode::SUCCESS
         }
+        #[cfg(target_os = "windows")]
+        Some("private-temp") => {
+            let data = std::env::temp_dir();
+            for key in ["TEMP", "TMP", "TMPDIR"] {
+                assert_eq!(data, std::path::Path::new(&std::env::var_os(key).unwrap()));
+            }
+            std::fs::File::create_new(data.join("marker"))
+                .unwrap()
+                .write_all(b"inherited")
+                .unwrap();
+            ExitCode::from(37)
+        }
         Some("env") => match std::env::var(args.next().unwrap()) {
             Ok(value) => {
                 io::stdout().write_all(value.as_bytes()).unwrap();

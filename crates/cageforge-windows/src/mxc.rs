@@ -327,7 +327,9 @@ pub(super) fn prepare(
         .then(|| proxy::Peer::inspect(backend))
         .transpose()?;
     let command = request.command_spec(backend)?;
-    let line = child::command_line(command.program(), command.args())?;
+    let inherit_in_entry = stdio == StdioSpec::inherited()
+        && cageforge_backend_api::windows_temp::is_bound(request, backend)?;
+    let line = child::command_line(command.program(), command.args(), inherit_in_entry)?;
     let input = backend.environment_input(sandbox.environment().base())?;
     let mut env = request.apply_environment(backend, input)?;
     if let Some(peer) = &proxy {

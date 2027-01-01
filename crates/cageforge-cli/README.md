@@ -391,11 +391,16 @@ Replace `run` with `explain` first to check that IP access is disabled.
 
 ## Standard streams
 
-The CLI inherits stdin, stdout and stderr on Linux, macOS and Windows. Shell pipelines and redirection work with these defaults. A regular `spawn` in Rust, Python, Java or Kotlin starts with closed input and separate output and error pipes. On Windows, MXC requires all three streams to inherit together or each stream to use `null` or `pipe`. To close input and still see the output on MXC, use `--stdin null --stdout pipe --stderr pipe`.
+The CLI inherits stdin, stdout and stderr by default. Shell pipelines and
+redirection work on all backends, including MXC with private temp.
+See [stream combinations and library defaults](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#standard-stream-compatibility).
 
-Use `--stdout null` to discard program output. `--stderr null` drops the
-program's errors. CLI diagnostics and approval prompts stay visible.
-See [stream combinations](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#standard-stream-compatibility).
+Use `--stdout null` to discard program output or `--stderr null` to discard
+the program's errors. CLI diagnostics and approval prompts stay visible.
+
+On Windows, MXC requires all three streams to inherit together or each
+stream to use `null` or `pipe`. To close input and still see the output on MXC,
+use `--stdin null --stdout pipe --stderr pipe`.
 Windows named pipes and Unix sockets have their own rules.
 
 ## Use your own helpers

@@ -115,10 +115,45 @@ impl FromIterator<BackendCapability> for BackendCapabilities {
     }
 }
 
+// Internal handoff between the component that pins the adapter and the
+// component that owns the prepared launch. Temp::Private alone does not
+// imply a wrapper (a native caller can provide its own scratch directory).
+#[cfg(target_os = "windows")]
+#[doc(hidden)]
+pub mod windows_temp {
+    use super::{
+        BackendContractError, BackendRequest, CommandRequest, PreparedBackendRequest,
+        SandboxBackend,
+    };
+
+    pub fn bind<'a>(request: BackendRequest<'a>, entry: &'a CommandRequest) -> BackendRequest<'a> {
+        BackendRequest {
+            command: entry,
+            temp_entry: true,
+            ..request
+        }
+    }
+
+    pub fn is_bound<B: SandboxBackend>(
+        request: &PreparedBackendRequest<'_, B>,
+        backend: &B,
+    ) -> Result<bool, BackendContractError> {
+        Ok(
+            request.path_context(backend)?.temp() == cageforge_policy::Temp::Private
+                && request.request.temp_entry,
+        )
+    }
+}
+
 impl<'a> BackendRequest<'a> {
     /// Creates a backend request from a command and composed sandbox.
     pub const fn new(command: &'a CommandRequest, sandbox: &'a EffectiveSandbox) -> Self {
-        Self { command, sandbox }
+        Self {
+            command,
+            sandbox,
+            #[cfg(target_os = "windows")]
+            temp_entry: false,
+        }
     }
 
     /// Returns the command intent.

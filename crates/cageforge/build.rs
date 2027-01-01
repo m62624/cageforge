@@ -9,6 +9,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=src/temp/windows_entry.rs");
+    println!("cargo:rerun-if-changed=src/temp/inherited.rs");
     println!("cargo:rustc-check-cfg=cfg(windows_temp_entry)");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

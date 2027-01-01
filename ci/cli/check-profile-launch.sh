@@ -6,9 +6,18 @@ set -euo pipefail
 cargo test --locked -p cageforge-cli --no-default-features --features config --test cli native_launch::command_and_facade -- --ignored --exact --color never --format pretty |
     awk '{ print } /^test result: ok[.] 1 passed; 0 failed; 0 ignored;/ { passed++ } END { exit (passed != 1) }'
 
-# Auto selects ACL in the Server job and MXC in the Windows 11 ARM64 job.
+# Exercise the provisioned engine even if the host's auto selection changes.
 if [[ "${OS:-}" == Windows_NT ]]; then
-    python ci/cli/standard_streams.py "${CARGO_TARGET_DIR:-target}/debug/cageforge-cli.exe"
+    # The Temp adapter is compiled separately from the facade by build.rs.
+    adapter_tests="${CARGO_TARGET_DIR:-target}/debug/windows-temp-tests.exe"
+    rustc --edition=2024 --test -Ctarget-feature=+crt-static crates/cageforge/src/temp/windows_entry.rs -o "$adapter_tests"
+    "$adapter_tests"
+    backend=()
+    case "${WINDOWS_SUITE:-}" in
+        server) backend=(--backend acl) ;;
+        psec) backend=(--backend mxc) ;;
+    esac
+    python ci/cli/standard_streams.py "${CARGO_TARGET_DIR:-target}/debug/cageforge-cli.exe" "${backend[@]}"
 else
     python3 ci/cli/standard_streams.py "${CARGO_TARGET_DIR:-target}/debug/cageforge-cli"
 fi
