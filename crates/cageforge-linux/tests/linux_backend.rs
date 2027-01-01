@@ -1533,16 +1533,24 @@ fn unrelated_inherited_file_descriptors_do_not_cross_the_sandbox_boundary() {
 #[test]
 fn pinned_mount_source_descriptors_do_not_reach_the_user_command() {
     let workspace = TempDir::new().expect("temporary workspace");
-    let script = format!(
-        "for fd in /proc/self/fd/*; do \
-         target=$(readlink \"$fd\" 2>/dev/null) || continue; \
-         case \"$target\" in /|/usr|{}) printf 'leaked mount fd: %s -> %s\\n' \"$fd\" \"$target\" >&2; exit 17;; esac; \
-         done; exit 0",
+    // Inspect the shell itself and another exec, before either can hand
+    // Bubblewrap's sealed image to a longer-lived application.
+    let inspect = format!(
+        r#"test -L /proc/$$/fd/1 || exit 18
+           for fd in /proc/$$/fd/*; do
+               target=$(readlink "$fd" 2>/dev/null) || continue
+               case "$target" in
+                   /|/usr|{}|/memfd:cageforge-executable*)
+                       printf 'leaked launcher fd: %s -> %s\n' "$fd" "$target" >&2
+                       exit 17 ;;
+               esac
+           done"#,
         workspace.path().display()
     );
+    let script = format!("{inspect}\n/bin/sh -c \"$1\"");
     let command = CommandSpec::new("/bin/sh")
         .expect("shell")
-        .with_args(["-c", script.as_str()])
+        .with_args(["-c", script.as_str(), "probe", inspect.as_str()])
         .expect("arguments");
     let (command, effective, runtime) =
         request(workspace.path(), SandboxPolicy::workspace(), command);

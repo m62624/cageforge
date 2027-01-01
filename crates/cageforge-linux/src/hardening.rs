@@ -248,6 +248,9 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         );
     }
     let mut command = Command::new(program);
+    // Bubblewrap needs its sealed image for the first exec. Nothing
+    // beyond standard I/O belongs to the workload or its descendants.
+    crate::bwrap::restrict_inheritance(&mut command);
     command.args(args).env_clear().envs(environment);
     command
         .env_remove(HARDENING_REQUIRED_ENV)
