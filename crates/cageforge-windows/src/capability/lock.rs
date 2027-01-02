@@ -27,6 +27,13 @@ pub(crate) struct CapabilityLock {
     offset: u32,
 }
 
+#[allow(dead_code)] // The elevated setup binary only takes immediate locks.
+pub(crate) enum LockWait<'a> {
+    Immediate,
+    Bounded,
+    Journal(&'a Path),
+}
+
 #[derive(Debug, Error)]
 pub(crate) enum CapabilityLockError {
     #[error("failed to acquire the {purpose} capability lock: Windows error {code}")]
@@ -44,7 +51,7 @@ impl CapabilityLock {
         file: File,
         offset: u32,
         exclusive: bool,
-        progress_journal: Option<&Path>,
+        wait: LockWait<'_>,
         purpose: &'static str,
     ) -> Result<Self, CapabilityLockError> {
         let flags = if exclusive {
@@ -52,8 +59,11 @@ impl CapabilityLock {
         } else {
             0
         };
-        if let Some(path) = progress_journal {
+        if !matches!(wait, LockWait::Immediate) {
             return Self::acquire_queued(file, offset, flags, purpose, MUTATION_STALL_MS, || {
+                let LockWait::Journal(path) = wait else {
+                    return None;
+                };
                 // Metadata is only a hint to keep waiting. Authority always comes
                 // from the pinned lock and the verified state read after acquisition.
                 let metadata = std::fs::symlink_metadata(path).ok()?;
@@ -188,7 +198,7 @@ mod tests {
         let path = directory.path().join("state.lock");
         File::create(&path).unwrap();
         let open = || File::open(&path).unwrap();
-        let take = || CapabilityLock::acquire_file(open(), 0, true, None, "fixture");
+        let take = || CapabilityLock::acquire_file(open(), 0, true, LockWait::Immediate, "fixture");
         let holder = take().unwrap();
         assert!(matches!(
             CapabilityLock::acquire_queued(
@@ -218,7 +228,9 @@ mod tests {
         let path = directory.path().join("state.lock");
         File::create(&path).unwrap();
         let open = || File::open(&path).unwrap();
-        let take = || CapabilityLock::acquire_file(open(), 0, true, None, "fixture").unwrap();
+        let take = || {
+            CapabilityLock::acquire_file(open(), 0, true, LockWait::Immediate, "fixture").unwrap()
+        };
         let mut holder = Some(take());
         let mut revision = 0;
         let acquired = CapabilityLock::acquire_queued(
