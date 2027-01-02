@@ -78,10 +78,17 @@ def test_linux_gui_controls_only_the_selected_platform(tmp_path: Path) -> None:
             Cageforge.check_toml(source, "direct", context)
         assert failure.value.code == "linux_gui_network_conflict"
         assert failure.value.field == "gui.mode"
-        online = Cageforge.builder(context).linux_gui(LinuxGuiMode.X11)
-        with online.net("example.org:443", cageforge.DomainAccess.ALLOW).build() as configured:
-            assert configured.network_route is cageforge.NetworkRoute.PROXY
-            assert configured.linux_gui is LinuxGuiMode.X11
+        # Review the policy here. The Linux guest also builds it with immediate native setup.
+        online = (
+            Cageforge.builder(context)
+            .approval(cageforge.PermissionMode.PREFLIGHT)
+            .linux_gui(LinuxGuiMode.X11)
+            .net("example.org:443", cageforge.DomainAccess.ALLOW)
+        )
+        with online.build() as configured:
+            review = configured.command([sys.executable]).request().build()
+            assert review.current_route() is configured.network_route is cageforge.NetworkRoute.PROXY
+            assert review.current().linux_gui is configured.linux_gui is LinuxGuiMode.X11
     for mode in LinuxGuiMode:
         document = Cageforge.config_toml(linux_gui=mode)
         Cageforge.check_toml(document)
