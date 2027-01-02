@@ -260,6 +260,13 @@ a confirmed `Terminated` result or the command timeout without reconnecting.
 
 ## Observations
 
+The [AppKit check](https://github.com/m62624/cageforge/blob/main/ci/native/macos-appkit-probe.py)
+draws a window on the host before trying the same executable under
+Seatbelt with Offline and Proxy. If the host cannot draw a window, there
+is no comparison. A paint event alone establishes neither keyboard input
+nor network access. The [Linux private display](0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
+setting has no effect on macOS.
+
 Optional tracing reads the [unified log](https://developer.apple.com/documentation/os/logging) for a per-launch opaque deny
 message. Only matching reports produce file or network observations. Visibility
 and delivery depend on the OS. A collector failure cannot change the exit

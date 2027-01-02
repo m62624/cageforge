@@ -35,6 +35,7 @@ PLATFORM_INPUTS = {
     "specs/0024-macos-program-loading.md": "macos",
     "ci/cli/windows-file-audit-fixture.ps1": "windows",
     "ci/cli/windows-setup.py": "windows",
+    "ci/native/macos-appkit-probe.py": "macos",
     "ci/native/macos-denial-probe.py": "macos",
     "ci/native/macos-lifecycle-probe.rs": "macos",
     "ci/native/test-windows-backend.ps1": "windows",

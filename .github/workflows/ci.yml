@@ -1216,6 +1216,9 @@ jobs:
       - name: Check unprivileged macOS sandbox diagnostics
         timeout-minutes: 3
         run: python3 ci/native/macos-denial-probe.py target/debug/cageforge-cli
+      - name: Compare AppKit window creation on the host and under Seatbelt
+        timeout-minutes: 2
+        run: python3 ci/native/macos-appkit-probe.py target/debug/cageforge-cli
       - name: Clone and build with the restricted build profile
         env:
           CAGEFORGE_CLI_EVIDENCE_DIR: ${{ runner.temp }}/api-coverage
@@ -1515,6 +1518,7 @@ jobs:
       - name: Run network configuration examples on Windows with PSEC
         env:
           CAGEFORGE_CLI_EVIDENCE_DIR: ${{ runner.temp }}/api-coverage
+          CAGEFORGE_WINDOWS_TEST_FIXTURE: ${{ github.workspace }}\target\debug\cageforge-windows-test-fixture.exe
         run: |
           set -euo pipefail
           python ci/cli/config-examples.py target/debug/cageforge-cli.exe network

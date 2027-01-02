@@ -238,13 +238,24 @@ Choose `x11` or `wayland` to require a particular client protocol. The viewer
 can use a different protocol on the desktop. With `auto`, the client can
 choose from the available private protocols. Cageforge starts it once.
 
-| Application | Mode | Observed result |
+| Network mode | Private X11, Wayland or auto |
+| --- | --- |
+| Offline (default) | The application can use the display without network access. |
+| Proxy with an allowlist | Use `--net example.com:443` for one HTTPS destination. The application must use the proxy. |
+| Proxy without an allowlist | `--network-mode enabled` keeps the default block on local network access. |
+| Direct | Unavailable with a private display. Cageforge rejects the launch. |
+
+These desktop checks used Linux 6.12 and 7.3 for the proxy tests.
+
+| Application | Display and network | Observed result |
 | --- | --- | --- |
 | Qt 6 and GTK 3 test windows | Private X11 and Wayland, offline | Two windows painted. Each toolkit also accepted Enter and exited. |
 | KDialog | Private X11, Wayland and auto, offline | The message appeared. Enter closed it. |
 | Static and dynamic X11 clients without XCB | Private X11, offline | Both verified the drawn pixel. |
 | Qt 6 test window | Private X11 and Wayland, offline | The viewer delivered a click and keystrokes to the focused window. Input followed the change of focus. |
 | Qt 6 HTTP client | Private X11, Wayland and auto, proxy | The client displayed the allowed response (200), received 403 for another name on the same IP and closed on Enter. |
+| Qt 6 HTTPS client | Private X11 and Wayland, proxy | The window showed a successful HTTPS response from example.com and closed on Enter. |
+| Electron 43 | Private X11, Wayland and auto, proxy | The same app opened outside Cageforge. Inside, it stopped before the first window or network request. |
 | GTK Preview | Offline prototype | The window closed but the process kept running. |
 | Electron and Chrome | Offline prototype | Neither reached the first window in these tests. |
 | Qt over a shared Wayland socket | 0.20.0, proxy | A window opened and accepted keyboard input. |
