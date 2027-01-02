@@ -138,10 +138,11 @@ impl Streams {
         &self,
         program: &OsStr,
         args: impl Iterator<Item = OsString>,
+        cmd_tail: Option<&OsStr>,
     ) -> io::Result<ExitStatus> {
         let handles = self.handles()?;
         let image: Vec<u16> = program.encode_wide().chain([0]).collect();
-        let mut line = command_line(program, args);
+        let mut line = command_line(program, args, cmd_tail);
         let mut bytes = 0;
         // SAFETY: The first call requests the storage size. The pointer-aligned
         // allocation and the handle slice outlive the initialized list. No early
@@ -209,12 +210,22 @@ impl Streams {
 // Match Command's raw Windows spelling. Always quote argv[0]. Quote a regular
 // argument only for spaces, tabs or an empty value. Each run of backslashes
 // before a literal quote must be doubled, plus one to escape the quote itself.
-fn command_line(program: &OsStr, args: impl Iterator<Item = OsString>) -> Vec<u16> {
+fn command_line(
+    program: &OsStr,
+    args: impl Iterator<Item = OsString>,
+    cmd_tail: Option<&OsStr>,
+) -> Vec<u16> {
     const SLASH: u16 = b'\\' as u16;
     const QUOTE: u16 = b'"' as u16;
     let mut line = vec![QUOTE];
     line.extend(program.encode_wide());
     line.push(QUOTE);
+    if let Some(tail) = cmd_tail {
+        line.push(b' ' as u16);
+        line.extend(tail.encode_wide());
+        line.push(0);
+        return line;
+    }
     for arg in args {
         line.push(b' ' as u16);
         let quoted = arg.is_empty()
@@ -316,7 +327,9 @@ mod tests {
             OsString::from("inherited::tests::inherit_only_standard_handles"),
             format!("--skip=handles:{:?};{}", streams.0, extra as usize).into(),
         ];
-        let status = streams.run(exe.as_os_str(), args.into_iter()).unwrap();
+        let status = streams
+            .run(exe.as_os_str(), args.into_iter(), None)
+            .unwrap();
         drop(write);
         let mut result = String::new();
         read.read_to_string(&mut result).unwrap();

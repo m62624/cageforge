@@ -174,6 +174,9 @@ timeout. Each setter returns a new description. Pass it to `session.command`
 or `sandbox.oneShot().command` as often as needed. Each launch uses its own
 sandbox permissions and requires its own approval when the policy calls for one.
 
+For a [Windows batch file](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#cmd-and-batch-files),
+use `CommandRequest.of("cmd.exe", "/d", "/c", script.toString())`.
+
 - Call `check()` to validate the command without launching it.
 - Call `spawn()` to handle the streams yourself. Use `status()` to wait
   without capture or `output()` to close input and read both outputs.

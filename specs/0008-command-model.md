@@ -48,6 +48,7 @@ An argv vector consists of one non-empty executable program and zero or more
 native `OsString` arguments. The program and arguments reject NUL characters at
 construction time. Shell parsing is never implicit. A caller that wants a
 shell must place the shell executable and its arguments in the vector.
+For Windows scripts, see [CMD and batch files](0016-windows-backend-implementation.md#cmd-and-batch-files).
 
 ### `EnvironmentSpec`
 

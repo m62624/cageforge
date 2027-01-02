@@ -494,6 +494,9 @@ fn print_log() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+For a [Windows batch file](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#cmd-and-batch-files),
+use `Cageforge::command("cmd.exe").args(["/d", "/c"]).arg(script)`.
+
 To [reuse a complete command](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/reusable_command.rs)
 in two sessions, pass the same `&CommandRequest` to each session's `plan`.
 Use `template_command()` to keep the profile's program and arguments.

@@ -177,6 +177,9 @@ its program and arguments. A `CommandRequest` supplies its own settings.
 Each setter returns a new request. Reuse the same search across sessions.
 Each session checks its own permissions.
 
+For a [Windows batch file](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#cmd-and-batch-files),
+use `CommandRequest(["cmd.exe", "/d", "/c", str(script)])`.
+
 `approve()` returns a grant. Only `session.apply(grant)` changes the rights
 of future commands. It keeps the session open and returns without waiting.
 A waiting script and any children it starts later keep the old rights.

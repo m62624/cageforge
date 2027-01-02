@@ -129,8 +129,7 @@ impl SpawnedProcess {
         validate_request(&request)?;
         let mut command_line = command_line(&request.command);
         command_line.push(0);
-        let mut application = request.command[0].clone();
-        application.push(0);
+        let application = application_name(&request.command[0])?;
         let profile = super::package::Profile::acquire(&request.package_tag, token.user_sid())?;
         let mut working_directory = request.working_directory;
         working_directory.push(0);
@@ -843,7 +842,28 @@ fn validate_request(request: &RunnerSpawnRequest) -> Result<(), ProcessStartErro
     Ok(())
 }
 
+// CreateProcessAsUserW does not search PATH for lpApplicationName. Bind
+// just the bare interpreter name to the OS copy. Keep the reviewed argv
+// and every explicitly selected path intact.
+fn application_name(program: &[u16]) -> Result<Vec<u16>, ProcessStartError> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let mut application = if is_cmd_name(program) {
+        crate::cmd::system_cmd()
+            .map_err(|code| ProcessStartError::ProcessCreate { code })?
+            .encode_wide()
+            .collect()
+    } else {
+        program.to_vec()
+    };
+    application.push(0);
+    Ok(application)
+}
+
 fn command_line(arguments: &[Vec<u16>]) -> Vec<u16> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
     let mut result = Vec::new();
     // CreateProcessAsUserW receives cmd.exe as lpApplicationName.  Unlike a
     // normal C runtime executable, the command interpreter treats the raw
@@ -855,6 +875,16 @@ fn command_line(arguments: &[Vec<u16>]) -> Vec<u16> {
             .first()
             .is_some_and(|argument| is_command_interpreter(argument)),
     );
+    if first_argument == 1 {
+        let program = OsString::from_wide(&arguments[0]);
+        let args = arguments[1..]
+            .iter()
+            .map(|s| OsString::from_wide(s))
+            .collect::<Vec<_>>();
+        if let Some(tail) = crate::cmd::literal_tail(&program, &args) {
+            return tail.encode_utf16().collect();
+        }
+    }
     for (index, argument) in arguments.iter().enumerate().skip(first_argument) {
         if index != first_argument {
             result.push(b' ' as u16);
@@ -869,7 +899,10 @@ fn is_command_interpreter(program: &[u16]) -> bool {
         .iter()
         .rposition(|unit| *unit == b'\\' as u16 || *unit == b'/' as u16)
         .map_or(0, |index| index + 1);
-    let name = &program[name_start..];
+    is_cmd_name(&program[name_start..])
+}
+
+fn is_cmd_name(name: &[u16]) -> bool {
     name.len() == 7
         && name.iter().zip(b"cmd.exe").all(|(unit, expected)| {
             (*unit <= u8::MAX as u16) && (*unit as u8).eq_ignore_ascii_case(expected)
@@ -956,6 +989,30 @@ mod tests {
             actual,
             r#""C:\Program Files\tool.exe" "plain\\\"quoted" "ends with\\\\" """#
         );
+    }
+
+    #[test]
+    fn only_the_bare_cmd_exe_name_selects_the_system_interpreter() {
+        use std::os::windows::ffi::OsStrExt;
+
+        let system = crate::cmd::system_cmd().unwrap();
+        assert!(std::path::Path::new(&system).is_absolute());
+        let expected: Vec<_> = system.encode_wide().chain([0]).collect();
+        for bare in ["cmd.exe", "CMD.EXE", "Cmd.Exe"] {
+            let name: Vec<_> = bare.encode_utf16().collect();
+            assert_eq!(super::application_name(&name).unwrap(), expected);
+        }
+        for other in [
+            "cmd",
+            "other.exe",
+            r".\cmd.exe",
+            r"C:\project\cmd.exe",
+            "tools/cmd.exe",
+        ] {
+            let name: Vec<_> = other.encode_utf16().collect();
+            let unchanged: Vec<_> = other.encode_utf16().chain([0]).collect();
+            assert_eq!(super::application_name(&name).unwrap(), unchanged);
+        }
     }
 
     #[test]

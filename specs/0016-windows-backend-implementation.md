@@ -3,7 +3,7 @@
 A backend accepts only a prepared request bound to that instance.
 Select the engine once, before checking the policy.
 
-- **Run a command.** [First run](#first-run) · [Compatibility](#windows-backend-compatibility) · [Resolve a conflict](#resolve-a-conflict) · [Direct Rust use](#direct-rust-use)
+- **Run a command.** [First run](#first-run) · [CMD and batch files](#cmd-and-batch-files) · [Compatibility](#windows-backend-compatibility) · [Resolve a conflict](#resolve-a-conflict) · [Direct Rust use](#direct-rust-use)
 - **Manage setup.** [Select components](#windows-setup-selection) · [Upgrade ACL](#upgrade-an-older-acl-installation) · [Warnings](#windows-acl-warnings) · [Remove setup](#setup-removal) · [Session cleanup](#session-ownership-and-cleanup)
 - **Check a restriction.** [Requirements](#requirements) · [Processes](#launch-and-process-ownership) · [Windows and input](#graphical-applications-tested-with-cageforge-on-windows) · [Files](#filesystem-transaction) · [Network](#network-lowering) · [Streams](#environment-and-standard-streams)
 - **Check a slow or failed launch.** [Diagnostics](#diagnostics-and-native-verification) · [First launch](#launch-and-recovery-costs) · [Repeated commands](#repeated-commands-on-windows) · [ACL journal](#acl-journal) · [Automatic cleanup](#automatic-acl-maintenance)
@@ -984,9 +984,10 @@ explicit list, counting a shared output once. Leave executable search and
 other stream combinations to the usual launcher. ACL keeps its own stream
 handling and private desktop.
 
-For a direct `.bat` or `.cmd` launch, the adapter exits with code 126
-and prints a hint to stderr. Run `cmd.exe /d /c script.bat` instead.
-The adapter forwards the exit code. It returns 126 if it cannot start the command.
+The adapter forwards the command's exit code. It returns 126 if it cannot
+start the command or if the caller passes a [batch file](#cmd-and-batch-files)
+without an explicit interpreter. In the latter case it prints a hint to stderr.
+
 With Proxy, the adapter, command and verified descendants share one
 restricted route. Both engines require OS sockets for Proxy. MXC also
 requires them for offline private Temp. If this setting is missing on MXC,
@@ -1025,6 +1026,68 @@ Object and duplicates only assign authority to the runner; that duplicate is
 closed immediately after atomic child assignment. Neither stream endpoint nor
 Job authority is inherited outside the explicit child handle and Job-list
 attributes.
+
+## CMD and batch files
+
+Run an executable directly when you can. For a `.cmd` or `.bat` file, start
+`cmd.exe /d /c` and pass the script path as a separate argument. This works
+on ACL and MXC with or without private Temp.
+
+For example, save the following line as `version.cmd` in an empty directory.
+Quote the executable path **inside the script**, even if it has no spaces.
+
+```bat
+@"%SystemRoot%\System32\curl.exe" --version
+```
+
+From PowerShell in that directory, run the script with Windows named pipe
+permissions. It prints the installed curl version and needs no network access.
+
+```powershell
+cageforge-cli run --windows-os-pipes --read . -- cmd.exe /d /c "$PWD\version.cmd"
+```
+
+Cageforge formats the arguments it receives. It cannot change a line inside
+a script or a command string that a child builds for another `cmd.exe`.
+On MXC, an unquoted absolute path in either place can produce
+`Access is denied` even when the same executable runs directly. This also
+applies to programs that pass such a string to `system()`.
+
+| Launch tested in Windows Sandbox | ACL | MXC |
+| --- | --- | --- |
+| Cageforge starts an allowed EXE directly | Runs | Runs |
+| Cageforge starts `cmd.exe /d /c` with an absolute EXE or batch path as a separate argument | Runs | Runs |
+| A script or child calls an EXE through CMD with a quoted absolute path | Runs | Runs |
+| The same nested call uses an unquoted absolute path without spaces | Runs | Access denied |
+| Cageforge starts a `.cmd` file directly with private Temp | Exit 126 | Exit 126 |
+| Cageforge starts a `.cmd` file directly without private Temp | Runs | Access denied |
+
+Quoting does not grant file or network access. The child keeps the sandbox
+policy. If the quoted command still fails, check that the policy permits
+the program and the files it needs.
+
+### How Cageforge passes arguments
+
+For `cmd.exe [/d] [/s] /c`, pass a drive-qualified absolute path to an
+`.exe`, `.cmd` or `.bat` file as one argument and each additional argument
+separately. In a library argument list, supply the path itself without
+embedded quotes. Cageforge preserves `/d` when supplied and uses `/s` once.
+The [outer quotes](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd)
+enclose the command. The inner quotes protect the program path, including
+spaces and parentheses in `C:\Program Files (x86)\Example\tool.exe`.
+The private Temp adapter forwards the formatted command line once, including
+when the child inherits all three standard streams.
+
+This formatting applies to literal arguments. Relative and UNC paths,
+shell operators, variable expansion, unquoted command groups and strings
+with embedded quotes retain their usual handling. Cageforge does not try
+to split a shell expression back into arguments.
+
+For a direct ACL launch, `CreateProcessAsUserW` receives the application
+name separately and [does not search `PATH`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw).
+The runner resolves the bare name `cmd.exe` case-insensitively in the Windows
+system directory. Explicit paths such as `.\cmd.exe` stay unchanged.
+Approval still covers the original arguments.
 
 ## Diagnostics and native verification
 
