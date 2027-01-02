@@ -31,7 +31,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use zeroize::Zeroizing;
 
-use crate::capability_lock::{CapabilityLock, CapabilityLockError};
+use crate::capability_lock::{CapabilityLock, CapabilityLockError, LockWait::Immediate};
 use crate::capability_state::{
     self, CapabilityState,
     database::DatabaseError,
@@ -366,7 +366,7 @@ fn state_files<'a>(request: &'a SetupRequest, path: &'a Path) -> Files<'a> {
 
 fn mutation_guard(pinned: &File) -> NativeSetupResult<CapabilityLock> {
     let lock = pinned.try_clone().map_err(|e| database_failure(e.into()))?;
-    CapabilityLock::acquire_file(lock, 0, true, None, "setup capability state").map_err(|e| {
+    CapabilityLock::acquire_file(lock, 0, true, Immediate, "setup capability state").map_err(|e| {
         NativeSetupFailure::new(
             SetupStage::CapabilityState,
             SetupFailureCode::CapabilityStateRead,
@@ -457,7 +457,7 @@ fn acquire_install_lifecycle_guard(
         lock_file.try_clone().map_err(|e|database_failure(e.into()))?,
         1,
         true,
-        None,
+        Immediate,
         "elevated setup-install exclusion",
     )
     .map_err(|error| match error {
@@ -605,7 +605,7 @@ fn uninstall(request: &SetupRequest) -> NativeSetupResult<()> {
         lock_file,
         1,
         true,
-        None,
+        Immediate,
         "elevated setup-uninstall exclusion",
     ) {
         Err(CapabilityLockError::Acquire {

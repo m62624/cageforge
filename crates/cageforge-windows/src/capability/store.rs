@@ -13,7 +13,10 @@ use thiserror::Error;
 use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
 
 use crate::ValidatedPathError;
-use crate::capability::lock::{CapabilityLock, CapabilityLockError};
+use crate::capability::lock::{
+    CapabilityLock, CapabilityLockError,
+    LockWait::{Immediate, Journal},
+};
 use crate::capability::snapshot::{AclIndex, CacheKey, LaunchSnapshot, SessionCache};
 use crate::capability::state::journal::{self, Record};
 use crate::capability::state::{
@@ -1044,7 +1047,7 @@ impl CapabilityStateStore {
         &self,
     ) -> Result<CapabilityActiveLease, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        match CapabilityLock::acquire_file(file, 1, false, None, "active-sandbox lifetime") {
+        match CapabilityLock::acquire_file(file, 1, false, Immediate, "active-sandbox lifetime") {
             Err(CapabilityLockError::Acquire {
                 code: ERROR_LOCK_VIOLATION,
                 ..
@@ -1058,7 +1061,7 @@ impl CapabilityStateStore {
         &self,
     ) -> Result<Option<CapabilityLocalIpcLease>, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        let lock = match CapabilityLock::acquire_file(file, 2, true, None, "local-IPC ACL") {
+        let lock = match CapabilityLock::acquire_file(file, 2, true, Immediate, "local-IPC ACL") {
             Ok(lock) => lock,
             Err(CapabilityLockError::Acquire {
                 code: ERROR_LOCK_VIOLATION,
@@ -1073,7 +1076,7 @@ impl CapabilityStateStore {
         &self,
     ) -> Result<CapabilityUninstallGuard, CapabilityStateStoreError> {
         let file = self.open_protected_file(&self.lock_path)?;
-        match CapabilityLock::acquire_file(file, 1, true, None, "setup-uninstall exclusion") {
+        match CapabilityLock::acquire_file(file, 1, true, Immediate, "setup-uninstall exclusion") {
             Err(CapabilityLockError::Acquire {
                 code: ERROR_LOCK_VIOLATION,
                 ..
@@ -1169,7 +1172,7 @@ impl CapabilityStateStore {
             file,
             byte,
             exclusive,
-            None,
+            Immediate,
             "ACL maintenance",
         )?)
     }
@@ -1208,7 +1211,7 @@ impl CapabilityStateStore {
             self.open_protected_file(&self.lock_path)?,
             super::maintenance::FOREGROUND,
             false,
-            Some(&progress),
+            Journal(&progress),
             "foreground ACL request",
         )?;
         self.checkpoint_lock()
@@ -1220,7 +1223,7 @@ impl CapabilityStateStore {
             self.open_protected_file(&self.lock_path)?,
             0,
             true,
-            Some(&progress),
+            Journal(&progress),
             "capability-state mutation",
         )
         .map_err(Into::into)

@@ -149,8 +149,8 @@ fn acl_settings_follow_the_installation_and_reject_stale_edits() {
 }
 
 fn concurrent_updates(setup: &WindowsSetup, current: &WindowsMaintenanceSettings) {
-    let barrier = Barrier::new(2);
-    let results = thread::scope(|scope| {
+    let barrier = Barrier::new(3);
+    let (results, observed) = thread::scope(|scope| {
         let writers = [11, 17].map(|days| {
             let barrier = &barrier;
             let proposal = current.clone().with_unused_days(days);
@@ -159,7 +159,9 @@ fn concurrent_updates(setup: &WindowsSetup, current: &WindowsMaintenanceSettings
                 setup.update_maintenance(proposal)
             })
         });
-        writers.map(|writer| writer.join().unwrap())
+        barrier.wait();
+        let observed = setup.maintenance().unwrap();
+        (writers.map(|writer| writer.join().unwrap()), observed)
     });
     assert_eq!(
         results.iter().filter(|r| r.is_ok()).count(),
@@ -175,6 +177,9 @@ fn concurrent_updates(setup: &WindowsSetup, current: &WindowsMaintenanceSettings
         "windows_setup_maintenance_conflict"
     );
     let saved = setup.maintenance().unwrap();
+    assert!(observed.issue().is_none());
+    assert!(!observed.uses_defaults());
+    assert!(observed.settings() == current || observed == saved);
     assert_eq!(
         results.into_iter().find_map(Result::ok),
         Some(saved.clone())
