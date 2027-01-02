@@ -390,6 +390,10 @@ For [network.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforg
 accepts requests for IPv4 and IPv6 destinations. If `cmd.exe` starts
 `curl.exe`, the same rules apply to both processes.
 
+If a batch file gets `Access is denied` on MXC, try
+[quoting the executable path inside the script](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#cmd-and-batch-files)
+even when the path has no spaces.
+
 Proxy clients must use HTTP or SOCKS5. The MXC receiver runs in a separate AppContainer.
 Windows Firewall and Windows Filtering Platform block direct connections from the ACL Offline account.
 

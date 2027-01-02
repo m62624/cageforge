@@ -105,6 +105,8 @@ The next examples also let the command write to a directory.
 Start in an empty directory. Leave `CAGEFORGE_CONFIG` unset.
 Put the program and its arguments after `--`.
 The CLI passes each argument to the program without opening a shell.
+On Windows, run `.bat` and `.cmd` files with `-- cmd.exe /d /c script.cmd`.
+See [how to quote paths inside a script on MXC](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#cmd-and-batch-files).
 
 The default policy allows reads of standard system files.
 Use `--read .` or `--read-write .` to grant project access. Use `--deny ./secrets` for an exception.

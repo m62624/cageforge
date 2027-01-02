@@ -8,6 +8,8 @@ To set options for a command in a session, use the [Rust facade](https://docs.rs
 ## Keep arguments separate
 
 Use one item for each argument. A file name with spaces stays in one item.
+For a [Windows batch file](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#cmd-and-batch-files),
+pass `cmd.exe`, `/d`, `/c` and the script path as separate items.
 
 ```rust
 use cageforge_command::{CommandError, CommandRequest};
