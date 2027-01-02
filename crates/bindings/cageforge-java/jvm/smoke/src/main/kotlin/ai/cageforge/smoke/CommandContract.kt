@@ -226,6 +226,15 @@ private fun checkLinuxGui(context: RuntimeContext) {
     Cageforge.permissionRequest(example, null, context).use { request ->
         check(request.linuxGui == if (linux) LinuxGuiMode.AUTO else LinuxGuiMode.DISABLED)
     }
+    if (linux) {
+        val builder = Cageforge.builder().linuxGui(LinuxGuiMode.X11).net("example.org:443", DomainAccess.ALLOW)
+        builder.build(context).use { sandbox ->
+            Cageforge.fromToml(builder.toToml(), context = context).use { profile ->
+                check(sandbox.networkRoute == NetworkRoute.PROXY && profile.networkRoute == sandbox.networkRoute)
+                check(sandbox.linuxGui == LinuxGuiMode.X11 && profile.linuxGui == sandbox.linuxGui)
+            }
+        }
+    }
     for (mode in LinuxGuiMode.entries) {
         val builder = Cageforge.builder().linuxGui(mode).approval(PermissionMode.PREFLIGHT)
         val expected = if (linux) mode else LinuxGuiMode.DISABLED

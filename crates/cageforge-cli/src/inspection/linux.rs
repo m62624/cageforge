@@ -19,7 +19,7 @@ pub(super) fn describe_gui(out: &mut impl Write, mode: LinuxGuiMode) -> std::io:
     writeln!(out, "Private display  {} ({protocols})", mode.as_str())?;
     writeln!(
         out,
-        "  Offline, software rendering. No host clipboard, session bus or GPU."
+        "  Software rendering. No host clipboard, session bus or GPU."
     )
 }
 

@@ -136,8 +136,18 @@ the sandbox token and each pipe's permissions. Omit the Windows section
 if you require [strict pipe isolation](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#windows-command-policy).
 In that case, both ACL and MXC refuse to start the command.
 
-Keep IP access off and omit external socket grants. File rules and
-[owner limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#owner-limits)
+The example starts offline. To let a proxy-aware application connect to
+`example.org:443` on Linux only, append this section to the example.
+
+```toml
+[profiles.desktop.platforms.linux.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [{ pattern = "example.org:443", access = "allow" }]
+```
+
+A private display cannot use direct networking or external Unix sockets.
+File rules and [owner limits](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#owner-limits)
 still apply.
 
 ## Owner limits

@@ -213,7 +213,7 @@ Local IPC:
 
 Private display:
       --gui <MODE>
-          Offer a private display offline (default disabled). Auto lets the client choose
+          Offer a private display (default disabled). Use --net for proxy access
 
           [possible values: disabled, auto, x11, wayland]
 

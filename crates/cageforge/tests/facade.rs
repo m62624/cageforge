@@ -633,7 +633,10 @@ fn linux_gui_is_an_owner_choice_even_for_inline_commands() {
 #[cfg(target_os = "linux")]
 #[test]
 fn private_display_choices_are_visible_in_preflight_and_change_the_grant_id() {
-    use cageforge::{DisplayCapability as Display, LinuxGuiMode as Mode, PermissionMode, Sandbox};
+    use cageforge::{
+        DisplayCapability as Display, DomainAccess, LinuxGuiMode as Mode, NetworkRoute,
+        PermissionMode, Sandbox,
+    };
     let mut ids = std::collections::HashSet::new();
     for (mode, capability, protocols) in [
         (Mode::Disabled, None, vec![]),
@@ -669,16 +672,18 @@ fn private_display_choices_are_visible_in_preflight_and_change_the_grant_id() {
                 );
             }
         }
-        if mode != Mode::Disabled {
-            assert!(
-                sandbox
-                    .command("/usr/bin/true")
-                    .request()
-                    .net("example.org:443", cageforge::DomainAccess::Allow)
-                    .build()
-                    .is_err()
-            );
-        }
+        let proxy = sandbox
+            .command("/usr/bin/true")
+            .request()
+            .net("example.org:443", DomainAccess::Allow)
+            .build()
+            .unwrap();
+        assert_eq!(proxy.current_route(), NetworkRoute::Offline);
+        assert_eq!(proxy.proposed_route(), NetworkRoute::Proxy);
+        assert_eq!(proxy.permissions().private_display(), capability);
+        assert_eq!(proxy.proposed_policy().linux_gui(), mode);
+        assert!(ids.insert(proxy.permissions().grant_id()));
+        assert_eq!(sandbox.network_route(), NetworkRoute::Offline);
     }
 }
 

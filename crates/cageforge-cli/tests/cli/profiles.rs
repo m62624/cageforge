@@ -1132,16 +1132,60 @@ fn private_display_preview_uses_one_source_and_never_opens_a_window() {
     assert!(text.contains("TOML profile \"child\""));
     assert!(text.contains("Private display  x11 (X11 only)"));
     assert!(text.contains("No host clipboard"));
-    for (option, value, code) in [
-        ("--net", "example.org", "linux_gui_network_conflict"),
+    let proxy = invoke(
+        base,
+        &["explain", "--gui", "x11", "--net", "example.org:443"],
+        0,
+    );
+    assert!(proxy.contains("Private display  x11 (X11 only)"));
+    assert!(proxy.contains("Network route Proxy"));
+    assert!(proxy.contains(r#"Allow "example.org:443""#));
+    assert!(!proxy.contains("Offline, software rendering"));
+
+    let request = invoke(
+        base,
+        &[
+            "explain",
+            "--gui",
+            "wayland",
+            "--approval-mode",
+            "on-demand",
+            "--request-net",
+            "example.org:443",
+            "--",
+            "never-run",
+        ],
+        0,
+    );
+    assert!(request.contains("Private display  wayland (Wayland only)"));
+    assert!(request.contains("Route         Offline -> Proxy"));
+    for (options, code) in [
         (
-            "--ipc-unix-socket",
-            "/run/demo.sock",
+            &[
+                "--network-mode",
+                "enabled",
+                "--local-network-access",
+                "allow",
+            ][..],
+            "linux_gui_network_conflict",
+        ),
+        (
+            &["--ipc-unix-socket", "/run/demo.sock"],
+            "linux_gui_ipc_conflict",
+        ),
+        (
+            &[
+                "--net",
+                "example.org:443",
+                "--ipc-unix-socket",
+                "/run/demo.sock",
+            ],
             "linux_gui_ipc_conflict",
         ),
     ] {
         let result = cli(base)
-            .args(["explain", "--gui", "auto", option, value])
+            .args(["explain", "--gui", "auto"])
+            .args(options)
             .output()
             .unwrap();
         assert!(!result.status.success());

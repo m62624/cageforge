@@ -21,6 +21,9 @@ from cageforge import (
     CageforgeLaunchError,
     CageforgePermissionError,
     CageforgeProcessError,
+    DomainAccess,
+    LinuxGuiMode,
+    NetworkRoute,
     PermissionApprover,
     PermissionScope,
     RuntimeContext,
@@ -178,6 +181,17 @@ working_directory = "command"
 
 
 check_helper_copies()
+
+# Default approval prepares the native backend immediately, even before a window opens.
+with (
+    Cageforge.builder(RuntimeContext(smoke_directory))
+    .linux_gui(LinuxGuiMode.X11)
+    .net("example.org:443", DomainAccess.ALLOW)
+    .build() as desktop
+):
+    assert desktop.network_route is NetworkRoute.PROXY
+    assert desktop.linux_gui is LinuxGuiMode.X11
+
 Cageforge.check_toml(
     config, context=RuntimeContext(smoke_directory)
 )

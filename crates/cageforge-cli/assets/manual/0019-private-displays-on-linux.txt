@@ -1,9 +1,11 @@
 Use --gui auto with run, check or explain to offer a command and its
 children a private display. The client chooses between the available
 protocols. Use --gui x11 or --gui wayland to require just that protocol. The
-default is disabled. This option requires offline networking and does not
-allow external sockets, a shared clipboard, the desktop session bus or GPU
-access. Ordinary file rules still apply.
+default is disabled. Networking stays offline unless you enable it. Use
+--net example.org:443 to allow that destination through Proxy. The
+application must use the proxy. Direct networking, external IPC, a shared
+clipboard, the desktop session bus and GPU access are unavailable. Ordinary
+file rules still apply.
 
 The viewer needs a local desktop and SDL2. On a Wayland desktop it also
 needs software rendering, such as Mesa with llvmpipe. The private protocol

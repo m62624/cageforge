@@ -137,7 +137,7 @@ class StdioMode(_StringOption):
 
 
 class LinuxGuiMode(_StringOption):
-    """Private display protocols for each offline command on Linux."""
+    """Private display protocols for Linux commands running offline or through the proxy."""
 
     DISABLED = "disabled"
     AUTO = "auto"

@@ -250,7 +250,7 @@ impl Command {
         self.adjust(|builder| builder.temp(temp))
     }
 
-    /// Select a private Linux display for an offline inline command.
+    /// Select a private Linux display for an offline or proxy-routed inline command.
     /// A command already bound to a profile or session rejects this override.
     pub fn linux_gui(self, mode: LinuxGuiMode) -> Self {
         self.adjust(|builder| builder.linux_gui(mode))
@@ -1090,8 +1090,9 @@ impl SandboxBuilder {
 
     /// Choose a private display for each Linux command and its descendants.
     ///
-    /// The default is [LinuxGuiMode::Disabled]. Other modes require offline
-    /// networking and no external IPC. They do not add filesystem access.
+    /// The default is [LinuxGuiMode::Disabled]. A private display works
+    /// offline or through the proxy. Use [Self::net] to allow destinations.
+    /// The display grants no filesystem access and excludes external local IPC.
     /// The owner fixes this choice before approval and [crate::Session::apply]
     /// cannot change it. Other platforms reject an explicit non-disabled mode.
     /// See the [private display boundary](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#private-display-boundary).

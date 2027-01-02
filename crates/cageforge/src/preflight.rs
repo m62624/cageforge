@@ -982,15 +982,28 @@ mod tests {
                 .unwrap();
             let approved = reviewed.authorize(grant).unwrap();
             assert_eq!(approved.effective().linux_gui(), mode);
-            assert!(
-                reviewed
-                    .request_escalation(
-                        PermissionSet::new()
-                            .with_network(NetworkCapability::new("example.org:443").unwrap()),
-                        None
-                    )
-                    .is_err()
+            // Escalation checks the local runtime even for a Linux preflight identity.
+            let escalation = reviewed.request_escalation(
+                PermissionSet::new()
+                    .with_network(NetworkCapability::new("example.org:443").unwrap()),
+                None,
             );
+            #[cfg(not(target_os = "linux"))]
+            assert!(matches!(
+                escalation,
+                Err(PreflightError::Narrowing(message))
+                    if message == crate::RuntimeInputError::UnsupportedLinuxGui.to_string()
+            ));
+            #[cfg(target_os = "linux")]
+            {
+                let escalation = escalation.unwrap();
+                let expanded = escalation.request().request();
+                assert_eq!(expanded.private_display(), display_capability(mode));
+                assert!(escalation.authorize(approved.grant().clone()).is_err());
+                let grant = host.approve(expanded, PermissionScope::Launch).unwrap();
+                let network = escalation.authorize(grant).unwrap();
+                assert_eq!(network.effective().linux_gui(), mode);
+            }
         }
     }
 

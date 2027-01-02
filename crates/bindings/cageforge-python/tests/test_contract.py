@@ -58,8 +58,13 @@ def test_linux_gui_controls_only_the_selected_platform(tmp_path: Path) -> None:
     file.write_text(source, encoding="utf-8")
     linux = sys.platform == "linux"
     context = RuntimeContext(tmp_path)
-    for profile in (None, "desktop", "console"):
+    for profile in (None, "desktop", "console", "online"):
         expected = LinuxGuiMode.WAYLAND if linux and profile != "console" else LinuxGuiMode.DISABLED
+        route = (
+            cageforge.NetworkRoute.PROXY
+            if linux and profile == "online"
+            else cageforge.NetworkRoute.OFFLINE
+        )
         request = Cageforge.permission_request(source, profile, context, config_digest="f" * 64)
         assert request.linux_gui() is expected
         with (
@@ -67,7 +72,23 @@ def test_linux_gui_controls_only_the_selected_platform(tmp_path: Path) -> None:
             Cageforge.from_toml_file(file, profile) as disk,
         ):
             assert memory.linux_gui is disk.linux_gui is expected
-            assert memory.network_route is disk.network_route is cageforge.NetworkRoute.OFFLINE
+            assert memory.network_route is disk.network_route is route
+    if linux:
+        with pytest.raises(cageforge.CageforgeConfigurationError) as failure:
+            Cageforge.check_toml(source, "direct", context)
+        assert failure.value.code == "linux_gui_network_conflict"
+        assert failure.value.field == "gui.mode"
+        # Review the policy here. The Linux guest also builds it with immediate native setup.
+        online = (
+            Cageforge.builder(context)
+            .approval(cageforge.PermissionMode.PREFLIGHT)
+            .linux_gui(LinuxGuiMode.X11)
+            .net("example.org:443", cageforge.DomainAccess.ALLOW)
+        )
+        with online.build() as configured:
+            review = configured.command([sys.executable]).request().build()
+            assert review.current_route() is configured.network_route is cageforge.NetworkRoute.PROXY
+            assert review.current().linux_gui is configured.linux_gui is LinuxGuiMode.X11
     for mode in LinuxGuiMode:
         document = Cageforge.config_toml(linux_gui=mode)
         Cageforge.check_toml(document)
@@ -90,10 +111,16 @@ def test_linux_gui_controls_only_the_selected_platform(tmp_path: Path) -> None:
                 continue
             protocols = ["wayland", "x11"] if mode is LinuxGuiMode.AUTO else [mode.value]
             assert base["linux_gui"] == {"mode": mode.value, "allowed_protocols": protocols}
-            proposal = sandbox.command([sys.executable]).request()
-            with pytest.raises(cageforge.CageforgeConfigurationError) as failure:
-                proposal.net("example.org:443", cageforge.DomainAccess.ALLOW).build()
-            assert failure.value.code == "linux_gui_network_conflict"
+            proposal = (
+                sandbox.command([sys.executable])
+                .request()
+                .net("example.org:443", cageforge.DomainAccess.ALLOW)
+                .build()
+            )
+            assert proposal.current_route() is sandbox.network_route is cageforge.NetworkRoute.OFFLINE
+            assert proposal.proposed_route() is cageforge.NetworkRoute.PROXY
+            assert proposal.proposed().linux_gui is mode
+            assert proposal.proposed().requested_domains == [("example.org:443", cageforge.DomainAccess.ALLOW)]
             assert sandbox.linux_gui is mode
     with pytest.raises(TypeError):
         Cageforge.builder(context).linux_gui(cageforge.WindowsBackend.AUTO)  # type: ignore[arg-type]

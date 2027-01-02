@@ -142,12 +142,21 @@ save the text beside your files and call `checkTomlFile`.
 
 ## Run a graphical application
 
-On Linux, use `builder.linuxGui(LinuxGuiMode.AUTO)` to give each offline
+On Linux, use `builder.linuxGui(LinuxGuiMode.AUTO)` to give each
 command its own [private display](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux).
+The command starts offline by default. For an application that uses the
+proxy, add `builder.net("example.org:443", DomainAccess.ALLOW)`. A private
+display cannot use direct networking or external Unix sockets.
+
 Read the mode from the sandbox or session with `getLinuxGui()` in Java or
-`linuxGui` in Kotlin. The default is `DISABLED`. Only the host can choose a
-mode when building the sandbox. [Windows GUI results](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#graphical-applications-tested-with-cageforge-on-windows)
-cover ACL and MXC separately.
+`linuxGui` in Kotlin. The host chooses it at build time. The default is
+`DISABLED`.
+
+For one TOML file across platforms, put the mode under
+`[profiles.default.platforms.linux.gui]`. Windows and macOS ignore that
+section. Enabling a Linux display explicitly on either system throws
+`UnsupportedPlatformException` at `build()`.
+[Compare display isolation and network modes](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#graphical-applications).
 
 ## Configure one command
 

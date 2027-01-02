@@ -9,10 +9,12 @@ pub(super) fn advise(report: &mut DiagnosticReport) {
         "linux_bubblewrap_incompatible" => {
             "Check the selected Bubblewrap version and its supported options."
         }
-        "linux_gui_network_conflict" => "Remove network access or disable the private display.",
+        "linux_gui_network_conflict" => {
+            "Use offline networking or allow specific destinations through the proxy."
+        }
         "linux_gui_ipc_conflict" => "Remove external socket access or disable the private display.",
         "linux_gui_incompatible" => {
-            "Keep networking offline and remove external sockets, or disable the private display."
+            "Use offline or proxy networking without external sockets, or disable the private display."
         }
         "linux_gui_unavailable" => {
             "Check SDL2 and XKB data. A Wayland desktop needs software rendering (e.g. Mesa). Check Xvfb and xkbcomp for private X11, or libxkbcommon for private Wayland."

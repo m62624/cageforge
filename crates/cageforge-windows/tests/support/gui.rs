@@ -7,6 +7,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::net::SocketAddr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -49,11 +50,27 @@ pub(super) fn smoke(private: bool) -> Result<(), String> {
     if private {
         check_private_desktop()?;
     }
-    run(None)?;
+    run(None, None)?;
     if !private {
         println!("painted");
     }
     Ok(())
+}
+
+pub(super) fn proxy() -> Result<(), String> {
+    let mut args = std::env::args().skip(2);
+    match args.next().as_deref() {
+        Some("acl") => check_private_desktop()?,
+        Some("mxc") => {}
+        _ => return Err("expected acl or mxc".into()),
+    }
+    let mut target = || {
+        args.next()
+            .ok_or("missing proxy target")?
+            .parse::<SocketAddr>()
+            .map_err(|e| format!("invalid proxy target: {e}"))
+    };
+    run(None, Some([target()?, target()?]))
 }
 
 pub(super) fn interactive() -> Result<(), String> {
@@ -76,12 +93,15 @@ pub(super) fn interactive() -> Result<(), String> {
         check_private_desktop()?;
     }
     record(&report, "desktop", super::current_desktop_name()?)?;
-    run(Some(Driver {
-        report,
-        nonce,
-        private,
-        cancel: args.next().as_deref() == Some(OsStr::new("cancel")),
-    }))
+    run(
+        Some(Driver {
+            report,
+            nonce,
+            private,
+            cancel: args.next().as_deref() == Some(OsStr::new("cancel")),
+        }),
+        None,
+    )
 }
 
 fn record(directory: &Path, name: &str, value: String) -> Result<(), String> {
@@ -109,7 +129,7 @@ fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
 }
 
-fn run(driver: Option<Driver>) -> Result<(), String> {
+fn run(driver: Option<Driver>, proxy: Option<[SocketAddr; 2]>) -> Result<(), String> {
     let title = driver.as_ref().map_or_else(
         || String::from("Cageforge paint"),
         |d| format!("Cageforge GUI {}", d.nonce),
@@ -150,6 +170,11 @@ fn run(driver: Option<Driver>) -> Result<(), String> {
         }
         if msg.hwnd == window && msg.message == READY && !ready {
             ready = true;
+            // Exercise the same live process after WM_PAINT, outside the Win32 callback.
+            if let Some([allowed, blocked]) = proxy {
+                super::http_proxy(blocked, true)?;
+                super::http_proxy(allowed, false)?;
+            }
             if let Some(d) = &driver {
                 record(&d.report, "painted", String::from("yes"))?;
                 if d.private || d.cancel {

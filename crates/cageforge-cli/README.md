@@ -204,20 +204,26 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 
 </details>
 
-## Run a graphical program (Linux only)
+## Run a graphical program
 
-With KDialog installed and no config file selected, try
+On Linux with KDialog installed and no config file selected, try
 `cageforge-cli run --gui auto -- /usr/bin/kdialog --msgbox "Hello from Cageforge"`.
-Cageforge shows the program in a separate viewer. The command stays
-offline and has no access to your desktop clipboard. Use `--gui wayland`
-or `--gui x11` to require one protocol. With a file, set the
+Cageforge shows the program in a separate viewer without sharing your
+clipboard. Use `--gui wayland` or `--gui x11` to require one protocol.
+
+Networking is off by default. For a program that uses the proxy, add
+`--net example.org:443` to allow one destination. Preview the policy with
+`cageforge-cli explain --gui auto --net example.org:443`. The network route
+should be `Proxy`. A private display cannot use direct networking or
+external Unix sockets.
+
+With a file, set the
 [Linux display mode](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#a-private-display-on-linux)
 in the profile.
 
-See the programs tested on
-[Linux](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
-and [Windows](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#graphical-applications-tested-with-cageforge-on-windows).
-Windows and macOS have no `--gui` option.
+Only Linux has a `--gui` option. On Windows, MXC can show a window on
+your desktop. ACL keeps windows on a separate desktop out of view.
+[Compare display isolation, network modes and tested applications](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#graphical-applications).
 
 ## Allow a subnet with one exception
 

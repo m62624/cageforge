@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 
 use super::{WindowsSetup, pinned, protocol, verification::paths};
 use crate::WindowsSetupError;
-use crate::capability::lock::CapabilityLock;
+use crate::capability::lock::{CapabilityLock, LockWait};
 use crate::capability::state::{CAPABILITY_LOCK_NAME, database::DatabaseError, storage};
 use crate::capability::store::CapabilityStateStore;
 
@@ -179,13 +179,18 @@ fn snapshot(
     let mut installation = Sha256::new();
     installation.update(owner.as_bytes());
     fingerprint(&mut installation, &lock).map_err(|error| failure(&lock_path, error))?;
+    // Even a metadata query can hold the destination open during replacement.
+    // Queue foreground requests without touching maintenance.toml until byte
+    // five is ours. A busy edit can defer a background cleanup pass.
+    let wait = match access {
+        Access::Background => LockWait::Immediate,
+        Access::Inspect | Access::Update(_) => LockWait::Bounded,
+    };
     let _guard = CapabilityLock::acquire_file(
         lock,
         SETTINGS_LOCK,
         matches!(access, Access::Update(_)),
-        // A busy edit can defer a background pass. Never hold up a command
-        // while the scheduler waits on a settings writer.
-        (!matches!(access, Access::Background)).then_some(path.as_path()),
+        wait,
         "maintenance settings",
     )
     .map_err(|error| failure(&lock_path, error))?;

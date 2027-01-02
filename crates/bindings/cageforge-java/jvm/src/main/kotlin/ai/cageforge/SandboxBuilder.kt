@@ -165,7 +165,8 @@ class SandboxBuilder {
     fun description(value: String) = apply { text = value }
 
     /**
-     * Give each offline Linux command its own private display. Disabled by default.
+     * Give each Linux command its own private display. Disabled by default.
+     * Keep the command offline or allow destinations through the proxy.
      * An explicit request on another OS raises [UnsupportedPlatformException] at [build].
      */
     fun linuxGui(mode: LinuxGuiMode) = apply { display = mode }

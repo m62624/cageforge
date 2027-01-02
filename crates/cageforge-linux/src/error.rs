@@ -35,8 +35,8 @@ use thiserror::Error;
 /// child-process failures.
 #[derive(Debug, Error)]
 pub enum LinuxBackendError {
-    /// A private display requires ordinary offline isolation.
-    #[error("private display requires offline networking without external IPC")]
+    /// A private display supports only offline or proxied commands without external IPC.
+    #[error("private display requires offline or proxied networking without external IPC")]
     DisplayIncompatible,
     /// The requested protocol or local viewer is unavailable.
     #[error("the private display is unavailable")]

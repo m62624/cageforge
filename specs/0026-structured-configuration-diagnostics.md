@@ -234,7 +234,7 @@ diagnostic, but must retain the original typed error for programmatic
 inspection.
 
 A [private Linux display](0014-linux-backend-implementation.md#private-display-boundary)
-requires offline networking and no external local IPC. Policy validation
+requires offline or proxied networking without external local IPC. Policy validation
 distinguishes `linux_gui_network_conflict` from `linux_gui_ipc_conflict`.
 A direct request on another OS reports `backend_unsupported_capability`
 for `platforms.linux.gui.mode`. A Linux profile block stays inactive there.

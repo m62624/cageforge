@@ -121,8 +121,9 @@ for a profile that starts offline and can request one destination.
 
 The owner selects a [private display](0014-linux-backend-implementation.md#private-display-boundary)
 with `SandboxBuilder::linux_gui` or `profiles.<name>.platforms.linux.gui.mode`.
-Its commands must stay offline. Even with on-demand approval and no ceiling,
-a proposal to enable network access or external local IPC fails before approval.
+Commands can stay offline or use Proxy. Normal approval rules and ceilings
+apply to domain and port requests. Direct networking and external local IPC
+are rejected before approval.
 File grants, explicit denies and ceilings still apply. A failed request
 leaves the session unchanged. A successful `apply()` preserves the display mode.
 

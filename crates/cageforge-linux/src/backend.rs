@@ -438,19 +438,15 @@ impl LinuxBackend {
             LinuxNetworkMode::Disabled => {
                 process.env(NETWORK_MODE_ENV, NETWORK_MODE_DISABLED);
             }
-            LinuxNetworkMode::ProxyRouted => {
-                process.env(NETWORK_MODE_ENV, NETWORK_MODE_PROXY);
-                process.env(GATEWAY_SOCKET_ENV, IN_SANDBOX_GATEWAY_SOCKET);
-                process.env(
-                    GATEWAY_CONNECTION_LIMIT_ENV,
-                    self.config
-                        .network_gateway_config()
-                        .max_concurrent_connections()
-                        .to_string(),
-                );
-            }
-            LinuxNetworkMode::ProxyRoutedWithUnixSockets => {
-                process.env(NETWORK_MODE_ENV, NETWORK_MODE_PROXY_WITH_UNIX);
+            LinuxNetworkMode::ProxyRouted | LinuxNetworkMode::ProxyRoutedWithUnixSockets => {
+                let protocol = if display.is_some() {
+                    crate::helper_protocol::NETWORK_MODE_PROXY_DISPLAY
+                } else if network_mode == LinuxNetworkMode::ProxyRoutedWithUnixSockets {
+                    NETWORK_MODE_PROXY_WITH_UNIX
+                } else {
+                    NETWORK_MODE_PROXY
+                };
+                process.env(NETWORK_MODE_ENV, protocol);
                 process.env(GATEWAY_SOCKET_ENV, IN_SANDBOX_GATEWAY_SOCKET);
                 process.env(
                     GATEWAY_CONNECTION_LIMIT_ENV,
@@ -482,13 +478,14 @@ impl LinuxBackend {
         if let Err(source) = auth_writer.write_all(AUTH_TOKEN) {
             return Err(setup_handshake_error(&mut child, source));
         }
-        if let Some(display) = display.as_mut()
-            && let Err(source) = display.send(&mut auth_writer)
+        // Fork the gateway bridge before handing the helper any display channels.
+        if let Some(runtime) = &gateway_runtime
+            && let Err(source) = runtime.write_bridge_token(&mut auth_writer)
         {
             return Err(setup_handshake_error(&mut child, source));
         }
-        if let Some(runtime) = &gateway_runtime
-            && let Err(source) = runtime.write_bridge_token(&mut auth_writer)
+        if let Some(display) = display.as_mut()
+            && let Err(source) = display.send(&mut auth_writer)
         {
             return Err(setup_handshake_error(&mut child, source));
         }
@@ -725,7 +722,10 @@ fn validate_network_lowering<'a>(
     }
     let mode = network_mode(sandbox)?;
     if sandbox.linux_gui() != crate::LinuxGuiMode::Disabled
-        && (mode != LinuxNetworkMode::Disabled || requirements.local_ipc_deny_rules())
+        && (!matches!(
+            mode,
+            LinuxNetworkMode::Disabled | LinuxNetworkMode::ProxyRouted
+        ) || requirements.local_ipc_deny_rules())
     {
         return Err(LinuxBackendError::DisplayIncompatible);
     }
