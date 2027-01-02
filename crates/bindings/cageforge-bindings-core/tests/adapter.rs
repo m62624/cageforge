@@ -16,6 +16,7 @@ fn linux_display_mode_only_applies_to_linux_and_can_be_switched_off() {
     for platform in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
         let desktop = config.resolve_default_for_platform(platform).unwrap();
         let console = config.resolve_for_platform("console", platform).unwrap();
+        let online = config.resolve_for_platform("online", platform).unwrap();
         let expected = if platform == PlatformId::Linux {
             Wayland
         } else {
@@ -23,6 +24,21 @@ fn linux_display_mode_only_applies_to_linux_and_can_be_switched_off() {
         };
         assert_eq!(desktop.policy().linux_gui(), expected);
         assert_eq!(console.policy().linux_gui(), Disabled);
+        assert_eq!(online.policy().linux_gui(), expected);
+        if platform == PlatformId::Linux {
+            assert_eq!(
+                online.policy().network().mode(),
+                cageforge::NetworkMode::Enabled
+            );
+            let direct = config.resolve_for_platform("direct", platform).unwrap_err();
+            assert_eq!(
+                direct.diagnostic_report().code,
+                "linux_gui_network_conflict"
+            );
+        } else {
+            assert_eq!(online.policy().network(), desktop.policy().network());
+            config.resolve_for_platform("direct", platform).unwrap();
+        }
     }
 }
 

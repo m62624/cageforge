@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The native test needs a dedicated process to own waitpid(-1). Never run
-//! it against a desktop socket. The only successful endpoint is a socketpair.
+//! it against a desktop socket. Use a socketpair and a loopback test bridge.
 
 #![allow(unsafe_code)]
 
 use super::*;
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 
@@ -32,6 +33,36 @@ fn check_ip_sockets(allowed: bool) {
     }
 }
 
+fn check_proxy(endpoint: SocketAddr) {
+    let other: SocketAddr = std::env::var("TEST_OTHER_PORT").unwrap().parse().unwrap();
+    for target in [other, SocketAddr::from(([127, 0, 0, 2], endpoint.port()))] {
+        assert_eq!(
+            TcpStream::connect(target).unwrap_err().raw_os_error(),
+            Some(libc::EPERM)
+        );
+    }
+    for (family, kind) in [
+        (libc::AF_INET, libc::SOCK_DGRAM),
+        (libc::AF_INET6, libc::SOCK_STREAM),
+    ] {
+        // SAFETY: no pointers. Neither socket is needed by the IPv4 TCP bridge.
+        let fd = unsafe { libc::socket(family, kind, 0) };
+        assert_eq!(fd, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+    }
+    let mut stream = if std::env::var("DISPLAY_TEST_STAGE").unwrap() == "command" {
+        TcpStream::connect(endpoint).unwrap()
+    } else {
+        // Also exercise the nonblocking path through EINPROGRESS and SO_ERROR.
+        TcpStream::connect_timeout(&endpoint, std::time::Duration::from_secs(5)).unwrap()
+    };
+    stream.set_nodelay(true).unwrap();
+    stream.write_all(b"proxy").unwrap();
+    let mut reply = [0; 2];
+    stream.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply, b"ok");
+}
+
 fn fixture(stage: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
@@ -51,7 +82,11 @@ fn connect_is_emulated_for_every_thread_and_child() {
             assert!(std::env::var_os("DISPLAY").is_none());
             assert!(std::env::var_os("WAYLAND_SOCKET").is_none());
             assert!(std::env::var_os("XAUTHORITY").is_none());
-            check_ip_sockets(false);
+            if let Ok(address) = std::env::var("TEST_BRIDGE") {
+                check_proxy(address.parse().unwrap());
+            } else {
+                check_ip_sockets(false);
+            }
             let forbidden = std::env::var_os("TEST_OTHER_SOCKET").unwrap();
             let denied = UnixStream::connect(forbidden).unwrap_err();
             assert_eq!(denied.raw_os_error(), Some(libc::EPERM));
@@ -71,7 +106,7 @@ fn connect_is_emulated_for_every_thread_and_child() {
             harden_private_server(role == "server-x11").unwrap();
             check_ip_sockets(false);
         }
-        Ok("supervisor") => {
+        Ok(role @ ("supervisor" | "proxy-supervisor")) => {
             let exact = PathBuf::from(std::env::var_os("TEST_OTHER_SOCKET").unwrap());
             let other = UnixListener::bind(&exact).unwrap();
             other.set_nonblocking(true).unwrap();
@@ -81,8 +116,24 @@ fn connect_is_emulated_for_every_thread_and_child() {
             let (mut control, remote) = UnixStream::pair().unwrap();
             let (wayland, server) = UnixStream::pair().unwrap();
             DisplayGate::send(&mut control, 123, (Some(wayland), None)).unwrap();
-            let gate = DisplayGate::receive(&mut File::from(OwnedFd::from(remote))).unwrap();
             let mut command = fixture("command");
+            command.env_remove("TEST_BRIDGE");
+            let mut endpoint = None;
+            let bridge = (role == "proxy-supervisor").then(|| {
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let decoy = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                decoy.set_nonblocking(true).unwrap();
+                let SocketAddr::V4(address) = listener.local_addr().unwrap() else {
+                    unreachable!()
+                };
+                endpoint = Some(address);
+                command
+                    .env("TEST_BRIDGE", address.to_string())
+                    .env("TEST_OTHER_PORT", decoy.local_addr().unwrap().to_string());
+                (listener, decoy)
+            });
+            let gate =
+                DisplayGate::receive(&mut File::from(OwnedFd::from(remote)), endpoint).unwrap();
             command
                 .env("DISPLAY", ":0")
                 .env("WAYLAND_SOCKET", "2")
@@ -91,7 +142,10 @@ fn connect_is_emulated_for_every_thread_and_child() {
             gate.configure(&mut command);
             let filter = prepare_hardening(
                 true,
-                NetworkHardeningMode::PrivateDisplay { x11: false },
+                NetworkHardeningMode::PrivateDisplay {
+                    x11: false,
+                    proxy: endpoint.is_some(),
+                },
                 None,
             )
             .unwrap()
@@ -105,6 +159,17 @@ fn connect_is_emulated_for_every_thread_and_child() {
             let observed = prepare_trace_supervision(&child, None, Some(gate), false).unwrap();
             let responder = std::thread::spawn(move || {
                 for _ in 0..2 {
+                    if let Some((listener, decoy)) = &bridge {
+                        let (mut stream, _) = listener.accept().unwrap();
+                        let mut bytes = [0; 5];
+                        stream.read_exact(&mut bytes).unwrap();
+                        assert_eq!(&bytes, b"proxy");
+                        assert_eq!(
+                            decoy.accept().unwrap_err().kind(),
+                            io::ErrorKind::WouldBlock
+                        );
+                        stream.write_all(b"ok").unwrap();
+                    }
                     let mut incoming = crate::gui::receive_test_client(&server);
                     let mut message = [0u8; 6];
                     incoming.read_exact(&mut message).unwrap();
@@ -132,13 +197,15 @@ fn connect_is_emulated_for_every_thread_and_child() {
                 assert!(fixture(role).status().unwrap().success());
             }
             let temp = tempfile::tempdir().unwrap();
-            assert!(
-                fixture("supervisor")
-                    .env("TEST_OTHER_SOCKET", temp.path().join("other.sock"))
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            for role in ["supervisor", "proxy-supervisor"] {
+                assert!(
+                    fixture(role)
+                        .env("TEST_OTHER_SOCKET", temp.path().join(role))
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
         }
     }
 }

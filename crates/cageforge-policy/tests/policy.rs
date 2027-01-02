@@ -2146,7 +2146,7 @@ fn scan_candidates_match_complete_component_semantics() {
 }
 
 #[test]
-fn display_is_an_offline_owner_choice_and_preserves_legacy_approval_input() {
+fn display_is_an_owner_choice_and_preserves_legacy_approval_input() {
     use cageforge_policy::LinuxGuiMode;
     let base = SandboxPolicy::read_only();
     let original = format!(
@@ -2161,8 +2161,17 @@ fn display_is_an_offline_owner_choice_and_preserves_legacy_approval_input() {
         assert_eq!(request.normalized().unwrap().linux_gui(), mode);
         assert_ne!(format!("{request:?}"), original);
         assert_eq!(request.with_linux_gui(LinuxGuiMode::Disabled), base);
+        let proxy = NetworkPolicy::enabled()
+            .with_domain_mode(DomainMode::Restricted)
+            .with_domain("api.example.org:443", DomainAccess::Allow)
+            .unwrap();
+        let graphical =
+            SandboxPolicy::new(base.filesystem().clone(), proxy.clone()).with_linux_gui(mode);
+        let checked = graphical.normalized().unwrap();
+        assert_eq!(checked.linux_gui(), mode);
+        assert_eq!(checked.network(), &proxy);
         for network in [
-            NetworkPolicy::enabled(),
+            NetworkPolicy::enabled().with_local_network_access(LocalNetworkAccess::Allow),
             NetworkPolicy::unrestricted(),
             NetworkPolicy::external(),
         ] {
@@ -2173,16 +2182,33 @@ fn display_is_an_offline_owner_choice_and_preserves_legacy_approval_input() {
                 Err(PolicyError::LinuxGuiNetworkConflict)
             );
         }
-        for ipc in [UnixSocketMode::Enabled, UnixSocketMode::Restricted] {
-            let policy = SandboxPolicy::new(
-                base.filesystem().clone(),
-                NetworkPolicy::disabled().with_unix_socket_mode(ipc),
-            );
-            assert_eq!(
-                policy.clone().with_linux_gui(mode).validate(),
-                Err(PolicyError::LinuxGuiIpcConflict)
-            );
-            policy.validate().unwrap();
+        for network in [NetworkPolicy::disabled(), proxy] {
+            for ipc in [
+                network
+                    .clone()
+                    .with_unix_socket_mode(UnixSocketMode::Enabled),
+                network
+                    .clone()
+                    .with_unix_socket_mode(UnixSocketMode::Restricted),
+                network
+                    .clone()
+                    .with_local_ipc(
+                        LocalIpcEndpoint::unix_socket("/run/service.sock").unwrap(),
+                        DomainAccess::Allow,
+                    )
+                    .unwrap()
+                    .with_unix_socket_mode(UnixSocketMode::Disabled),
+                network
+                    .with_windows_named_pipe_mode(cageforge_policy::WindowsNamedPipeMode::OsPolicy)
+                    .unwrap(),
+            ] {
+                let policy = SandboxPolicy::new(base.filesystem().clone(), ipc);
+                policy.validate().unwrap();
+                assert_eq!(
+                    policy.with_linux_gui(mode).normalized(),
+                    Err(PolicyError::LinuxGuiIpcConflict)
+                );
+            }
         }
     }
 }

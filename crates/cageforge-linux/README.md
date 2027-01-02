@@ -18,8 +18,10 @@ The default system paths include system tools, TLS certificates and the Nix stor
 
 ## Run a graphical application
 
-Use `SandboxPolicy::with_linux_gui(LinuxGuiMode::Auto)` with networking
-disabled and no external sockets. The application and its children use a
+Use `SandboxPolicy::with_linux_gui(LinuxGuiMode::Auto)` offline or with
+[Proxy](https://github.com/m62624/cageforge/blob/main/specs/0013-network-proxy.md).
+The application must use the proxy to reach allowed destinations.
+Direct networking and external IPC are unavailable. The application and its children use a
 private display for that command. Each new command gets its own display.
 [Check desktop requirements and tested applications](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
 before choosing X11 or Wayland. Console commands need no display.

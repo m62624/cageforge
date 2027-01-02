@@ -208,9 +208,16 @@ cageforge-cli run --config network.toml --profile mxc-proxy -- "$system\curl.exe
 
 With KDialog installed and no config file selected, try
 `cageforge-cli run --gui auto -- /usr/bin/kdialog --msgbox "Hello from Cageforge"`.
-Cageforge shows the program in a separate viewer. The command stays
-offline and has no access to your desktop clipboard. Use `--gui wayland`
-or `--gui x11` to require one protocol. With a file, set the
+Cageforge shows the program in a separate viewer without sharing your
+clipboard. Use `--gui wayland` or `--gui x11` to require one protocol.
+
+Networking is off by default. For a program that uses the proxy, add
+`--net example.org:443` to allow one destination. Preview the policy with
+`cageforge-cli explain --gui auto --net example.org:443`. The network route
+should be `Proxy`. A private display cannot use direct networking or
+external Unix sockets.
+
+With a file, set the
 [Linux display mode](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#a-private-display-on-linux)
 in the profile.
 

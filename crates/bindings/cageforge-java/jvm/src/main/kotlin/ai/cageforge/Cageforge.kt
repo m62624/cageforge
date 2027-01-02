@@ -5,7 +5,7 @@ package ai.cageforge
 import java.io.Closeable
 import java.nio.file.Path
 
-/** Private display protocols for each offline command on Linux. */
+/** Private display protocols for Linux commands running offline or through the proxy. */
 enum class LinuxGuiMode {
     /** Keep ordinary launches without a private display. */
     DISABLED,

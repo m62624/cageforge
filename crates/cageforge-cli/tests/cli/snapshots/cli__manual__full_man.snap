@@ -438,9 +438,11 @@ expression: full
 \&Use \-\-gui auto with run, check or explain to offer a command and its
 \&children a private display. The client chooses between the available
 \&protocols. Use \-\-gui x11 or \-\-gui wayland to require just that protocol. The
-\&default is disabled. This option requires offline networking and does not
-\&allow external sockets, a shared clipboard, the desktop session bus or GPU
-\&access. Ordinary file rules still apply.
+\&default is disabled. Networking stays offline unless you enable it. Use
+\&\-\-net example.org:443 to allow that destination through Proxy. The
+\&application must use the proxy. Direct networking, external IPC, a shared
+\&clipboard, the desktop session bus and GPU access are unavailable. Ordinary
+\&file rules still apply.
 .PP
 \&The viewer needs a local desktop and SDL2. On a Wayland desktop it also
 \&needs software rendering, such as Mesa with llvmpipe. The private protocol
@@ -459,11 +461,11 @@ expression: full
 \&profile. Even \-\-gui disabled conflicts with a selected file. To test inline
 \&options once, run env \-u CAGEFORGE_CONFIG cageforge\-cli explain \-\-gui auto.
 .SH LOCAL SOCKETS
-\&A private Linux display connects clients to a new service for one offline
-\&command. It grants no access to a desktop socket on the host. The profile
-\&must choose between a private display and external socket access. A socket
-\&rule cannot enable a display, and selecting a display does not relax the
-\&kernel requirements for external sockets.
+\&A private Linux display connects clients to a new service for one command.
+\&It grants no access to a desktop socket on the host. The profile must choose
+\&between a private display and external Unix socket access. A socket rule
+\&cannot enable a display, and selecting a display does not relax the kernel
+\&requirements for external sockets.
 .PP
 \&Use an absolute path for each Unix socket. Make the socket visible to the
 \&command. Run doctor to see the Landlock ABI and offline socket support. The
@@ -744,7 +746,7 @@ expression: full
 \&Allow one exact local IPC socket
 .TP
 .B \&\-\-gui <MODE>
-\&Offer a private display offline (default disabled). Auto lets the client choose [disabled, auto, x11, wayland]
+\&Offer a private display (default disabled). Use \-\-net for proxy access [disabled, auto, x11, wayland]
 .TP
 .B \&\-\-ceiling\-filesystem\-mode <MODE>
 \&Limit the command to the listed paths. An empty list grants no project paths [restricted]
@@ -1010,7 +1012,7 @@ expression: full
 \&Allow one exact local IPC socket
 .TP
 .B \&\-\-gui <MODE>
-\&Offer a private display offline (default disabled). Auto lets the client choose [disabled, auto, x11, wayland]
+\&Offer a private display (default disabled). Use \-\-net for proxy access [disabled, auto, x11, wayland]
 .TP
 .B \&\-\-ceiling\-filesystem\-mode <MODE>
 \&Limit the command to the listed paths. An empty list grants no project paths [restricted]
@@ -1270,7 +1272,7 @@ expression: full
 \&Allow one exact local IPC socket
 .TP
 .B \&\-\-gui <MODE>
-\&Offer a private display offline (default disabled). Auto lets the client choose [disabled, auto, x11, wayland]
+\&Offer a private display (default disabled). Use \-\-net for proxy access [disabled, auto, x11, wayland]
 .TP
 .B \&\-\-ceiling\-filesystem\-mode <MODE>
 \&Limit the command to the listed paths. An empty list grants no project paths [restricted]

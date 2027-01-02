@@ -6,12 +6,10 @@
 //! This module provides convenient presets and validation; detailed decisions
 //! remain in [`crate::FilesystemPolicy`] and [`crate::NetworkPolicy`].
 
-use crate::Access;
-use crate::FilesystemPolicy;
-use crate::FilesystemRule;
-use crate::NetworkPolicy;
-use crate::PathSelector;
-use crate::PolicyError;
+use crate::{
+    Access, DomainMode, FilesystemPolicy, FilesystemRule, LocalNetworkAccess, NetworkMode,
+    NetworkPolicy, PathSelector, PolicyError,
+};
 
 /// The complete platform-independent sandbox request.
 #[derive(Clone, PartialEq, Eq)]
@@ -21,7 +19,7 @@ pub struct SandboxPolicy {
     linux_gui: LinuxGuiMode,
 }
 
-/// Private display protocols selected by the owner for an offline command.
+/// Private display protocols selected by the owner for a Linux command.
 /// The [Linux display boundary](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#private-display-boundary)
 /// applies independently to each command and its descendants.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -112,8 +110,8 @@ impl SandboxPolicy {
         Ok(self)
     }
 
-    /// Selects a private display for each Linux command. Only offline
-    /// networking without additional external IPC is compatible.
+    /// Selects a private display for each Linux command. Keep the command
+    /// offline or use proxy-routed networking. External local IPC is unavailable.
     #[must_use]
     pub const fn with_linux_gui(mut self, mode: LinuxGuiMode) -> Self {
         self.linux_gui = mode;
@@ -140,13 +138,25 @@ impl SandboxPolicy {
         self.filesystem.validate()?;
         self.network.validate()?;
         if self.linux_gui != LinuxGuiMode::Disabled {
-            if self.network.mode() != crate::NetworkMode::Disabled {
+            // The request itself must require destination checks when online.
+            // A ceiling may tighten it further, but cannot enable direct access.
+            let network = &self.network;
+            let compatible = match network.mode() {
+                NetworkMode::Disabled => true,
+                NetworkMode::Enabled => {
+                    network.domain_mode() != DomainMode::Enabled
+                        || !network.domains().is_empty()
+                        || network.local_network_access() == LocalNetworkAccess::Deny
+                }
+                NetworkMode::External => false,
+            };
+            if !compatible {
                 return Err(PolicyError::LinuxGuiNetworkConflict);
             }
-            if self.network.unix_socket_mode() != crate::UnixSocketMode::Disabled
-                || !self.network.unix_sockets().is_empty()
-                || !self.network.local_ipc().is_empty()
-                || self.network.windows_named_pipe_mode() != crate::WindowsNamedPipeMode::Strict
+            if network.unix_socket_mode() != crate::UnixSocketMode::Disabled
+                || !network.unix_sockets().is_empty()
+                || !network.local_ipc().is_empty()
+                || network.windows_named_pipe_mode() != crate::WindowsNamedPipeMode::Strict
             {
                 return Err(PolicyError::LinuxGuiIpcConflict);
             }

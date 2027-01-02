@@ -498,12 +498,50 @@ fn linux_gui_requires_a_valid_linux_overlay_in_the_parser_and_schema() {
 }
 
 #[test]
+fn linux_private_display_with_proxy_is_scoped_to_the_linux_overlay() {
+    use cageforge_config::{DomainAccess, DomainMode, LinuxGuiMode, NetworkMode};
+
+    let source = concat!(
+        include_str!("../examples/linux-desktop.toml"),
+        r#"
+[profiles.desktop.platforms.linux.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [{ pattern = "example.org:443", access = "allow" }]
+"#
+    );
+    let config = Config::from_toml(source).unwrap();
+    let linux = config
+        .resolve_default_for_platform(PlatformId::Linux)
+        .unwrap();
+    let network = linux.policy().network();
+    assert_eq!(linux.policy().linux_gui(), LinuxGuiMode::Auto);
+    assert_eq!(network.mode(), NetworkMode::Enabled);
+    assert_eq!(network.domain_mode(), DomainMode::Restricted);
+    assert_eq!(network.domains().len(), 1);
+    assert_eq!(network.domains()[0].pattern(), "example.org:443");
+    assert_eq!(network.domains()[0].access(), DomainAccess::Allow);
+    for platform in [PlatformId::Macos, PlatformId::Windows] {
+        let other = config.resolve_default_for_platform(platform).unwrap();
+        assert_eq!(other.policy().linux_gui(), LinuxGuiMode::Disabled);
+        assert_eq!(other.policy().network().mode(), NetworkMode::Disabled);
+    }
+}
+
+#[test]
 fn gui_conflicts_are_checked_after_resolving_the_chosen_platform() {
     use cageforge_config::PolicyError;
 
     for (policy, network) in [
-        ("network.mode = 'enabled'", true),
+        (
+            "network.mode = 'enabled'\nnetwork.local_network_access = 'allow'",
+            true,
+        ),
         ("local_ipc.unix_sockets = ['/run/example.sock']", false),
+        (
+            "network.mode = 'enabled'\nlocal_ipc.unix_sockets = ['/run/example.sock']",
+            false,
+        ),
     ] {
         let text = format!(
             "[profiles.parent.platforms.linux.gui]\nmode='auto'\n[profiles.child]\ninherits=['parent']\n{policy}"

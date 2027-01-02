@@ -66,7 +66,7 @@ keeps IP access off on every platform. Linux applies the display setting.
 Windows uses the example's explicit [named-pipe policy](0023-local-ipc-capability.md#windows-command-policy).
 macOS ignores both sections.
 
-A private display requires offline networking and no external
+A private display supports offline networking or Proxy. It excludes external
 local sockets. It grants no access to additional files. These requirements
 are checked after inheritance and platform selection. Reject unknown
 fields, an empty `gui` table, duplicate declarations and placement outside

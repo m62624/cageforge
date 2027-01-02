@@ -122,6 +122,49 @@ proptest! {
 }
 
 #[test]
+fn online_display_validation_agrees_with_linux_destination_checks() {
+    use cageforge_policy::{DomainMode, LinuxGuiMode, PolicyError};
+    let env = EnvironmentSpec::empty();
+    let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), env.clone());
+    let compose_request =
+        |request: &SandboxPolicy| compose(CompositionRequest::new(request, &env, &ceiling));
+    for local in [LocalNetworkAccess::Deny, LocalNetworkAccess::Allow] {
+        for domains in [
+            DomainMode::Disabled,
+            DomainMode::Restricted,
+            DomainMode::Enabled,
+        ] {
+            let base = NetworkPolicy::enabled()
+                .with_domain_mode(domains)
+                .with_local_network_access(local);
+            for network in [
+                base.clone(),
+                base.with_domain("example.org", DomainAccess::Deny).unwrap(),
+            ] {
+                let policy =
+                    SandboxPolicy::new(cageforge_policy::FilesystemPolicy::restricted([]), network);
+                let plain = compose_request(&policy).unwrap();
+                let requirements = plain.network().requirements();
+                let graphical = policy.with_linux_gui(LinuxGuiMode::Auto);
+                // Linux routes all IP restrictions through the gateway. macOS
+                // may also require a proxy for Unix socket isolation alone.
+                if requirements.resolved_targets() {
+                    let effective = compose_request(&graphical).unwrap();
+                    assert_eq!(effective.linux_gui(), LinuxGuiMode::Auto);
+                    assert_eq!(effective.network().requirements(), requirements);
+                    assert!(requirements.requires_proxy() && requirements.local_ipc_isolation());
+                } else {
+                    assert_eq!(
+                        graphical.validate(),
+                        Err(PolicyError::LinuxGuiNetworkConflict)
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn cidr_only_in_a_ceiling_checks_all_answers_and_selects_the_proxy() {
     let layer =
         |network| SandboxPolicy::new(cageforge_policy::FilesystemPolicy::restricted([]), network);

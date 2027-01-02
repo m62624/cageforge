@@ -64,7 +64,7 @@ pub(crate) struct RawProfile {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawPlatformProfile {
-    /// Private, offline display for a Linux command and its descendants.
+    /// Private display for a Linux command and its descendants. Supports offline or proxy networking.
     pub(crate) gui: Option<RawLinuxGui>,
     pub(crate) backend: Option<RawWindowsBackend>,
     /// One line of text. Use up to 160 Unicode characters.

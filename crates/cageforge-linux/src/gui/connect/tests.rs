@@ -13,6 +13,7 @@ use std::time::Duration;
 
 fn routes() -> Endpoints {
     Endpoints {
+        proxy: None,
         wayland: Some(b"/run/test/wayland-3".to_vec()),
         x11: Some(b"/tmp/.X11-unix/X51".to_vec()),
     }
@@ -83,14 +84,17 @@ fn preserves_socket_flags_and_existing_duplicates() {
         };
         let before = properties();
         let address = address(b"/run/test/wayland-3\0");
-        let (_, mut accepted) = routes()
+        let super::Connection::Display(_, mut accepted) = routes()
             .accept(
                 unsafe { libc::gettid() },
                 fd.as_raw_fd(),
                 address.as_ptr() as usize,
                 address.len(),
             )
-            .unwrap();
+            .unwrap()
+        else {
+            panic!("expected a display stream")
+        };
         assert_eq!(properties(), before);
         let mut stream = UnixStream::from(alias);
         stream.write_all(b"test").unwrap();

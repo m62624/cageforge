@@ -294,7 +294,7 @@ See the [resource lifecycle](0027-native-helper-distribution.md).
 `SandboxBuilder.linux_gui(LinuxGuiMode.AUTO)` allows a
 [private display per command](0014-linux-backend-implementation.md#private-display-boundary).
 Choose `WAYLAND` or `X11` to limit the client protocol. The default is
-`DISABLED`. A display requires offline networking and no external IPC.
+`DISABLED`. A display requires offline or proxied networking without external IPC.
 `Cageforge.config_toml(linux_gui=...)` writes an enabled mode to
 `[profiles.default.platforms.linux.gui]`. Other platforms ignore this section
 when loading TOML. A builder with an explicit enabled mode raises

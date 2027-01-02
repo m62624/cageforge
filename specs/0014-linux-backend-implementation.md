@@ -231,8 +231,8 @@ either peer's failure. Bound gateway startup and shutdown.
 
 ## Graphical applications tested with Cageforge on Linux
 
-Use a private display for an offline application. For example, on a desktop
-with KDialog installed, run
+A private display supports offline applications and applications that use
+the network proxy. On a desktop with KDialog installed, run
 `cageforge-cli run --gui auto -- /usr/bin/kdialog --msgbox "Hello from Cageforge"`.
 Choose `x11` or `wayland` to require a particular client protocol. The viewer
 can use a different protocol on the desktop. With `auto`, the client can
@@ -244,6 +244,7 @@ choose from the available private protocols. Cageforge starts it once.
 | KDialog | Private X11, Wayland and auto, offline | The message appeared. Enter closed it. |
 | Static and dynamic X11 clients without XCB | Private X11, offline | Both verified the drawn pixel. |
 | Qt 6 test window | Private X11 and Wayland, offline | The viewer delivered a click and keystrokes to the focused window. Input followed the change of focus. |
+| Qt 6 HTTP client | Private X11, Wayland and auto, proxy | The client displayed the allowed response (200), received 403 for another name on the same IP and closed on Enter. |
 | GTK Preview | Offline prototype | The window closed but the process kept running. |
 | Electron and Chrome | Offline prototype | Neither reached the first window in these tests. |
 | Qt over a shared Wayland socket | 0.20.0, proxy | A window opened and accepted keyboard input. |
@@ -265,15 +266,16 @@ protocol can reduce the choices in auto mode. A failed integrity or
 isolation check stops preparation.
 
 Only the owner can select a [display mode](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#a-private-display-on-linux).
-Keep networking disabled and omit external socket grants. Each command
-receives a fresh display, including after `apply()`. Its descendants share
+Leave networking disabled or use [Proxy](0013-network-proxy.md). Omit
+external socket grants. Each command receives a fresh display, including
+after `apply()`. Its descendants share
 that display. A close request goes to the application. If the last window
 disappears while the command is still running, close the viewer's status
 window to stop the command.
 
 ## Private display boundary
 
-A display belongs to a single offline command and its descendants. The owner
+A display belongs to one command and its descendants. The owner
 chooses the client protocols. Neither paths, environment variables nor a
 permission request can enable one. The command runs once. Each new command,
 even in the same session, gets new channels and a new X11 cookie.
@@ -307,6 +309,17 @@ accepted peer to the selected service. It never opens a client pathname,
 replaces a client descriptor or continues the original connect. A missing
 tracer cannot authorize the call. No seccomp user notification or injected
 library is involved. External IPC retains its separate Landlock requirements.
+
+With Proxy, the helper starts its authenticated loopback bridge before it
+receives display channels. A command can use IPv4 TCP streams to the
+bridge for that launch. The supervisor checks the socket and exact loopback
+port, then connects the captured socket to the trusted endpoint. The
+[gateway](0013-network-proxy.md) resolves destinations, enforces network
+rules and accounts for traffic. The viewer and display servers receive no
+proxy credentials or new network permissions. Direct networking and
+external IPC remain incompatible with private displays.
+
+The following table covers offline commands.
 
 | Client syscall | Ordinary offline | Wayland | X11 | Both |
 | --- | --- | --- | --- | --- |
@@ -407,7 +420,7 @@ Cageforge owns the implementation and uses the official Bubblewrap source.
 | `linux-sandbox/src/bwrap.rs` | Keep traversal-only parents and nonrecursive read-only remounts. Cageforge also handles individual read and write files under a masked owner root and reapplies denials after either kind of bind. |
 | `sandboxing/src/bwrap.rs`, `linux-sandbox/src/linux_run_main.rs` | Mounts, masks and namespace setup use pinned executables, isolated IPC, explicit capability drop and no nested user namespaces. |
 | `linux-sandbox/src/seccomp.rs`, `process-hardening/src/lib.rs` | Preserve ABI and key-request restrictions. Cageforge also covers IPC tracing, offline socket grants, lifetime tracing and a private keyring. |
-| `linux-sandbox/src/proxy_routing.rs` | Ingress uses a per-launch key, an unlinked socket and bounded relay cleanup. |
+| `linux-sandbox/src/proxy_routing.rs` | Retain explicit loopback proxy routing in a private network namespace. Cageforge authenticates ingress per launch. With a private display the supervisor connects only to that bridge. |
 | `bwrap` | The separately licensed source and staging process follow [the build contract](0015-bundled-bubblewrap.md). |
 
 ## Native helper distribution
