@@ -625,6 +625,17 @@ fn native_literals_survive_resolution_and_are_part_of_the_document_identity() {
 fn private_display_uses_the_typed_linux_profile_and_reaches_launch_plans() {
     use cageforge::LinuxGuiMode;
     let cwd = std::env::current_dir().unwrap();
+    equivalent(
+        &["--gui", "x11", "--net", "example.org:443"],
+        r#"
+[profiles.test.platforms.linux.gui]
+mode="x11"
+[profiles.test.network]
+mode="enabled"
+domain_mode="restricted"
+domains=[{pattern="example.org:443",access="allow"}]
+"#,
+    );
     for mode in [
         LinuxGuiMode::Auto,
         LinuxGuiMode::X11,

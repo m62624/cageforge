@@ -104,6 +104,8 @@ fn main() -> ExitCode {
         #[cfg(target_os = "windows")]
         Some(argument) if argument == "--gui-smoke" => gui::smoke(false),
         #[cfg(target_os = "windows")]
+        Some(argument) if argument == "--gui-proxy" => gui::proxy(),
+        #[cfg(target_os = "windows")]
         Some(argument) if argument == "--gui-window" => gui::interactive(),
         #[cfg(target_os = "windows")]
         Some(argument) if argument == "--nested-cmd" => nested_cmd::run(),
@@ -405,8 +407,8 @@ fn run() -> Result<(), String> {
                 ("localhost", network_target()?.port(), true),
             ])
         }
-        "http-proxy" => http_proxy(false),
-        "http-proxy-denied" => http_proxy(true),
+        "http-proxy" => http_proxy(network_target()?, false),
+        "http-proxy-denied" => http_proxy(network_target()?, true),
         "socks5" => socks5(false),
         "socks5-denied" => socks5(true),
         #[cfg(target_os = "windows")]
@@ -1345,8 +1347,7 @@ fn curl_proxy_sequence(cases: [(&str, u16, bool); 2]) -> Result<(), String> {
     Ok(())
 }
 
-fn http_proxy(expect_denial: bool) -> Result<(), String> {
-    let target = network_target()?;
+fn http_proxy(target: SocketAddr, expect_denial: bool) -> Result<(), String> {
     let proxy = proxy_endpoint("HTTP_PROXY")?;
     let mut stream = connect(proxy)?;
     send_http_request(&mut stream, target)?;

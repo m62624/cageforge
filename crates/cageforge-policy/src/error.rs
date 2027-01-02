@@ -13,8 +13,8 @@ use thiserror::Error;
 /// Errors returned when a policy value cannot represent a safe request.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PolicyError {
-    /// A private Linux display requires offline networking.
-    #[error("platforms.linux.gui requires network.mode = \"disabled\"")]
+    /// A private Linux display cannot use direct or externally managed networking.
+    #[error("platforms.linux.gui requires offline or proxy-routed networking")]
     LinuxGuiNetworkConflict,
     /// A private Linux display cannot be combined with external IPC.
     #[error("platforms.linux.gui cannot be combined with external local_ipc")]
@@ -134,7 +134,7 @@ impl PolicyError {
             Self::LinuxGuiNetworkConflict => PolicyDiagnosticMetadata {
                 code: "linux_gui_network_conflict",
                 operation: "validate_policy",
-                summary: "A private Linux display requires offline networking.",
+                summary: "A private Linux display requires offline or proxy-routed networking.",
                 unsupported: false,
             },
             Self::LinuxGuiIpcConflict => PolicyDiagnosticMetadata {

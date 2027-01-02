@@ -58,7 +58,7 @@ enum NetworkHardeningMode {
     DirectWithUnixSockets,
     Disabled,
     DisabledWithUnixSockets,
-    PrivateDisplay { x11: bool },
+    PrivateDisplay { x11: bool, proxy: bool },
     DisplayServer { x11: bool },
     ProxyRouted,
     ProxyRoutedWithUnixSockets,
@@ -213,8 +213,21 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
             );
         }
     };
-    let display = if let NetworkHardeningMode::PrivateDisplay { ref mut x11 } = network_mode {
-        match DisplayGate::receive(&mut authentication) {
+    let bridge = match start_gateway_bridge(network_mode, &mut authentication) {
+        Ok(bridge) => bridge,
+        Err(error) => {
+            return report_setup_failure(
+                &mut authentication,
+                LinuxHelperSetupFailureKind::GatewayBridge,
+                &error,
+            );
+        }
+    };
+    let display = if let NetworkHardeningMode::PrivateDisplay { ref mut x11, .. } = network_mode {
+        match DisplayGate::receive(
+            &mut authentication,
+            bridge.as_ref().map(LocalGatewayBridge::endpoint),
+        ) {
             Ok(gate) => {
                 *x11 = gate.has_x11();
                 Some(gate)
@@ -229,16 +242,6 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         }
     } else {
         None
-    };
-    let bridge = match start_gateway_bridge(network_mode, &mut authentication) {
-        Ok(bridge) => bridge,
-        Err(error) => {
-            return report_setup_failure(
-                &mut authentication,
-                LinuxHelperSetupFailureKind::GatewayBridge,
-                &error,
-            );
-        }
     };
     let local_ipc = if matches!(
         network_mode,
@@ -926,7 +929,16 @@ fn network_hardening_mode() -> Result<NetworkHardeningMode, LinuxHardeningError>
             Ok(NetworkHardeningMode::DisabledWithUnixSockets)
         }
         Some(value) if value == crate::helper_protocol::NETWORK_MODE_DISPLAY => {
-            Ok(NetworkHardeningMode::PrivateDisplay { x11: false })
+            Ok(NetworkHardeningMode::PrivateDisplay {
+                x11: false,
+                proxy: false,
+            })
+        }
+        Some(value) if value == crate::helper_protocol::NETWORK_MODE_PROXY_DISPLAY => {
+            Ok(NetworkHardeningMode::PrivateDisplay {
+                x11: false,
+                proxy: true,
+            })
         }
         Some(value) if value == NETWORK_MODE_DISABLED => Ok(NetworkHardeningMode::Disabled),
         Some(value) if value == NETWORK_MODE_PROXY => Ok(NetworkHardeningMode::ProxyRouted),
@@ -945,7 +957,9 @@ fn start_gateway_bridge(
 ) -> Result<Option<LocalGatewayBridge>, LinuxHardeningError> {
     if !matches!(
         mode,
-        NetworkHardeningMode::ProxyRouted | NetworkHardeningMode::ProxyRoutedWithUnixSockets
+        NetworkHardeningMode::ProxyRouted
+            | NetworkHardeningMode::ProxyRoutedWithUnixSockets
+            | NetworkHardeningMode::PrivateDisplay { proxy: true, .. }
     ) {
         return Ok(None);
     }

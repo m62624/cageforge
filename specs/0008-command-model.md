@@ -140,6 +140,7 @@ checks before requesting or recording approval.
 A standard stream in `pipe` mode connects the caller and the child.
 Access to [Windows named pipes and Unix sockets](0023-local-ipc-capability.md)
 has separate rules.
+For windows and desktop input, see [graphical applications](#graphical-applications).
 
 ### `TimeoutPolicy`
 
@@ -177,6 +178,41 @@ and timeout. Both forms keep the sandbox policy and owner limits. Apply
 check the final explicit assignments against every owner. An environment
 change applies only to this command. An approval for a file or destination
 cannot lift an environment restriction.
+
+## Graphical applications
+
+Display access and network access are independent. An application can
+open a window while offline. To let it reach one HTTPS destination through
+the proxy, add `--net example.com:443`. The application must use the proxy.
+
+| Capability | Linux | Windows MXC | Windows ACL |
+| --- | --- | --- | --- |
+| Needs `--gui` or an equivalent setting | Yes | No | No |
+| Display isolation | Private Wayland or X11 display | MXC UI isolation | Private Windows desktop |
+| Window visible on your desktop | Yes, in the viewer | Yes | No |
+| Offline (default) | ✅ | ✅ | ✅ |
+| Proxy | ✅ | ✅ | ✅ |
+| Direct | ❌ | ✅ | ✅ |
+
+**Linux.** A graphical application normally connects to a display server
+through a Unix socket. A trusted client on a [shared X11 display](https://www.x.org/guide/communication/)
+can interact with other applications on that display. With `--gui auto`,
+Cageforge starts a [private display](0014-linux-backend-implementation.md#private-display-boundary)
+for the command and its children. Only the viewer connects to your desktop.
+It shows the application's windows and forwards input. With GUI disabled,
+Cageforge starts neither the display service nor the viewer.
+
+**Windows.** Both backends use Windows desktop services directly. MXC sets
+`ProcessContainerUiIsolation::Container` and can show a window on your
+desktop. ACL creates a separate desktop for each launch. An application
+can draw there, but you cannot see or interact with it from your desktop.
+Neither backend needs a separate Cageforge display server or viewer.
+
+See the applications and network modes tested on
+[Linux](0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
+and [Windows](0016-windows-backend-implementation.md#graphical-applications-tested-with-cageforge-on-windows).
+On macOS, the [AppKit check](0017-macos-backend-implementation.md#appkit-windows)
+compares window drawing on the host and under Seatbelt. macOS has no `--gui` option.
 
 ## Upstream design inputs
 

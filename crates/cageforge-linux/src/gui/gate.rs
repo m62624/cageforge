@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! The lifecycle supervisor performs only socket capture and one bounded
-//! handoff. It neither parses display messages nor opens a client's path.
+//! The supervisor connects a captured socket to a private display or the
+//! command's proxy bridge. It never parses display messages or opens client paths.
 
 use std::io::{self, Read, Write};
 use std::os::fd::RawFd;
@@ -9,7 +9,11 @@ use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::process::Command;
 
-use super::{channel, connect::Endpoints, relay::Protocol};
+use super::{
+    channel,
+    connect::{Connection, Endpoints, ProxyEndpoint},
+    relay::Protocol,
+};
 
 #[derive(Debug)]
 pub(crate) struct DisplayGate {
@@ -45,7 +49,10 @@ impl DisplayGate {
         Ok(())
     }
 
-    pub(crate) fn receive(control: &mut std::fs::File) -> io::Result<Self> {
+    pub(crate) fn receive(
+        control: &mut std::fs::File,
+        proxy: Option<std::net::SocketAddrV4>,
+    ) -> io::Result<Self> {
         super::connect::probe()?;
         let mut flags = [0u8];
         control.read_exact(&mut flags)?;
@@ -84,7 +91,12 @@ impl DisplayGate {
         let x11 = (flags[0] & 2 != 0)
             .then(|| endpoint(Protocol::X11))
             .transpose()?;
-        Self::new(wayland, x11, u32::from_be_bytes(label))
+        Self::new(
+            wayland,
+            x11,
+            u32::from_be_bytes(label),
+            proxy.map(ProxyEndpoint::new).transpose()?,
+        )
     }
 
     pub(super) fn number(index: u32) -> u32 {
@@ -95,11 +107,17 @@ impl DisplayGate {
         self.x11.is_some()
     }
 
-    fn new(wayland: Option<UnixStream>, x11: Option<UnixStream>, index: u32) -> io::Result<Self> {
+    fn new(
+        wayland: Option<UnixStream>,
+        x11: Option<UnixStream>,
+        index: u32,
+        proxy: Option<ProxyEndpoint>,
+    ) -> io::Result<Self> {
         if wayland.is_none() && x11.is_none() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let endpoints = Endpoints {
+            proxy,
             wayland: wayland
                 .as_ref()
                 .map(|_| format!("{RUNTIME}/wayland-{index}").into_bytes()),
@@ -169,7 +187,8 @@ impl DisplayGate {
         length: usize,
     ) -> io::Result<i32> {
         let (protocol, stream) = match self.endpoints.accept(tid, fd, address, length) {
-            Ok(connection) => connection,
+            Ok(Connection::Display(protocol, stream)) => (protocol, stream),
+            Ok(Connection::Proxy(result)) => return Ok(result),
             Err(e) => {
                 // Endpoint errors belong to the calling client. A missing
                 // kernel capability or broken control path stops the launch.

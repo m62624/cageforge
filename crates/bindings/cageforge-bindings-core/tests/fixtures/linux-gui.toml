@@ -14,3 +14,18 @@ inherits = ["desktop"]
 
 [profiles.console.platforms.linux.gui]
 mode = "disabled"
+
+[profiles.online]
+inherits = ["desktop"]
+
+[profiles.online.platforms.linux.network]
+mode = "enabled"
+domain_mode = "restricted"
+domains = [{pattern = "example.org:443", access = "allow"}]
+
+[profiles.direct]
+inherits = ["desktop"]
+
+[profiles.direct.platforms.linux.network]
+mode = "enabled"
+local_network_access = "allow"

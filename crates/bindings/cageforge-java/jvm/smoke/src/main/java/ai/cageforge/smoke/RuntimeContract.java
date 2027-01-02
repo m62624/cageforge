@@ -220,14 +220,26 @@ final class RuntimeContract {
         try (var input = RuntimeContract.class.getResourceAsStream("/linux-gui.toml")) {
             String source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
             Files.writeString(file, source);
-            for (String name : new String[] {null, "desktop", "console"}) {
+            for (String name : new String[] {null, "desktop", "console", "online"}) {
                 var expected = linux && !"console".equals(name) ? LinuxGuiMode.WAYLAND : LinuxGuiMode.DISABLED;
+                var route = linux && "online".equals(name) ? NetworkRoute.PROXY : NetworkRoute.OFFLINE;
                 try (var disk = Cageforge.fromTomlFile(file, name);
                      var memory = Cageforge.fromToml(source, name, context);
                      var review = Cageforge.permissionRequest(source, name, context)) {
                     if (disk.getLinuxGui() != expected || memory.getLinuxGui() != expected || review.getLinuxGui() != expected) {
                         throw new AssertionError("Wrong Linux display mode for " + name);
                     }
+                    if (disk.getNetworkRoute() != route || memory.getNetworkRoute() != route) {
+                        throw new AssertionError("Wrong network route for " + name);
+                    }
+                }
+            }
+            if (linux) {
+                try {
+                    Cageforge.checkToml(source, "direct", context);
+                    throw new AssertionError("Allowed direct networking on a private display");
+                } catch (CageforgeConfigurationException expected) {
+                    if (!"linux_gui_network_conflict".equals(expected.getCode())) throw expected;
                 }
             }
         } finally {
@@ -243,10 +255,13 @@ final class RuntimeContract {
                     throw new AssertionError("Display missing from review");
                 }
                 var request = sandbox.command(List.of("tool")).request().net("example.org:443", DomainAccess.ALLOW);
-                try (var ignored = request.build()) {
-                    throw new AssertionError("Allowed proxy access on a private display");
-                } catch (CageforgeConfigurationException expected) {
-                    if (!"linux_gui_network_conflict".equals(expected.getCode())) throw expected;
+                try (var change = request.build()) {
+                    if (change.getCurrent().getRoute() != NetworkRoute.OFFLINE
+                            || change.getProposed().getRoute() != NetworkRoute.PROXY
+                            || change.getProposed().getLinuxGui() != LinuxGuiMode.AUTO
+                            || sandbox.getNetworkRoute() != NetworkRoute.OFFLINE) {
+                        throw new AssertionError("Wrong network or display in the proposed change");
+                    }
                 }
             }
         }

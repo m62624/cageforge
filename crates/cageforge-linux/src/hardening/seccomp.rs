@@ -113,11 +113,14 @@ pub(super) fn build_filter(
             add_pathname_unix_socket_rules(&mut rules)?;
         }
         NetworkHardeningMode::Disabled => add_disabled_network_rules(&mut rules)?,
-        NetworkHardeningMode::PrivateDisplay { x11 } => {
+        NetworkHardeningMode::PrivateDisplay { x11, proxy } => {
             add_disabled_network_rules(&mut rules)?;
             // A mandatory second filter stops every connect. The helper
             // substitutes a private connected stream, never a pathname.
             rules.remove(&libc::SYS_connect);
+            if proxy {
+                add_display_proxy_rules(&mut rules)?;
+            }
             if x11 {
                 // XCB asks for the local address during Xauthority selection.
                 rules.remove(&libc::SYS_getsockname);
@@ -357,6 +360,87 @@ fn add_disabled_network_rules(
         ],
     );
     rules.insert(libc::SYS_socketpair, isolated_unix_socketpair_rules()?);
+    Ok(())
+}
+
+// Start from the private display filter. The TCP bridge is IPv4-only,
+// even for IPv6 targets. Only the gateway resolves and dials destinations.
+fn add_display_proxy_rules(
+    rules: &mut BTreeMap<i64, Vec<SeccompRule>>,
+) -> Result<(), SeccompBuildError> {
+    use SeccompCmpOp::{Eq, MaskedEq, Ne};
+    let arg = |index, op, value: i32| {
+        SeccompCondition::new(index, SeccompCmpArgLen::Dword, op, value as u32 as u64)
+            .map_err(|source| SeccompBuildError::Condition { source })
+    };
+    let deny = |conditions| {
+        SeccompRule::new(conditions).map_err(|source| SeccompBuildError::Rule { source })
+    };
+    let stream = libc::SOCK_STREAM;
+    let nonblocking = stream | libc::SOCK_NONBLOCK;
+    rules.insert(
+        libc::SYS_socket,
+        vec![
+            deny(vec![arg(0, Ne, libc::AF_UNIX)?, arg(0, Ne, libc::AF_INET)?])?,
+            deny(vec![
+                arg(1, Ne, stream)?,
+                arg(1, Ne, nonblocking)?,
+                arg(1, Ne, stream | libc::SOCK_CLOEXEC)?,
+                arg(1, Ne, nonblocking | libc::SOCK_CLOEXEC)?,
+            ])?,
+            deny(vec![
+                arg(0, Eq, libc::AF_INET)?,
+                arg(2, Ne, 0)?,
+                arg(2, Ne, libc::IPPROTO_TCP)?,
+            ])?,
+        ],
+    );
+    // Keep bind/listen and batched sends denied. Ordinary send() passes a
+    // null destination. Fast Open must never initiate a second route.
+    let fast_open = |index| {
+        arg(
+            index,
+            MaskedEq(libc::MSG_FASTOPEN as u64),
+            libc::MSG_FASTOPEN,
+        )
+    };
+    let addressed = SeccompCondition::new(4, SeccompCmpArgLen::Qword, Ne, 0)
+        .map_err(|source| SeccompBuildError::Condition { source })?;
+    rules.insert(
+        libc::SYS_sendto,
+        vec![deny(vec![addressed])?, deny(vec![fast_open(3)?])?],
+    );
+    rules.insert(libc::SYS_sendmsg, vec![deny(vec![fast_open(2)?])?]);
+    for syscall in [
+        libc::SYS_getsockopt,
+        libc::SYS_getsockname,
+        libc::SYS_getpeername,
+        libc::SYS_shutdown,
+    ] {
+        rules.remove(&syscall);
+    }
+    rules.insert(
+        libc::SYS_setsockopt,
+        vec![
+            deny(vec![
+                arg(1, Ne, libc::IPPROTO_TCP)?,
+                arg(1, Ne, libc::SOL_SOCKET)?,
+            ])?,
+            deny(vec![
+                arg(1, Eq, libc::SOL_SOCKET)?,
+                arg(2, Ne, libc::SO_KEEPALIVE)?,
+                // Qt configures in-band delivery of TCP urgent data.
+                arg(2, Ne, libc::SO_OOBINLINE)?,
+            ])?,
+            deny(vec![
+                arg(1, Eq, libc::IPPROTO_TCP)?,
+                arg(2, Ne, libc::TCP_NODELAY)?,
+                arg(2, Ne, libc::TCP_KEEPIDLE)?,
+                arg(2, Ne, libc::TCP_KEEPINTVL)?,
+                arg(2, Ne, libc::TCP_KEEPCNT)?,
+            ])?,
+        ],
+    );
     Ok(())
 }
 

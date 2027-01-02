@@ -53,7 +53,7 @@ pub struct PolicyArgs {
 #[derive(Debug, Default, PartialEq, Eq, clap::Args)]
 #[group(id = "inline_display", multiple = true, conflicts_with = "config")]
 pub struct DisplayArgs {
-    /// Offer a private display offline (default disabled). Auto lets the client choose.
+    /// Offer a private display (default disabled). Use --net for proxy access.
     #[arg(long, help_heading = "Private display", hide_short_help = true, value_name = "MODE", value_parser = ["disabled", "auto", "x11", "wayland"])]
     pub gui: Option<String>,
 }

@@ -4,23 +4,38 @@
 //! open file description once. The supervisor creates a new, single-use
 //! rendezvous in its private network namespace and hands only the accepted
 //! side to the isolated display relay. No target descriptor is installed,
-//! closed or looked up a second time.
+//! closed or looked up a second time. With a proxy, the only IP destination
+//! is the trusted loopback endpoint bound by this command's bridge.
 
 #![allow(unsafe_code)]
 
 use std::io;
 use std::mem::{offset_of, size_of, size_of_val};
+use std::net::SocketAddrV4;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 
 use super::relay::Protocol;
 
-/// Both values are protocol labels generated before exec. Neither is opened.
+/// Display labels are generated before exec and never opened as paths.
+/// The optional IP endpoint comes from the private gateway bridge.
 #[derive(Debug)]
 pub(super) struct Endpoints {
     pub(super) wayland: Option<Vec<u8>>,
     pub(super) x11: Option<Vec<u8>>,
+    pub(super) proxy: Option<ProxyEndpoint>,
+}
+
+#[derive(Debug)]
+pub(super) struct ProxyEndpoint {
+    address: SocketAddrV4,
+    namespace: [u8; 8],
+}
+
+pub(super) enum Connection {
+    Display(Protocol, UnixStream),
+    Proxy(i32),
 }
 
 struct PinnedSocket(OwnedFd);
@@ -62,7 +77,7 @@ impl Endpoints {
         fd: RawFd,
         address: usize,
         length: usize,
-    ) -> io::Result<(Protocol, UnixStream)> {
+    ) -> io::Result<Connection> {
         if length > size_of::<libc::sockaddr_un>()
             || length < 3
             || address.checked_add(length).is_none()
@@ -85,8 +100,74 @@ impl Endpoints {
         if read != length as isize {
             return Err(io::Error::from_raw_os_error(libc::EFAULT));
         }
-        let protocol = self.select(&bytes[..length])?;
-        Ok((protocol, socket.pair()?))
+        let address = &bytes[..length];
+        if address[..2] == (libc::AF_INET as u16).to_ne_bytes() {
+            let endpoint = self
+                .proxy
+                .as_ref()
+                .ok_or_else(|| io::Error::from_raw_os_error(libc::EPERM))?;
+            return endpoint.connect(socket, address).map(Connection::Proxy);
+        }
+        let protocol = self.select(address)?;
+        Ok(Connection::Display(protocol, socket.pair()?))
+    }
+}
+
+impl ProxyEndpoint {
+    pub(super) fn new(address: SocketAddrV4) -> io::Result<Self> {
+        if *address.ip() != std::net::Ipv4Addr::LOCALHOST || address.port() == 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        // The display channels came from the host. Sample the helper's own
+        // namespace instead, after Bubblewrap has isolated the command.
+        let (stream, _peer) = UnixStream::pair()?;
+        Ok(Self {
+            address,
+            namespace: socket_option(&stream, libc::SO_NETNS_COOKIE)?,
+        })
+    }
+
+    fn connect(&self, socket: PinnedSocket, address: &[u8]) -> io::Result<i32> {
+        if address.len() != size_of::<libc::sockaddr_in>()
+            || address[..2] != (libc::AF_INET as u16).to_ne_bytes()
+            || address[2..4] != self.address.port().to_be_bytes()
+            || address[4..8] != self.address.ip().octets()
+        {
+            return Err(io::Error::from_raw_os_error(libc::EPERM));
+        }
+        if i32::from_ne_bytes(socket_option(&socket.0, libc::SO_DOMAIN)?) != libc::AF_INET
+            || i32::from_ne_bytes(socket_option(&socket.0, libc::SO_PROTOCOL)?) != libc::IPPROTO_TCP
+        {
+            return Err(io::Error::from_raw_os_error(libc::EPROTOTYPE));
+        }
+        if socket_option::<8>(&socket.0, libc::SO_NETNS_COOKIE)? != self.namespace {
+            return Err(io::Error::from_raw_os_error(libc::EXDEV));
+        }
+        let trusted = libc::sockaddr_in {
+            sin_family: libc::AF_INET as _,
+            sin_port: self.address.port().to_be(),
+            sin_addr: libc::in_addr {
+                s_addr: u32::from_ne_bytes(self.address.ip().octets()),
+            },
+            sin_zero: [0; 8],
+        };
+        // SAFETY: the captured stream and private sockaddr live through this
+        // call. Preserve the client's flags and exact result, including
+        // EINPROGRESS for nonblocking clients that poll SO_ERROR later.
+        let result = unsafe {
+            libc::connect(
+                socket.0.as_raw_fd(),
+                (&raw const trusted).cast(),
+                size_of_val(&trusted) as _,
+            )
+        };
+        Ok(if result < 0 {
+            -io::Error::last_os_error()
+                .raw_os_error()
+                .unwrap_or(libc::EIO)
+        } else {
+            0
+        })
     }
 }
 
@@ -109,11 +190,12 @@ impl PinnedSocket {
         let task = new_fd(unsafe { libc::syscall(libc::SYS_pidfd_open, tid, PIDFD_THREAD) })?;
         let duplicate =
             new_fd(unsafe { libc::syscall(libc::SYS_pidfd_getfd, task.as_raw_fd(), fd, 0u32) })?;
-        check_stream(&duplicate)?;
+        check_stream_type(&duplicate)?;
         Ok(Self(duplicate))
     }
 
     fn pair(self) -> io::Result<UnixStream> {
+        check_unix_domain(&self.0)?;
         let mut name = [0u8; 32];
         getrandom::fill(&mut name)
             .map_err(|_| io::Error::other("private display address unavailable"))?;
@@ -151,8 +233,19 @@ impl PinnedSocket {
 }
 
 pub(super) fn check_stream(fd: &OwnedFd) -> io::Result<()> {
-    if i32::from_ne_bytes(socket_option(fd, libc::SO_DOMAIN)?) != libc::AF_UNIX
-        || i32::from_ne_bytes(socket_option(fd, libc::SO_TYPE)?) != libc::SOCK_STREAM
+    check_unix_domain(fd)?;
+    check_stream_type(fd)
+}
+
+fn check_unix_domain(fd: &OwnedFd) -> io::Result<()> {
+    if i32::from_ne_bytes(socket_option(fd, libc::SO_DOMAIN)?) != libc::AF_UNIX {
+        return Err(io::Error::from_raw_os_error(libc::EPROTOTYPE));
+    }
+    Ok(())
+}
+
+fn check_stream_type(fd: &OwnedFd) -> io::Result<()> {
+    if i32::from_ne_bytes(socket_option(fd, libc::SO_TYPE)?) != libc::SOCK_STREAM
         || i32::from_ne_bytes(socket_option(fd, libc::SO_ACCEPTCONN)?) != 0
     {
         return Err(io::Error::from_raw_os_error(libc::EPROTOTYPE));

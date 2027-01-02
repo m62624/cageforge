@@ -175,16 +175,35 @@ and the [offline Temp profile](https://github.com/m62624/cageforge/blob/main/cra
 ## Graphical applications tested with Cageforge on Windows
 
 These checks ran in Windows Sandbox on Windows 11.
+Compare [display isolation and network modes across platforms](0008-command-model.md#graphical-applications).
 
 | Backend | Application | What happened |
 | --- | --- | --- |
 | MXC | Win32 and WPF | Both windows opened and accepted clicks and text. |
 | MXC | Edge with private Temp | A local page accepted input, submitted a form and drew on a canvas. |
+| MXC | Edge with an explicit proxy | The window displayed the allowed HTTPS page. |
 | MXC | Electron | Chromium stopped while preparing a second desktop. No window appeared. |
 | ACL | Win32 | The window drew a frame on its private desktop. It stayed out of view and did not take focus. |
 
 Windows has no `--gui` option. A focused MXC window can receive your input
 even when the program cannot send input to other windows.
+
+The same Win32 application drew a frame and requested two HTTPS pages.
+It used the Cageforge proxy when provided. The MXC window accepted a
+button click. The ACL window stayed on its private desktop in every mode.
+
+| Network mode | CLI network options | MXC | ACL |
+| --- | --- | --- | --- |
+| Offline | None | Neither name resolved | Neither name resolved |
+| Proxy with an allowlist | `--net example.com:443` | 200 and 403 | 200 and 403 |
+| Proxy without an allowlist | `--network-mode enabled` | Both returned 200 | Both returned 200 |
+| Direct | `--network-mode enabled --local-network-access allow` | Both returned 200 | Both returned 200 |
+
+The requests went to example.com and example.org, in that order. The
+networked runs used the [Windows IPC options](0023-local-ipc-capability.md)
+`--windows-os-pipes` and `--windows-os-sockets`. Direct also permits local
+network access. [Linux private displays](0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
+support only Offline and Proxy.
 
 ## Direct Rust use
 
@@ -1111,6 +1130,8 @@ and exact filters in
 [the Windows runner](https://github.com/m62624/cageforge/blob/main/ci/native/test-windows-backend.ps1).
 
 Check a real window, a paint event and a message round trip on both engines.
+With Proxy, check that the same process can reach an allowed HTTP server
+after painting and receives 403 without connecting to a second server.
 The hosted checks do not establish visibility or keyboard input. Run the
 [interactive checks](https://github.com/m62624/cageforge/blob/main/ci/windows/gui.py)
 in a disposable Windows Sandbox with clipboard redirection and networking off.

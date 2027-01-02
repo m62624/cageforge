@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
@@ -14,8 +15,8 @@ use std::time::Duration;
 use std::{env, fs};
 
 use cageforge::{
-    Access, Cageforge, Child, ChildCompletion, Command, GrantAuthority, LinuxGuiMode, Output,
-    PermissionMode, PermissionScope, RunError, Sandbox, StdioMode, Temp,
+    Access, Cageforge, Child, ChildCompletion, Command, DomainAccess, GrantAuthority, LinuxGuiMode,
+    Output, PermissionMode, PermissionScope, RunError, Sandbox, StdioMode, Temp,
 };
 
 const PROBE: [&str; 4] = ["--ignored", "--exact", "linux_gui::client", "--nocapture"];
@@ -82,6 +83,49 @@ fn private_displays_follow_the_command_lifetime() {
     devices.sort_unstable();
     assert!(devices.windows(2).all(|pair| pair[0] != pair[1]));
     finish(once);
+
+    // Keep the two offline sessions and their original displays alive while
+    // the first session briefly grants one TCP destination for new commands.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let target = listener.local_addr().unwrap().to_string();
+    let grant = first
+        .request()
+        .net(&target, DomainAccess::Allow)
+        .build()
+        .unwrap();
+    first
+        .apply(host.approve(&grant, PermissionScope::Session).unwrap())
+        .unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut lines = BufReader::new(&socket).lines();
+            assert_eq!(lines.next().unwrap().unwrap(), "GET / HTTP/1.1");
+            while !lines.next().unwrap().unwrap().is_empty() {}
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .unwrap();
+        }
+    });
+    let (online, _) = launch(
+        first
+            .command(&executable)
+            .env("TEST_DISPLAY_TARGET", &target),
+        true,
+    );
+    let revoke = first.request().offline().build().unwrap();
+    first
+        .apply(host.approve(&revoke, PermissionScope::Session).unwrap())
+        .unwrap();
+    // The old command's descendant still has its private bridge. A new
+    // command must have neither the endpoint nor a usable TCP socket.
+    finish(online);
+    server.join().unwrap();
+    let (offline, _) = launch(first.command(&executable), true);
+    finish(offline);
     assert!(matches!(
         first.close(Duration::ZERO),
         Err(RunError::CloseTimeout)
@@ -235,6 +279,29 @@ fn client() {
         assert!(report.is_err());
     }
     assert!(std::net::UdpSocket::bind("127.0.0.1:0").is_err());
+    if let Ok(target) = env::var("TEST_DISPLAY_TARGET") {
+        let proxy = env::var("HTTP_PROXY").unwrap();
+        let mut stream = TcpStream::connect(proxy.strip_prefix("http://").unwrap()).unwrap();
+        write!(
+            stream,
+            "GET http://{target}/ HTTP/1.1\r\nHost: {target}\r\nConnection: close\r\n\r\n"
+        )
+        .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(
+            response.starts_with("HTTP/1.1 200") && response.ends_with("ok"),
+            "{response}"
+        );
+    } else {
+        assert!(env::var_os("HTTP_PROXY").is_none());
+        assert_eq!(
+            TcpStream::connect((Ipv4Addr::LOCALHOST, 80))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(libc::EPERM)
+        );
+    }
     if mode != "x11" {
         wayland();
     } else {

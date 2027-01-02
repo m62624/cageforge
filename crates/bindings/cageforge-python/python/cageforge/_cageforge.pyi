@@ -1466,7 +1466,8 @@ class SandboxBuilder:
         """
     def linux_gui(self, mode: cageforge.LinuxGuiMode) -> SandboxBuilder:
         r"""
-        Give each offline Linux command a private display. Disabled by default.
+        Give each Linux command a private display. Disabled by default.
+        Keep the command offline or allow destinations through the proxy.
         AUTO offers the available protocols. WAYLAND or X11 requires that protocol.
         An explicit request on another OS raises UnsupportedPlatformError at build().
         """

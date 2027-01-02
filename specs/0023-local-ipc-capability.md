@@ -22,9 +22,9 @@ See [Windows backend compatibility](0016-windows-backend-implementation.md#windo
 
 ## Linux sockets
 
-A private Linux display connects clients to a new service for one offline command. It grants no
+A private Linux display connects clients to a new service for one command. It grants no
 access to a desktop socket on the host. The profile must choose between a
-private display and external socket access. A socket rule cannot enable a
+private display and external Unix socket access. A socket rule cannot enable a
 display, and selecting a display does not relax the kernel requirements for
 external sockets.
 

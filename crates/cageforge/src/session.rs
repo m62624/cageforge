@@ -964,16 +964,21 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn display_survives_file_grants_and_refuses_network_before_approval() {
+    fn display_survives_file_grants_and_proxy_changes_within_the_ceiling() {
         use crate::{
-            Access, DomainAccess, GrantAuthority, LinuxGuiMode as Mode, PermissionMode,
-            PermissionScope,
+            Access, DomainAccess, GrantAuthority, LinuxGuiMode as Mode, NetworkRoute,
+            PermissionMode, PermissionScope, PolicyCeiling,
         };
         let directory = tempfile::tempdir().unwrap();
+        let owner = PolicyCeiling::builder()
+            .net("example.org:443", DomainAccess::Allow)
+            .build()
+            .unwrap();
         for mode in [Mode::Wayland, Mode::X11, Mode::Auto] {
             let (mut session, _) = session_fixture(false, None, true);
             session.sandbox = Sandbox::builder()
                 .approval(PermissionMode::OnDemand)
+                .ceiling(&owner)
                 .linux_gui(mode)
                 .build()
                 .unwrap();
@@ -1002,15 +1007,41 @@ mod tests {
             assert!(session.policy().unwrap().same_version(&policy));
             assert_eq!(session.explain().unwrap(), before);
             assert_eq!(session.linux_gui().unwrap(), mode);
-            assert!(
+            assert!(matches!(
                 session
                     .request()
-                    .net("example.org:443", DomainAccess::Allow)
-                    .build()
-                    .is_err()
-            );
+                    .net("example.org:80", DomainAccess::Allow)
+                    .build(),
+                Err(RunError::CeilingExceeded { .. })
+            ));
             assert_eq!(session.explain().unwrap(), before);
-            assert_eq!(session.command("next").plan().unwrap().linux_gui(), mode);
+            for route in [
+                NetworkRoute::Proxy,
+                NetworkRoute::Offline,
+                NetworkRoute::Proxy,
+            ] {
+                let previous = session.command("previous").plan().unwrap();
+                let request = session.request();
+                let update = if route == NetworkRoute::Offline {
+                    request.offline()
+                } else {
+                    request.net("example.org:443", DomainAccess::Allow)
+                }
+                .build()
+                .unwrap();
+                assert_eq!(update.current_route(), previous.network_route());
+                assert_eq!(update.proposed_route(), route);
+                assert_eq!(update.proposed_policy().linux_gui(), mode);
+                update.check().unwrap();
+                let grant = host.approve(&update, PermissionScope::Session).unwrap();
+                assert_eq!(session.network_route().unwrap(), previous.network_route());
+                session.apply(grant).unwrap();
+                assert!(matches!(previous.check(), Err(RunError::StaleRequest)));
+                let next = session.command("next").plan().unwrap();
+                assert_eq!(next.network_route(), route);
+                assert_eq!(next.linux_gui(), mode);
+                assert_eq!(next.gateway(), session.gateway().unwrap());
+            }
             session.shutdown().unwrap();
             assert!(matches!(session.linux_gui(), Err(RunError::SessionClosed)));
         }

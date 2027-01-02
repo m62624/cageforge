@@ -2,7 +2,7 @@
 
 //! Run the published Windows network profiles with the facade and native backend.
 
-use cageforge::{Cageforge, Config, PlatformId, Sandbox};
+use cageforge::{Access, Cageforge, Config, DomainAccess, PlatformId, Sandbox, Temp};
 use cageforge_windows::{
     WindowsBackend, WindowsBackendConfig, WindowsBackendMode, windows_runtime_roots,
 };
@@ -43,9 +43,52 @@ fn private_temp_requires_explicit_cmd_for_batch_files() {
     super::windows_mxc::check_private_temp_batch_files(WindowsBackendMode::Acl);
 }
 
-// The origin accepts one request per API and backend. Keep the wait bounded
-// so a failed launch cannot strand the test in accept().
-fn serve(listener: TcpListener, expected: usize) {
+#[test]
+#[ignore = "requires both Windows proxy receivers and the native Windows fixture"]
+fn painted_windows_observe_proxy_rules() {
+    let source = std::env::var_os("CAGEFORGE_WINDOWS_TEST_FIXTURE").expect("Windows fixture");
+    for (mode, name) in [
+        (WindowsBackendMode::Acl, "acl"),
+        (WindowsBackendMode::Mxc, "mxc"),
+    ] {
+        let work = tempfile::tempdir().unwrap();
+        let exe = work.path().join("paint.exe");
+        std::fs::copy(&source, &exe).unwrap();
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let allowed = origin.local_addr().unwrap().to_string();
+        let blocked = TcpListener::bind("127.0.0.1:0").unwrap();
+        let denied = blocked.local_addr().unwrap().to_string();
+        let sandbox = Sandbox::builder()
+            .windows_backend(mode)
+            .windows_os_pipes()
+            .windows_os_sockets()
+            .current_dir(work.path())
+            .path(work.path(), Access::Read)
+            .temp(Temp::Private)
+            .net(&allowed, DomainAccess::Allow)
+            .build()
+            .unwrap();
+        let server = std::thread::spawn(move || serve(origin, 1, "/", "ok"));
+        let output = sandbox
+            .one_shot()
+            .command(exe)
+            .args(["--gui-proxy", name, &allowed, &denied])
+            .timeout(Duration::from_secs(30))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{name}: {output:?}");
+        server.join().unwrap();
+        blocked.set_nonblocking(true).unwrap();
+        assert_eq!(
+            blocked.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock,
+            "{name}"
+        );
+    }
+}
+
+// Keep the wait bounded so a failed launch cannot strand the test in accept().
+fn serve(listener: TcpListener, expected: usize, path: &str, body: &str) {
     listener.set_nonblocking(true).unwrap();
     for _ in 0..expected {
         let deadline = Instant::now() + Duration::from_secs(45);
@@ -69,12 +112,15 @@ fn serve(listener: TcpListener, expected: usize) {
                 .next()
                 .unwrap()
                 .unwrap()
-                .starts_with("GET /probe HTTP/")
+                .starts_with(&format!("GET {path} HTTP/"))
         );
         while !lines.next().unwrap().unwrap().is_empty() {}
-        stream
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\nverified")
-            .unwrap();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
     }
 }
 
@@ -96,7 +142,7 @@ fn online_profiles_reach_the_origin_from_both_rust_apis() {
         ("acl-proxy", WindowsBackendMode::Acl),
         ("direct", WindowsBackendMode::Mxc),
     ];
-    let server = std::thread::spawn(move || serve(listener, cases.len() * 2));
+    let server = std::thread::spawn(move || serve(listener, cases.len() * 2, "/probe", "verified"));
     for (name, mode) in cases {
         let workspace = tempfile::tempdir().unwrap();
         let profile = config

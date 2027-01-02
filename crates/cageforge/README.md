@@ -513,12 +513,16 @@ See the native guides for
 [Windows](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup).
 On Linux, only [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets) need Landlock `RESOLVE_UNIX`.
 
-For an offline Linux application, set `.linux_gui(LinuxGuiMode::Auto)` on the
+For a Linux application, set `.linux_gui(LinuxGuiMode::Auto)` on the
 sandbox builder. Each command gets a [private display](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#private-display-boundary)
-shared with its children. Use `plan.check()?` to check desktop support without
+shared with its children. Keep the default offline policy or add
+`.net("api.example.org:443", DomainAccess::Allow)` to reach that destination
+through the proxy. A private display excludes direct networking and external
+local IPC. Use `plan.check()?` to check desktop support without
 opening a window. [Approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#private-linux-displays)
-covers the selected mode. The default is `Disabled`. See the
-[tested applications and desktop requirements](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux).
+covers the selected mode. The default is `Disabled`. Check the
+[Linux desktop requirements](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
+or [compare display isolation and network modes across platforms](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#graphical-applications).
 
 ## Native helpers
 
