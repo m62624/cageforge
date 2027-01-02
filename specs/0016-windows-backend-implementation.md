@@ -965,6 +965,17 @@ preserve a spaced path when another argument also needs quotes. Preserve
 the caller's choice of `/d` and use `/s` once. The private Temp adapter
 forwards the formatted tail once, including with inherited handles.
 
+Pass each path as a separate argument, for example
+`C:\Program Files (x86)\Example\tool.exe`. Parentheses inside a quoted
+path are literal. Keep unquoted grouping operators under the command
+interpreter's control.
+
+For a direct ACL launch, `CreateProcessAsUserW` receives the application
+name separately and [does not search `PATH`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw).
+Resolve the bare name `cmd.exe` case-insensitively in the Windows system
+directory. Preserve explicit paths, including `.\cmd.exe`, and leave other
+program names unchanged. Approval still covers the original arguments.
+
 This applies to literal arguments at the Cageforge launch boundary.
 Keep the existing handling for shell operators, expansion, embedded quotes
 and relative names. Do not parse script contents, rewrite commands created

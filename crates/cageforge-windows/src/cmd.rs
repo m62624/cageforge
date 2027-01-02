@@ -19,7 +19,7 @@ pub(crate) fn literal_tail(program: &OsStr, args: &[OsString]) -> Option<String>
             path.as_bytes(),
             [b'A'..=b'Z' | b'a'..=b'z', b':', b'\\', ..]
         )
-        || !literal(path)
+        || !literal(path, true)
         || path[2..].contains([':', '*', '?', '/'])
         || path
             .match_indices(' ')
@@ -42,11 +42,12 @@ pub(crate) fn literal_tail(program: &OsStr, args: &[OsString]) -> Option<String>
     tail.push('"');
     for arg in rest {
         let value = arg.to_str()?;
-        if !literal(value) {
+        let quoted = value.is_empty() || value.contains(' ');
+        if !literal(value, quoted) {
             return None;
         }
         tail.push(' ');
-        if value.is_empty() || value.contains(' ') {
+        if quoted {
             tail.push('"');
             tail.push_str(value);
             // A native child's CRT consumes paired trailing slashes before
@@ -77,27 +78,37 @@ fn take_switch<'a>(args: &'a [OsString], flag: &str) -> (bool, &'a [OsString]) {
     }
 }
 
-fn literal(value: &str) -> bool {
+// Parentheses in "Program Files (x86)" stay literal inside a quoted
+// path. Outside quotes they may delimit a group of shell commands.
+fn literal(value: &str, quoted: bool) -> bool {
     !value.chars().any(char::is_control)
-        && !value.contains(['"', '&', '|', '<', '>', '^', '(', ')', '%', '!'])
+        && !value.contains(['"', '&', '|', '<', '>', '^', '%', '!'])
+        && (quoted || !value.contains(['(', ')']))
+}
+
+fn is_cmd(program: &OsStr) -> bool {
+    program.eq_ignore_ascii_case("cmd.exe")
+        || system_cmd().is_ok_and(|path| program.eq_ignore_ascii_case(&path))
 }
 
 #[allow(unsafe_code)]
-fn is_cmd(program: &OsStr) -> bool {
+pub(crate) fn system_cmd() -> Result<OsString, u32> {
     use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, GetLastError};
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
-    if program.eq_ignore_ascii_case("cmd.exe") {
-        return true;
-    }
     let mut dir = [0u16; 512];
     // SAFETY: the supplied length is the writable buffer size in UTF-16 units.
     let len = unsafe { GetSystemDirectoryW(dir.as_mut_ptr(), dir.len() as u32) } as usize;
-    if len == 0 || len >= dir.len() {
-        return false;
+    if len == 0 {
+        // SAFETY: read the calling thread's error immediately after the failed call.
+        return Err(unsafe { GetLastError() });
+    }
+    if len >= dir.len() {
+        return Err(ERROR_INSUFFICIENT_BUFFER);
     }
     let mut expected = OsString::from_wide(&dir[..len]);
     expected.push(r"\cmd.exe");
-    program.eq_ignore_ascii_case(&expected)
+    Ok(expected)
 }
 
 #[cfg(test)]
@@ -123,6 +134,32 @@ mod tests {
             render(&["/c", r"C:\a b\test.CMD", r"a b\"]).as_deref(),
             Some(r#"/s /c ""C:\a b\test.CMD" "a b\"""#)
         );
+    }
+
+    #[test]
+    fn parentheses_are_literal_only_inside_quotes() {
+        let program = r"C:\Program Files (x86)\Example\app.exe";
+        let input = r"C:\Program Files (x86)\Example\data.txt";
+        assert_eq!(
+            render(&["/d", "/c", program, input]).as_deref(),
+            Some(
+                r#"/d /s /c ""C:\Program Files (x86)\Example\app.exe" "C:\Program Files (x86)\Example\data.txt"""#
+            )
+        );
+        assert_eq!(
+            render(&["/c", r"C:\tools(x86)\build.bat", "two words"]).as_deref(),
+            Some(r#"/s /c ""C:\tools(x86)\build.bat" "two words"""#)
+        );
+        for op in [
+            "(",
+            ")",
+            "(echo)",
+            "(a&b)",
+            "a (b) | c",
+            "%ProgramFiles(x86)%",
+        ] {
+            assert!(render(&["/c", program, op]).is_none(), "{op}");
+        }
     }
 
     #[test]

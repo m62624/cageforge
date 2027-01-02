@@ -517,15 +517,55 @@ fn private_temp_is_local_to_one_mxc_session() {
     check_private_temp(WindowsBackendMode::Mxc);
 }
 
-fn private_temp_builder(mode: WindowsBackendMode) -> cageforge::SandboxBuilder {
+fn temp_builder(mode: WindowsBackendMode, temp: cageforge::Temp) -> cageforge::SandboxBuilder {
     let mut builder = Sandbox::builder()
-        .temp(cageforge::Temp::Private)
+        .temp(temp)
         .windows_os_pipes()
         .windows_backend(mode);
-    if mode == WindowsBackendMode::Mxc {
+    if mode == WindowsBackendMode::Mxc && temp == cageforge::Temp::Private {
         builder = builder.windows_os_sockets();
     }
     builder
+}
+
+#[test]
+#[ignore = "requires Windows 11 with MXC and the Windows test fixture"]
+fn bare_cmd_preserves_parenthesized_paths() {
+    check_cmd_paths(WindowsBackendMode::Mxc);
+}
+
+pub(super) fn check_cmd_paths(mode: WindowsBackendMode) {
+    use cageforge::Temp;
+    use std::ffi::OsString;
+
+    let project = Project::new();
+    let folder = project.root.join("Program Files (x86)");
+    fs::create_dir(&folder).unwrap();
+    let exe = folder.join("argv probe.exe");
+    let input = folder.join("input file.txt");
+    let source = std::env::var_os("CAGEFORGE_WINDOWS_TEST_FIXTURE").expect("Windows fixture");
+    fs::copy(source, &exe).unwrap();
+    for temp in [Temp::Disabled, Temp::Private] {
+        let session = temp_builder(mode, temp)
+            .current_dir(&project.root)
+            .path(&project.root, cageforge::Access::Read)
+            .env("CAGEFORGE_WINDOWS_SANDBOX_FIXTURE_MODE", "echo-argv")
+            .build()
+            .unwrap()
+            .start()
+            .unwrap();
+        let output = session
+            .command("cmd.exe")
+            .args(["/d", "/c"])
+            .arg(&exe)
+            .arg(&input)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{mode:?} {temp:?} {output:?}");
+        let actual: Vec<OsString> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(actual, [exe.as_os_str(), input.as_os_str()]);
+        session.shutdown().unwrap();
+    }
 }
 
 #[test]
@@ -540,9 +580,9 @@ pub(super) fn check_private_temp_batch_files(mode: WindowsBackendMode) {
     for script in scripts {
         fs::write(project.root.join(script), b"@echo batch-ran\r\n").unwrap();
     }
-    let spaced_script = project.root.join("two words.cmd");
+    let spaced_script = project.root.join("two words (x86).cmd");
     fs::write(&spaced_script, b"@echo %~1\r\n").unwrap();
-    let session = private_temp_builder(mode)
+    let session = temp_builder(mode, cageforge::Temp::Private)
         .current_dir(&project.root)
         .path(&project.root, cageforge::Access::Read)
         .build()
@@ -584,7 +624,9 @@ pub(super) fn check_private_temp_batch_files(mode: WindowsBackendMode) {
 }
 
 pub(super) fn check_private_temp(mode: WindowsBackendMode) {
-    let sandbox = private_temp_builder(mode).build().unwrap();
+    let sandbox = temp_builder(mode, cageforge::Temp::Private)
+        .build()
+        .unwrap();
     let cmd = system_tool("cmd.exe");
     let directory = |command: cageforge::Command| {
         let output = command
