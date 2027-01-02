@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Keep a parent alive while the host publishes a new filesystem policy.
-//! Both the parent and its later children must retain the original rights.
+//! Check which files Windows processes can open and launch. A running parent
+//! and its later children keep their original rights across policy changes.
 
 use std::{fs, time::Duration};
 
@@ -219,6 +219,12 @@ pub(super) fn check(mode: WindowsBackendMode) {
 #[ignore = "requires ACL setup and the native Windows fixture"]
 fn acl_session_access() {
     check(WindowsBackendMode::Acl);
+}
+
+#[test]
+#[ignore = "requires ACL setup and the native Windows fixture"]
+fn bare_cmd_preserves_parenthesized_paths() {
+    super::windows_mxc::check_cmd_paths(WindowsBackendMode::Acl);
 }
 
 #[test]
