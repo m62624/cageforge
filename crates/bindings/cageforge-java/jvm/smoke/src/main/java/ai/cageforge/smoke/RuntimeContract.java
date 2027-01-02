@@ -17,6 +17,7 @@ import ai.cageforge.DomainAccess;
 import ai.cageforge.EnvironmentBase;
 import ai.cageforge.EnvironmentFilterAction;
 import ai.cageforge.GatewayConfig;
+import ai.cageforge.LinuxGuiMode;
 import ai.cageforge.NetworkLimits;
 import ai.cageforge.NetworkRoute;
 import ai.cageforge.NetworkUsage;
@@ -56,6 +57,7 @@ final class RuntimeContract {
     private RuntimeContract() {}
 
     private static void checkSessionGateway(Session session) {
+        if (session.getLinuxGui() != LinuxGuiMode.DISABLED) throw new AssertionError("Unexpected display");
         var actual = session.getGateway();
         if (!SESSION_GATEWAY.equals(actual)) throw new AssertionError("Session limits changed: " + actual);
     }
@@ -205,6 +207,51 @@ final class RuntimeContract {
         }
     }
 
+    private static void checkLinuxGui(RuntimeContext context) throws Exception {
+        boolean linux = Cageforge.nativeTarget().startsWith("linux-");
+        try (var input = RuntimeContract.class.getResourceAsStream("/linux-desktop.toml")) {
+            String source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            try (var request = Cageforge.permissionRequest(source, null, context)) {
+                var expected = linux ? LinuxGuiMode.AUTO : LinuxGuiMode.DISABLED;
+                if (request.getLinuxGui() != expected) throw new AssertionError("Wrong display capability");
+            }
+        }
+        Path file = context.getCurrentDirectory().resolve("desktop.toml");
+        try (var input = RuntimeContract.class.getResourceAsStream("/linux-gui.toml")) {
+            String source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            Files.writeString(file, source);
+            for (String name : new String[] {null, "desktop", "console"}) {
+                var expected = linux && !"console".equals(name) ? LinuxGuiMode.WAYLAND : LinuxGuiMode.DISABLED;
+                try (var disk = Cageforge.fromTomlFile(file, name);
+                     var memory = Cageforge.fromToml(source, name, context);
+                     var review = Cageforge.permissionRequest(source, name, context)) {
+                    if (disk.getLinuxGui() != expected || memory.getLinuxGui() != expected || review.getLinuxGui() != expected) {
+                        throw new AssertionError("Wrong Linux display mode for " + name);
+                    }
+                }
+            }
+        } finally {
+            Files.deleteIfExists(file);
+        }
+        if (linux) {
+            var builder = Cageforge.builder().linuxGui(LinuxGuiMode.AUTO)
+                    .approval(PermissionMode.PREFLIGHT_AND_ON_DEMAND);
+            try (var sandbox = builder.build(context);
+                 var review = sandbox.command(List.of("tool")).request().build()) {
+                if (review.getCurrent().getLinuxGui() != LinuxGuiMode.AUTO
+                        || review.getProposed().getLinuxGui() != LinuxGuiMode.AUTO) {
+                    throw new AssertionError("Display missing from review");
+                }
+                var request = sandbox.command(List.of("tool")).request().net("example.org:443", DomainAccess.ALLOW);
+                try (var ignored = request.build()) {
+                    throw new AssertionError("Allowed proxy access on a private display");
+                } catch (CageforgeConfigurationException expected) {
+                    if (!"linux_gui_network_conflict".equals(expected.getCode())) throw expected;
+                }
+            }
+        }
+    }
+
     private static void checkGateway() throws Exception {
         Path root = Files.createTempDirectory("gateway ").toRealPath();
         Path file = root.resolve("gateway.toml");
@@ -214,6 +261,7 @@ final class RuntimeContract {
             Files.writeString(file, text);
             var context = new RuntimeContext(root);
             ReviewContract.verify(context);
+            checkLinuxGui(context);
             checkFinalEnvironment(context);
             checkLimitConversions(context);
             for (String name : new String[] {"gateway-base", "restricted-network", null}) {

@@ -47,6 +47,7 @@ matrix! {
     FilesystemReadOnlySubpaths => "Filesystem policy",
     FilesystemMissingPathBehavior => "Filesystem policy",
     FilesystemProtectedPaths => "Filesystem policy",
+    LinuxPrivateDisplay => "Private display",
     NetworkDisabled => "Network policy",
     NetworkEnabled => "Network policy",
     NetworkExternal => "External network ownership",

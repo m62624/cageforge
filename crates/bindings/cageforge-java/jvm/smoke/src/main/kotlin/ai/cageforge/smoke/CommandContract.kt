@@ -15,6 +15,7 @@ import ai.cageforge.EnvironmentBase
 import ai.cageforge.EnvironmentFilterAction
 import ai.cageforge.GatewayConfig
 import ai.cageforge.GrantId
+import ai.cageforge.LinuxGuiMode
 import ai.cageforge.NetworkLimits
 import ai.cageforge.NetworkMode
 import ai.cageforge.NetworkRoute
@@ -98,6 +99,7 @@ private fun checkMaintenance() {
 }
 
 private fun Session.checkNetworkLimits(sandbox: Cageforge) {
+    check(linuxGui == LinuxGuiMode.DISABLED && linuxGui == sandbox.linuxGui)
     val initial = NetworkLimits(104_857_600, 4)
     val requested = initial.copy(bytes = 524_288_000)
     check(networkRoute == NetworkRoute.OFFLINE && networkRoute == sandbox.networkRoute)
@@ -216,6 +218,31 @@ private fun checkProfiles(context: RuntimeContext) {
     }
 }
 
+private fun checkLinuxGui(context: RuntimeContext) {
+    val linux = Cageforge.nativeTarget().startsWith("linux-")
+    val example = checkNotNull(object {}.javaClass.getResourceAsStream("/linux-desktop.toml")).use {
+        it.readAllBytes().decodeToString()
+    }
+    Cageforge.permissionRequest(example, null, context).use { request ->
+        check(request.linuxGui == if (linux) LinuxGuiMode.AUTO else LinuxGuiMode.DISABLED)
+    }
+    for (mode in LinuxGuiMode.entries) {
+        val builder = Cageforge.builder().linuxGui(mode).approval(PermissionMode.PREFLIGHT)
+        val expected = if (linux) mode else LinuxGuiMode.DISABLED
+        Cageforge.fromToml(builder.toToml(), context = context).use { profile ->
+            check(profile.linuxGui == expected)
+        }
+        if (!linux && mode != LinuxGuiMode.DISABLED) continue
+        builder.build(context).use { sandbox ->
+            check(sandbox.linuxGui == mode)
+            sandbox.command(listOf("tool")).request().build().use { request ->
+                check(request.current.linuxGui == mode && request.proposed.linuxGui == mode)
+                check(request.reviewJson.contains("\"linux_gui\"") == (mode != LinuxGuiMode.DISABLED))
+            }
+        }
+    }
+}
+
 private fun checkGateway() {
     val root = Files.createTempDirectory("gateway ").toRealPath()
     val file = root.resolve("gateway.toml")
@@ -225,6 +252,7 @@ private fun checkGateway() {
         } + "\n[profiles.gateway-base.approval]\nmode = \"preflight\"\n[profiles.gateway-base.network_limits]\nconnections = 3\n"
         val context = RuntimeContext(root)
         checkTemplateFiles(context)
+        checkLinuxGui(context)
         checkProfiles(context)
         checkReview(context)
         checkSubnet(context)

@@ -596,3 +596,144 @@ fn native_diagnostics_keep_the_operation_and_cause_through_wrappers() {
         );
     }
 }
+
+#[test]
+fn linux_gui_is_an_owner_choice_even_for_inline_commands() {
+    use cageforge::{Cageforge, LinuxGuiMode as Mode, Sandbox};
+    assert_eq!(
+        Sandbox::builder().build().unwrap().linux_gui(),
+        Mode::Disabled
+    );
+    for mode in [Mode::Wayland, Mode::X11, Mode::Auto] {
+        let plan = Cageforge::command("application").linux_gui(mode).plan();
+        #[cfg(target_os = "linux")]
+        {
+            let plan = plan.unwrap();
+            assert_eq!(plan.linux_gui(), mode);
+            assert_eq!(plan.policy().linux_gui(), mode);
+            let sandbox = Sandbox::builder().linux_gui(mode).build().unwrap();
+            assert!(matches!(
+                sandbox
+                    .command("application")
+                    .linux_gui(Mode::Disabled)
+                    .plan(),
+                Err(cageforge::RunError::LockedProfile)
+            ));
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert!(matches!(
+            plan,
+            Err(cageforge::RunError::Inputs(
+                cageforge::RuntimeInputError::UnsupportedLinuxGui
+            ))
+        ));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_display_choices_are_visible_in_preflight_and_change_the_grant_id() {
+    use cageforge::{DisplayCapability as Display, LinuxGuiMode as Mode, PermissionMode, Sandbox};
+    let mut ids = std::collections::HashSet::new();
+    for (mode, capability, protocols) in [
+        (Mode::Disabled, None, vec![]),
+        (Mode::Wayland, Some(Display::Wayland), vec!["wayland"]),
+        (Mode::X11, Some(Display::X11), vec!["x11"]),
+        (
+            Mode::Auto,
+            Some(Display::WaylandOrX11),
+            vec!["wayland", "x11"],
+        ),
+    ] {
+        let sandbox = Sandbox::builder()
+            .linux_gui(mode)
+            .approval(PermissionMode::PreflightAndOnDemand)
+            .build()
+            .unwrap();
+        assert_eq!(sandbox.linux_gui(), mode);
+        let request = sandbox.command("/usr/bin/true").request().build().unwrap();
+        let identity = request.permissions();
+        assert_eq!(identity.private_display(), capability);
+        assert!(ids.insert(identity.grant_id()));
+        let review: serde_json::Value =
+            serde_json::from_str(&request.review_json().unwrap()).unwrap();
+        for stage in ["base", "proposed"] {
+            if mode == Mode::Disabled {
+                assert!(review[stage].get("linux_gui").is_none());
+            } else {
+                assert_eq!(
+                    review[stage]["linux_gui"],
+                    serde_json::json!({
+                        "mode":mode.as_str(),"allowed_protocols":protocols
+                    })
+                );
+            }
+        }
+        if mode != Mode::Disabled {
+            assert!(
+                sandbox
+                    .command("/usr/bin/true")
+                    .request()
+                    .net("example.org:443", cageforge::DomainAccess::Allow)
+                    .build()
+                    .is_err()
+            );
+        }
+    }
+}
+
+#[cfg(feature = "config")]
+#[test]
+fn profile_display_survives_native_resolution_and_preflight() {
+    use cageforge::{
+        Config, DisplayCapability, LinuxGuiMode, PlatformId, PreflightIdentity, ProfileInputs,
+        Sandbox,
+    };
+
+    let platform = PlatformId::current().unwrap();
+    let config = Config::from_toml(
+        r#"
+        [profiles.base.platforms.linux.gui]
+        mode = "auto"
+
+        [profiles.tool]
+        inherits = ["base"]
+        command.program = "tool"
+        approval.mode = "preflight"
+    "#,
+    )
+    .unwrap();
+    let profile = config.resolve_for_platform("tool", platform).unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let sandbox = Sandbox::from_profile(&profile, cwd.path(), None).unwrap();
+    let expected = if platform == PlatformId::Linux {
+        LinuxGuiMode::Auto
+    } else {
+        LinuxGuiMode::Disabled
+    };
+    assert_eq!(sandbox.linux_gui(), expected);
+    assert_eq!(
+        sandbox
+            .template_command()
+            .unwrap()
+            .plan()
+            .unwrap()
+            .linux_gui(),
+        expected
+    );
+    let review = ProfileInputs::resolve(&profile, cwd.path(), None)
+        .unwrap()
+        .preflight(PreflightIdentity::new(
+            "tool",
+            "1",
+            "a".repeat(64),
+            "b".repeat(64),
+            platform,
+            std::env::consts::ARCH,
+        ))
+        .unwrap();
+    assert_eq!(
+        review.request().private_display(),
+        (platform == PlatformId::Linux).then_some(DisplayCapability::WaylandOrX11)
+    );
+}

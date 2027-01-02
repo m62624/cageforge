@@ -40,6 +40,7 @@ impl BackendCapability {
             Self::NetworkDomainRules => "network_domain_rules",
             Self::NetworkLocalAddressRestrictions => "network_local_address_restrictions",
             Self::NetworkResolvedTargets => "network_resolved_targets",
+            Self::LinuxPrivateDisplay => "linux_private_display",
             Self::NetworkLocalIpcIsolation => "network_local_ipc_isolation",
             Self::NetworkLocalIpcRules => "network_local_ipc_rules",
             Self::NetworkLocalIpcDenyRules => "network_local_ipc_deny_rules",
@@ -94,6 +95,7 @@ impl fmt::Display for BackendCapability {
                 "network non-public and special-purpose address restrictions"
             }
             Self::NetworkResolvedTargets => "exact resolved network targets",
+            Self::LinuxPrivateDisplay => "a private Linux display",
             Self::NetworkLocalIpcIsolation => "pathname local-IPC isolation",
             Self::NetworkLocalIpcRules => "per-path local-IPC allow rules",
             Self::NetworkLocalIpcDenyRules => "explicit local-IPC deny rules",

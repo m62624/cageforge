@@ -14,17 +14,19 @@
     "SandboxBuilder.windows_backend": "def windows_backend(self, backend: cageforge.WindowsBackend) -> SandboxBuilder"
   },
   "config.load": {
-    "Cageforge.config_toml": "@staticmethod def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]]=None, system: typing.Optional[builtins.str]=None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]]=None, temp: builtins.str=..., description: typing.Optional[builtins.str]=None, windows_backend: builtins.str=..., windows_os_pipes: builtins.bool=..., windows_os_sockets: builtins.bool=...) -> builtins.str",
+    "Cageforge.config_toml": "@staticmethod def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]]=None, system: typing.Optional[builtins.str]=None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]]=None, temp: builtins.str=..., description: typing.Optional[builtins.str]=None, windows_backend: builtins.str=..., windows_os_pipes: builtins.bool=..., windows_os_sockets: builtins.bool=..., linux_gui: typing.Optional[cageforge.LinuxGuiMode]=None) -> builtins.str",
     "Cageforge.from_toml": "@staticmethod def from_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None, *, helpers: typing.Optional[NativeHelpers]=None) -> Cageforge",
     "Cageforge.from_toml_file": "@staticmethod def from_toml_file(file: builtins.str | os.PathLike[str] | pathlib.Path, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None, *, helpers: typing.Optional[NativeHelpers]=None) -> Cageforge"
   },
   "config.review": {
     "Cageforge.explain": "def explain(self) -> builtins.str",
+    "Cageforge.linux_gui": "@property def linux_gui(self) -> cageforge.LinuxGuiMode",
     "Cageforge.profile_description": "@staticmethod def profile_description(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None) -> typing.Optional[builtins.str]",
     "Cageforge.profile_names": "@staticmethod def profile_names(toml: builtins.str) -> builtins.list[builtins.str]",
     "Cageforge.template_names": "@staticmethod def template_names() -> builtins.list[builtins.str]",
     "Cageforge.template_toml": "@staticmethod def template_toml(name: builtins.str) -> builtins.str",
-    "Session.explain": "def explain(self) -> builtins.str"
+    "Session.explain": "def explain(self) -> builtins.str",
+    "Session.linux_gui": "@property def linux_gui(self) -> cageforge.LinuxGuiMode"
   },
   "config.validate": {
     "Cageforge.check_toml": "@staticmethod def check_toml(toml: builtins.str, profile_name: typing.Optional[builtins.str]=None, context: typing.Optional[RuntimeContext]=None, ceiling: typing.Optional[PolicyCeiling]=None) -> None",
@@ -343,6 +345,7 @@
     "PermissionRequest.digest": "def digest(self) -> builtins.str",
     "PermissionRequest.filesystem": "def filesystem(self) -> builtins.list[tuple[builtins.str, builtins.str]]",
     "PermissionRequest.json": "def json(self) -> builtins.str",
+    "PermissionRequest.linux_gui": "def linux_gui(self) -> cageforge.LinuxGuiMode",
     "PermissionRequest.manifest_digest": "def manifest_digest(self) -> builtins.str",
     "PermissionRequest.network": "def network(self) -> builtins.list[builtins.str]",
     "PermissionRequest.platform": "def platform(self) -> builtins.str",
@@ -357,6 +360,7 @@
     "PermissionSet.network": "@property def network(self) -> builtins.list[builtins.str]",
     "PermissionSet.programs": "@property def programs(self) -> builtins.list[builtins.str]",
     "PolicyReview": "@typing.final class PolicyReview()",
+    "PolicyReview.linux_gui": "@property def linux_gui(self) -> cageforge.LinuxGuiMode",
     "PolicyReview.permissions": "@property def permissions(self) -> PermissionSet",
     "PolicyReview.requested_domain_mode": "@property def requested_domain_mode(self) -> cageforge.DomainMode",
     "PolicyReview.requested_domains": "@property def requested_domains(self) -> builtins.list[tuple[builtins.str, cageforge.DomainAccess]]",
@@ -691,5 +695,13 @@
     "SessionBuilder.network_limits": "def network_limits(self, limits: NetworkLimits) -> SessionBuilder",
     "SessionRequest.current_network_limits": "def current_network_limits(self) -> NetworkLimits",
     "SessionRequest.proposed_network_limits": "def proposed_network_limits(self) -> NetworkLimits"
+  },
+  "platform.gui": {
+    "LinuxGuiMode": "class LinuxGuiMode(_StringOption)",
+    "LinuxGuiMode.AUTO": "AUTO = 'auto'",
+    "LinuxGuiMode.DISABLED": "DISABLED = 'disabled'",
+    "LinuxGuiMode.WAYLAND": "WAYLAND = 'wayland'",
+    "LinuxGuiMode.X11": "X11 = 'x11'",
+    "SandboxBuilder.linux_gui": "def linux_gui(self, mode: cageforge.LinuxGuiMode) -> SandboxBuilder"
   }
 }

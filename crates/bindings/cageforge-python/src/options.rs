@@ -135,6 +135,12 @@ option_type!(StdioMode, cageforge::StdioMode, {
     "pipe" => cageforge::StdioMode::Pipe,
     "inherit" => cageforge::StdioMode::Inherit,
 });
+option_type!(LinuxGuiMode, cageforge::LinuxGuiMode, {
+    "disabled" => cageforge::LinuxGuiMode::Disabled,
+    "auto" => cageforge::LinuxGuiMode::Auto,
+    "wayland" => cageforge::LinuxGuiMode::Wayland,
+    "x11" => cageforge::LinuxGuiMode::X11,
+});
 option_type!(WindowsBackend, cageforge::WindowsBackendMode, {
     "auto" => cageforge::WindowsBackendMode::Auto,
     "acl" => cageforge::WindowsBackendMode::Acl,

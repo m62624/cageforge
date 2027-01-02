@@ -36,7 +36,9 @@ impl Sandbox {
                 }
             }
         }
-        let policy = SandboxPolicy::new(fs, net).normalized()?;
+        let policy = SandboxPolicy::new(fs, net)
+            .with_linux_gui(self.linux_gui())
+            .normalized()?;
         let context = crate::runtime::checked_context(&policy, state.context.clone(), true)?;
         let next = self.with_policy(policy, context, &changes.additional)?;
         changes.validate(&next)?;
@@ -50,6 +52,9 @@ impl Sandbox {
         extra: &PermissionSet,
     ) -> Result<Self, RunError> {
         let current = &self.0;
+        if policy.linux_gui() != self.linux_gui() {
+            return Err(RunError::LockedProfile);
+        }
         let effective = crate::runtime::compose_bound(
             &policy,
             &current.environment,
@@ -320,7 +325,7 @@ fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
             })
         })
         .collect();
-    Ok(serde_json::json!({
+    let mut description = serde_json::json!({
         "permissions": sandbox.resolved_permissions()?,
         "network_limits": describe_limits(sandbox.network_limits()),
         "network_mode": format!("{:?}", network.requirements().mode()),
@@ -343,7 +348,20 @@ fn describe_policy(sandbox: &Sandbox) -> Result<serde_json::Value, RunError> {
         },
         "ceilings": limits,
         "temp": format!("{:?}", state.temp)
-    }))
+    });
+    if let Some(display) = crate::preflight::display_capability(sandbox.linux_gui()) {
+        use crate::DisplayCapability;
+        let protocols: &[&str] = match display {
+            DisplayCapability::Wayland => &["wayland"],
+            DisplayCapability::X11 => &["x11"],
+            DisplayCapability::WaylandOrX11 => &["wayland", "x11"],
+        };
+        description["linux_gui"] = serde_json::json!({
+            "mode": sandbox.linux_gui().as_str(),
+            "allowed_protocols": protocols,
+        });
+    }
+    Ok(description)
 }
 
 impl Review {

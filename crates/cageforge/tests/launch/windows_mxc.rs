@@ -774,6 +774,26 @@ fn shutdown_stops_descendants_and_saved_commands_but_not_other_sessions() {
     other.shutdown().unwrap();
 }
 
+// The hosted runner need not have an interactive desktop. Input is checked in WSB.
+#[test]
+#[ignore = "requires MXC and the native Windows fixture"]
+fn window_paints_and_handles_its_own_message() {
+    let project = Project::new();
+    let source = std::env::var_os("CAGEFORGE_WINDOWS_TEST_FIXTURE").expect("Windows fixture");
+    let executable = project.root.join("paint.exe");
+    fs::copy(source, &executable).unwrap();
+    assert_read(
+        project
+            .sandbox()
+            .start()
+            .unwrap()
+            .command(executable)
+            .arg("--gui-smoke")
+            .timeout(Duration::from_secs(15)),
+        "painted",
+    );
+}
+
 #[test]
 #[ignore = "requires MXC and the native Windows fixture"]
 fn mxc_session_access() {

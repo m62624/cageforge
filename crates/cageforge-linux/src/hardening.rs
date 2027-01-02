@@ -10,7 +10,11 @@ mod access_observation;
 mod bridge;
 mod environment;
 pub(crate) mod offline_ipc;
+mod registers;
 mod seccomp;
+
+use crate::gui::DisplayGate;
+use registers::{read_traced_syscall, suppress_syscall};
 
 use seccomp::{build_clone3_compatibility_filter, build_filter, build_local_ipc_trace_filter};
 
@@ -47,11 +51,6 @@ use seccompiler::{BpfProgram, apply_filter};
 
 const KEYCTL_JOIN_SESSION_KEYRING: libc::c_long = 1;
 
-// Linux UAPI keeps these ptrace request numbers stable across the supported
-// architectures, while libc does not expose the legacy names on aarch64.
-const PTRACE_GETREGS_REQUEST: libc::c_uint = 12;
-const PTRACE_SETREGS_REQUEST: libc::c_uint = 13;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NetworkHardeningMode {
     None,
@@ -59,6 +58,8 @@ enum NetworkHardeningMode {
     DirectWithUnixSockets,
     Disabled,
     DisabledWithUnixSockets,
+    PrivateDisplay { x11: bool },
+    DisplayServer { x11: bool },
     ProxyRouted,
     ProxyRoutedWithUnixSockets,
 }
@@ -68,6 +69,7 @@ struct TraceSupervisor {
     root_pid: libc::pid_t,
     tracees: HashSet<libc::pid_t>,
     local_ipc: Option<LocalIpcPolicy>,
+    display: Option<DisplayGate>,
 }
 
 #[derive(Debug)]
@@ -86,6 +88,7 @@ struct SeccompApplyError {
 #[derive(Debug, Clone, Copy)]
 struct TracedSyscall {
     number: libc::c_long,
+    fd: RawFd,
     address: usize,
     address_length: usize,
 }
@@ -110,6 +113,20 @@ impl StdError for SeccompApplyError {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         Some(&self.source)
     }
+}
+
+/// The display server runs as PID 1 inside its own Bubblewrap boundary.
+/// Apply the same syscall restrictions to its future threads and children.
+pub(crate) fn harden_private_server(x11: bool) -> io::Result<()> {
+    isolate_session_keyring()?;
+    set_no_new_privs()?;
+    set_dumpable(false)?;
+    set_core_dump_limit_zero()?;
+    let compatibility = build_clone3_compatibility_filter().map_err(io::Error::other)?;
+    let policy = build_filter(NetworkHardeningMode::DisplayServer { x11 }, false)
+        .map_err(io::Error::other)?;
+    apply_filter(&compatibility).map_err(io::Error::other)?;
+    apply_filter(&policy).map_err(io::Error::other)
 }
 
 /// Applies hardening to the trusted helper and prepares the command filter.
@@ -142,9 +159,10 @@ fn prepare_hardening(
         .map_err(|source| LinuxHardeningError::SeccompBuild { source })?;
     let policy = build_filter(network_mode, true)
         .map_err(|source| LinuxHardeningError::SeccompBuild { source })?;
-    let local_ipc_filter = local_ipc
-        .filter(|_| network_mode != NetworkHardeningMode::DisabledWithUnixSockets)
-        .map(|_| build_local_ipc_trace_filter())
+    let trace_ipc = matches!(network_mode, NetworkHardeningMode::PrivateDisplay { .. })
+        || local_ipc.is_some() && network_mode != NetworkHardeningMode::DisabledWithUnixSockets;
+    let local_ipc_filter = trace_ipc
+        .then(build_local_ipc_trace_filter)
         .transpose()
         .map_err(|source| LinuxHardeningError::SeccompBuild { source })?;
     Ok(Some(CommandSeccompFilter {
@@ -156,7 +174,20 @@ fn prepare_hardening(
 
 /// Runs the private helper command used as Bubblewrap's final payload.
 pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
-    if args.next().is_none_or(|arg| arg != "--apply-hardening") {
+    let action = args.next();
+    if action.as_deref() == Some(std::ffi::OsStr::new("--private-display")) {
+        let Some(role) = args.next() else {
+            return ExitCode::from(2);
+        };
+        let Some(role) = role.to_str().filter(|_| args.next().is_none()) else {
+            return ExitCode::from(2);
+        };
+        return match crate::gui::services::entry(role) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(125),
+        };
+    }
+    if action.is_none_or(|arg| arg != "--apply-hardening") {
         eprintln!("missing --apply-hardening");
         return ExitCode::from(2);
     }
@@ -172,7 +203,7 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         }
     };
     let hardening_required = std::env::var_os(HARDENING_REQUIRED_ENV).is_some();
-    let network_mode = match network_hardening_mode() {
+    let mut network_mode = match network_hardening_mode() {
         Ok(mode) => mode,
         Err(error) => {
             return report_setup_failure(
@@ -181,6 +212,23 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
                 &error,
             );
         }
+    };
+    let display = if let NetworkHardeningMode::PrivateDisplay { ref mut x11 } = network_mode {
+        match DisplayGate::receive(&mut authentication) {
+            Ok(gate) => {
+                *x11 = gate.has_x11();
+                Some(gate)
+            }
+            Err(source) => {
+                return report_setup_failure(
+                    &mut authentication,
+                    LinuxHelperSetupFailureKind::ProcessHardening,
+                    &source,
+                );
+            }
+        }
+    } else {
+        None
     };
     let bridge = match start_gateway_bridge(network_mode, &mut authentication) {
         Ok(bridge) => bridge,
@@ -248,6 +296,9 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         );
     }
     let mut command = Command::new(program);
+    // Bubblewrap needs its sealed image for the first exec. Nothing
+    // beyond standard I/O belongs to the workload or its descendants.
+    crate::bwrap::restrict_inheritance(&mut command);
     command.args(args).env_clear().envs(environment);
     command
         .env_remove(HARDENING_REQUIRED_ENV)
@@ -257,6 +308,9 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
         .env_remove(AUTH_FD_ENV);
     if let Some(bridge) = &bridge {
         bridge.configure_command(&mut command);
+    }
+    if let Some(gate) = &display {
+        gate.configure(&mut command);
     }
     let trace_command = command_filter.is_some();
     let observe = cfg!(all(
@@ -299,7 +353,7 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
                 );
             }
         };
-        let supervisor = match prepare_trace_supervision(&child, local_ipc, observe) {
+        let supervisor = match prepare_trace_supervision(&child, local_ipc, display, observe) {
             Ok(supervisor) => supervisor,
             Err(error) => {
                 terminate_traced_command(&mut child);
@@ -310,6 +364,16 @@ pub(crate) fn run_helper(mut args: impl Iterator<Item = OsString>) -> ExitCode {
                 );
             }
         };
+        if supervisor.display.is_some()
+            && let Err(error) = restrict_display_supervisor()
+        {
+            terminate_traced_command(&mut child);
+            return report_setup_failure(
+                &mut authentication,
+                LinuxHelperSetupFailureKind::ProcessHardening,
+                &error,
+            );
+        }
         if let Err(error) = complete_setup_handshake(&mut authentication) {
             terminate_traced_command(&mut child);
             eprintln!("failed Linux sandbox setup handshake: {error}");
@@ -520,9 +584,15 @@ fn prepare_traced_command(filter: &CommandSeccompFilter) -> io::Result<()> {
     request_parent_tracing()
 }
 
+fn restrict_display_supervisor() -> io::Result<()> {
+    let policy = seccomp::build_display_supervisor_filter().map_err(io::Error::other)?;
+    apply_filter(&policy).map_err(io::Error::other)
+}
+
 fn prepare_trace_supervision(
     child: &Child,
     local_ipc: Option<LocalIpcPolicy>,
+    display: Option<DisplayGate>,
     observe: bool,
 ) -> Result<TraceSupervisor, LinuxHardeningError> {
     let root_pid = child.id() as libc::pid_t;
@@ -538,6 +608,7 @@ fn prepare_trace_supervision(
         root_pid,
         tracees: HashSet::from([root_pid]),
         local_ipc,
+        display,
     })
 }
 
@@ -620,17 +691,33 @@ fn resume_tracee_from_stop(
 ) -> Result<(), LinuxHardeningError> {
     let event = status >> 16;
     let mut signal = 0;
-    if supervisor.tracees.insert(pid) {
+    let new_task = supervisor.tracees.insert(pid);
+    if new_task {
         set_trace_options(pid, observe)?;
-    } else if observe && libc::WSTOPSIG(status) == (libc::SIGTRAP | 0x80) {
-        record_syscall();
-    } else if event == libc::PTRACE_EVENT_SECCOMP {
-        if let Some(policy) = supervisor.local_ipc.as_ref()
+    }
+    if event == libc::PTRACE_EVENT_SECCOMP {
+        if let Some(display) = &supervisor.display {
+            let call = read_traced_syscall(pid)?;
+            let result = if call.number == libc::SYS_connect {
+                display
+                    .dispatch(pid, call.fd, call.address, call.address_length)
+                    .map_err(|source| LinuxHardeningError::Operation {
+                        operation: LinuxHardeningOperation::TraceMemory,
+                        source,
+                    })?
+            } else {
+                -libc::EPERM
+            };
+            // No path resumes the original syscall, including rejection.
+            suppress_syscall(pid, result)?;
+        } else if let Some(policy) = &supervisor.local_ipc
             && !handle_local_ipc_event(pid, policy)?
         {
-            deny_traced_syscall(pid)?;
+            suppress_syscall(pid, -libc::ENOSYS)?;
         }
-    } else if event == 0 {
+    } else if !new_task && observe && libc::WSTOPSIG(status) == (libc::SIGTRAP | 0x80) {
+        record_syscall();
+    } else if !new_task && event == 0 {
         signal = libc::WSTOPSIG(status);
     }
     continue_tracee(pid, signal, observe)
@@ -665,147 +752,6 @@ fn handle_local_ipc_event(
         TracedEndpoint::UnixPath(path) => Ok(policy.allows(&path)),
         TracedEndpoint::Invalid => Ok(false),
     }
-}
-
-#[allow(unsafe_code)]
-fn read_traced_syscall(pid: libc::pid_t) -> Result<TracedSyscall, LinuxHardeningError> {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let mut registers = std::mem::MaybeUninit::<libc::user_regs_struct>::zeroed();
-        let result = unsafe {
-            libc::ptrace(
-                PTRACE_GETREGS_REQUEST,
-                pid,
-                std::ptr::null_mut::<libc::c_void>(),
-                registers.as_mut_ptr().cast::<libc::c_void>(),
-            )
-        };
-        if result != 0 {
-            return Err(LinuxHardeningError::Operation {
-                operation: LinuxHardeningOperation::TraceRegisters,
-                source: io::Error::last_os_error(),
-            });
-        }
-        let registers = unsafe { registers.assume_init() };
-        return Ok(TracedSyscall {
-            // bind and connect have the same argument layout in both ABIs.
-            number: i64::from(registers.orig_rax as u32) & !seccomp::X32_BIT,
-            address: registers.rsi as usize,
-            address_length: registers.rdx as usize,
-        });
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    {
-        let mut registers = std::mem::MaybeUninit::<libc::user_regs_struct>::zeroed();
-        let result = unsafe {
-            libc::ptrace(
-                PTRACE_GETREGS_REQUEST,
-                pid,
-                std::ptr::null_mut::<libc::c_void>(),
-                registers.as_mut_ptr().cast::<libc::c_void>(),
-            )
-        };
-        if result != 0 {
-            return Err(LinuxHardeningError::Operation {
-                operation: LinuxHardeningOperation::TraceRegisters,
-                source: io::Error::last_os_error(),
-            });
-        }
-        let registers = unsafe { registers.assume_init() };
-        return Ok(TracedSyscall {
-            number: registers.regs[8] as libc::c_long,
-            address: registers.regs[1] as usize,
-            address_length: registers.regs[2] as usize,
-        });
-    }
-
-    #[allow(unreachable_code)]
-    Err(LinuxHardeningError::Operation {
-        operation: LinuxHardeningOperation::TraceRegisters,
-        source: io::Error::new(io::ErrorKind::Unsupported, "unsupported trace architecture"),
-    })
-}
-
-#[allow(unsafe_code)]
-fn deny_traced_syscall(pid: libc::pid_t) -> Result<(), LinuxHardeningError> {
-    #[cfg(target_arch = "x86_64")]
-    {
-        let mut registers = std::mem::MaybeUninit::<libc::user_regs_struct>::zeroed();
-        let result = unsafe {
-            libc::ptrace(
-                PTRACE_GETREGS_REQUEST,
-                pid,
-                std::ptr::null_mut::<libc::c_void>(),
-                registers.as_mut_ptr().cast::<libc::c_void>(),
-            )
-        };
-        if result != 0 {
-            return Err(LinuxHardeningError::Operation {
-                operation: LinuxHardeningOperation::TraceRegisters,
-                source: io::Error::last_os_error(),
-            });
-        }
-        let mut registers = unsafe { registers.assume_init() };
-        registers.orig_rax = u64::MAX;
-        let result = unsafe {
-            libc::ptrace(
-                PTRACE_SETREGS_REQUEST,
-                pid,
-                std::ptr::null_mut::<libc::c_void>(),
-                (&mut registers as *mut libc::user_regs_struct).cast::<libc::c_void>(),
-            )
-        };
-        if result != 0 {
-            return Err(LinuxHardeningError::Operation {
-                operation: LinuxHardeningOperation::TraceRegisters,
-                source: io::Error::last_os_error(),
-            });
-        }
-        return Ok(());
-    }
-
-    #[cfg(target_arch = "aarch64")]
-    {
-        let mut registers = std::mem::MaybeUninit::<libc::user_regs_struct>::zeroed();
-        let result = unsafe {
-            libc::ptrace(
-                PTRACE_GETREGS_REQUEST,
-                pid,
-                std::ptr::null_mut::<libc::c_void>(),
-                registers.as_mut_ptr().cast::<libc::c_void>(),
-            )
-        };
-        if result != 0 {
-            return Err(LinuxHardeningError::Operation {
-                operation: LinuxHardeningOperation::TraceRegisters,
-                source: io::Error::last_os_error(),
-            });
-        }
-        let mut registers = unsafe { registers.assume_init() };
-        registers.regs[8] = u64::MAX;
-        let result = unsafe {
-            libc::ptrace(
-                PTRACE_SETREGS_REQUEST,
-                pid,
-                std::ptr::null_mut::<libc::c_void>(),
-                (&mut registers as *mut libc::user_regs_struct).cast::<libc::c_void>(),
-            )
-        };
-        if result != 0 {
-            return Err(LinuxHardeningError::Operation {
-                operation: LinuxHardeningOperation::TraceRegisters,
-                source: io::Error::last_os_error(),
-            });
-        }
-        return Ok(());
-    }
-
-    #[allow(unreachable_code)]
-    Err(LinuxHardeningError::Operation {
-        operation: LinuxHardeningOperation::TraceRegisters,
-        source: io::Error::new(io::ErrorKind::Unsupported, "unsupported trace architecture"),
-    })
 }
 
 fn read_traced_endpoint(
@@ -978,6 +924,9 @@ fn network_hardening_mode() -> Result<NetworkHardeningMode, LinuxHardeningError>
         }
         Some(value) if value == NETWORK_MODE_DISABLED_WITH_UNIX => {
             Ok(NetworkHardeningMode::DisabledWithUnixSockets)
+        }
+        Some(value) if value == crate::helper_protocol::NETWORK_MODE_DISPLAY => {
+            Ok(NetworkHardeningMode::PrivateDisplay { x11: false })
         }
         Some(value) if value == NETWORK_MODE_DISABLED => Ok(NetworkHardeningMode::Disabled),
         Some(value) if value == NETWORK_MODE_PROXY => Ok(NetworkHardeningMode::ProxyRouted),
@@ -1249,6 +1198,9 @@ fn set_close_on_exec(
 }
 
 #[cfg(test)]
+mod display_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1259,7 +1211,7 @@ mod tests {
         // Only PTRACE_TRACEME runs in the child before exec.
         unsafe { command.pre_exec(request_parent_tracing) };
         let mut child = command.spawn().unwrap();
-        let supervisor = prepare_trace_supervision(&child, None, false).unwrap();
+        let supervisor = prepare_trace_supervision(&child, None, None, false).unwrap();
         child.kill().unwrap();
 
         // Wait for SIGKILL to take effect without consuming the child's status.

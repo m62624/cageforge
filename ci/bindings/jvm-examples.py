@@ -23,6 +23,7 @@ PROFILE = FIXTURES / "permission-ceiling.toml"
 DOCUMENTS = (
     "search.toml",
     "network-gateway.toml",
+    "linux-desktop.toml",
     "permission-on-demand.toml",
     "permission-ceiling-shared.toml",
     PROFILE.name,
@@ -337,6 +338,7 @@ def expected_report(
                     for op in (
                         "preflight-effective",
                         "gateway-timeout",
+                        "linux-gui",
                         "command-options",
                         "timeout",
                         "permission-lifetime",

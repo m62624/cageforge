@@ -39,6 +39,7 @@ Compare [which permissions can change](https://github.com/m62624/cageforge/blob/
 | Example | When to use it |
 | --- | --- |
 | [Owner ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml) | Follow the [owner limit example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#owner-limits) to request read access to reports. |
+| [Private display](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/linux-desktop.toml) | Offer a private Linux display while keeping IP access off everywhere. |
 | [Platform limits](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/ceiling-platforms.toml) | Allow the same log on three systems. Linux also limits the environment and file rules. |
 | [Shared ceiling](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling-shared.toml) | Compare the writer and reviewer. Keep `app/private` closed to both. |
 | [Network deny](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/network-deny.toml) | Check that a specific host and port stay blocked inside an allowed domain pattern. |

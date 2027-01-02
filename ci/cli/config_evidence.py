@@ -19,6 +19,12 @@ PLATFORM = {"linux": "linux", "darwin": "macos", "win32": "windows"}[sys.platfor
 NETWORK = {"direct-network.toml", "network-gateway.toml", "network-limits.toml", "permission-inheritance.toml",
            "profile-inheritance.toml", "platform-targets-windows.toml",
            "platform-targets-unix.toml", "network-deny.toml"}
+# Negative controls only. Windows runs the published document successfully.
+DESKTOP_CONTROL_DENIALS = {
+    "linux": {"code": "linux_gui_unavailable", "operation": "prepare_display"},
+    "windows": {"code": "windows_unsupported_capability", "field": "local_ipc.windows_named_pipe_mode",
+                "resource": {"kind": "capability", "value": "network_windows_named_pipe_rules"}},
+}
 
 
 def digest(path):
@@ -80,6 +86,9 @@ def inventory(suite, system=None):
             group = "build" if name == "build.toml" else "network" if name in NETWORK else "offline"
             if name == "runnable/windows/network.toml" and profile != "offline":
                 group = "network"
+            # The Windows 11 network job also runs this offline profile on MXC.
+            if name == "linux-desktop.toml" and system == "windows" and suite == "network":
+                group = "network"
             if suite != group:
                 continue
             expected, owners = expected_fields(document, profile, system)
@@ -138,6 +147,7 @@ def route_for(values):
 def expected_fields(document, selected, system):
     """Read independent expectations from the actual staged file, including replacements."""
     values = {"network.mode": "disabled", "network.domain_mode": "enabled", "network.domains": [],
+              "gui.mode": None,
               "network_limits.bytes": None, "network_limits.connections": None,
               "network.local_network_access": "deny", "filesystem.temp": "disabled", "approval.mode": "disabled"}
     owners = set()
@@ -162,6 +172,11 @@ def verify_preview(text, document, profile, system=PLATFORM):
         observed = re.search(rf"^{label}\s+(\w+)", text, re.MULTILINE)
         if not observed or observed[1].casefold() != expected[key].replace("-", ""):
             raise ValueError(f"{selected}: {key} must be {expected[key]}, got {observed and observed[1]}")
+    display = re.search(r"^Private display\s+(\w+)", text, re.MULTILINE)
+    if system != "linux" and display:
+        raise ValueError(f"{selected}: unexpected private display on {system}")
+    if expected["gui.mode"] is not None and (not display or display[1] != expected["gui.mode"]):
+        raise ValueError(f"{selected}: expected gui.mode = {expected['gui.mode']}")
     for owner in owners:
         if not re.search(rf'^Ceiling\s+"{re.escape(owner)}(?:\.platforms\.{system})?"$', text, re.MULTILINE):
             raise ValueError(f"{selected}: missing owner limit {owner}")
@@ -186,7 +201,16 @@ def verify_preview(text, document, profile, system=PLATFORM):
     return {"selected": selected, "mode": route[1]}
 
 
-def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=False):
+def desktop_denial(report, system):
+    """Keep the reason shared by check and run, without recording paths or command arguments."""
+    expected = DESKTOP_CONTROL_DENIALS.get(system)
+    if (not expected or report.get("stage") != "prepare" or report.get("category") != "unsupported"
+            or any(report.get(key) != value for key, value in expected.items())):
+        raise ValueError(f"Unexpected linux-desktop.toml denial on {system}: {report}")
+    return {key: report[key] for key in expected}
+
+
+def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=False, env=None):
     """Use the same argv and selected backend as run. Check never approves a request."""
     args = ["--config", config]
     if profile:
@@ -200,18 +224,21 @@ def preview(cli, cwd, config, command=(), profile=None, backend=None, *, denied=
     for action in ["explain", "check"]:
         output = subprocess.run(
             [cli, "--color", "never", "--diagnostic-format", "json", action, *args],
-            cwd=cwd, text=True, capture_output=True, errors="replace", timeout=90,
+            cwd=cwd, text=True, capture_output=True, errors="replace", timeout=90, env=env,
             stdin=subprocess.DEVNULL,
         )
         if output.returncode:
             assert denied and output.returncode == 2, (action, config, output)
             report = json.loads(output.stderr)
+            if config.name == "linux-desktop.toml":
+                assert action == "check", output
+                result["denial"] = desktop_denial(report, PLATFORM)
             result[action] = report["code"]
             continue
         if action == "check":
             assert not denied and "native preparation" in output.stdout, output
         else:
-            result.update(verify_preview(output.stdout, document, profile))
+            result.update(verify_preview(output.stdout, document, profile, PLATFORM))
             if PLATFORM == "windows":
                 result["backend"] = re.search(r"Windows backend\s+(\w+)", output.stdout)[1].lower()
                 if backend in ("acl", "mxc"):
@@ -226,6 +253,8 @@ def record(rows, name, selected, review, outcome=None):
     operation = f"{name}#{selected or '@default'}"
     if outcome is not None:
         assert review["check"] == outcome["code"], (operation, review, outcome)
+        if name == "linux-desktop.toml":
+            assert review["denial"] == desktop_denial(outcome, PLATFORM), outcome
     rows.append({
         "operation": operation, "test": "build-profile.py" if name == "build.toml" else "config-examples.py",
         **review, "stage": "run" if outcome is None else outcome["stage"],
@@ -309,10 +338,18 @@ def validate_report(report, suite, expected_build):
               and row.get("check") == "linux_offline_unix_socket_unavailable"):
             # Kernel support for this facility has its own mandatory ABI 9 job.
             continue
-        elif (row.get("selected") != operations[op]["profile"] or row.get("mode") != operations[op]["expected_route"]
-              or row.get("outcome") != "passed" or row.get("stage") != "run"
-              or row.get("check") != "passed" or row.get("explain") != "passed"):
-            raise ValueError(f"{op}: incomplete native scenario")
+        else:
+            desktop = op == "linux-desktop.toml#@default"
+            denial = DESKTOP_CONTROL_DENIALS["linux"] if desktop and system == "linux" else None
+            if desktop and system == "windows" and backend != ("mxc" if suite == "network" else "acl"):
+                raise ValueError(f"{op}: wrong backend {backend}")
+            expected_check = denial["code"] if denial else "passed"
+            expected_outcome = "expected-denial" if denial else "passed"
+            if (row.get("selected") != operations[op]["profile"] or row.get("mode") != operations[op]["expected_route"]
+                    or row.get("outcome") != expected_outcome or row.get("stage") != ("prepare" if denial else "run")
+                    or row.get("denial") != denial
+                    or row.get("check") != expected_check or row.get("explain") != "passed"):
+                raise ValueError(f"{op}: incomplete native scenario")
 
 
 def save(cli, suite, rows, documentation, *, manual=()):

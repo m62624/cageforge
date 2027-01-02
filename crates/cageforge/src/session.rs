@@ -114,6 +114,13 @@ impl Session {
             .bound_template(Some(Arc::downgrade(&self.scope)))
     }
 
+    /// Read the owner's private Linux display choice. Each command and its
+    /// descendants use their own display even after [Self::apply].
+    pub fn linux_gui(&self) -> Result<crate::LinuxGuiMode, RunError> {
+        self.scope.ensure_open()?;
+        Ok(self.sandbox.linux_gui())
+    }
+
     /// Read the gateway settings chosen when this session was opened.
     /// [Applying a grant](Self::apply) can change which destinations are
     /// reachable. It preserves the gateway timeouts and resource limits.
@@ -953,6 +960,60 @@ mod tests {
         });
         assert!(session.is_idle().unwrap());
         session.shutdown().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn display_survives_file_grants_and_refuses_network_before_approval() {
+        use crate::{
+            Access, DomainAccess, GrantAuthority, LinuxGuiMode as Mode, PermissionMode,
+            PermissionScope,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        for mode in [Mode::Wayland, Mode::X11, Mode::Auto] {
+            let (mut session, _) = session_fixture(false, None, true);
+            session.sandbox = Sandbox::builder()
+                .approval(PermissionMode::OnDemand)
+                .linux_gui(mode)
+                .build()
+                .unwrap();
+            let first = session.command("first").plan().unwrap();
+            let changes = session
+                .request()
+                .path(directory.path(), Access::Read)
+                .build()
+                .unwrap();
+            assert_eq!(changes.proposed_policy().linux_gui(), mode);
+            let host = GrantAuthority::new();
+            let pending = session
+                .request()
+                .path(directory.path(), Access::ReadWrite)
+                .build()
+                .unwrap();
+            let stale = host.approve(&pending, PermissionScope::Session).unwrap();
+            let grant = host.approve(&changes, PermissionScope::Session).unwrap();
+            session.apply(grant).unwrap();
+            assert_eq!(session.linux_gui().unwrap(), mode);
+            assert_eq!(first.linux_gui(), mode);
+            assert!(matches!(first.check(), Err(RunError::StaleRequest)));
+            let before = session.explain().unwrap();
+            let policy = session.policy().unwrap();
+            assert!(matches!(session.apply(stale), Err(RunError::StaleRequest)));
+            assert!(session.policy().unwrap().same_version(&policy));
+            assert_eq!(session.explain().unwrap(), before);
+            assert_eq!(session.linux_gui().unwrap(), mode);
+            assert!(
+                session
+                    .request()
+                    .net("example.org:443", DomainAccess::Allow)
+                    .build()
+                    .is_err()
+            );
+            assert_eq!(session.explain().unwrap(), before);
+            assert_eq!(session.command("next").plan().unwrap().linux_gui(), mode);
+            session.shutdown().unwrap();
+            assert!(matches!(session.linux_gui(), Err(RunError::SessionClosed)));
+        }
     }
 
     #[test]

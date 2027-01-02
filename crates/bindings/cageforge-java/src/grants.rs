@@ -231,6 +231,20 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestPla
     })
 }
 
+/// Returns the immutable private display mode that is part of this request.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestLinuxGui<'caller>(
+    mut unowned_env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    request: jlong,
+) -> jstring {
+    ffi_call_kind(&mut unowned_env, BindingErrorKind::Permission, |env| {
+        let display = request_ref(request)?.private_display();
+        let mode = cageforge_bindings_core::review_linux_gui(display);
+        Ok(env.new_string(mode.as_str())?.into_raw())
+    })
+}
+
 /// Returns the canonical digest of an opaque permission request.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ai_cageforge_NativeBridge_nativePermissionRequestDigest<'caller>(

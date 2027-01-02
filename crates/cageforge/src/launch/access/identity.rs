@@ -179,6 +179,12 @@ impl Fingerprint {
         // Bind the exact requested policy, including deny rules that have
         // no matching positive permission in the preflight projection.
         field(&mut hash, format!("{:?}", state.policy).as_bytes());
+        // Preserve existing console fingerprints byte for byte. A private
+        // display must be reviewed even when every file and digest matches.
+        if sandbox.linux_gui() != crate::LinuxGuiMode::Disabled {
+            field(&mut hash, b"linux-private-display-v1");
+            field(&mut hash, sandbox.linux_gui().as_str().as_bytes());
+        }
         if let Some(network) = &changes.network {
             field(&mut hash, &network.identity);
         }

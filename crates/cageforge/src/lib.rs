@@ -90,23 +90,25 @@ pub use cageforge_path::{
     paths_equal, resolve_lexical_path, strings_equal,
 };
 pub use cageforge_permissions::{
-    ApprovalConfig, ApprovalPersistence, ApprovalTimeoutAction, FilesystemCapability,
-    FilesystemOperation, GrantId, GrantPage, GrantPageCursor, GrantPageRequest, GrantSummary,
-    NetworkCapability, OwnerDirectoryError, OwnerDirectoryPolicy, PermissionDiagnosticCategory,
-    PermissionDiagnosticMetadata, PermissionError, PermissionEscalationRequest, PermissionGrant,
-    PermissionMode, PermissionRequest, PermissionScope, PermissionSet,
-    PermissionStore as HostPermissionStore, PlatformError, PlatformId, ProcessCapability,
-    RevokeResult, StoreError, open_owner_directory, verify_owner_directory, verify_owner_file,
+    ApprovalConfig, ApprovalPersistence, ApprovalTimeoutAction, DisplayCapability,
+    FilesystemCapability, FilesystemOperation, GrantId, GrantPage, GrantPageCursor,
+    GrantPageRequest, GrantSummary, NetworkCapability, OwnerDirectoryError, OwnerDirectoryPolicy,
+    PermissionDiagnosticCategory, PermissionDiagnosticMetadata, PermissionError,
+    PermissionEscalationRequest, PermissionGrant, PermissionMode, PermissionRequest,
+    PermissionScope, PermissionSet, PermissionStore as HostPermissionStore, PlatformError,
+    PlatformId, ProcessCapability, RevokeResult, StoreError, open_owner_directory,
+    verify_owner_directory, verify_owner_file,
 };
 #[cfg(windows)]
 pub use cageforge_permissions::{create_owner_directory, create_owner_file};
 pub use cageforge_policy::{
     AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
     DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
-    FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
-    NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext,
-    PathSelector, PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy,
-    SystemPaths, Temp, UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
+    FilesystemTarget, LinuxGuiMode, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess,
+    MissingPathBehavior, NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy, PathPattern,
+    PathResolutionContext, PathSelector, PolicyDiagnosticMetadata, PolicyError,
+    ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp, UnixSocketMode, UnixSocketRule,
+    WindowsBackendMode, WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
     CeilingLayer, CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata,

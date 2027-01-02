@@ -21,6 +21,7 @@ mod diagnostic;
 mod environment_transport;
 mod error;
 mod filesystem;
+mod gui;
 mod hardening;
 mod helper_protocol;
 mod helpers;
@@ -59,10 +60,11 @@ pub use cageforge_network_proxy::{
 pub use cageforge_policy::{
     AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
     DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
-    FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
-    NetworkDecision, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext, PathSelector,
-    PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp,
-    UnixSocketMode, UnixSocketRule, WindowsNamedPipeMode,
+    FilesystemTarget, LinuxGuiMode, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess,
+    MissingPathBehavior, NetworkDecision, NetworkMode, NetworkPolicy, PathPattern,
+    PathResolutionContext, PathSelector, PolicyDiagnosticMetadata, PolicyError,
+    ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp, UnixSocketMode, UnixSocketRule,
+    WindowsNamedPipeMode,
 };
 pub use cageforge_policy_compose::{
     CeilingSource, CompositionBoundary, CompositionDiagnosticMetadata, CompositionError,

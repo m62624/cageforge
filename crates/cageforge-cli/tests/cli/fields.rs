@@ -418,6 +418,19 @@ fn check(command: &clap::Command, mut fields: Fields) {
         ".profiles.*.platforms.*.backend",
         "auto acl mxc",
     );
+    let display = "disabled auto x11 wayland";
+    require(&mut fields, ".profiles.*.platforms.*.gui.mode", display);
+    let gui = command
+        .get_arguments()
+        .find(|arg| arg.get_long() == Some("gui"));
+    #[cfg(target_os = "linux")]
+    {
+        let arg = gui.unwrap();
+        check_argument(arg, ("gui.mode", display, "gui"), "gui", false);
+        policy_flags.insert("gui".to_owned());
+    }
+    #[cfg(not(target_os = "linux"))]
+    assert!(gui.is_none());
     let backend = command
         .get_arguments()
         .find(|a| a.get_long() == Some("windows-backend"));

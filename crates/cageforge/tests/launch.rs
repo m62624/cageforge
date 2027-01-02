@@ -28,6 +28,9 @@ mod dynamic_network;
 ))]
 #[path = "launch/file_access.rs"]
 mod file_access;
+#[cfg(target_os = "linux")]
+#[path = "launch/linux_gui.rs"]
+mod linux_gui;
 #[path = "launch/runtime.rs"]
 mod runtime;
 #[cfg(all(

@@ -1,0 +1,23 @@
+Use --gui auto with run, check or explain to offer a command and its
+children a private display. The client chooses between the available
+protocols. Use --gui x11 or --gui wayland to require just that protocol. The
+default is disabled. This option requires offline networking and does not
+allow external sockets, a shared clipboard, the desktop session bus or GPU
+access. Ordinary file rules still apply.
+
+The viewer needs a local desktop and SDL2. On a Wayland desktop it also
+needs software rendering, such as Mesa with llvmpipe. The private protocol
+can differ from the desktop protocol. Private Wayland needs libxkbcommon.
+Private X11 needs Xvfb and xkbcomp. Both use XKB data.
+
+{cli} explain --gui auto -- /usr/bin/kdialog --msgbox Hello
+
+explain previews the allowed protocols. Use check to test native preparation
+without starting the command or displaying a window. doctor lists static
+requirements. A failed launch is never retried on another display. Closing a
+window asks the client to close it. If the command keeps running after its
+last window closes, the viewer offers a stop action.
+
+With a file, set profiles.desktop.platforms.linux.gui.mode in the desktop
+profile. Even --gui disabled conflicts with a selected file. To test inline
+options once, run env -u CAGEFORGE_CONFIG {cli} explain --gui auto.

@@ -9,6 +9,24 @@ use cageforge_bindings_core::{profile_base, resolve_profile};
 const SOURCE: &str = include_str!("fixtures/profile-selection.toml");
 
 #[test]
+fn linux_display_mode_only_applies_to_linux_and_can_be_switched_off() {
+    use cageforge::LinuxGuiMode::{Disabled, Wayland};
+
+    let config = Config::from_toml(include_str!("fixtures/linux-gui.toml")).unwrap();
+    for platform in [PlatformId::Linux, PlatformId::Macos, PlatformId::Windows] {
+        let desktop = config.resolve_default_for_platform(platform).unwrap();
+        let console = config.resolve_for_platform("console", platform).unwrap();
+        let expected = if platform == PlatformId::Linux {
+            Wayland
+        } else {
+            Disabled
+        };
+        assert_eq!(desktop.policy().linux_gui(), expected);
+        assert_eq!(console.policy().linux_gui(), Disabled);
+    }
+}
+
+#[test]
 fn adapter_profile_choices_bind_only_the_selected_directory() {
     let root = tempfile::tempdir().unwrap();
     let document = root.path().join("document");

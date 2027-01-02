@@ -5,7 +5,7 @@ Select the engine once, before checking the policy.
 
 - **Run a command.** [First run](#first-run) · [Compatibility](#windows-backend-compatibility) · [Resolve a conflict](#resolve-a-conflict) · [Direct Rust use](#direct-rust-use)
 - **Manage setup.** [Select components](#windows-setup-selection) · [Upgrade ACL](#upgrade-an-older-acl-installation) · [Warnings](#windows-acl-warnings) · [Remove setup](#setup-removal) · [Session cleanup](#session-ownership-and-cleanup)
-- **Check a restriction.** [Requirements](#requirements) · [Processes](#launch-and-process-ownership) · [Files](#filesystem-transaction) · [Network](#network-lowering) · [Streams](#environment-and-standard-streams)
+- **Check a restriction.** [Requirements](#requirements) · [Processes](#launch-and-process-ownership) · [Windows and input](#graphical-applications-tested-with-cageforge-on-windows) · [Files](#filesystem-transaction) · [Network](#network-lowering) · [Streams](#environment-and-standard-streams)
 - **Check a slow or failed launch.** [Diagnostics](#diagnostics-and-native-verification) · [First launch](#launch-and-recovery-costs) · [Repeated commands](#repeated-commands-on-windows) · [ACL journal](#acl-journal) · [Automatic cleanup](#automatic-acl-maintenance)
 
 ## Engine selection
@@ -171,6 +171,20 @@ host's shared Temp. A program that ignores the environment needs an explicit
 path rule. This can expose files from other applications.
 See the [Windows profiles](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/runnable/windows/network.toml)
 and the [offline Temp profile](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/private-temp.toml).
+
+## Graphical applications tested with Cageforge on Windows
+
+These checks ran in Windows Sandbox on Windows 11.
+
+| Backend | Application | What happened |
+| --- | --- | --- |
+| MXC | Win32 and WPF | Both windows opened and accepted clicks and text. |
+| MXC | Edge with private Temp | A local page accepted input, submitted a form and drew on a canvas. |
+| MXC | Electron | Chromium stopped while preparing a second desktop. No window appeared. |
+| ACL | Win32 | The window drew a frame on its private desktop. It stayed out of view and did not take focus. |
+
+Windows has no `--gui` option. A focused MXC window can receive your input
+even when the program cannot send input to other windows.
 
 ## Direct Rust use
 
@@ -1032,6 +1046,14 @@ private Temp, cleanup, a denied port and a blocked direct connection.
 Test all three helper feature modes. Keep the native test inventory
 and exact filters in
 [the Windows runner](https://github.com/m62624/cageforge/blob/main/ci/native/test-windows-backend.ps1).
+
+Check a real window, a paint event and a message round trip on both engines.
+The hosted checks do not establish visibility or keyboard input. Run the
+[interactive checks](https://github.com/m62624/cageforge/blob/main/ci/windows/gui.py)
+in a disposable Windows Sandbox with clipboard redirection and networking off.
+Confirm the ACL window stays on its own desktop and the MXC window accepts
+input. Check exit and cancellation separately. An empty window with exit code
+zero fails the Edge check.
 
 ## Frozen Codex correspondence
 

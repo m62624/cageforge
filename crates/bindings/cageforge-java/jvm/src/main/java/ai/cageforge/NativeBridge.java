@@ -48,6 +48,8 @@ final class NativeBridge {
 
     static native String[] nativeCeilingNetworkLimits(long ceiling);
 
+    static native String nativeLinuxGui(long runtime);
+
     static native String nativeNetworkRoute(long runtime);
 
     static native String[] nativeNetworkLimits(long runtime);
@@ -74,7 +76,7 @@ final class NativeBridge {
     static native String nativeConfigToml(
             String[] paths, String[] accesses, String system, String[] systemPaths,
             String currentDirectory, String[] environment,
-            String temp, String description, String backend, boolean osPipes, boolean osSockets,
+            String temp, String description, String linuxGui, String backend, boolean osPipes, boolean osSockets,
             String[] domains, boolean offline, long[] limits, String approval, long timeoutMillis, String persistence);
 
     static native String[] nativeProfileNames(String toml);
@@ -104,6 +106,8 @@ final class NativeBridge {
     static native String nativePermissionRequestToolVersion(long request);
 
     static native String nativePermissionRequestPlatform(long request);
+
+    static native String nativePermissionRequestLinuxGui(long request);
 
     static native String nativePermissionRequestArchitecture(long request);
 

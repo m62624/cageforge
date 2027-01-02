@@ -45,6 +45,7 @@ pub use grants::{
     Java_ai_cageforge_NativeBridge_nativePermissionRequestFilesystem,
     Java_ai_cageforge_NativeBridge_nativePermissionRequestGrantId,
     Java_ai_cageforge_NativeBridge_nativePermissionRequestJson,
+    Java_ai_cageforge_NativeBridge_nativePermissionRequestLinuxGui,
     Java_ai_cageforge_NativeBridge_nativePermissionRequestNetwork,
     Java_ai_cageforge_NativeBridge_nativePermissionRequestPlatform,
     Java_ai_cageforge_NativeBridge_nativePermissionRequestToolId,
@@ -356,6 +357,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
     environment: JObjectArray<'caller, JString<'caller>>,
     temp: JString<'caller>,
     description: JString<'caller>,
+    linux_gui: JString<'caller>,
     backend: JString<'caller>,
     os_pipes: jni::sys::jboolean,
     os_sockets: jni::sys::jboolean,
@@ -418,6 +420,7 @@ pub extern "system" fn Java_ai_cageforge_NativeBridge_nativeConfigToml<'caller>(
             } else {
                 Some(java_string(env, description, "description")?)
             },
+            linux_gui: java_string(env, linux_gui, "Linux private display mode")?,
             windows_backend: java_string(env, backend, "Windows backend")?,
             windows_os_pipes: os_pipes == jni::sys::JNI_TRUE,
             windows_os_sockets: os_sockets == jni::sys::JNI_TRUE,

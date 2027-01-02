@@ -286,6 +286,18 @@ extern "system" fn Java_ai_cageforge_NativeBridge_nativeExplain<'a>(
 }
 
 #[unsafe(no_mangle)]
+extern "system" fn Java_ai_cageforge_NativeBridge_nativeLinuxGui<'a>(
+    mut raw: EnvUnowned<'a>,
+    _: JClass<'a>,
+    runtime: jlong,
+) -> jstring {
+    ffi_call_kind(&mut raw, BindingErrorKind::Configuration, |env| {
+        let mode = runtime_ref(runtime)?.linux_gui().map_err(runtime_error)?;
+        Ok(env.new_string(mode.as_str())?.into_raw())
+    })
+}
+
+#[unsafe(no_mangle)]
 extern "system" fn Java_ai_cageforge_NativeBridge_nativeNetworkRoute<'a>(
     mut raw: EnvUnowned<'a>,
     _: JClass<'a>,

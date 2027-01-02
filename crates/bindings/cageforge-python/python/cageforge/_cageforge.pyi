@@ -100,6 +100,11 @@ class Cageforge:
         Aggregate proxy limits for each new session or standalone command.
         """
     @property
+    def linux_gui(self) -> cageforge.LinuxGuiMode:
+        r"""
+        The private display mode for future Linux commands. Disabled on other systems.
+        """
+    @property
     def gateway(self) -> GatewayConfig:
         r"""
         The resolved gateway limits, including inherited values.
@@ -172,7 +177,7 @@ class Cageforge:
         Names are case-sensitive. Unknown names raise CageforgeConfigurationError.
         """
     @staticmethod
-    def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]] = None, system: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None, temp: builtins.str = ..., description: typing.Optional[builtins.str] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ...) -> builtins.str:
+    def config_toml(*, paths: typing.Optional[typing.Sequence[tuple[builtins.str | os.PathLike[str] | pathlib.Path, builtins.str]]] = None, system: typing.Optional[builtins.str] = None, system_paths: typing.Optional[typing.Sequence[builtins.str | os.PathLike[str] | pathlib.Path]] = None, temp: builtins.str = ..., description: typing.Optional[builtins.str] = None, windows_backend: builtins.str = ..., windows_os_pipes: builtins.bool = ..., windows_os_sockets: builtins.bool = ..., linux_gui: typing.Optional[cageforge.LinuxGuiMode] = None) -> builtins.str:
         r"""
         Build an offline profile. Pass one (path, access) pair per rule.
         On Windows, auto prefers MXC. ACL supports globs and can start large projects more slowly.
@@ -1136,6 +1141,10 @@ class PermissionRequest:
         r"""
         Configuration identity supplied by the host or computed from normalized TOML.
         """
+    def linux_gui(self) -> cageforge.LinuxGuiMode:
+        r"""
+        The owner's private Linux display mode covered by this request.
+        """
     def digest(self) -> builtins.str:
         r"""
         Returns the request digest.
@@ -1328,6 +1337,8 @@ class PolicyReview:
     @property
     def permissions(self) -> PermissionSet: ...
     @property
+    def linux_gui(self) -> cageforge.LinuxGuiMode: ...
+    @property
     def route(self) -> cageforge.NetworkRoute: ...
     @property
     def network_limits(self) -> NetworkLimits: ...
@@ -1453,6 +1464,12 @@ class SandboxBuilder:
         r"""
         Set a default environment variable. A command can override or remove it.
         """
+    def linux_gui(self, mode: cageforge.LinuxGuiMode) -> SandboxBuilder:
+        r"""
+        Give each offline Linux command a private display. Disabled by default.
+        AUTO offers the available protocols. WAYLAND or X11 requires that protocol.
+        An explicit request on another OS raises UnsupportedPlatformError at build().
+        """
     def windows_backend(self, backend: cageforge.WindowsBackend) -> SandboxBuilder:
         r"""
         Select Auto, ACL or MXC on Windows.
@@ -1569,6 +1586,11 @@ class Session:
     def gateway(self) -> GatewayConfig:
         r"""
         Read the current gateway settings without starting a command.
+        """
+    @property
+    def linux_gui(self) -> cageforge.LinuxGuiMode:
+        r"""
+        The owner's private display mode. Each new command gets its own display.
         """
     def explain(self) -> builtins.str:
         r"""

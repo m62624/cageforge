@@ -2,6 +2,7 @@
 
 //! Linux child lifecycle and timeout handling.
 
+mod display;
 #[path = "process/timeout.rs"]
 pub(crate) mod timeout;
 
@@ -29,6 +30,7 @@ pub struct LinuxChild {
     child_reaped: bool,
     completion: Option<Completion>,
     timeout_watchdog: Option<TimeoutWatchdog>,
+    display: Option<display::DisplayWatch>,
     synthetic_targets: Vec<SyntheticMountTarget>,
     protected_create_monitor: Option<ProtectedCreateMonitor>,
     gateway_runtime: Option<GatewayRuntime>,
@@ -60,6 +62,7 @@ impl LinuxChild {
             child_reaped: false,
             completion: None,
             timeout_watchdog,
+            display: None,
             synthetic_targets,
             protected_create_monitor,
             gateway_runtime,
@@ -70,6 +73,17 @@ impl LinuxChild {
             access_report: None,
             recovery_attempted: false,
         }
+    }
+
+    pub(crate) fn watch_display(
+        &mut self,
+        services: crate::gui::services::Services,
+    ) -> Result<(), LinuxBackendError> {
+        self.display = Some(
+            display::DisplayWatch::start(self.id(), services)
+                .map_err(|source| LinuxBackendError::DisplayIsolation { source })?,
+        );
+        Ok(())
     }
 
     /// Returns the child process identifier.
@@ -253,7 +267,16 @@ impl LinuxChild {
         // The signal alone cannot turn an earlier command exit into a timeout.
         let result = match self.finish_timeout_watchdog() {
             Ok(true) if boundary_status.signal() == Some(libc::SIGKILL) => Ok(Completion::TimedOut),
-            Ok(_) => self.command_status().map(Completion::Complete),
+            Ok(_) => match self
+                .display
+                .take()
+                .map(display::DisplayWatch::finish)
+                .transpose()
+            {
+                Err(error) => Err(error),
+                Ok(Some(false)) => Ok(Completion::Complete(ChildCompletion::Terminated)),
+                _ => self.command_status().map(Completion::Complete),
+            },
             Err(error) => Err(error),
         };
         // A cleanup retry must reuse the authenticated result. The status
@@ -294,6 +317,11 @@ impl LinuxChild {
     }
 
     fn cleanup_boundaries(&mut self) -> Result<(), LinuxBackendError> {
+        // After an explicit kill or a timeout the service may see an abrupt
+        // EOF. Reap it but preserve the operation that ended the boundary.
+        if let Some(display) = self.display.take() {
+            let _ = display.finish();
+        }
         let mut first_error = None;
         if self.timeout_watchdog.is_some() {
             match self.finish_timeout_watchdog() {
@@ -354,6 +382,7 @@ impl LinuxChild {
             child_reaped: self.child_reaped,
             completion: self.completion,
             timeout_watchdog: self.timeout_watchdog.take(),
+            display: self.display.take(),
             synthetic_targets: std::mem::take(&mut self.synthetic_targets),
             protected_create_monitor: self.protected_create_monitor.take(),
             gateway_runtime: self.gateway_runtime.take(),

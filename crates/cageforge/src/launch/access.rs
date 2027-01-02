@@ -205,6 +205,9 @@ impl Session {
     /// starts later keep the original rights. If the script has already
     /// exited, run it again only if it is safe to repeat the work.
     ///
+    /// This preserves the owner's [private Linux display mode](Session::linux_gui).
+    /// Each command gets a separate display when the mode is enabled.
+    ///
     /// Retrying a denied operation in a running service uses its old rights.
     /// After this call succeeds, stop the service when safe and start it
     /// again from this session. Cageforge does not restart a service or
@@ -689,7 +692,10 @@ impl LaunchRequest {
             std::env::consts::ARCH,
             capabilities,
         )
-        .map_err(PreflightError::from)?;
+        .map_err(PreflightError::from)?
+        .with_private_display(crate::preflight::display_capability(
+            review.next.linux_gui(),
+        ));
         Ok(Self {
             plan,
             review: Arc::new(review),

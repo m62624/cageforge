@@ -52,6 +52,11 @@ pub(crate) struct RawProfile {
     pub(crate) command: Option<RawCommand>,
     pub(crate) approval: Option<RawApproval>,
     #[serde(default)]
+    #[schemars(extend("propertyNames" = {"enum": ["linux", "macos", "windows"]}))]
+    #[schemars(extend("allOf" = [{"properties": {
+        "windows": {"not": {"required": ["gui"]}},
+        "macos": {"not": {"required": ["gui"]}}
+    }}]))]
     pub(crate) platforms: BTreeMap<PlatformId, RawPlatformProfile>,
 }
 
@@ -59,6 +64,8 @@ pub(crate) struct RawProfile {
 #[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub(crate) struct RawPlatformProfile {
+    /// Private, offline display for a Linux command and its descendants.
+    pub(crate) gui: Option<RawLinuxGui>,
     pub(crate) backend: Option<RawWindowsBackend>,
     /// One line of text. Use up to 160 Unicode characters.
     #[serde(default)]
@@ -418,6 +425,22 @@ pub(crate) enum RawTimeoutMode {
 pub(crate) enum RawMissingPathBehavior {
     Error,
     Skip,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RawLinuxGui {
+    /// Choose the private display protocols to offer to the client.
+    pub(crate) mode: RawLinuxGuiMode,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RawLinuxGuiMode {
+    Disabled,
+    Auto,
+    X11,
+    Wayland,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]

@@ -137,6 +137,21 @@ only a profile that needs no base can use the current directory.
 Validation and permission review do not start a session. The JVM rejects
 limits outside the range of its public numeric types before launch.
 
+`SandboxBuilder.linuxGui(LinuxGuiMode.AUTO)` allows a
+[private display per command](0014-linux-backend-implementation.md#private-display-boundary).
+Choose `WAYLAND` or `X11` to limit the client protocol. The default is
+`DISABLED`. The host chooses this mode before launch. A display requires
+offline networking and no external IPC. `toToml()` writes an enabled mode to
+`[profiles.default.platforms.linux.gui]`. Other platforms ignore this section
+when loading TOML. An explicit enabled mode on a builder for another OS
+raises `UnsupportedPlatformException` at `build()`.
+
+`Cageforge`, `Session`, `PermissionRequest` and `PolicyReview` expose the
+effective mode as `getLinuxGui()` in Java and `linuxGui` in Kotlin. Review
+JSON includes the enabled mode and allowed protocols. `apply()` cannot change
+the display. [Stored approvals](0022-permission-store-management.md#stable-identities)
+bind the mode to the request.
+
 The thin public surface covers every launch and security operation needed by a
 host:
 

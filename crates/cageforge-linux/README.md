@@ -16,6 +16,14 @@ For [sessions](https://docs.rs/cageforge-linux/latest/cageforge_linux/#run-a-ses
 Check [host requirements](https://docs.rs/cageforge-linux/latest/cageforge_linux/#linux-requirements) first.
 The default system paths include system tools, TLS certificates and the Nix store when present.
 
+## Run a graphical application
+
+Use `SandboxPolicy::with_linux_gui(LinuxGuiMode::Auto)` with networking
+disabled and no external sockets. The application and its children use a
+private display for that command. Each new command gets its own display.
+[Check desktop requirements and tested applications](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
+before choosing X11 or Wayland. Console commands need no display.
+
 ## Check the selected Bubblewrap
 
 To use only [cageforge-linux](https://crates.io/crates/cageforge-linux), run

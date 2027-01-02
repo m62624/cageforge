@@ -23,6 +23,18 @@ import org.junit.jupiter.api.io.TempDir;
 
 class JavaApiTest {
     @Test
+    void linuxGuiIsTypedAndAnUnsupportedRequestFailsBeforeLoadingTheBackend() {
+        var builder = Cageforge.builder().linuxGui(LinuxGuiMode.X11);
+        Function<Cageforge, LinuxGuiMode> sandbox = Cageforge::getLinuxGui;
+        Function<Session, LinuxGuiMode> session = Session::getLinuxGui;
+        assertNotNull(sandbox);
+        assertNotNull(session);
+        if (!Cageforge.nativeTarget().startsWith("linux-")) {
+            assertThrows(UnsupportedPlatformException.class, builder::build);
+        }
+    }
+
+    @Test
     void explicitWindowsPairIsOptionalAndCheckedBeforeJniLoads() {
         if (WindowsSetup.isSupported()) return;
         assertThrows(UnsupportedPlatformException.class, () -> WindowsSetup.install(WindowsSetupTarget.ACL, null));

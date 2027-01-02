@@ -109,6 +109,15 @@ complete document. Both calls work offline without starting a sandbox.
 Use `Cageforge.profile_names(text)` to list the profiles in a particular
 document. Unknown example names raise `CageforgeConfigurationError`.
 
+## Run a graphical application
+
+On Linux, use `builder.linux_gui(LinuxGuiMode.AUTO)` to give each offline
+command its own [private display](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux).
+Check `sandbox.linux_gui` or `session.linux_gui` for the allowed mode.
+The default is `DISABLED`. Only the host can choose a mode when building the
+sandbox. [Windows GUI results](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#graphical-applications-tested-with-cageforge-on-windows)
+cover ACL and MXC separately.
+
 ## Approve a read
 
 Save [permission-ceiling.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/permission-ceiling.toml)

@@ -4,15 +4,35 @@
 
 use super::{CliError, MessageStyle, probe_program};
 use cageforge::{
-    Backend, BackendRequest, BubblewrapOrigin, Config, LinuxBackend, ResourceDirectorySource,
-    Sandbox,
+    Backend, BackendRequest, BubblewrapOrigin, Config, LinuxBackend, LinuxGuiMode,
+    ResourceDirectorySource, Sandbox,
 };
 use std::io::Write;
+
+pub(super) fn describe_gui(out: &mut impl Write, mode: LinuxGuiMode) -> std::io::Result<()> {
+    let protocols = match mode {
+        LinuxGuiMode::Disabled => return writeln!(out, "Private display  disabled"),
+        LinuxGuiMode::Auto => "Wayland and X11 where available",
+        LinuxGuiMode::X11 => "X11 only",
+        LinuxGuiMode::Wayland => "Wayland only",
+    };
+    writeln!(out, "Private display  {} ({protocols})", mode.as_str())?;
+    writeln!(
+        out,
+        "  Offline, software rendering. No host clipboard, session bus or GPU."
+    )
+}
 
 pub(super) fn diagnose(
     out: &mut impl Write,
     helpers: Option<cageforge::NativeHelpers>,
 ) -> Result<(), CliError> {
+    writeln!(
+        out,
+        "Optional private display: local desktop, SDL2, XKB data and software rendering.\n\
+         Kernel requirements: seccomp tracing, ptrace, PIDFD_THREAD and pidfd_getfd.\n\
+         Private Wayland requires libxkbcommon. Private X11 requires Xvfb and xkbcomp."
+    )?;
     // The version is useful even before the user prepares the helpers.
     write_abi(out, landlock_abi())?;
     let backend = LinuxBackend::new(super::inspect_config(out, helpers)?)?;

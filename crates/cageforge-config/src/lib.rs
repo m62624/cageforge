@@ -71,10 +71,11 @@ pub use cageforge_permissions::{
 pub use cageforge_policy::{
     AbsolutePath, Access, AuthorizedSocketAddr, ConnectionAuthorization, DomainAccess, DomainMode,
     DomainRule, FilesystemDecision, FilesystemMode, FilesystemPolicy, FilesystemRule,
-    FilesystemTarget, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess, MissingPathBehavior,
-    NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy, PathPattern, PathResolutionContext,
-    PathSelector, PolicyDiagnosticMetadata, PolicyError, ResolvedNetworkTarget, SandboxPolicy,
-    SystemPaths, Temp, UnixSocketMode, UnixSocketRule, WindowsBackendMode, WindowsNamedPipeMode,
+    FilesystemTarget, LinuxGuiMode, LocalIpcEndpoint, LocalIpcRule, LocalNetworkAccess,
+    MissingPathBehavior, NetworkDecision, NetworkLimits, NetworkMode, NetworkPolicy, PathPattern,
+    PathResolutionContext, PathSelector, PolicyDiagnosticMetadata, PolicyError,
+    ResolvedNetworkTarget, SandboxPolicy, SystemPaths, Temp, UnixSocketMode, UnixSocketRule,
+    WindowsBackendMode, WindowsNamedPipeMode,
 };
 #[cfg(feature = "parser")]
 pub use cageforge_policy_compose::{

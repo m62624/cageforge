@@ -1082,3 +1082,69 @@ fn source_conflicts_and_owner_errors_hide_argument_and_environment_values() {
     }
     insta::assert_snapshot!("selection_errors", diagnostics.join("\n"));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn private_display_preview_uses_one_source_and_never_opens_a_window() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path();
+    let source =
+        "[profiles.base.platforms.linux.gui]\nmode='x11'\n[profiles.child]\ninherits=['base']";
+    fs::write(base.join("desktop.toml"), source).unwrap();
+    for (mode, expected) in [
+        ("disabled", "disabled"),
+        ("auto", "auto (Wayland and X11 where available)"),
+        ("wayland", "wayland (Wayland only)"),
+        ("x11", "x11 (X11 only)"),
+    ] {
+        let result = cli(base)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .args(["explain", "--gui", mode, "--", "never-run"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(text.contains("Source        Command line"));
+        assert!(text.contains(&format!("Private display  {expected}")));
+        assert!(text.contains("Network route Offline"));
+        for action in ["run", "check", "explain"] {
+            let failure = cli(base)
+                .env("CAGEFORGE_CONFIG", "untrusted-name.toml")
+                .args([action, "--gui", mode, "--", "never-run"])
+                .output()
+                .unwrap();
+            assert!(!failure.status.success());
+            let message = String::from_utf8(failure.stderr).unwrap();
+            assert!(
+                message.contains("env -u CAGEFORGE_CONFIG")
+                    && message.contains("platforms.linux.gui.mode"),
+                "{message}"
+            );
+            assert!(!message.contains("untrusted-name"));
+        }
+    }
+    let text = invoke(
+        base,
+        &["explain", "--config", "desktop.toml", "--profile", "child"],
+        0,
+    );
+    assert!(text.contains("TOML profile \"child\""));
+    assert!(text.contains("Private display  x11 (X11 only)"));
+    assert!(text.contains("No host clipboard"));
+    for (option, value, code) in [
+        ("--net", "example.org", "linux_gui_network_conflict"),
+        (
+            "--ipc-unix-socket",
+            "/run/demo.sock",
+            "linux_gui_ipc_conflict",
+        ),
+    ] {
+        let result = cli(base)
+            .args(["explain", "--gui", "auto", option, value])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8(result.stderr).unwrap().contains(code));
+    }
+}

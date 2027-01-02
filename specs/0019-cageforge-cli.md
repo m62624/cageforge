@@ -372,6 +372,34 @@ Never change the requested modes or switch engines to work around a refusal.
 See [local IPC](0023-local-ipc-capability.md) for Unix socket rules and
 Windows pipe modes. An explicit pipe list fails resolution on Windows.
 
+### Private displays on Linux
+
+Use `--gui auto` with `run`, `check` or `explain` to offer a command and its
+children a private display. The client chooses between the available
+protocols. Use `--gui x11` or `--gui wayland` to require just that protocol.
+The default is `disabled`. This option requires offline networking and
+does not allow external sockets, a shared clipboard, the desktop session
+bus or GPU access. Ordinary file rules still apply.
+
+The viewer needs a local desktop and SDL2. On a Wayland desktop it
+also needs software rendering, such as Mesa with llvmpipe. The private
+protocol can differ from the desktop protocol. Private Wayland needs
+libxkbcommon. Private X11 needs Xvfb and xkbcomp. Both use XKB data.
+
+`cageforge-cli explain --gui auto -- /usr/bin/kdialog --msgbox Hello`
+
+`explain` previews the allowed protocols. Use `check` to test native
+preparation without starting the command or displaying a window.
+`doctor` lists static requirements. A failed launch is never retried on
+another display. Closing a window asks the client to close it. If the
+command keeps running after its last window closes, the viewer offers
+a stop action.
+
+With a file, set `profiles.desktop.platforms.linux.gui.mode` in the
+`desktop` profile. Even `--gui disabled` conflicts with a selected
+file. To test inline options once, run
+`env -u CAGEFORGE_CONFIG cageforge-cli explain --gui auto`.
+
 ### Inline policy options
 
 Use these options with `run`, `check` or `explain` when no file is
@@ -398,7 +426,14 @@ target system for value choices.
 | `command.timeout.mode`, `milliseconds` | `--timeout-mode`, `--timeout-ms` |
 | `command.stdio` fields | `--stdin`, `--stdout`, `--stderr` |
 | `approval.mode`, `timeout_ms`, `persistence` | `--approval-mode`, `--approval-timeout-ms`, `--approval-persistence`. A timeout always denies the request. |
+| `platforms.linux.gui.mode` | [`--gui MODE`](#private-displays-on-linux) on Linux only, without a profile |
 | `platforms.windows.backend` | `--windows-backend` on Windows, also available with a profile |
+
+Only Linux builds register `--gui`. On Windows and macOS it is an
+unknown argument and does not appear in help or the manual. On every
+system `--gui` after `-- PROGRAM` is an argument to the program.
+The [TOML schema](0009-config-model.md#linux-display-settings) remains
+portable.
 
 On Windows, `--windows-os-sockets` means `--unix-socket-mode enabled`.
 Choose one spelling. It does not enable IP access.

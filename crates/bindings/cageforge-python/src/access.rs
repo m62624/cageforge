@@ -27,7 +27,7 @@ use crate::{
     open_journal,
     options::{
         Access, DomainAccess, DomainMode, EnvironmentBase, EnvironmentFilterAction,
-        FilesystemOperation, Integer, LocalNetworkAccess, NetworkMode, NetworkRoute,
+        FilesystemOperation, Integer, LinuxGuiMode, LocalNetworkAccess, NetworkMode, NetworkRoute,
         PermissionScope, RequestTarget, StdioMode, Target, TimeoutMode,
     },
     permission_scope, permission_set_from_parts,
@@ -81,6 +81,7 @@ pub(super) struct LaunchGrant {
 #[pyclass(frozen, get_all, module = "cageforge._cageforge")]
 struct PolicyReview {
     permissions: PermissionSet,
+    linux_gui: LinuxGuiMode,
     route: NetworkRoute,
     network_limits: NetworkLimits,
     requested_network_mode: NetworkMode,
@@ -495,6 +496,7 @@ impl PolicyReview {
         let net = policy.network();
         Self {
             permissions: PermissionSet::new(permissions),
+            linux_gui: LinuxGuiMode(policy.linux_gui()),
             route,
             network_limits,
             requested_network_mode: NetworkMode(net.mode()),

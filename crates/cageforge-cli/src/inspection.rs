@@ -266,6 +266,8 @@ fn describe(mut out: impl Write, plan: &LaunchPlan, policy_only: bool) -> io::Re
     writeln!(out, "Timeout       {:?}", command.timeout_policy())?;
     writeln!(out, "System files  {:?}", plan.system())?;
     writeln!(out, "Temp          {:?}", plan.temp())?;
+    #[cfg(target_os = "linux")]
+    linux::describe_gui(&mut out, plan.linux_gui())?;
     let approval = plan.approval().mode();
     writeln!(out, "Approval      {approval:?}")?;
     let label = MessageStyle::Info.paint("Network");
@@ -467,7 +469,10 @@ pub(crate) fn doctor(
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let _ = base;
     #[cfg(target_os = "linux")]
-    linux::diagnose(&mut out, helpers)?;
+    {
+        linux::describe_gui(&mut out, profile.policy().linux_gui())?;
+        linux::diagnose(&mut out, helpers)?;
+    }
     #[cfg(target_os = "macos")]
     macos::diagnose(&mut out, helpers)?;
     #[cfg(target_os = "windows")]

@@ -435,6 +435,8 @@ Save [search.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforg
 From that directory, use `cageforge::Cageforge::from_file("search.toml")?.default_profile()?` to load `search`.
 Start a session and call `session.template_command()?.output()?` to run the configured search.
 Paths in the profile start at the file's directory.
+Use [platform settings](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#profiles-and-platform-settings)
+to adapt one profile to Linux, macOS and Windows.
 
 Use the [profile example](https://github.com/m62624/cageforge/blob/main/crates/cageforge/examples/profile.rs) to inspect a command without starting it.
 The separate [log.toml](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/log.toml) profile `errors` closes stdin and selects ACL on Windows.
@@ -507,6 +509,13 @@ See the native guides for
 [macOS](https://docs.rs/cageforge-macos/latest/cageforge_macos/#macos-requirements) and
 [Windows](https://docs.rs/cageforge-windows/latest/cageforge_windows/#windows-requirements-and-setup).
 On Linux, only [offline Unix socket grants](https://github.com/m62624/cageforge/blob/main/specs/0023-local-ipc-capability.md#linux-sockets) need Landlock `RESOLVE_UNIX`.
+
+For an offline Linux application, set `.linux_gui(LinuxGuiMode::Auto)` on the
+sandbox builder. Each command gets a [private display](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#private-display-boundary)
+shared with its children. Use `plan.check()?` to check desktop support without
+opening a window. [Approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#private-linux-displays)
+covers the selected mode. The default is `Disabled`. See the
+[tested applications and desktop requirements](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux).
 
 ## Native helpers
 

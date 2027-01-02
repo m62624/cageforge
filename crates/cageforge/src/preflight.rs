@@ -88,11 +88,25 @@ impl PermissionEscalationPlan {
     }
 }
 
+// Display access is fixed by the owner. Keep it outside the set of
+// permissions a caller can add or revoke during review.
+pub(crate) fn display_capability(mode: crate::LinuxGuiMode) -> Option<crate::DisplayCapability> {
+    use crate::{DisplayCapability as Display, LinuxGuiMode as Mode};
+    match mode {
+        Mode::Disabled => None,
+        Mode::Wayland => Some(Display::Wayland),
+        Mode::X11 => Some(Display::X11),
+        Mode::Auto => Some(Display::WaylandOrX11),
+    }
+}
+
 impl PreflightPlan {
     /// Creates a plan from a fully composed immutable sandbox and typed request.
+    /// The effective policy determines the allowed private display protocols.
+    /// Approve [Self::request] after binding, even when reusing host digests.
     pub fn new(request: PermissionRequest, effective: EffectiveSandbox) -> Self {
         Self {
-            request,
+            request: request.with_private_display(display_capability(effective.linux_gui())),
             effective,
             narrowing: None,
         }
@@ -105,6 +119,9 @@ impl PreflightPlan {
         effective: EffectiveSandbox,
         identity: PreflightIdentity,
     ) -> Result<Self, PreflightError> {
+        if policy.linux_gui() != effective.linux_gui() {
+            return Err(PreflightError::GrantMismatch);
+        }
         let capabilities = resolved_permissions(policy, context, &effective)?;
         let request = PermissionRequest::new(
             identity.tool_id,
@@ -183,7 +200,8 @@ impl PreflightPlan {
             self.request.platform(),
             self.request.architecture(),
             capabilities,
-        )?;
+        )?
+        .with_private_display(display_capability(self.effective.linux_gui()));
         Ok(self)
     }
 
@@ -528,7 +546,7 @@ pub(crate) fn expanded_policy(
         .map_err(|error| PreflightError::Narrowing(error.to_string()))?;
     }
 
-    let policy = SandboxPolicy::new(filesystem, network);
+    let policy = SandboxPolicy::new(filesystem, network).with_linux_gui(policy.linux_gui());
     // An approval can add project paths, but it must preserve the same
     // read-only system roots and volume boundary as the initial request.
     let context = crate::runtime::checked_context(&policy, context.clone(), true)
@@ -544,7 +562,8 @@ pub(crate) fn narrow_policy(
     Ok(SandboxPolicy::new(
         narrow_filesystem(policy, context, approved)?,
         narrow_network(policy, approved)?,
-    ))
+    )
+    .with_linux_gui(policy.linux_gui()))
 }
 
 fn narrow_filesystem(
@@ -893,6 +912,86 @@ mod tests {
             .approve(plan.request(), PermissionScope::Session)
             .unwrap();
         plan.authorize(grant).unwrap();
+    }
+
+    #[test]
+    fn binding_a_raw_preflight_uses_the_effective_display_even_for_identical_host_digests() {
+        use crate::{DisplayCapability as Display, LinuxGuiMode as Mode};
+        let path = test_absolute_path("read");
+        let policy = SandboxPolicy::new(
+            FilesystemPolicy::restricted([FilesystemRule::new(
+                PathSelector::absolute(&path).unwrap(),
+                Access::Read,
+            )]),
+            NetworkPolicy::disabled(),
+        );
+        let env = EnvironmentSpec::default();
+        let limit = PolicyCeiling::new(SandboxPolicy::full_access(), env.clone());
+        let ctx = crate::PathResolutionContext::new();
+        let build = |mode| {
+            let policy = policy.clone().with_linux_gui(mode);
+            let effective = compose(CompositionRequest::new(&policy, &env, &limit)).unwrap();
+            PreflightPlan::from_policy_with_ceiling(
+                &policy,
+                &ctx,
+                effective,
+                &env,
+                &limit,
+                PreflightIdentity::new(
+                    "tool",
+                    "1",
+                    "a".repeat(64),
+                    "b".repeat(64),
+                    PlatformId::Linux,
+                    "x86_64",
+                ),
+            )
+            .unwrap()
+        };
+        let host = GrantAuthority::new();
+        let original = build(Mode::Disabled);
+        let old = host
+            .approve(original.request(), PermissionScope::Launch)
+            .unwrap();
+        for mode in [Mode::Wayland, Mode::X11, Mode::Auto] {
+            let plan = build(mode);
+            let raw = PreflightPlan::new(
+                original
+                    .request()
+                    .clone()
+                    .with_private_display(Some(Display::X11)),
+                plan.effective.clone(),
+            );
+            assert_eq!(raw.request(), plan.request());
+            assert!(matches!(
+                raw.authorize(old.clone()),
+                Err(PreflightError::GrantMismatch)
+            ));
+            let reviewed = plan.with_process_program("app").unwrap();
+            assert_eq!(
+                reviewed.request().private_display(),
+                display_capability(mode)
+            );
+            let selected =
+                PermissionSet::new().with_child_process(ProcessCapability::new("app").unwrap());
+            let grant = host
+                .approve(
+                    reviewed.request().narrow(selected).unwrap(),
+                    PermissionScope::Launch,
+                )
+                .unwrap();
+            let approved = reviewed.authorize(grant).unwrap();
+            assert_eq!(approved.effective().linux_gui(), mode);
+            assert!(
+                reviewed
+                    .request_escalation(
+                        PermissionSet::new()
+                            .with_network(NetworkCapability::new("example.org:443").unwrap()),
+                        None
+                    )
+                    .is_err()
+            );
+        }
     }
 
     #[test]

@@ -435,7 +435,38 @@ cargo uninstall cageforge-cli for that package manager. For the shell
 installer or a manual extraction, remove the installed CLI executable. A
 system installation of Bubblewrap remains available to other applications.
 
+PRIVATE DISPLAYS
+Use --gui auto with run, check or explain to offer a command and its
+children a private display. The client chooses between the available
+protocols. Use --gui x11 or --gui wayland to require just that protocol. The
+default is disabled. This option requires offline networking and does not
+allow external sockets, a shared clipboard, the desktop session bus or GPU
+access. Ordinary file rules still apply.
+
+The viewer needs a local desktop and SDL2. On a Wayland desktop it also
+needs software rendering, such as Mesa with llvmpipe. The private protocol
+can differ from the desktop protocol. Private Wayland needs libxkbcommon.
+Private X11 needs Xvfb and xkbcomp. Both use XKB data.
+
+cageforge-cli explain --gui auto -- /usr/bin/kdialog --msgbox Hello
+
+explain previews the allowed protocols. Use check to test native preparation
+without starting the command or displaying a window. doctor lists static
+requirements. A failed launch is never retried on another display. Closing a
+window asks the client to close it. If the command keeps running after its
+last window closes, the viewer offers a stop action.
+
+With a file, set profiles.desktop.platforms.linux.gui.mode in the desktop
+profile. Even --gui disabled conflicts with a selected file. To test inline
+options once, run env -u CAGEFORGE_CONFIG cageforge-cli explain --gui auto.
+
 LOCAL SOCKETS
+A private Linux display connects clients to a new service for one offline
+command. It grants no access to a desktop socket on the host. The profile
+must choose between a private display and external socket access. A socket
+rule cannot enable a display, and selecting a display does not relax the
+kernel requirements for external sockets.
+
 Use an absolute path for each Unix socket. Make the socket visible to the
 command. Run doctor to see the Landlock ABI and offline socket support. The
 backend checks RESOLVE_UNIX separately. ABI 9 introduced this right. If the
@@ -683,6 +714,9 @@ run - Run a program in a sandbox
       Block one socket in the network policy
   --ipc-unix-socket <PATH>
       Allow one exact local IPC socket
+  --gui <MODE>
+      Offer a private display offline (default disabled). Auto lets the
+      client choose [disabled, auto, x11, wayland]
   --ceiling-filesystem-mode <MODE>
       Limit the command to the listed paths. An empty list grants no project
       paths [restricted]
@@ -880,6 +914,9 @@ check - Check sandbox support for a policy without launching
       Block one socket in the network policy
   --ipc-unix-socket <PATH>
       Allow one exact local IPC socket
+  --gui <MODE>
+      Offer a private display offline (default disabled). Auto lets the
+      client choose [disabled, auto, x11, wayland]
   --ceiling-filesystem-mode <MODE>
       Limit the command to the listed paths. An empty list grants no project
       paths [restricted]
@@ -1073,6 +1110,9 @@ explain - Show effective permissions and limits. Omit --profile to list file
       Block one socket in the network policy
   --ipc-unix-socket <PATH>
       Allow one exact local IPC socket
+  --gui <MODE>
+      Offer a private display offline (default disabled). Auto lets the
+      client choose [disabled, auto, x11, wayland]
   --ceiling-filesystem-mode <MODE>
       Limit the command to the listed paths. An empty list grants no project
       paths [restricted]

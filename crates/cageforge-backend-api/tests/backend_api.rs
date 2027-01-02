@@ -169,6 +169,7 @@ fn all_capabilities() -> BackendCapabilities {
         BackendCapability::NetworkLocalAddressRestrictions,
         BackendCapability::NetworkResolvedTargets,
         BackendCapability::NetworkDomainRules,
+        BackendCapability::LinuxPrivateDisplay,
         BackendCapability::NetworkLocalIpcIsolation,
         BackendCapability::NetworkLocalIpcRules,
         BackendCapability::NetworkLocalIpcDenyRules,
@@ -381,6 +382,7 @@ fn every_capability_has_a_human_readable_description() {
         BackendCapability::NetworkDomainRules,
         BackendCapability::NetworkLocalAddressRestrictions,
         BackendCapability::NetworkResolvedTargets,
+        BackendCapability::LinuxPrivateDisplay,
         BackendCapability::NetworkLocalIpcIsolation,
         BackendCapability::NetworkLocalIpcRules,
         BackendCapability::NetworkLocalIpcDenyRules,
@@ -1418,5 +1420,38 @@ fn private_temp_requires_a_bound_writable_selector_and_overrides_host_values() {
                 FilesystemDecision::Deny
             );
         }
+    }
+}
+
+#[test]
+fn a_private_display_requires_explicit_backend_support_even_under_a_full_ceiling() {
+    use cageforge_policy::{LinuxGuiMode, SandboxPolicy};
+    let env = EnvironmentSpec::inherit_all();
+    let ceiling = PolicyCeiling::new(SandboxPolicy::full_access(), env.clone());
+    let command =
+        CommandRequest::new(CommandSpec::new("tool").unwrap()).with_environment(env.clone());
+    for mode in [
+        LinuxGuiMode::Disabled,
+        LinuxGuiMode::Auto,
+        LinuxGuiMode::X11,
+        LinuxGuiMode::Wayland,
+    ] {
+        let policy = SandboxPolicy::read_only().with_linux_gui(mode);
+        let effective = compose(CompositionRequest::new(&policy, &env, &ceiling)).unwrap();
+        assert_eq!(effective.linux_gui(), mode);
+        assert_eq!(
+            effective
+                .with_environment(&EnvironmentSpec::inherit_core())
+                .linux_gui(),
+            mode
+        );
+        let request = BackendRequest::new(&command, &effective);
+        let required = request.required_capabilities();
+        assert_eq!(
+            required.supports(BackendCapability::LinuxPrivateDisplay),
+            mode != LinuxGuiMode::Disabled
+        );
+        assert!(required.supports(BackendCapability::NetworkDisabled));
+        assert!(!required.supports(BackendCapability::NetworkLocalIpcRules));
     }
 }

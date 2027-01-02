@@ -290,6 +290,7 @@ pub fn compose(request: CompositionRequest<'_>) -> Result<EffectiveSandbox, Comp
             .ceiling
             .check_temp(cageforge_policy::Temp::Private)
             .is_ok(),
+        requested_policy.linux_gui(),
     ))
 }
 

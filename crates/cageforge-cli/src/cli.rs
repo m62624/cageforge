@@ -475,6 +475,18 @@ pub(crate) fn policy_conflict_hint(arguments: &[OsString]) -> Option<&'static st
     if !inline {
         return None;
     }
+    #[cfg(target_os = "linux")]
+    if args.try_get_one::<String>("gui").ok().flatten().is_some() {
+        return match args.value_source("config") {
+            Some(ValueSource::EnvVariable) => Some(
+                "CAGEFORGE_CONFIG selects a file. Unset it for one command with 'env -u CAGEFORGE_CONFIG cageforge-cli ...' or set platforms.linux.gui.mode in the profile.",
+            ),
+            Some(ValueSource::CommandLine) => Some(
+                "Use --gui without a file or set platforms.linux.gui.mode in the selected profile.",
+            ),
+            _ => None,
+        };
+    }
     match args.value_source("config") {
         Some(ValueSource::EnvVariable) => Some(
             "CAGEFORGE_CONFIG selects a file. Unset it to use inline rules or remove the inline rules to keep the file.",

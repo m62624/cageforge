@@ -22,9 +22,10 @@ use crate::runtime::{bind_policy, checked_context, runtime_context};
 use crate::{
     Access, ApprovalConfig, Backend, BackendRequest, BackendSession, ChildCompletion, CommandError,
     CommandRequest, DomainAccess, DomainMode, EffectiveSandbox, EnvironmentSpec, FilesystemPolicy,
-    FilesystemRule, GatewayConfig, NetworkPolicy, PathResolutionContext, PathResolutionError,
-    PathSelector, PermissionMode, PolicyCeiling, PreflightAccessError, RunError, SandboxChild,
-    SandboxExecutionError, SandboxPolicy, StdioSpec, SystemPaths, Temp, resolve_lexical_path,
+    FilesystemRule, GatewayConfig, LinuxGuiMode, NetworkPolicy, PathResolutionContext,
+    PathResolutionError, PathSelector, PermissionMode, PolicyCeiling, PreflightAccessError,
+    RunError, SandboxChild, SandboxExecutionError, SandboxPolicy, StdioSpec, SystemPaths, Temp,
+    resolve_lexical_path,
 };
 #[cfg(feature = "config")]
 use crate::{Config, ProfileFile, ProfileInputs, ResolvedProfile, StdioMode};
@@ -138,6 +139,7 @@ pub struct SandboxBuilder {
     current_dir: Option<PathBuf>,
     system: SystemPaths,
     temp: Temp,
+    linux_gui: LinuxGuiMode,
     #[cfg(target_os = "windows")]
     windows_backend: Option<crate::WindowsBackendMode>,
     paths: Vec<(PathBuf, Access)>,
@@ -246,6 +248,12 @@ impl Command {
     /// Request a private scratch directory for this inline command.
     pub fn temp(self, temp: Temp) -> Self {
         self.adjust(|builder| builder.temp(temp))
+    }
+
+    /// Select a private Linux display for an offline inline command.
+    /// A command already bound to a profile or session rejects this override.
+    pub fn linux_gui(self, mode: LinuxGuiMode) -> Self {
+        self.adjust(|builder| builder.linux_gui(mode))
     }
 
     /// Set one network rule on an inline command.
@@ -511,6 +519,11 @@ impl LaunchPlan {
         self.runtime.0.temp
     }
 
+    /// The private display choice reviewed for this command and its descendants.
+    pub fn linux_gui(&self) -> LinuxGuiMode {
+        self.runtime.linux_gui()
+    }
+
     /// Selected engine preference for this plan.
     #[cfg(target_os = "windows")]
     pub fn windows_backend(&self) -> crate::WindowsBackendMode {
@@ -581,6 +594,8 @@ impl LaunchPlan {
     }
 
     /// Check native preparation without starting the command or issuing a grant.
+    /// With a private Linux display, this prepares the viewer and display services
+    /// without opening a visible window.
     /// A session plan must still refer to its live policy when preparation ends.
     pub fn check(&self) -> Result<(), RunError> {
         self.check_policy(&self.runtime, None)
@@ -720,6 +735,12 @@ impl Sandbox {
         {
             &self.0.gateway
         }
+    }
+
+    /// Private display mode for future commands. Each launch creates its own
+    /// display. Permission changes never transfer a display between commands.
+    pub fn linux_gui(&self) -> LinuxGuiMode {
+        self.0.effective.linux_gui()
     }
 
     /// The host's initial policy, before applying owner limits.
@@ -1067,6 +1088,19 @@ impl SandboxBuilder {
         self
     }
 
+    /// Choose a private display for each Linux command and its descendants.
+    ///
+    /// The default is [LinuxGuiMode::Disabled]. Other modes require offline
+    /// networking and no external IPC. They do not add filesystem access.
+    /// The owner fixes this choice before approval and [crate::Session::apply]
+    /// cannot change it. Other platforms reject an explicit non-disabled mode.
+    /// See the [private display boundary](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#private-display-boundary).
+    pub fn linux_gui(mut self, mode: LinuxGuiMode) -> Self {
+        self.policy_configured = true;
+        self.linux_gui = mode;
+        self
+    }
+
     /// Disables outbound network access, clearing earlier destinations.
     pub fn offline(mut self) -> Self {
         self.policy_configured = true;
@@ -1268,7 +1302,8 @@ impl SandboxBuilder {
                 net = net.with_unix_socket_mode(crate::UnixSocketMode::Enabled);
             }
         }
-        let policy = SandboxPolicy::new(fs, net.with_network_limits(self.network_limits));
+        let policy = SandboxPolicy::new(fs, net.with_network_limits(self.network_limits))
+            .with_linux_gui(self.linux_gui);
         let context = checked_context(&policy, context.with_temp(self.temp), directory.is_some())?;
         let (effective, ceiling) = bind_policy(
             &policy,

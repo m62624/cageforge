@@ -37,6 +37,41 @@ Reading the same TOML as a string requires an absolute base for that rule.
 A host override of `/project` resolves it to `/project/app` for either
 input. See [profile binding](0018-cageforge-facade.md#resolve-a-profile).
 
+## Platform settings
+
+The caller selects a profile by name. Cageforge selects the matching
+`platforms.linux`, `platforms.macos` or `platforms.windows` section for
+the target OS. These sections create no additional profile names.
+Selecting a target for a preview never changes where a command runs.
+See the [inspect example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#profiles-and-platform-settings).
+
+In [inheritance order](#resolution-rules), apply each profile's common
+fields first, followed by its target section if present. Common and
+inherited settings still apply on systems with no matching section.
+`ceilings.<name>.platforms.<os>` can add restrictions to a selected
+owner ceiling. A platform section cannot lift an explicit denial or
+an owner restriction. Reject unknown platform names and fields.
+
+### Linux display settings
+
+A Linux command can use a private display when its profile enables one.
+The only display setting is `profiles.<name>.platforms.linux.gui.mode`.
+Use `auto` for all available private protocols, `wayland` or `x11` for a
+single required protocol, or `disabled` for an ordinary launch.
+The mode inherits as a scalar. With no inherited value it defaults to
+`disabled`. An explicit `disabled` replaces an inherited mode.
+
+The [desktop example](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/linux-desktop.toml)
+keeps IP access off on every platform. Linux applies the display setting.
+Windows uses the example's explicit [named-pipe policy](0023-local-ipc-capability.md#windows-command-policy).
+macOS ignores both sections.
+
+A private display requires offline networking and no external
+local sockets. It grants no access to additional files. These requirements
+are checked after inheritance and platform selection. Reject unknown
+fields, an empty `gui` table, duplicate declarations and placement outside
+a profile's Linux section, even when resolving another target.
+
 ## Choosing a profile
 
 Choose one source. Without a file, use `--read .` to read the current directory.

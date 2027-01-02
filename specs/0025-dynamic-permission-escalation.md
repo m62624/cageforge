@@ -117,6 +117,26 @@ keep a profile with `ceiling = "owner"` offline. See the
 for a profile that starts offline and can request one destination.
 [Multiple ceilings](0010-policy-composition.md#independent-ceilings) all apply.
 
+### Private Linux displays
+
+The owner selects a [private display](0014-linux-backend-implementation.md#private-display-boundary)
+with `SandboxBuilder::linux_gui` or `profiles.<name>.platforms.linux.gui.mode`.
+Its commands must stay offline. Even with on-demand approval and no ceiling,
+a proposal to enable network access or external local IPC fails before approval.
+File grants, explicit denies and ceilings still apply. A failed request
+leaves the session unchanged. A successful `apply()` preserves the display mode.
+
+Preflight approval covers a command, its windows and its descendants.
+For an enabled display, `review_json()` includes `linux_gui.mode` and
+`linux_gui.allowed_protocols`. Choosing `auto` permits Wayland, X11 or both.
+Each command gets fresh display resources, including commands in one session.
+Approvals contain no display addresses, descriptors or cookies.
+
+`PreflightPlan::new` binds the effective mode to the request. Review
+`plan.request().private_display()` when using the low-level API.
+Changing the mode requires a new approval. Existing requests without a display
+retain their identities and cannot authorize a display.
+
 ### Requesting a network range
 
 Use the [network rule syntax](0006-policy-model.md#cidr-network-rules) with

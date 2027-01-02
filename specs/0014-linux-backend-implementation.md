@@ -78,7 +78,9 @@ Bubblewrap copies the helper with mode `0500`. Only explicit descriptors cross
 exec. Keep mount sources close-on-exec in the application.
 In the child, use [close_range](https://man7.org/linux/man-pages/man2/close_range.2.html)
 with `CLOSE_RANGE_CLOEXEC` before mapping approved descriptors.
-Apply the same rule to probes. Stop if the kernel cannot set the flag
+Apply the same rule to probes. The helper marks all descriptors above
+standard I/O close-on-exec again before starting the command. This retires
+the sealed launcher image and keeps control sockets out of descendants. Stop if the kernel cannot set the flag
 (Linux 5.11 or later, or a kernel with this feature backported).
 
 Every launch uses `--cap-drop ALL` and `--disable-userns`, including launches
@@ -226,6 +228,112 @@ and remove its empty directory after readiness and before releasing the
 command. A failed unlink rejects launch. Keep each command's token, ingress,
 resource budget and cancellation state separate. Release relay slots on
 either peer's failure. Bound gateway startup and shutdown.
+
+## Graphical applications tested with Cageforge on Linux
+
+Use a private display for an offline application. For example, on a desktop
+with KDialog installed, run
+`cageforge-cli run --gui auto -- /usr/bin/kdialog --msgbox "Hello from Cageforge"`.
+Choose `x11` or `wayland` to require a particular client protocol. The viewer
+can use a different protocol on the desktop. With `auto`, the client can
+choose from the available private protocols. Cageforge starts it once.
+
+| Application | Mode | Observed result |
+| --- | --- | --- |
+| Qt 6 and GTK 3 test windows | Private X11 and Wayland, offline | Two windows painted. Each toolkit also accepted Enter and exited. |
+| KDialog | Private X11, Wayland and auto, offline | The message appeared. Enter closed it. |
+| Static and dynamic X11 clients without XCB | Private X11, offline | Both verified the drawn pixel. |
+| Qt 6 test window | Private X11 and Wayland, offline | The viewer delivered a click and keystrokes to the focused window. Input followed the change of focus. |
+| GTK Preview | Offline prototype | The window closed but the process kept running. |
+| Electron and Chrome | Offline prototype | Neither reached the first window in these tests. |
+| Qt over a shared Wayland socket | 0.20.0, proxy | A window opened and accepted keyboard input. |
+| Qt over a shared Wayland socket | 0.20.0, offline | No window opened. |
+
+The private display runs used disposable desktops. Results for the earlier
+prototype and 0.20.0 describe those builds only. A working toolkit does not
+guarantee that every application built with it will start. The viewer does
+not provide desktop portals, file transfer, clipboard sharing, audio or GPU
+access. Keep the application's own sandbox enabled.
+
+The viewer needs SDL2 and a local desktop. A Wayland desktop also needs
+software rendering such as Mesa. An X11 desktop needs its local display
+socket, private Xauthority file and X11 locale data. Private Wayland needs
+libxkbcommon. Private X11 needs Xvfb and xkbcomp. Both use the system XKB
+data. Run `cageforge-cli check --gui auto -- /usr/bin/kdialog` to check
+preparation without showing a window or starting KDialog. A missing optional
+protocol can reduce the choices in auto mode. A failed integrity or
+isolation check stops preparation.
+
+Only the owner can select a [display mode](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#a-private-display-on-linux).
+Keep networking disabled and omit external socket grants. Each command
+receives a fresh display, including after `apply()`. Its descendants share
+that display. A close request goes to the application. If the last window
+disappears while the command is still running, close the viewer's status
+window to stop the command.
+
+## Private display boundary
+
+A display belongs to a single offline command and its descendants. The owner
+chooses the client protocols. Neither paths, environment variables nor a
+permission request can enable one. The command runs once. Each new command,
+even in the same session, gets new channels and a new X11 cookie.
+
+| Component | What crosses its boundary | Lifetime and failure |
+| --- | --- | --- |
+| Client | Its file policy, standard streams and private display labels. X11 clients in one command share a trust domain. | A fresh stream per connection. Invalid labels fail locally. |
+| Command supervisor | An authenticated pair per protocol. Each handoff carries one versioned byte and one connected peer. | From the initial exec stop to command exit. A lost supervisor terminates its tracees. |
+| Display service | Private Xvfb or a software Wayland compositor, pinned system runtime and private temporary storage. | One isolated process per enabled protocol. Closing the gate stops client workers. A failed service stops this launch. |
+| Viewer | Bounded pixel frames, surface identifiers, geometry and input events. Only this process connects to the local desktop. | One viewer per command. Closing a window requests client closure. Stop ends the command tree. |
+
+The service runs in a separate Bubblewrap mount, PID, IPC and network
+namespace without project files, host desktop sockets, session bus or GPU
+devices. Drop capabilities and disable nested user namespaces. The service
+filter rejects IP sockets, descriptor capture and kernel key requests. Xvfb
+listens only inside its private namespace with MIT-SHM, DRI3 and GLX disabled.
+The Wayland service accepts only previously connected endpoints.
+
+The supervisor needs seccomp tracing, ptrace, `PIDFD_THREAD` and
+`pidfd_getfd`. A missing kernel feature or an outer filter that blocks it
+prevents the GUI launch. The supervisor follows
+threads and descendants with ptrace and installs its own syscall allowlist
+after the initial exec stop. It can no longer open paths or execute programs.
+The kernel stops each client connect before execution. The supervisor
+captures the stopped thread's open socket description with
+[pidfd_getfd](https://man7.org/linux/man-pages/man2/pidfd_getfd.2.html),
+checks the socket type and network namespace and reads the destination once.
+A matching label selects a freshly created rendezvous in that namespace.
+The supervisor connects the captured description and passes only the
+accepted peer to the selected service. It never opens a client pathname,
+replaces a client descriptor or continues the original connect. A missing
+tracer cannot authorize the call. No seccomp user notification or injected
+library is involved. External IPC retains its separate Landlock requirements.
+
+| Client syscall | Ordinary offline | Wayland | X11 | Both |
+| --- | --- | --- | --- | --- |
+| `connect` | Deny | Emulate Wayland | Emulate X11 | Emulate either |
+| `getsockname` | Deny | Deny | XCB address selection | XCB address selection |
+| `pidfd_getfd` | No extra filter | Deny | Deny | Deny |
+| `sendmsg`, `recvmsg` | Local streams | Filter at relay | Filter at relay | Filter at relay |
+| IP sockets, bind, listen, `request_key`, io_uring | Deny | Deny | Deny | Deny |
+
+An X11 authentication failure closes that connection. Losing the server's
+control connection ends the display. The relay rejects ancillary data in
+either direction on X11. On Wayland it
+tracks objects, versions, messages and descriptors in order. It copies
+validated shared-memory pixels and keyboard maps into fresh local objects.
+The compositor never maps the client file. Each protocol accepts at most 16
+simultaneous clients. A direction buffers at most 128 KiB of input and 16
+descriptors. Each Wayland connection has at most 32 live pools, 64 MiB per
+pool and 128 MiB in total. A keymap fits in 1 MiB. Malformed or stalled
+transfers fail closed and release queued descriptors.
+
+The viewer accepts at most eight surfaces, 4096 pixels per dimension,
+16 MiB per frame and 64 MiB of retained pixels. Validate lengths before
+allocation and reject unknown identifiers and ancillary data. It labels
+its own windows and sends keyboard and pointer events only to the focused
+surface. Focus loss clears held keys and buttons. Neither the clipboard,
+drag and drop, client titles nor commands cross this channel. An empty
+window list does not establish command completion.
 
 ## Environment
 

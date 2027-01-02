@@ -5,6 +5,21 @@ package ai.cageforge
 import java.io.Closeable
 import java.nio.file.Path
 
+/** Private display protocols for each offline command on Linux. */
+enum class LinuxGuiMode {
+    /** Keep ordinary launches without a private display. */
+    DISABLED,
+
+    /** Offer the available private protocols. The client chooses one. */
+    AUTO,
+
+    /** Require a private Wayland display. */
+    WAYLAND,
+
+    /** Require a private X11 display. */
+    X11,
+}
+
 /**
  * AUTO selects MXC when available. A rejected policy stops the launch.
  * See [Windows backends](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#windows-backend-compatibility).
@@ -41,6 +56,9 @@ class Cageforge private constructor(
         argv: List<String>? = null,
         diagnosticLog: Path? = null,
     ): SandboxProcess = (if (argv == null) command() else command(argv)).spawn(diagnosticLog)
+
+    /** The resolved private display mode. Disabled outside Linux. */
+    val linuxGui: LinuxGuiMode get() = native.use { NativeBridge.nativeLinuxGui(it).wireEnum() }
 
     /** The effective route after applying all owner limits. */
     val networkRoute: NetworkRoute get() = native.use { NativeBridge.nativeNetworkRoute(it).wireEnum() }

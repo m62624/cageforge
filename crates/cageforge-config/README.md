@@ -110,7 +110,7 @@ and the owner's maximum with `owner.network_limits()`.
 ## Resolve inherited rules
 
 The [resolver](https://github.com/m62624/cageforge/blob/main/specs/0009-config-model.md#resolution-rules) reads parent profiles from left to right.
-For each profile, it applies the common rules first and the [platform settings](https://github.com/m62624/cageforge/blob/main/specs/0026-structured-configuration-diagnostics.md#configuration-boundary) next.
+For each profile, it applies the common rules first and the [platform settings](https://github.com/m62624/cageforge/blob/main/crates/cageforge-config/examples/CONFIGURATION_GUIDE.md#profiles-and-platform-settings) next.
 A child profile can replace an allow rule. An inherited filesystem deny stays in effect.
 
 ## Resolve relative paths

@@ -13,6 +13,12 @@ use thiserror::Error;
 /// Errors returned when a policy value cannot represent a safe request.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum PolicyError {
+    /// A private Linux display requires offline networking.
+    #[error("platforms.linux.gui requires network.mode = \"disabled\"")]
+    LinuxGuiNetworkConflict,
+    /// A private Linux display cannot be combined with external IPC.
+    #[error("platforms.linux.gui cannot be combined with external local_ipc")]
+    LinuxGuiIpcConflict,
     /// A path argument was empty.
     #[error("path cannot be empty")]
     EmptyPath,
@@ -125,6 +131,18 @@ impl PolicyError {
     /// Classifies the error without copying arbitrary input values.
     pub fn diagnostic_metadata(&self) -> PolicyDiagnosticMetadata {
         match self {
+            Self::LinuxGuiNetworkConflict => PolicyDiagnosticMetadata {
+                code: "linux_gui_network_conflict",
+                operation: "validate_policy",
+                summary: "A private Linux display requires offline networking.",
+                unsupported: false,
+            },
+            Self::LinuxGuiIpcConflict => PolicyDiagnosticMetadata {
+                code: "linux_gui_ipc_conflict",
+                operation: "validate_policy",
+                summary: "A private Linux display cannot use external local IPC.",
+                unsupported: false,
+            },
             Self::EmptyPath => PolicyDiagnosticMetadata {
                 code: "policy_empty_path",
                 operation: "validate_path",

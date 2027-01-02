@@ -81,12 +81,14 @@ def fixtures(root, system, *, psec=False, revision=REVISION):
             "package": wheel,
             "sha256": digest,
             "documents": {
-                profile.name: hashlib.sha256(profile.read_bytes()).hexdigest()
+                item.name: hashlib.sha256(item.read_bytes()).hexdigest()
+                for item in (profile, profile.with_name("linux-desktop.toml"))
             },
             "operations": [
                 "python-installed-imports",
                 "python-typed-review",
                 "python-gateway-timeout",
+                "python-linux-gui",
                 "python-negative-controls",
             ],
         }
