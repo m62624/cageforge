@@ -844,6 +844,9 @@ fn validate_request(request: &RunnerSpawnRequest) -> Result<(), ProcessStartErro
 }
 
 fn command_line(arguments: &[Vec<u16>]) -> Vec<u16> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
     let mut result = Vec::new();
     // CreateProcessAsUserW receives cmd.exe as lpApplicationName.  Unlike a
     // normal C runtime executable, the command interpreter treats the raw
@@ -855,6 +858,16 @@ fn command_line(arguments: &[Vec<u16>]) -> Vec<u16> {
             .first()
             .is_some_and(|argument| is_command_interpreter(argument)),
     );
+    if first_argument == 1 {
+        let program = OsString::from_wide(&arguments[0]);
+        let args = arguments[1..]
+            .iter()
+            .map(|s| OsString::from_wide(s))
+            .collect::<Vec<_>>();
+        if let Some(tail) = crate::cmd::literal_tail(&program, &args) {
+            return tail.encode_utf16().collect();
+        }
+    }
     for (index, argument) in arguments.iter().enumerate().skip(first_argument) {
         if index != first_argument {
             result.push(b' ' as u16);

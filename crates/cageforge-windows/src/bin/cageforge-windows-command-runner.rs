@@ -9,6 +9,9 @@ mod account_identity;
 #[path = "../acl_contract.rs"]
 mod acl_contract;
 #[cfg(target_os = "windows")]
+#[path = "../cmd.rs"]
+mod cmd;
+#[cfg(target_os = "windows")]
 #[path = "../mxc/launch.rs"]
 mod mxc_launch;
 #[cfg(target_os = "windows")]

@@ -957,6 +957,20 @@ This adapter runs inside the same sandbox. It sets `TEMP` and `TMP` from
 command for approval. The location of the adapter must not affect quoting
 in the program's command line.
 
+When the caller explicitly runs `cmd.exe /d /c` with an absolute drive path
+to an `.exe`, `.cmd` or `.bat` as a separate argument, keep the path quoted
+inside the [command interpreter's outer quotes](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd).
+MXC needs the inner quotes even for a path without spaces. On ACL they
+preserve a spaced path when another argument also needs quotes. Preserve
+the caller's choice of `/d` and use `/s` once. The private Temp adapter
+forwards the formatted tail once, including with inherited handles.
+
+This applies to literal arguments at the Cageforge launch boundary.
+Keep the existing handling for shell operators, expansion, embedded quotes
+and relative names. Do not parse script contents, rewrite commands created
+by a child, search for a substitute program or grant file access from argv.
+Prefer launching the executable directly when no shell is needed.
+
 The prepared MXC launch tells the adapter when all three streams are
 inherited. For an absolute path to an `.exe`, the adapter preserves the
 original handles when stdin is a character device without a console mode

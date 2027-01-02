@@ -287,6 +287,11 @@ impl WindowsBackend {
             session.usage.retain(&enforcement.usage);
         }
         let command = prepared.command_spec(self)?;
+        let entry = if cageforge_backend_api::windows_temp::is_bound(&prepared, self)? {
+            private_cmd(command.args(), false)
+        } else {
+            None
+        };
         let environment = self.environment_input(sandbox.environment().base())?;
         let mut environment = prepared.apply_environment(self, environment)?;
         if let Some(route) = &network_route {
@@ -304,7 +309,10 @@ impl WindowsBackend {
         let request = PendingRunnerSpawnRequest {
             package_tag: enforcement.package_tag().to_owned(),
             file_tags: enforcement.file_tags(),
-            command: encode_command(command.program(), command.args())?,
+            command: encode_command(
+                command.program(),
+                entry.as_deref().unwrap_or(command.args()),
+            )?,
             working_directory: encode_field(
                 "working directory",
                 prepared.working_directory(self)?.as_os_str(),
@@ -631,6 +639,23 @@ pub(crate) fn timeout<'request>(
         TimeoutPolicy::Limit(timeout) => Ok(Some(timeout)),
         TimeoutPolicy::Disabled => Ok(None),
     }
+}
+
+// Only a bound private Temp adapter has a reserved mode slot. Transport the
+// entire cmd tail as one CRT argument so the adapter can emit it exactly once.
+pub(crate) fn private_cmd(args: &[OsString], inherit: bool) -> Option<Vec<OsString>> {
+    let [mode, program, args @ ..] = args else {
+        return None;
+    };
+    if mode != "0" {
+        return None;
+    }
+    let tail = crate::cmd::literal_tail(program, args)?;
+    Some(vec![
+        if inherit { "3" } else { "2" }.into(),
+        program.clone(),
+        tail.into(),
+    ])
 }
 
 fn encode_command(

@@ -368,16 +368,27 @@ pub(super) fn failure(error: impl std::error::Error + Send + Sync + 'static) -> 
 pub(super) fn command_line(
     program: &OsStr,
     args: &[OsString],
-    inherit_in_entry: bool,
+    entry: Option<StdioSpec>,
 ) -> Result<String, Error> {
     let program = text(program)?;
     if program.is_empty() || program.contains('"') {
         return Err(Error::MxcPolicy("Specify a valid executable name."));
     }
     let mut line = format!("\"{program}\"");
+    if entry.is_none()
+        && let Some(tail) = crate::cmd::literal_tail(OsStr::new(program), args)
+    {
+        line.push(' ');
+        line.push_str(&tail);
+        return Ok(line);
+    }
     // The prepared request, not the contents of argv, selects this protocol.
     // Replace only the reserved adapter mode, never a caller argument.
-    let args = if inherit_in_entry {
+    let inherit = entry == Some(StdioSpec::inherited());
+    let formatted = entry.and_then(|_| crate::backend::private_cmd(args, inherit));
+    let args = if let Some(formatted) = &formatted {
+        formatted.as_slice()
+    } else if inherit {
         let [mode, tail @ ..] = args else {
             return Err(Error::MxcPolicy("Missing private Temp entry mode."));
         };
@@ -422,8 +433,33 @@ mod tests {
     fn preserve_arguments() {
         let args = ["", "ab", "ends with\\", "a\"b"].map(OsString::from);
         assert_eq!(
-            command_line(OsStr::new("a b.exe"), &args, false).unwrap(),
+            command_line(OsStr::new("a b.exe"), &args, None).unwrap(),
             r#""a b.exe" "" ab "ends with\\" "a\"b""#
+        );
+    }
+
+    #[test]
+    fn explicit_cmd_tail_survives_the_private_temp_transport() {
+        let cmd = OsStr::new("cmd.exe");
+        let args = ["/d", "/c", r"C:\a b\tool.exe", "two words"].map(OsString::from);
+        assert_eq!(
+            command_line(cmd, &args, None).unwrap(),
+            r#""cmd.exe" /d /s /c ""C:\a b\tool.exe" "two words"""#
+        );
+        let mut bound = vec!["0".into(), cmd.to_owned()];
+        bound.extend(args);
+        let adapter = OsStr::new("adapter.exe");
+        for (stdio, mode) in [(StdioSpec::captured(), "2"), (StdioSpec::inherited(), "3")] {
+            assert_eq!(
+                command_line(adapter, &bound, Some(stdio)).unwrap(),
+                format!(
+                    r#""adapter.exe" {mode} cmd.exe "/d /s /c \"\"C:\a b\tool.exe\" \"two words\"\"""#
+                )
+            );
+        }
+        assert_eq!(
+            command_line(adapter, &bound, None).unwrap(),
+            r#""adapter.exe" 0 cmd.exe /d /c "C:\a b\tool.exe" "two words""#
         );
     }
 
@@ -432,15 +468,15 @@ mod tests {
         let program = OsStr::new("app.exe");
         let args = ["0", "user tool.exe", "0", "1", ""].map(OsString::from);
         assert_eq!(
-            command_line(program, &args, false).unwrap(),
+            command_line(program, &args, None).unwrap(),
             r#""app.exe" 0 "user tool.exe" 0 1 """#
         );
         assert_eq!(
-            command_line(program, &args, true).unwrap(),
+            command_line(program, &args, Some(StdioSpec::inherited())).unwrap(),
             r#""app.exe" 1 "user tool.exe" 0 1 """#
         );
         for invalid in [&args[..0], &args[..1], &args[1..]] {
-            assert!(command_line(program, invalid, true).is_err());
+            assert!(command_line(program, invalid, Some(StdioSpec::inherited())).is_err());
         }
     }
 }

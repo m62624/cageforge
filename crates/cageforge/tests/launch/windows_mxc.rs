@@ -540,6 +540,8 @@ pub(super) fn check_private_temp_batch_files(mode: WindowsBackendMode) {
     for script in scripts {
         fs::write(project.root.join(script), b"@echo batch-ran\r\n").unwrap();
     }
+    let spaced_script = project.root.join("two words.cmd");
+    fs::write(&spaced_script, b"@echo %~1\r\n").unwrap();
     let session = private_temp_builder(mode)
         .current_dir(&project.root)
         .path(&project.root, cageforge::Access::Read)
@@ -562,6 +564,22 @@ pub(super) fn check_private_temp_batch_files(mode: WindowsBackendMode) {
             "batch-ran",
         );
     }
+    assert_read(
+        session
+            .command(system_tool("cmd.exe"))
+            .args(["/d", "/c"])
+            .arg(spaced_script)
+            .arg("two words"),
+        "two words",
+    );
+    assert_read(
+        session
+            .command(system_tool("cmd.exe"))
+            .args(["/d", "/c"])
+            .arg(system_tool("sort.exe"))
+            .arg(project.root.join("job.log")),
+        "first",
+    );
     session.shutdown().unwrap();
 }
 

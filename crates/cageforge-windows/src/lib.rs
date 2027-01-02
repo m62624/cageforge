@@ -17,6 +17,7 @@ mod account_identity;
 mod acl_contract;
 mod backend;
 mod capability;
+mod cmd;
 mod config;
 mod diagnostic;
 mod error;
