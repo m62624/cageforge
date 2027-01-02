@@ -175,6 +175,7 @@ and the [offline Temp profile](https://github.com/m62624/cageforge/blob/main/cra
 ## Graphical applications tested with Cageforge on Windows
 
 These checks ran in Windows Sandbox on Windows 11.
+Compare [display isolation and network modes across platforms](0008-command-model.md#graphical-applications).
 
 | Backend | Application | What happened |
 | --- | --- | --- |

@@ -14,7 +14,7 @@ and what happens if a command fails.
 ## What can the command use?
 
 - [0009 · TOML](0009-config-model.md) — Select a profile and resolve inherited and platform settings.
-- [0008 · Commands](0008-command-model.md) — Set arguments, working directory, environment, streams and time limits.
+- [0008 · Commands](0008-command-model.md) — Set arguments, working directory, environment, streams and time limits. Compare [graphical applications and network modes](0008-command-model.md#graphical-applications).
 - [0006 · Policy](0006-policy-model.md) — Grant file access, protect paths and limit network traffic.
 - [0005 · Paths and destinations](0005-shared-path-and-network-target-semantics.md) — Compare native paths and validate resolved addresses.
 - [0010 · Owner limits](0010-policy-composition.md) — Combine a request with independent limits on access and environment.

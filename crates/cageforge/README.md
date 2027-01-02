@@ -517,8 +517,9 @@ shared with its children. Keep the default offline policy or add
 through the proxy. A private display excludes direct networking and external
 local IPC. Use `plan.check()?` to check desktop support without
 opening a window. [Approval](https://github.com/m62624/cageforge/blob/main/specs/0025-dynamic-permission-escalation.md#private-linux-displays)
-covers the selected mode. The default is `Disabled`. See the
-[tested applications and desktop requirements](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux).
+covers the selected mode. The default is `Disabled`. Check the
+[Linux desktop requirements](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
+or [compare display isolation and network modes across platforms](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#graphical-applications).
 
 ## Native helpers
 

@@ -223,9 +223,7 @@ in the profile.
 
 Only Linux has a `--gui` option. On Windows, MXC can show a window on
 your desktop. ACL keeps windows on a separate desktop out of view.
-See the applications and network modes tested on
-[Linux](https://github.com/m62624/cageforge/blob/main/specs/0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
-and [Windows](https://github.com/m62624/cageforge/blob/main/specs/0016-windows-backend-implementation.md#graphical-applications-tested-with-cageforge-on-windows).
+[Compare display isolation, network modes and tested applications](https://github.com/m62624/cageforge/blob/main/specs/0008-command-model.md#graphical-applications).
 
 ## Allow a subnet with one exception
 

@@ -258,14 +258,20 @@ and its port last. Retain the [completion](0011-backend-api-contract.md#process-
 on the child after closing XPC. Subsequent waits return the native status,
 a confirmed `Terminated` result or the command timeout without reconnecting.
 
-## Observations
+## AppKit windows
 
 The [AppKit check](https://github.com/m62624/cageforge/blob/main/ci/native/macos-appkit-probe.py)
-draws a window on the host before trying the same executable under
-Seatbelt with Offline and Proxy. If the host cannot draw a window, there
-is no comparison. A paint event alone establishes neither keyboard input
-nor network access. The [Linux private display](0014-linux-backend-implementation.md#graphical-applications-tested-with-cageforge-on-linux)
-setting has no effect on macOS.
+first runs a small window on the host. If the window draws successfully,
+the check runs the same executable under Seatbelt with Offline and Proxy.
+Each run must report a paint event on a visible, numbered window and exit
+successfully to count as a draw. If the host cannot draw a window, the
+check reports that the comparison is unavailable.
+
+The check does not send keyboard input or make network requests.
+The [private display setting](0008-command-model.md#graphical-applications)
+applies only to Linux.
+
+## Observations
 
 Optional tracing reads the [unified log](https://developer.apple.com/documentation/os/logging) for a per-launch opaque deny
 message. Only matching reports produce file or network observations. Visibility

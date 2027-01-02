@@ -231,8 +231,8 @@ either peer's failure. Bound gateway startup and shutdown.
 
 ## Graphical applications tested with Cageforge on Linux
 
-A private display supports offline applications and applications that use
-the network proxy. On a desktop with KDialog installed, run
+Compare [display isolation and network modes across platforms](0008-command-model.md#graphical-applications).
+On a Linux desktop with KDialog installed, run
 `cageforge-cli run --gui auto -- /usr/bin/kdialog --msgbox "Hello from Cageforge"`.
 Choose `x11` or `wayland` to require a particular client protocol. The viewer
 can use a different protocol on the desktop. With `auto`, the client can
